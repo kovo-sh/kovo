@@ -372,7 +372,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
       `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`
-        + (n.scanLocks > 0 ? ` +${n.scanLocks}scan` : ''),
+        + (n.scanLocks > 0 ? ` +${n.scanLocks}quiet` : ''),
       `cpu ${psi(n.pressure?.cpu?.peak)} mem ${psi(n.pressure?.memory?.peak)} io ${psi(n.pressure?.io?.peak)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),

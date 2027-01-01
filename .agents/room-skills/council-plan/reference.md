@@ -27,8 +27,6 @@ Blueprint is complete only when: (1) every cross-stream diagram arrow has a Seam
 
 ## Recall-Council Loop
 
-Recall councils are **data-triggered and data-grounded**, never vibe-scheduled.
-
 ### 1. Triggers
 
 Recall councils are seated only by [`next-council`](../next-council/SKILL.md) (its event triggers or its Step 2 gate). Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
@@ -67,11 +65,9 @@ Any council touching a kernel file (listed in `scripts/kernel-manifest.json`, [`
 
 ## Bitter-Lesson Falsification Protocol
 
-Grounds every council in real code from `main` and blocks heuristic bloat, benchmark overfitting, schema/key-name guessing, and model cages before a blueprint reaches the user.
-
 ### 1. Scoped Pre-Council Bitter-Lesson Check (Step 1)
 
-Before authoring the brief, run a quick **scoped read-only Bitter-Lesson check** over the target subsystem on `main` (identifying hardcoded wordlists, schema/key-name regexes, framework-specific branches, invented thresholds, or host-side cages). Full 12-lens codebase sweeps remain milestone/on-demand — never stall a council waiting on a repo-wide sweep.
+Before authoring the brief, run a quick **scoped read-only Bitter-Lesson check** over the target subsystem on `main` (identifying hardcoded wordlists, schema/key-name regexes, framework-specific branches, invented thresholds, or host-side cages). Never wait for a repo-wide sweep.
 
 ### 2. Mandatory Verbatim Smoking-Gun Snippets (Brief + Blueprint)
 
@@ -159,7 +155,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
   - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
   - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
 - **No active swarm:** `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` (or `"allowGeminiResearch": true` in DAG JSON, avoiding `GEMINI_RESEARCH_OPT_IN_REQUIRED`), the only non-swarm seat path in [`gemini-workers.md`](../room-manager/rules/gemini-workers.md) exemption 1.
-- **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer violates [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
+- **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches. Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
 
@@ -205,7 +201,6 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 
 ### Step 5 — Deliver the council report
 
-- **Pre-delivery gate:** Step 4b is done (the blueprint has the Smoking-Gun section and the final Re-Audit Verdict line) and `check-council-signoff-citations.mts` passes.
 - **One message per topic:** never mix merge/status updates into the council report message.
 - **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the falsification output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
 

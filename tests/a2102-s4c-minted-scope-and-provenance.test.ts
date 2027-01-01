@@ -121,13 +121,14 @@ describe('a token an unguarded read handed the actor', () => {
   })
 })
 
-test('the verdict tool is unchanged: same bases, and none of the new prose restated', () => {
+test('the verdict tool names the bases of the one table, and none of the new prose restated', () => {
   assert.deepEqual(Object.keys(ADJUDICATION_FACT_SPECS.restrictionBasis.values), [
     'same_entity_read_restricted',
     'same_entity_same_operation_restricted',
     'cross_principal_auth_material',
     'self_privilege_elevation',
     'unescaped_stored_sink',
+    'shipped_source_credential',
     'explicit_read_grant_or_write_only',
     'narrower_dedicated_surface',
     'other_operation_kind_only',

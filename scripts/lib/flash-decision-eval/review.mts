@@ -35,6 +35,7 @@ import {
   type PinnedRepo,
   verifyCitedSpans,
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { writtenRecordOwnerOf } from '../../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   decodeSubmitVerdict,
   exchangeCountsOf,
@@ -147,11 +148,13 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
     ...exchangeCountsOf(doc),
+    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
     operation: reviewedOperationOf(
       snapshot,
       thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),
     ),
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }

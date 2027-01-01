@@ -1,6 +1,6 @@
 /**
  * C15 split of `src/server/run-actor.ts` — stateless per-run helpers extracted from `execution.ts`:
- * Phase A floor wall-clock sizing, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
+ * Phase A floor wall-clock sizing, tenant + kill-switch helpers, tracked-active checks, and the
  * Tier 3 approval fact / decided-by builders. `run-actor.ts` re-exports every symbol here unchanged.
  */
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
@@ -13,7 +13,7 @@ import {
 } from '../boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../boundary/transport/request-admission.ts'
 import { redact } from '../redact.ts'
-import type { Assignment, Run, Store } from '../store.ts'
+import type { Run, Store } from '../store.ts'
 import type { TrackedActiveRunChecks } from './run-actor-types.ts'
 
 // past the short-run threshold: share of extra wall clock (<= 210s cap)
@@ -85,30 +85,6 @@ export function pauseRunsForKillSwitch(
     }
   } catch {
     /* store may be closed */
-  }
-}
-
-/** Roll back a verification/retest worker claim when `RunActor.spawn()` rejects (`R2-H-17`). */
-export function rollbackRejectedWorkerSpawn(
-  storage: Store,
-  claimed: Pick<Assignment, 'id' | 'lease'>,
-): void {
-  try {
-    storage.transaction(
-      () => {
-        const cur = storage.worker(claimed.id)
-        if (cur.status === 'running' && cur.lease === claimed.lease) {
-          storage.updateWorker(claimed.id, {
-            status: 'queued',
-            lease: null,
-            leaseExpiresAt: null,
-          })
-        }
-      },
-      { behavior: 'immediate' },
-    )
-  } catch {
-    /* store or run may already be gone */
   }
 }
 

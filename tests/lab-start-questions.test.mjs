@@ -38,7 +38,8 @@ import {
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { mayStartLab } from '../packages/cli/src/lab-shared-names.mjs'
-import { labsComingBack, placeToStart, whyOff } from '../packages/cli/src/nested-labs.mjs'
+import { isStartedByUp, labsComingBack } from '../packages/cli/src/lab-now.mjs'
+import { placeToStart, whyOff } from '../packages/cli/src/nested-labs.mjs'
 import { hasOlderImages, removeOlderImages } from '../packages/cli/src/older-images.mjs'
 import { writePulledImageIds } from '../packages/cli/src/pulled-image-ids.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
@@ -602,11 +603,11 @@ for (const [what, [change, says]] of Object.entries(PLACES)) {
     assert.equal(about.length, 1, said)
     assert.ok(about[0].message.includes(says), said)
 
-    const ctx = { platform: 'darwin' }
-    const { starting, off } = labsComingBack(ctx, pc.home)
-    assert.deepEqual([starting, off.length], [[], 1])
+    const ctx = { platform: 'darwin', now: Date.now }
+    const back = labsComingBack(ctx, pc.home).map(({ plan }) => plan)
+    assert.deepEqual([back.filter(isStartedByUp), back.length], [[], 1])
     const why = await whyOff(ctx, () => assert.fail('its files tell'), pc.home, pc.desk)
-    assert.equal(why.reason, off[0].reason)
+    assert.equal(why.reason, back[0].reason)
     // `kovo down` does not promise to bring it back either.
     pc.labs.asOlderKovoLeftIt(pc.deskProject)
     pc.labs.up(pc.deskProject)

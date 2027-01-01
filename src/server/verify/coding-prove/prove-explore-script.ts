@@ -2,6 +2,7 @@
  * The explore path behind `CodingProveHost.runExploreScript` (`layer: verify`): preflight, one zero-custody sandbox
  * round, then its jar key and explore fork released. It never settles: no kernel, no finding.
  */
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { preflightExploreScript } from './prove-script-preflight.ts'
 import { ownedPersonaCanariesOf, ownedPlantedCanariesOf } from './prove-explore-foreign-canary.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
@@ -96,6 +97,7 @@ export async function runHostExploreScript(
         cleanupWarnings,
         notes,
         exchanges,
+        universeOf: id => egressUniverseOf(state.fork.scopes.find(s => s.exchangeId === id)),
         consoleSnapshot: () => state.console.snapshot(),
         redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
         personaCanaries: () => [

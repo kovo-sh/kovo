@@ -25,6 +25,7 @@ import {
   type HeldDisclaimer,
 } from './policy-disclaimer-claim.ts'
 import { ceilingCorrectionOf, checkPrivilegeCeilingClaim } from './privilege-ceiling-check.ts'
+import { readImpactOf } from './read-impact.ts'
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans, verifyPolicyDisclaimerSpans } from './span-attestor.ts'
 import { withRetrievedExchanges, type SpanClaimOutcome } from './span-claim-check.ts'
@@ -81,7 +82,7 @@ interface Submission {
  */
 async function assess(
   pass: ConversationPass,
-  { brief, review: shownReview, packetSha256, leadId }: BriefedCase,
+  { brief, review: shownReview, packetSha256, leadId, effect }: BriefedCase,
   { args, retrievedExchangeIds }: Submission,
   count: CountSpanClaim,
   memory: ReviewMemory,
@@ -112,7 +113,10 @@ async function assess(
   const ceilingOf = () => checkPrivilegeCeilingClaim(pass, { packet, review, reply, checks })
   let spanClaim: SpanClaimOutcome
   if (argued.kind === 'convicted') {
-    spanClaim = await checkSpanClaims(pass, { packet, review, reply, verified: argued.spans })
+    spanClaim = await checkSpanClaims(pass, {
+      ...{ packet, review, reply, verified: argued.spans },
+      readImpact: readImpactOf(brief, effect),
+    })
   } else {
     const disclaimed: DisclaimerClaim =
       argued.reason === 'label_intentionally_open'

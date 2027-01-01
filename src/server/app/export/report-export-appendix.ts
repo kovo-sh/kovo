@@ -232,7 +232,7 @@ export function appendCoverageAndEvidenceSections(
   if (body.gaps.length)
     lines.push('## Coverage gaps', '', ...body.gaps.map(gap => '- ' + inline(gap, policy)), '')
 
-  if (operationalGaps.totalGaps > 0) {
+  if (operationalGaps.totalGaps > 0 || operationalGaps.unstoredEvents !== undefined) {
     lines.push(formatCoverageGapMarkdown(operationalGaps))
   }
 

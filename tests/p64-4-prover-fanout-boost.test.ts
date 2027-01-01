@@ -189,6 +189,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       origin: toCanonicalOrigin(TARGET)!,
       wireObservedServedIdParams: [],
       answeringPersonas: { ada: [200, 403] },
+      anonymousCarriers: [],
       personaCoverage: 'single_persona_2xx',
       actedBasis: { kind: 'served_2xx' },
       redirectLocations: ['/sign-in'],
@@ -199,11 +200,12 @@ describe('Root prove fan-out onto unproved served routes', () => {
       untriedProofFamilies: ['authz'],
       params: { kind: 'undeclared' },
       ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      untestedPersonas: [],
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
       ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
-      ...{ personas: ['ada'], rankOf: () => null },
+      rankOf: () => null,
       paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(

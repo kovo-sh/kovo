@@ -155,7 +155,7 @@ for (const recovery of ['works', 'fails'] as const)
   test(`kovo scan over the directory of a dead scan: recovery ${recovery}`, async t => {
     const { root, env, runId, status, kinds, before } = await crashed(t, recovery)
     // The dead run saved no checkpoint, so a scan that gets past recovery ends at once, and asks no model.
-    const scan = ['scan', '--origin', 'https://app-a.example', '--resume-run', runId]
+    const scan = ['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', runId]
     const r = await runNode(
       t,
       [

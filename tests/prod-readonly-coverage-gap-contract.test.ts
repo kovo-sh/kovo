@@ -23,6 +23,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { permitted } from '../src/server/orchestration/execution-grants.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
@@ -98,7 +99,7 @@ function workerFor(storage: Store, runId: string) {
       sourceOrigins: [APP_ORIGIN],
     },
   )
-  return storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  return placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
 }
 
 type Sink = {

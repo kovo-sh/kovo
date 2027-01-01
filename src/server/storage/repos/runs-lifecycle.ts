@@ -3,12 +3,13 @@
  * fields, schema-tolerant optional columns (run labels, declined origins, approval audit), labels,
  * crash recovery, and lab containers.
  */
+import type { OnWorker } from '../assignment-machine.ts'
 import { On } from '../run-machine.ts'
 import { randomUUID } from 'node:crypto'
 import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
-import { reconcilePersistedCrashRecovery } from './lifecycle-persistence.ts'
+import { reconcilePersistedCrashRecovery, type WorkerChanges } from './lifecycle-persistence.ts'
 import { runListStatements } from './run-list-statements.ts'
 import {
   isHostNonDestructiveLease,
@@ -42,15 +43,6 @@ export function deriveDefaultEnvironmentMode(
   return defaultEnvironmentMode(projectEnvironment)
 }
 
-export const NON_TERMINAL_ASSIGNMENT_STATUSES = [
-  'running',
-  'queued',
-  'paused',
-  'waiting_approval',
-] as const
-
-export { terminalAssignmentOutcome } from './lifecycle-persistence.ts'
-
 export const EMPTY_APPROVAL_AUDIT: ApprovalAuditFields = {
   originalJudgeDecision: null,
   originalRiskLevel: null,
@@ -61,6 +53,7 @@ export const EMPTY_APPROVAL_AUDIT: ApprovalAuditFields = {
 export abstract class RunsLifecycleRepository {
   abstract run(runId: string): Run & { label: string | null }
   abstract send(runId: string, event: On): Run
+  protected abstract sendWorkers(runId: string, event: OnWorker, outcome: string): WorkerChanges
   protected abstract syncProjectedPatterns(
     runId: string,
     scopeRevision: number,
@@ -419,6 +412,7 @@ export abstract class RunsLifecycleRepository {
         const full = reconcilePersistedCrashRecovery(
           {
             client: this.session.client,
+            sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
             pause: runId => this.send(runId, On.Pause()),
             workspaceId: this.session.workspace.id,
             event: (runId, kind, message, detail) =>
@@ -429,6 +423,7 @@ export abstract class RunsLifecycleRepository {
         return {
           pausedRuns: full.pausedRuns,
           requeuedAssignments: full.requeuedAssignments,
+          canceledAssignments: full.canceledAssignments,
           resetBoardMembers: full.resetBoardMembers,
           expiredApprovals: full.expiredApprovals,
           reclaimedContainers: full.reclaimedContainers,

@@ -151,6 +151,7 @@ function fakeRuntime(llm: SwarmLlmPort) {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits: [],
           },
         ],

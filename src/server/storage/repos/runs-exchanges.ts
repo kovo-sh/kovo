@@ -27,6 +27,8 @@ import {
   type ApprovalPathPatternSource,
   type LeaseMatchContext,
 } from '../../approval-pattern.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../assignment-machine.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin, routePatternForPath } from '../../core/scope/policy.ts'
 import type { ApprovalLeaseRow, ApprovalRequest, Assignment, Run } from '../store-session.ts'
@@ -585,15 +587,10 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
   parkWorkerForApproval(run: Run, assignmentId: string): Assignment {
     const existing = this.worker(assignmentId)
     if (existing.runId !== run.id) throw new Error('Assignment does not belong to this run.')
-    if (!['queued', 'running', 'waiting_approval'].includes(existing.status)) {
-      throw new Error(`Cannot park an assignment in state ${existing.status}.`)
-    }
-    const updated = this.updateWorker(assignmentId, {
-      status: 'waiting_approval',
-      approvalParkedAt: Date.now(),
-      lease: null,
-      leaseExpiresAt: null,
-    })!
+    const updated = unwrapOrThrow(
+      this.sendWorker(assignmentId, OnWorker.AskApproval(), { approvalParkedAt: Date.now() }),
+      no => new Error(no),
+    )
     this.session.event(
       run.id,
       'approval.worker_parked',

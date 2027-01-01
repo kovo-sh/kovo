@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { check, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE, WARN } from './doctor-scan-checks.mjs'
 import { inspectGate } from './lab-copy-gate.mjs'
 import { labsStandingStill } from './lab-standstill.mjs'
-import { halfLabs } from './labs-after-restart.mjs'
+import { labFaults } from './lab-now.mjs'
 import { resolveHome } from './rpc.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
@@ -140,11 +140,11 @@ export async function wslKeeperChecks(ctx, before, engineRuns) {
 }
 
 /**
- * The labs that run without what Kovo adds to them: a row for each. @param {Parameters<typeof halfLabs>[0]} ctx @param {string} home
- * @param {import('./lab-network.mjs').LabEngine['docker']} docker
+ * The labs that run without what Kovo adds to them, or that Kovo cannot use: a row for each.
+ * @param {Parameters<typeof labFaults>[0]} ctx @param {string} home @param {import('./lab-now.mjs').Look} look
  */
-export const halfLabChecks = async (ctx, home, docker) =>
-  (await halfLabs(ctx, () => ({ docker }), home, null)).map(({ what, next }) =>
+export const halfLabChecks = async (ctx, home, look) =>
+  (await labFaults(ctx, look, home)).map(({ what, next }) =>
     check('lab-part-off', 'Labs run with all their parts', false, WARN, what, next))
 
 /**

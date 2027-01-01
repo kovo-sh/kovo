@@ -77,7 +77,7 @@ export type LabVendorMatch =
     }
   | { readonly kind: 'not_vendor' }
 
-type VendorMatch = Extract<LabVendorMatch, { kind: 'vendor' }>
+export type VendorMatch = Extract<LabVendorMatch, { kind: 'vendor' }>
 
 const NOT_VENDOR: LabVendorMatch = Object.freeze({ kind: 'not_vendor' })
 /** A grant or sign-in with no lab routes. */
@@ -777,47 +777,4 @@ async function exchangeThroughGate(
     if (secured) stream.once('secureConnect', send)
     else send()
   })
-}
-
-/** The Playwright `Route` surface a vendor hop is answered through (both browsers' `context.route` handlers). */
-export interface LabVendorRouteHandle {
-  fulfill(options: { status: number; headers: Record<string, string>; body: Buffer }): Promise<void>
-  abort(errorCode: string): Promise<void>
-}
-
-/**
- * Answer one routed browser request with its vendor host's page through the lab gate, or abort it when the hop was
- * refused (never `continue()`: the browser's own network would resolve the real vendor host).
- */
-export async function answerLabVendorHop(
-  route: LabVendorRouteHandle,
-  session: LabVendorSession,
-  match: VendorMatch,
-  req: LabVendorRequest,
-  secrets: readonly VendorSecret[],
-  signal: AbortSignal,
-  withinMs: number | null = null,
-): Promise<LabVendorOutcome> {
-  const outcome = await session.exchange(match, req, secrets, signal, withinMs)
-  if (outcome.kind === 'answered') {
-    const { status, headers, body } = outcome.response
-    await route.fulfill({ status, headers: fulfillHeaders(headers), body }).catch(() => undefined)
-  } else {
-    await route.abort('blockedbyclient').catch(() => undefined)
-  }
-  return outcome
-}
-
-/**
- * The Playwright `fulfill` edge takes one value per header name: repeated lines of a name are joined with `, ` (RFC
- * 9110 §5.3 list syntax; `Set-Cookie`, the one header that cannot be joined, never reaches the page).
- */
-function fulfillHeaders(lines: LosslessHeaderList): Record<string, string> {
-  const folded = new Map<string, string>()
-  for (const [name, value] of lines) {
-    const lower = name.toLowerCase()
-    const seen = folded.get(lower)
-    folded.set(lower, seen === undefined ? value : `${seen}, ${value}`)
-  }
-  return Object.fromEntries(folded)
 }

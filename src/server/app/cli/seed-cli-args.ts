@@ -123,9 +123,6 @@ export function formatSeedCliHelp(): string {
     'without Playwright Chromium on the host they fail closed (BROWSER_UNAVAILABLE / BROWSER_FAILED).',
     '',
     'Environment:',
-    '  KOVO_ALLOW_LOCAL_LAB=1  required whenever kovo seed boots a fresh sandboxed lab stack (synthesize and',
-    '                          apply --replay); without it the lab runner refuses with',
-    '                          "Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1."',
     '  KOVO_INSECURE_NO_SANDBOX=1  local development only: launch seed browser steps without the Chromium sandbox.',
   ].join('\n')
 }

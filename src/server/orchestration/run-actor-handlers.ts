@@ -13,6 +13,7 @@ import {
 import { BrokerDenied } from '../boundary/transport/broker.ts'
 import type { ExecAdmittedJob, ExecTier3ApprovalInput } from './exec-exchange.ts'
 import type { NamedSecret } from '../redact.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import { findings } from '../storage/schema.ts'
 import type { Assignment, Run } from '../store.ts'
 import { computeApprovalHeadersDigest } from '../approval-pattern.ts'
@@ -312,15 +313,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           this.host.active.resume(job)
           this.host.scheduleWake()
         } catch {
-          try {
-            if (this.host.authorize(job))
-              this.host.storage.updateWorker(job.assignment.id, {
-                status: 'running',
-                approvalParkedAt: null,
-              })
-          } catch {
-            /* ignore */
-          }
+          /* the worker was never parked, or its work is over */
         }
         return { approved: true, approvalId: postedApprovalId }
       }
@@ -340,19 +333,11 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       this.host.storage.transaction(
         () => {
           const current = this.host.storage.worker(assignmentId)
-          if (
-            current.status !== 'complete' &&
-            current.status !== 'canceled' &&
-            current.status !== 'failed'
-          ) {
-            this.host.storage.updateWorker(assignmentId, {
-              status: 'failed',
-              approvalParkedAt: null,
-              lease: null,
-              leaseExpiresAt: null,
-              outcome: `Tier 3 approval ${decision}.`,
-            })
-          }
+          // Work that had already ended keeps its end.
+          this.host.storage.sendWorker(assignmentId, OnWorker.Fail(), {
+            approvalParkedAt: null,
+            outcome: `Tier 3 approval ${decision}.`,
+          })
           if (current.phase === 'investigation' && current.stepId) {
             const latestRun = this.host.storage.run(runId)
             const step = this.host.storage
@@ -420,20 +405,14 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           const current = this.host.storage.worker(worker.id)
           if (current.status !== 'waiting_approval') return
           if (current.phase === 'verification' || current.phase === 'retest') {
-            this.host.storage.updateWorker(current.id, {
-              status: 'queued',
+            this.host.storage.sendWorker(current.id, OnWorker.PutBack(), {
               approvalParkedAt: null,
-              lease: null,
-              leaseExpiresAt: null,
               outcome: null,
             })
             return
           }
-          this.host.storage.updateWorker(current.id, {
-            status: 'canceled',
+          this.host.storage.sendWorker(current.id, OnWorker.Cancel(), {
             approvalParkedAt: null,
-            lease: null,
-            leaseExpiresAt: null,
             outcome: `Reconciled parked worker (${reason}).`,
           })
           if (current.phase === 'investigation' && current.stepId) {

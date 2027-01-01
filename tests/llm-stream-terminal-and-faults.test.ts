@@ -263,6 +263,49 @@ describe('local stream faults are typed and never retried', () => {
     })
   }
 
+  for (const [name, cacheRead, outcome] of [
+    ['a count no number can be read from', { toString: 0 }, ['error', /frame.*TypeError/]],
+    ['a plain count', 4, ['stop', /^$/]],
+  ] as const) {
+    test(`usage with ${name}: Kovo's own reading error is never a dropped connection`, async t => {
+      const done = {
+        type: 'response.completed',
+        response: {
+          id: 'resp_1',
+          status: 'completed',
+          output: [messageItem],
+          usage: { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: cacheRead },
+        },
+      }
+      const server = await loopback(t, res => res.end(sse([...completedTurn.slice(0, -1), done])))
+      let lastFailure: ReturnType<typeof provider>['lastFailure'] | undefined
+      const result = await drive(options => {
+        const built = provider(profile('a', server.endpoint), 'usage', options)
+        lastFailure = built.lastFailure
+        return built
+      }, `run-usage-${name}`)
+      assert.equal(lastFailure?.(), null)
+      assert.equal(result.stopReason, outcome[0])
+      assert.match(result.errorMessage ?? '', outcome[1])
+      assert.equal(server.calls(), 1)
+    })
+  }
+
+  test('a frame observer that throws rejects the stream with its cause', async () => {
+    const bug = new Error('observer bug')
+    const out = sanitizeProviderStream(bodyOf(sse(completedTurn)), key, 'responses', {
+      onFrame: () => {
+        throw bug
+      },
+    })
+    await assert.rejects(new Response(out).text(), error => {
+      assert.ok(error instanceof StreamFault)
+      assert.deepEqual([error.code, error.cause], ['frame_observer_failed', bug])
+      assert.equal(classifyProviderFailure(error), null)
+      return true
+    })
+  })
+
   test('a body cut off inside a frame stays a retryable dropped connection', async t => {
     const server = await loopback(t, res => res.end('data: {"type":"response.output_te'))
     let lastFailure: ReturnType<typeof provider>['lastFailure'] | undefined

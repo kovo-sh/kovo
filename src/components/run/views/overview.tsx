@@ -1,6 +1,7 @@
 // Overview: state-aware run hero, written verdict, severity tally, confidence meter, key stats,
 // queue summary, top findings, workflow summary, requests/min traffic sparkline, coverage.
 // Waiting runs render the consent sheet.
+import { isFixTrial } from '../../../domain.ts'
 import { useEffect, useMemo, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { ACTIVE_TRIAGE_BUCKETS, projectTriagedFindings, runFindingsScopeContext } from '../../../findings-view.ts'
@@ -394,7 +395,7 @@ function RunOverview() {
               {phases.map(p => {
                 const ws = model.workflow.byPhase.get(p) ?? []
                 // New runs never enter `verification` (proof happens while testing), so only old runs show that row.
-                if (!ws.length && (p === 'retest' || p === 'verification')) return null
+                if (!ws.length && (isFixTrial(p) || p === 'verification')) return null
                 const dn = ws.filter(a => a.status === 'complete').length
                 const pz = ws.filter(a => a.status === 'paused' || a.status === 'waiting_approval').length
                 const run = ws.filter(a => a.status === 'running').length

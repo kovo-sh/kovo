@@ -13,7 +13,8 @@
  *    the system (`synchronous = NORMAL`), so a power cut soon after can take it back.
  *  - `forceAtCommit()` forces the log once the outermost COMMIT is through, before any hook runs and before `write()` returns. It is
  *    for a write that matters inside a transaction of somebody else (the end of a scan): SQLite takes no other `synchronous` there.
- *    The log is one sequence, so everything committed before is on the disk too.
+ *    The log is one sequence, so everything committed before is on the disk too. `forceAtCommit(files)` runs `files` just before that
+ *    COMMIT: it forces the files that the committed rows name, so nobody can read the rows without them.
  *  - `afterCommit(fn)` (also on `DbTx`) queues a post-commit hook on the innermost frame. Hooks run in
  *    FIFO order strictly after the outermost `COMMIT` succeeds (committed state is visible to them);
  *    a rolled-back frame or savepoint discards its hooks. Outside a transaction the hook runs
@@ -67,7 +68,8 @@ export interface DbContextOptions {
 /** What one open transaction / savepoint asked for once it is committed. */
 interface CommitFrame {
   readonly hooks: Array<() => void>
-  force: boolean
+  /** Not empty: the log is forced after the COMMIT, and each of these has forced its files before it. */
+  readonly force: Array<() => void>
 }
 
 const busyRetrySleepBuffer = new Int32Array(new SharedArrayBuffer(4))
@@ -158,11 +160,19 @@ export class DbContext implements DbTx {
   private writeOuter<T>(fn: (tx: DbTx) => T, options: DbWriteOptions): T {
     const busy = { deadlineMs: options.busyDeadlineMs ?? this.busyDeadlineMs }
     withBusyRetry(() => this.begin(options.behavior ?? 'immediate'), busy)
-    const frame: CommitFrame = { hooks: [], force: false }
+    const frame: CommitFrame = { hooks: [], force: [] }
     this.frames.push(frame)
     let result: T
+    const refused: unknown[] = []
     try {
       result = fn(this)
+      for (const force of frame.force) {
+        try {
+          force()
+        } catch (error) {
+          refused.push(error) // the commit stays, as when the log is refused
+        }
+      }
       withBusyRetry(() => this.client.exec('COMMIT'), busy)
     } catch (error) {
       this.frames.pop()
@@ -171,7 +181,8 @@ export class DbContext implements DbTx {
     }
     this.frames.pop()
     try {
-      if (frame.force) this.forceLog()
+      if (frame.force.length > 0) this.forceLog()
+      if (refused.length > 0) throw refused[0]
     } finally {
       // Committed either way: whoever waits for this commit still hears of it.
       this.runHooks(frame.hooks)
@@ -179,11 +190,18 @@ export class DbContext implements DbTx {
     return result
   }
 
-  /** What the open transaction commits is on the disk before `write()` returns; outside one, what is committed is now. */
-  forceAtCommit(): void {
+  /**
+   * What the open transaction commits is on the disk before `write()` returns; outside one, what is committed is now.
+   * `files` forces what the rows name, before anybody can read them.
+   */
+  forceAtCommit(files: () => void = () => undefined): void {
     const frame = this.frames.at(-1)
-    if (frame) frame.force = true
-    else this.forceLog()
+    if (frame) {
+      frame.force.push(files)
+      return
+    }
+    files()
+    this.forceLog()
   }
 
   /** A disk that refuses throws, although the commit stays: nobody is to be told that it lasts. */
@@ -216,7 +234,7 @@ export class DbContext implements DbTx {
   private writeSavepoint<T>(fn: (tx: DbTx) => T): T {
     const depth = this.frames.length + 1
     this.client.exec(`SAVEPOINT sp_${depth}`)
-    const frame: CommitFrame = { hooks: [], force: false }
+    const frame: CommitFrame = { hooks: [], force: [] }
     this.frames.push(frame)
     try {
       const result = fn(this)
@@ -224,7 +242,7 @@ export class DbContext implements DbTx {
       this.frames.pop()
       const outer = this.frames.at(-1)!
       outer.hooks.push(...frame.hooks)
-      outer.force ||= frame.force
+      outer.force.push(...frame.force)
       return result
     } catch (error) {
       if (this.frames.at(-1) === frame) this.frames.pop()

@@ -66,6 +66,12 @@ const credentialBearing = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('issued'), carrier: issuance }),
   z.strictObject({ kind: z.literal('issuing_exchange'), exchangeId: text }),
 ])
+const anonymousCarriers = z
+  .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('bare') }),
+    z.strictObject({ kind: z.literal('presented'), carrierNames: z.array(text).min(1).readonly() }),
+  ])
+  .optional()
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -82,6 +88,8 @@ const legacyAnswerFields = {
   credentialIssued: issuance.optional(),
   /** A row saved before it named what signed its request in holds none. */
   requestAuth: z.enum(['cookie_only', 'non_cookie', 'mixed', 'anonymous']).optional(),
+  /** A row saved before it named what a signed-out request presented holds none, and is never read as a bare one. */
+  anonymousCarriers,
   /** A row saved before it read a GraphQL answer's errors holds none. */
   graphqlErrors: z
     .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })
@@ -167,6 +175,10 @@ const proofSchema = z.strictObject({
   ...proofFields,
   attestedOwners,
   verdict: verdictSchema,
+  /** A row saved before it named what its signed-out probe presented holds none, and settles no request known to present one. */
+  anonymousCarriers,
+  /** A sealed row saved before it named its claims holds none. */
+  sealedClaims: z.array(text).readonly().optional(),
   /** A row saved before it named the fact holds none, and settles nothing on it. */
   nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
   /** A row saved before it named the parameters it tested is unattributed. */
@@ -398,7 +410,8 @@ export function parseSurfaceCheckpoint(
     const named = [...facts.answers, ...facts.proofs]
     if (!named.every(f => isActionCanonical(identity, f.undeclaredAction)))
       return { kind: 'invalid', reason: 'action_not_canonical' }
-    operations.push({ ...{ identity, ...facts }, ...{ paramSlots: [], liveExemplar: null } })
+    const unkept = { paramSlots: [], liveExemplar: null, mountPaths: [] }
+    operations.push({ identity, ...facts, ...unkept })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }

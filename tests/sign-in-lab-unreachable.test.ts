@@ -15,12 +15,14 @@ import type {
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { defaultResolveHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { locatorStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { dnsError, systemDns } from './helpers/system-dns.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
 
@@ -279,4 +281,31 @@ describe('a failure that is not a lab app being down', () => {
     assert.equal(observation.notRunning, null)
     assert.doesNotMatch(error.message, /lab app/)
   })
+})
+
+describe("the sign-in page's host, by Kovo's own name lookup", () => {
+  // `EAI_AGAIN` is what Docker's DNS gives for the name of a stopped service, and it never fails for a running one.
+  for (const code of ['ENOTFOUND', 'EAI_AGAIN'])
+    test(`${code} for the name of a lab's service is an app that is not running`, async t => {
+      systemDns(t, dnsError(code))
+      const origin = 'http://app-a-web:3000'
+      const { observation, said } = await failedSignIn(origin, defaultResolveHost)
+      const notRunning = { reason: 'lab_app_not_running', origin, observed: 'host_unresolved' }
+      assert.deepEqual(observation.notRunning, notRunning)
+      assertRestores(said, notRunning)
+    })
+
+  for (const [origin, code] of [
+    ['http://app-a-web:3000', 'EAI_FAIL'],
+    ['https://app-a.example.com', 'EAI_AGAIN'],
+  ] as const)
+    test(`${code} for ${origin} is told as a lookup that failed`, async t => {
+      systemDns(t, dnsError(code))
+      const { error, observation } = await failedSignIn(origin, defaultResolveHost)
+      assert.equal(observation.notRunning, null)
+      assert.doesNotMatch(error.message, /not running/)
+      const reasons = observation.blockedRequests.map(({ reason }) => reason)
+      assert.equal(reasons.length, 1)
+      assert.match(reasons[0] ?? '', new RegExp(`name lookup failed \\(getaddrinfo ${code}\\)`))
+    })
 })

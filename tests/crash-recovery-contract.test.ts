@@ -26,6 +26,7 @@
  *     aborted one), and the exact committed USD spend so an exhausted budget still refuses to run on.
  */
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -47,7 +48,7 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
-const ORIGIN = 'https://crash-recovery.example.test'
+const ORIGIN = 'http://crash-recovery-lab:8080'
 
 function makeTempDir(t: test.TestContext, prefix = 'kovo-crash-matrix-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -149,6 +150,7 @@ import { writeFileSync } from 'node:fs'
 const { Store } = await import(${JSON.stringify(moduleUrl('../src/server/store.ts'))})
 const { newProject, newRun, runCommand } = await import(${JSON.stringify(moduleUrl('../src/domain.ts'))})
 const { placeRun } = await import(${JSON.stringify(moduleUrl('./helpers/place-run.ts'))})
+const { placeWorker } = await import(${JSON.stringify(moduleUrl('./helpers/place-worker.ts'))})
 const [dir, handoffPath, origin] = process.argv.slice(1)
 const store = new Store(dir)
 store.client.exec('PRAGMA wal_autocheckpoint = 0')
@@ -172,8 +174,7 @@ function startRun(goal) {
   const asset = run.candidates[0]
   const workers = ['settled', 'inflight'].map(role => {
     const worker = store.makeWorker(run, 'investigation', asset, role + ' worker', 'Prove the write')
-    store.client.prepare("UPDATE assignments SET status = 'running', lease = ?, lease_expires_at = ? WHERE id = ?")
-      .run(randomUUID(), Date.now() + 30_000, worker.id)
+    placeWorker(store, worker.id, { status: 'running', leaseExpiresAt: Date.now() + 30_000 })
     const containerName = 'kovo-lab-' + role + '-' + id
     store.recordLabContainer({ runId: id, assignmentId: worker.id, containerName, imageName: 'lab:1', status: 'running' })
     containers.push({ runId: id, containerName })
@@ -374,15 +375,18 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
           seedStore.recordLabContainer({ runId, assignmentId: runningWorker.id, containerName: runningContainerName, imageName: 'lab:1', status: 'running' })
           seedStore.recordLabContainer({ runId, containerName: orphanedContainerName, imageName: 'lab:1', status: 'orphaned' })
 
-          // Force raw crashed statuses directly in SQLite (simulating mid-flight process death)
-          seedStore.client.prepare("UPDATE assignments SET status = 'running', step_id = ?, lease = ?, lease_expires_at = ? WHERE id = ?")
+          // Force raw crashed statuses directly in SQLite (simulating mid-flight process death). The open store guards the
+          // state of its workers, so this is a connection of its own.
+          const crashedWorkers = new DatabaseSync(join(dir, 'kovo.sqlite'))
+          crashedWorkers.prepare("UPDATE assignments SET status = 'running', step_id = ?, lease = ?, lease_expires_at = ? WHERE id = ?")
             .run(runningStep.id, randomUUID(), now + 30_000, runningWorker.id)
-          seedStore.client.prepare("UPDATE assignments SET status = 'failed', outcome = 'exhausted retries' WHERE id = ?")
+          crashedWorkers.prepare("UPDATE assignments SET status = 'failed', outcome = 'exhausted retries' WHERE id = ?")
             .run(failedWorker.id)
-          seedStore.client.prepare("UPDATE assignments SET status = 'waiting_approval', approval_parked_at = ?, step_id = ? WHERE id = ?")
+          crashedWorkers.prepare("UPDATE assignments SET status = 'waiting_approval', approval_parked_at = ?, step_id = ? WHERE id = ?")
             .run(now - 2_000, parkedStep.id, parkedWorker.id)
-          seedStore.client.prepare("UPDATE assignments SET status = 'waiting_approval', approval_parked_at = NULL WHERE id = ?")
+          crashedWorkers.prepare("UPDATE assignments SET status = 'waiting_approval', approval_parked_at = NULL WHERE id = ?")
             .run(unparkedWaitWorker.id)
+          crashedWorkers.close()
           seedStore.client.prepare("UPDATE chain_steps SET status = 'running', assigned_worker_id = ? WHERE id = ?")
             .run(runningWorker.id, runningStep.id)
           seedStore.client.prepare("UPDATE chain_steps SET status = 'running', assigned_worker_id = ? WHERE id = ?")
@@ -481,7 +485,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         assert.equal(expLease.status, 'revoked')
         assert.equal(liveLease.status, 'revoked')
       } else {
-        assert.equal(storeBeforeRecover.worker(fx.runningWorkerId).status, 'queued', `non-terminal "${status}" requeues running assignment`)
+        assert.equal(storeBeforeRecover.worker(fx.runningWorkerId).status, 'canceled', `non-terminal "${status}" ends the running scan assignment, which nothing would start`)
         assert.equal(runStepAfter.status, 'ready', `non-terminal "${status}" requeues running step to ready`)
         assert.equal(runStepAfter.assignedWorkerId, null)
         assert.equal(coord.state, 'waiting', `non-terminal "${status}" resets working board member to waiting`)
@@ -529,12 +533,12 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     placeRun(store, runId, { status: 'running', phase: 'investigation' })
     const run = store.run(runId)
     const asset = run.candidates[0]!
-    const [waiting, working] = ['Waiting', 'Working'].map(title => store.makeWorker(run, 'investigation', asset, title, title))
+    const [waiting, working] = ['Waiting', 'Working'].map(title => store.makeWorker(run, 'retest', asset, title, title))
     const step = store.addChainStep(run, {
       title: 'Interrupted', hypothesis: 'h', targetAssetIds: [asset.id], skills: ['bola'],
       dependsOnFactIds: [], dependsOnStepIds: [], sourceOrigins: [ORIGIN],
     })
-    store.updateWorker(working!.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 30_000 })
+    placeWorker(store, working!.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 30_000 })
     store.updateChainStep(step.id, { status: 'running', assignedWorkerId: working!.id })
     store.updateBoardMemberState(runId, 'coordinator', { state: 'working', activeAssignmentId: working!.id })
     store.recordLabContainer({ runId, containerName: 'kovo-lab-counted', status: 'running' }) // so that the whole report is an event
@@ -601,7 +605,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     const runtime = new AppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
     // Store open recovers pre-crash run and stashes kovo-lab-web-orphan; now seed a brand new live run!
     const liveProject = runtime.store.createProject(newProject.parse({
-      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'public', seeds: [ORIGIN],
+      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'local-lab', seeds: [ORIGIN],
     }))
     const liveRunId = runtime.store.createRun(newRun.parse({
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',
@@ -720,8 +724,8 @@ describe('Crash under an uncheckpointed WAL with a settlement mid-flight across 
       .get(seeded.abortedFindingId) as { c: number }
     assert.equal(Number(abortedRows.c), 0, 'the uncommitted settlement never surfaces as a finding')
 
-    // Workers are requeued and every run is live-consistent.
-    for (const workerId of seeded.workerIds) assert.equal(store.worker(workerId).status, 'queued')
+    // The scan workers ended, since a resumed scan makes its own, and every run is live-consistent.
+    for (const workerId of seeded.workerIds) assert.equal(store.worker(workerId).status, 'canceled')
     for (const runId of [seeded.runA, seeded.runB]) {
       const run = store.run(runId)
       assert.equal(run.status, 'paused')

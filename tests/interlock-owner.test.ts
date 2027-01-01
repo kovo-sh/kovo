@@ -23,7 +23,7 @@ const open = (stored: readonly (readonly [string, string])[] = []) => {
       columns: ['state'],
       save: s => [JSON.stringify(s)] as const,
       load: r => JSON.parse(String(r['state'])) as unknown,
-      born: Lab.Idle({ last: Ended.NeverStarted }),
+      born: [Lab.Idle({ last: Ended.NeverStarted })],
       deletable: ['Idle'],
       together: () => {},
     })

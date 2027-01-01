@@ -39,6 +39,7 @@ const { labBoot, labProjectName }: any = await cli('lab-boot.mjs')
 const { yesTo }: any = await cli('lab-folders.mjs')
 const { labDown }: any = await cli('lab-down.mjs')
 const { labRestore }: any = await cli('lab-restore.mjs')
+const { isStartedByUp, planOf }: any = await cli('lab-now.mjs')
 const { stopRunningLabs }: any = await cli('lab-stop.mjs')
 const { startStoppedLabs }: any = await cli('setup-jobs.mjs')
 const { setupLabTask }: any = await cli('setup-revival.mjs')
@@ -206,7 +207,8 @@ async function computer(t: TestContext) {
     /** What `kovo down` does with the labs of this Kovo. */
     down: async (repo: string, returns: boolean) => {
       const { labs } = await stopRunningLabs(ctx, engine, home, false)
-      assert.deepEqual(labs, [{ name: repo, stop: { kind: 'stopped' }, returns }])
+      assert.deepEqual(labs, [{ name: repo, repo, stop: { kind: 'stopped' } }])
+      assert.equal(isStartedByUp(planOf(ctx, home, repo)), returns)
     },
     /** What `kovo up` and setup do with them: the restores that they start run to their end here. */
     bringBack: async () => {
@@ -217,7 +219,7 @@ async function computer(t: TestContext) {
           results.push(await labRestore(ctx, inputOf(repo)))
           return process.pid
         }
-      const { off } = await startStoppedLabs(ctx, home, { spawnJob }, null)
+      const { off } = await startStoppedLabs(ctx, home, { spawnJob, labEngine: () => engine }, null)
       return { results, off: off.map(({ repo }: { repo: string }) => repo) }
     },
   }

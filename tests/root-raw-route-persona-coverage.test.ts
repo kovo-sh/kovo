@@ -66,6 +66,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 const confirm = (opId: string, oracle = 'cross_tenant_read') =>

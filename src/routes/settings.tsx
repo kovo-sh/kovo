@@ -623,6 +623,11 @@ function SettingsWorkbenchPage() {
             </span>
           </div>
 
+          {live.stale && (
+            <p role="status" className="m-0 text-[12px] text-warn-text [overflow-wrap:anywhere]">
+              Model health may be out of date; Kovo could not refresh it. {live.stale}
+            </p>
+          )}
           {profiles.length === 0 ? (
             <Card className="border-line">
               <EmptyState

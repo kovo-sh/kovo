@@ -16,6 +16,12 @@
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
+import {
+  promptText,
+  type PolicyContext,
+  type SynthPolicy,
+} from '../scripts/lib/synth-llm/policies.ts'
+import { consistentReportOn } from './helpers/consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -250,10 +256,8 @@ const reviewer: Brain = v => {
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
 
 /** The Root plays `turns` in order, then `last` for as long as it is asked. */
 const rootOf =
@@ -370,9 +374,9 @@ async function scan(
 ): Promise<Scan> {
   const { lab, out, root, review, nodeArgs } = input
   let rootOutputs: readonly string[] = []
-  const plan: Brain = v => {
+  const plan: SynthPolicy['plan'] = (v, _tape, ctx) => {
     if (v.toolNames.includes('submit_verdict')) return review(v)
-    if (v.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (v.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     rootOutputs = v.results.map(r => r.output)
     return root(v)
   }
@@ -637,7 +641,7 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
       const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
-      assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
+      assert.match(proof!, /^REJECTED \[policy_sealed\] effect_policy_open /m, s.report)
       assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
       // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other

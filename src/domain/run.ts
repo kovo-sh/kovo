@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   approvalPolicies,
   approvalScopes,
+  denialScopes,
   MAX_APPROVAL_LEASE_TTL_MS,
   MAX_APPROVAL_LEASE_USES,
   MIN_APPROVAL_LEASE_TTL_MS,
@@ -32,6 +33,30 @@ const boardBody = z.string().trim().min(1).max(maxBoardBodyLength)
 const boardMentions = z.array(boardHandle).max(8)
 
 const commandBase = z.object({ requestId: id, runId: id })
+const decideApprovalBase = commandBase.extend({
+  action: z.literal('decide_approval'),
+  approvalId: id,
+})
+/** An approval without a `scope` is refused: the server never picks how far an approval reaches. */
+const decideApprovalCommand = z.discriminatedUnion('decision', [
+  decideApprovalBase.extend({
+    decision: z.literal('approved'),
+    scope: z.enum(approvalScopes),
+    expiresInMs: z
+      .number()
+      .int()
+      .min(MIN_APPROVAL_LEASE_TTL_MS)
+      .max(MAX_APPROVAL_LEASE_TTL_MS)
+      .optional(),
+    maxUses: z.number().int().min(1).max(MAX_APPROVAL_LEASE_USES).optional(),
+    crossPersona: z.boolean().optional(),
+  }),
+  decideApprovalBase.extend({
+    decision: z.literal('denied'),
+    scope: z.enum(denialScopes).optional(),
+  }),
+])
+
 export const runCommand = z.discriminatedUnion('action', [
   commandBase.extend({ action: z.literal('discover'), consent: z.literal(true) }),
   commandBase.extend({
@@ -63,20 +88,7 @@ export const runCommand = z.discriminatedUnion('action', [
     hint: goalText,
     targetAssetId: id.optional(),
   }),
-  commandBase.extend({
-    action: z.literal('decide_approval'),
-    approvalId: id,
-    decision: z.enum(['approved', 'denied']),
-    scope: z.enum(approvalScopes).optional(),
-    expiresInMs: z
-      .number()
-      .int()
-      .min(MIN_APPROVAL_LEASE_TTL_MS)
-      .max(MAX_APPROVAL_LEASE_TTL_MS)
-      .optional(),
-    maxUses: z.number().int().min(1).max(MAX_APPROVAL_LEASE_USES).optional(),
-    crossPersona: z.boolean().optional(),
-  }),
+  decideApprovalCommand,
   commandBase.extend({
     action: z.literal('set_approval_policy'),
     approvalPolicy: z.enum(approvalPolicies),
@@ -139,7 +151,15 @@ export type RunStatus =
   | 'stopped'
   | 'failed'
   | 'complete'
-export type WorkerPhase = 'discovery' | 'threat_model' | 'investigation' | 'verification' | 'retest'
+export type WorkerPhase =
+  | 'discovery'
+  | 'threat_model'
+  | 'investigation'
+  | 'verification'
+  | 'retest'
+  | 'patch_trial'
+/** The check of the user's fix, and the trial of a patch Kovo proposes: both also run on a completed run. */
+export const isFixTrial = (phase: string): boolean => phase === 'retest' || phase === 'patch_trial'
 export type WorkerStatus =
   | 'queued'
   | 'running'

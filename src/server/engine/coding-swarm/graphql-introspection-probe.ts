@@ -52,7 +52,7 @@ export interface GraphqlIntrospectionProbeDeps {
 export interface GraphqlIntrospectionProbe {
   /** Note a path the live target answered as GraphQL. `persona`: who a refusal is asked again as. */
   observe(origin: CanonicalOrigin, concretePath: string, persona: string): void
-  /** An agent already read this path's schema: never ask for it again. */
+  /** An agent already read this path's schema, every argument and its type included: never ask for it again. */
   markIntrospected(origin: CanonicalOrigin, concretePath: string): void
   /** Ask every noted path that was not asked yet. */
   drain(): Promise<void>

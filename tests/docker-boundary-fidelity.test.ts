@@ -557,7 +557,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
         {
           cwd: repo,
           encoding: 'utf8',
-          timeout: 30_000,
+          // No timer of its own: the runner stops a stuck file and calls it a timeout, not a failed assertion.
           env: {
             ...GIT_ENV,
             PATH: `${bin}:${GIT_ENV.PATH ?? ''}`,

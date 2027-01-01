@@ -88,6 +88,7 @@ async function surface(t: TestContext) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: null,
         persona,
         req: {
           ...{ url, method: 'POST', headers, body, caller: rootCaller() },
@@ -113,6 +114,7 @@ async function surface(t: TestContext) {
     )
     const exchange: ExploreScriptExchange = {
       ...{ exchangeId, persona, method: 'POST', path, status: res.status, preview: '' },
+      universe: { kind: 'canonical' as const },
       ...{ bytes: responseBody.length, bodyDigest: 'd', foreignCanaryHits: [] },
     }
     return adapter.foldExplore({

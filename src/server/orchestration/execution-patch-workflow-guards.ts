@@ -8,7 +8,8 @@
 import type { ClaimHandle } from '../assignment-claim.ts'
 import type { PatchProposalStatus } from '../../domain.ts'
 import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
-import type { Assignment, Run } from '../store.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
+import type { Run, Store } from '../store.ts'
 
 export const GATE6_SETUP_FAILED_EVENT = 'remediation.gate6_setup_failed'
 
@@ -88,7 +89,7 @@ export interface Gate6SetupFailureInput {
 }
 
 export interface Gate6SetupFailureHost {
-  storage: { updateWorker(assignmentId: string, state: Partial<Assignment>): unknown }
+  storage: Pick<Store, 'sendWorker'>
   safeEvent: (
     runId: string,
     kind: string,
@@ -104,7 +105,7 @@ export function failGate6Setup(host: Gate6SetupFailureHost, input: Gate6SetupFai
   if (input.claim) {
     input.claim.settle({ status: 'failed', outcome })
   } else if (input.queuedAssignmentId) {
-    host.storage.updateWorker(input.queuedAssignmentId, { status: 'canceled', outcome })
+    host.storage.sendWorker(input.queuedAssignmentId, OnWorker.Cancel(), { outcome })
   }
   host.safeEvent(input.runId, GATE6_SETUP_FAILED_EVENT, outcome, {
     findingId: input.findingId,

@@ -6,6 +6,7 @@ import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { clockOf, discardJob, runningJobs } from './background-job.mjs'
 import { hasLeft } from './lab-folders.mjs'
+import { LABS_JOB } from './lab-held-files.mjs'
 import { leaveDocker, leaveMachineOff } from './lab-without-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
@@ -205,8 +206,9 @@ async function endJobsOfOldSandbox(ctx, home) {
       })
   }
   const running = () => runningJobs(home, ctx.now())
-  for (const name of new Set([RUNTIME_JOB, START_JOB, ...running()])) await end(name)
-  // The restore of a lab that ended meanwhile has started the next one.
+  // The one that starts labs in turn before those of the labs, or it would start the next one.
+  for (const name of new Set([RUNTIME_JOB, START_JOB, LABS_JOB, ...running()])) await end(name)
+  // The job that starts Kovo can have started those of its labs meanwhile.
   for (let more = running(); more.length > 0; more = running()) for (const name of more) await end(name)
 }
 

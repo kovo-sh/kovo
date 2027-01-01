@@ -4,6 +4,7 @@
  * `kernel/support/origin-and-body-primitives.ts`; this file re-exports them for callers not yet moved.
  */
 
+import { stripTrailingRun } from '../core/http/auth-denial-codes.ts'
 import { queryValues } from '../kernel/support/resource-identity.ts'
 import {
   type NormalizedRequestCarrier,
@@ -190,7 +191,7 @@ export function extractSignedUrlNeedlesFromResponse(exchange: SignedUrlResponseI
   const needles = new Set<string>()
   for (const text of haystacks) {
     for (const m of text.matchAll(SIGNED_URL_INLINE_RE)) {
-      const rawUrl = m[0].replace(/[),.;]+$/, '')
+      const rawUrl = stripTrailingRun(m[0], '),.;')
       if (rawUrl.length >= 24) needles.add(rawUrl)
       try {
         for (const [, v] of new URL(rawUrl).searchParams.entries()) {

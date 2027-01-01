@@ -605,6 +605,7 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
         responseBody: '{"id":"n1"}',
         requestBody: undefined,
       },
+      { kind: 'canonical' },
       text => text,
       undefined,
       {

@@ -10,6 +10,7 @@ export {
   extractIssuedSignedUrl,
   deriveRecordAuthzDimension,
   extractResponseScope,
+  TENANT_MARKER_KEYS,
 } from './kernel/oracles/family-1.ts'
 export type {
   V8OracleFamily,

@@ -814,6 +814,7 @@ test('what Kovo brings back by itself stays off, and comes back once the folder 
   const ctx = { now: () => time, sleep: async ms => void (time += ms), platform: 'linux' }
   const jobs = []
   const deps = {
+    labEngine: () => pc.setup.labEngine(),
     spawnJob: () => async (_home, name) => {
       jobs.push(name)
       return process.pid

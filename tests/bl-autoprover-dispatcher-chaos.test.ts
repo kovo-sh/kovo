@@ -344,6 +344,7 @@ describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
       Array.from({ length: 20 }, (_, i) => ({
         ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
         ...{ path: `/api/w${i >> 1}`, status: 200, bytes: 2, preview: '{}' },
+        universe: { kind: 'canonical' as const },
         ...{ bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
       })),
     ),

@@ -154,7 +154,7 @@ function decide(decision) {
       }
     }
     const chosen = flags.all ? pending : pending.filter(a => ids.includes(a.id))
-    // An approval always names its scope: without one the server would also lease the whole route. Default once.
+    // An approval always names its scope (the server refuses one without). Default once.
     const scope = decision === 'approved' ? { scope: flags.scope ?? 'once' } : {}
     const { decided, late } = await decideEach(ctx, conn, runId, chosen, { decision, ...scope })
     const notPending = [...ids.filter(id => !chosen.some(a => a.id === id)), ...late]

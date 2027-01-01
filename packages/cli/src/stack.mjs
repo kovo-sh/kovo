@@ -24,8 +24,10 @@ import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { hasCopyGate } from './lab-copy-gate.mjs'
-import { labEngine } from './lab-engine.mjs'
+import { labEngine, labProjectName } from './lab-engine.mjs'
+import { hasNoStartRecord } from './lab-folders.mjs'
 import { emitWithNews } from './lab-news.mjs'
+import { isStartedByUp, planOf } from './lab-now.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
@@ -288,6 +290,15 @@ export async function cmdDown(ctx, flags, emit = null) {
   return emit('error', `${failure} ${said.join(' ')}`, data, [{ text: hint, command: null }])
 }
 
+/** What starts a lab again after `kovo down`. @param {string} home @param {string | null} repo its app folder, when Kovo knows it */
+function nextStartText(ctx, home, repo) {
+  const plan = repo === null ? null : planOf(ctx, home, repo)
+  if (plan !== null && isStartedByUp(plan)) return 'The next `kovo up` or `kovo setup --json` starts it again.'
+  // `kovo lab boot` asks itself about a lab without a start record.
+  const isSaid = plan?.kind === 'held' && (plan.why === 'unreadable' || !hasNoStartRecord(home, labProjectName(repo)))
+  return isSaid ? plan.reason : 'To start it again, run `kovo lab boot --json` for its app.'
+}
+
 /**
  * Stop the labs, which use most of the memory, and say so. @returns {Promise<string[]>} those that still run, and why
  */
@@ -295,16 +306,18 @@ async function stopLabsToo(ctx, config) {
   const stopped = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
   if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   const failures = []
-  for (const { name, stop, returns } of stopped.labs) {
+  for (const { name, repo, stop } of stopped.labs) {
     if (stop.kind === 'failed') {
       failures.push(`the lab of ${name} (${redactText(stop.reason)})`)
       // Said here too: a problem with the volumes ends the command with that instead.
       ctx.err(`[kovo] The lab of ${name} still runs: ${redactText(stop.reason)}`)
       continue
     }
-    const next = returns
-      ? 'The next `kovo up` or `kovo setup --json` starts it again.'
-      : 'To start it again, run `kovo lab boot --json` for its app.'
+    const next = nextStartText(ctx, config.home, repo)
+    if (stop.kind === 'had_waited') {
+      ctx.err(`[kovo] The lab of ${name} had not started again yet. ${next}`)
+      continue
+    }
     ctx.err(`[kovo] Stopped the lab of ${name}. Its containers and data were kept. ${next}`)
   }
   return failures

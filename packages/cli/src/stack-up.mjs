@@ -3,6 +3,7 @@ import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { holdAndTell, labsOffWarnings } from './lab-without-record.mjs'
+import { unreadWithoutFolder } from './lab-now.mjs'
 import { resolveHome } from './rpc.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { sandboxUse } from './sandbox-use.mjs'
@@ -71,7 +72,7 @@ export async function cmdUp(ctx, flags, overrides = {}) {
     }
   }
   const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
-  const why = tellOff(ctx, summary.dir, off)
+  const why = [...tellOff(ctx, summary.dir, off), ...unreadWithoutFolder(ctx, summary.dir).map(({ reason }) => reason)]
   summary.warnings.push(...why.map(message => ({ code: 'lab_led_elsewhere', message })))
   summary.warnings.push(...(await labsOffWarnings(ctx, engineOf, summary.dir, off.map(({ repo }) => repo))), ...takeLabNews(ctx))
   const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }

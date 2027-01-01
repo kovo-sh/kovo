@@ -130,7 +130,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 18
+export const STORE_SCHEMA_VERSION = 19
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -595,6 +595,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   } {
     const runTenant = this.effectiveRunTenant(runId) ?? 'default'
     const { sessionIds, artifactIds } = this.collectRunCleanupFiles(runId)
+    this.forgetUnsettledEnd(runId)
 
     // Note: tenant_audit_log is an append-only immutable audit table with a BEFORE DELETE trigger
     // and no FK to runs, so it is intentionally preserved on both cascade and legacy paths.

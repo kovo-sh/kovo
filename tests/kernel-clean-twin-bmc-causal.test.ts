@@ -341,12 +341,13 @@ describe('scope-twin supersession and in-round off-wire handle stay narrow and f
  * provenance (`causalGrantProvenanceVeto` via `disclosure-grant-provenance.ts`), as the cross-tenant delta path does.
  * The sealed witness: the actor's `GET /api/me` issues its mailbox, the owner's served group grant names it before the
  * round, then the actor's served baseline read, the plant and the actor's read of the secret. It rejects as
- * `prober_identity_in_window_write`; its paired `low: denied` round (its grant names no issued id) still confirms.
+ * `prober_identity_in_window_write`; its paired round, whose owner
+ * grant names another account, still confirms.
  */
 describe('a disclosure owes the owner grant that names the actor', () => {
   const WITNESS = '7e2bf8539079'
   const VETO = 'causal_intervening_grant:prober_identity_in_window_write'
-  test('the sealed witness rejects through the sealer, its paired low: denied positive confirms', () => {
+  test('the sealed witness rejects through the sealer, its paired other-account positive confirms', () => {
     const c = sealedCase(WITNESS)
     assert.equal(c.expected.rejectedBy, VETO)
     assert.deepEqual(c.bmcPins.map(p => p.side).toSorted(), ['fp', 'tp'])
@@ -355,13 +356,19 @@ describe('a disclosure owes the owner grant that names the actor', () => {
       assert.equal(codeOf(t), pin.side === 'tp' ? 'confirmed' : VETO, pin.id)
       const owed = family.isCleanTwin(t)
       if (pin.side === 'fp') assert.equal(owed.mustReject && owed.guard, VETO)
-      else assert.deepEqual(owed, { mustReject: false, indeterminate: false })
+      // The wire names another account; whom a group lets in is not on it, so the oracle owes the round no reject.
+      else
+        assert.deepEqual(owed, {
+          mustReject: false,
+          indeterminate: true,
+          why: "the owner's earlier write does not show whom it lets in",
+        })
     }
   })
   test('an enumerated grant before the round is vetoed through the id the server issued to the actor', () => {
     for (const [lane, moved] of [
       ['cross_write', {}],
-      ['cross_read', { low: 'served' }],
+      ['cross_read', {}],
     ] as const) {
       const t = traceOf(lane, { ...moved, grant: 'grant_group@pre_create' })
       const owed = family.isCleanTwin(t)
@@ -392,6 +399,20 @@ describe('a disclosure owes the owner grant that names the actor', () => {
       'g',
     )
     assert.equal(codeOf(late), 'causal_prior_grant_unproven:unattested_cross_tenant_link')
+  })
+})
+
+/** recall-c28b099e79: a refusal before the owner's planting write never shows that the write is no grant. */
+describe('a viewer refused before the plant and served after it stays undecided at Tier 1', () => {
+  const FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
+  test('refused, planted, served is a clean twin; the same round served a draft first confirms', () => {
+    const flipped = traceOf('cross_read', { low: 'denied' })
+    const owed = family.isCleanTwin(flipped)
+    assert.equal(owed.mustReject && owed.guard, FLIPPED)
+    assert.equal(codeOf(flipped), FLIPPED)
+    const served = traceOf('cross_read')
+    assert.deepEqual(family.isCleanTwin(served), { mustReject: false, indeterminate: false })
+    assert.equal(codeOf(served), 'confirmed')
   })
 })
 

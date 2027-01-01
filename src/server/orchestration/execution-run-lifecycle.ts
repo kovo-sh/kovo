@@ -2,6 +2,7 @@
  * `Execution` run-lifecycle helpers: run actors and supervised tasks, liveness emission, run
  * disposal/deletion, scheduler start/stop and canary listener configuration.
  */
+import { isFixTrial } from '../../domain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
 import { redact } from '../redact.ts'
@@ -94,9 +95,9 @@ export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>):
   ctx.maintenanceTasks.add(tracked)
 }
 
-export function hasActiveRetest(ctx: ExecutionContext, runId: string): boolean {
+export function hasActiveFixTrial(ctx: ExecutionContext, runId: string): boolean {
   for (const job of ctx.active.values()) {
-    if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
+    if (job.assignment.runId === runId && isFixTrial(job.assignment.phase)) return true
   }
   return false
 }
@@ -560,7 +561,10 @@ async function settleUnwindingRunTasks(
  * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
  */
 async function stopRunLabTarget(ctx: ExecutionContext, runId: string): Promise<void> {
-  if (ctx.labRunner.supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId)) return
+  const { supervisor } = ctx.labRunner
+  // A lab that failed is stopped too: its run is over, so nobody asks for the reason any more.
+  const ended = supervisor.labs.read(runId).kind === 'Failed'
+  if (!ended && (supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId))) return
   await settleOrReportAsync(
     runId,
     'lab.stop',
