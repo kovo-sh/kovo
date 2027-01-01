@@ -331,6 +331,7 @@ describe('the sealed-effect reject hint', () => {
     const hint = plainRejectHintOf({
       ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
       sealedClaims: ['tenancy_canary'],
+      tier1Reach: null,
     })
     assert.match(
       hint?.diagnosis ?? '',

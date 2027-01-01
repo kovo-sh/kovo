@@ -16,8 +16,6 @@ import { createRepoContext, runInvariants } from '../scripts/check-repo-invarian
 import { invariant } from '../scripts/static-invariants/no-body-only-protocol-readers.mts'
 import { evaluateLeaseCarrierEligibility } from '../src/server/approval-lease-carriers.ts'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { isGraphqlReadOnlyQuery } from '../src/server/boundary/transport/approval-judge-request-shape.ts'
-import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission-mutation.ts'
 import {
   evaluateReadOnlyPrivilegedGuard,
@@ -82,12 +80,6 @@ const GATES: Readonly<Record<string, (r: Sent) => boolean>> = {
     if (!e.eligible) assert.equal(e.code, 'graphql_mutation')
     return e.eligible
   },
-  'approval judge request shape': r =>
-    isGraphqlReadOnlyQuery(r.path, r.body, r.headers, {
-      confirmedEndpoints: confirmedGraphqlEndpoints,
-      origin: ORIGIN,
-      method: 'POST',
-    }),
   'v6 browser scope policy': r => {
     const v = classifyBrowserHttpRequest({
       method: 'POST',
@@ -222,19 +214,6 @@ const READ_VERB_GATES: Readonly<
       body: null,
       confirmedGraphqlEndpoints,
     }).eligible,
-  'approval judge': async (method, r) => {
-    const e = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: ORIGIN,
-      method,
-      pathAndQuery: r.path,
-      headers: r.headers ?? {},
-      confirmedGraphqlEndpoints,
-      offline: true,
-    })
-    if (e.decision !== 'approve') assert.equal(e.decision, 'escalate_human')
-    return e.decision === 'approve'
-  },
   'v6 browser scope policy': (method, r) => browserRead(method, r, 1, POLICY).allowed,
   'browser classifier without a scope policy': (method, r) => browserRead(method, r, 1).allowed,
   'read-only privileged guard': (method, r) =>

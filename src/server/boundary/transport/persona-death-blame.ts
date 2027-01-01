@@ -3,7 +3,7 @@
  * the run. The suspects themselves are recorded by the custody and by `persona-death-attribution.ts`.
  */
 import type { CustodyExchange } from './persona-auth-custody-types.ts'
-import type { CustodySuspect } from './persona-auth-lifecycle.ts'
+import { type LoginFacts, type Suspect, suspectOf } from './login-machine.ts'
 import type {
   CustodyHost,
   LivenessTemplate,
@@ -13,27 +13,27 @@ import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
 
 /** The custody's stores the blame uses: it takes suspects, reads the clocks, and only adds to the quarantine. */
 interface DeathBlameStores {
-  readonly suspects: Pick<Map<string, CustodySuspect>, 'get' | 'delete'>
+  /** The login that died. */
+  readonly login: LoginFacts
+  /** `suspect` was heard: its account's login keeps it no longer. */
+  readonly heard: (suspect: Suspect) => void
   /** `runKey\0origin` keys. */
-  readonly originSuspects: Pick<Map<string, CustodySuspect>, 'get' | 'delete'>
+  readonly originSuspects: Pick<Map<string, Suspect>, 'get' | 'delete'>
   readonly lastOkSentAt: Pick<ReadonlyMap<string, number>, 'get'>
-  /** When the login that died began, or was last shown alive after a degrade (`null`: the first one). */
-  readonly credentialAt: number | null
   readonly siblingMintAt: Pick<ReadonlyMap<string, number>, 'get'>
   readonly concurrency: Pick<ReadonlyMap<string, SessionConcurrencyMode>, 'get'>
   readonly quarantined: Pick<Set<string>, 'add'>
   readonly attribution: Pick<
     PersonaDeathAttribution,
-    'takeCookieKill' | 'takeCredentialKill' | 'quarantineSharedRoute' | 'credentialDied'
+    'takeCredentialKill' | 'quarantineSharedRoute' | 'credentialDied'
   >
 }
 
 /**
- * Blame the confirmed death of `x`'s persona on the newest accepted mutation after its last success and after its
- * login began (a write answered before that never met the login that died): its own, or
- * one by any persona on the same origin. A single-session persona whose sibling re-minted after that mutation was
- * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
- * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
+ * Blame the confirmed death of `x`'s persona on the newest suspect of its login: what cleared its cookie, its own newest
+ * accepted mutation, or one after the login began and after its last success by any persona on the same origin. A
+ * single-session persona whose sibling re-minted after that mutation was evicted by the re-mint, not bricked by the
+ * mutation (no quarantine). A header-carried credential (no cookie kill) also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
  */
 export function quarantineSuspect(
   s: DeathBlameStores,
@@ -42,18 +42,17 @@ export function quarantineSuspect(
   host: CustodyHost,
 ): void {
   const pk = x.personaKey
-  const loginAt = s.credentialAt ?? Number.NEGATIVE_INFINITY
-  const newestOwn = s.suspects.get(pk)
-  const own = newestOwn && newestOwn.at > loginAt ? newestOwn : null
+  const loginAt = s.login.since
+  const own = suspectOf(s.login, 'write')
   const lastOk = s.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
   const onOrigin = s.originSuspects.get(`${x.runKey}\0${x.origin}`)
   const isCross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > Math.max(lastOk, loginAt)
   const cross = isCross ? onOrigin : null
-  const killer = s.attribution.takeCookieKill(pk, lastOk)
+  const killer = suspectOf(s.login, 'cookie')
   const revoker = killer ? null : s.attribution.takeCredentialKill(x, lastOk, loginAt)
   const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross) ?? revoker
   if (!suspect) return
-  if (s.suspects.get(suspect.personaKey) === suspect) s.suspects.delete(suspect.personaKey)
+  if ('by' in suspect) s.heard(suspect)
   if (onOrigin === suspect) s.originSuspects.delete(`${x.runKey}\0${x.origin}`)
   const siblingMint = s.siblingMintAt.get(pk) ?? -1
   const evicted = (at: number) =>

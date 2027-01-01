@@ -14,7 +14,14 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
-import type { CustodySuspect } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
+import {
+  Login,
+  loginIn,
+  loginMachine,
+  On,
+  type Suspect,
+  suspectOf,
+} from '../src/server/boundary/transport/login-machine.ts'
 import type {
   CustodyHost,
   LivenessFirstHop,
@@ -633,8 +640,15 @@ test('promoteLiveness: the refused GET supersedes the template, a repeat promoti
   assert.deepEqual(events, ['broker.persona_liveness_template_promoted'])
 })
 
+/** A login with one suspect. */
+const loginSuspecting = (suspect: Suspect): Login => {
+  const step = loginMachine.decide(Login.SigningIn(), On.Suspected({ suspect }))
+  return typeof step === 'object' && 'to' in step ? step.to : assert.fail()
+}
+
 test('quarantineSuspect: the newest mutation on the origin is blamed unless a sibling re-mint evicted the session', () => {
-  const suspect = (handle: string, at: number): CustodySuspect => ({
+  const suspect = (handle: string, at: number): Suspect => ({
+    by: 'write',
     ...{ personaKey: `run\0${handle}`, handle, method: 'POST', template: `/api/${handle}` },
     ...{ at, pathname: `/api/${handle}`, exchangeSeq: at },
   })
@@ -647,20 +661,32 @@ test('quarantineSuspect: the newest mutation on the origin is blamed unless a si
     const { host, events } = recordingHost('dead')
     const own = suspect('m', o.ownAt)
     const peer = suspect('peer', o.peerAt)
-    const suspects = new Map([own, peer].map(s => [s.personaKey, s]))
+    const logins = new Map([own, peer].map(s => [s.personaKey, loginSuspecting(s)]))
     const originSuspects = new Map([[ORIGIN_KEY, peer]])
     const quarantined = new Set<string>()
     const stores = {
-      ...{ suspects, originSuspects, quarantined, attribution: new PersonaDeathAttribution() },
+      ...{ originSuspects, quarantined, attribution: new PersonaDeathAttribution() },
+      login: loginIn(logins.get('run\0m') ?? assert.fail()),
+      heard: (s: Suspect) => {
+        const step = loginMachine.decide(
+          logins.get(s.personaKey) ?? assert.fail(),
+          On.Blamed({ suspect: s }),
+        )
+        logins.set(s.personaKey, typeof step === 'object' && 'to' in step ? step.to : assert.fail())
+      },
       lastOkSentAt: new Map([['run\0m', 10]]),
-      credentialAt: null,
       siblingMintAt: new Map([['run\0m', o.mintAt]]),
       concurrency: new Map([['run\0m', o.mode]]),
     }
     quarantineSuspect(stores, deadGet('/api/feed'), livenessOf(deadGet('/api/me')), host)
     return {
       quarantined: [...quarantined],
-      left: [...suspects.keys(), ...originSuspects.keys()],
+      left: [
+        ...[...logins]
+          .filter(([, login]) => suspectOf(loginIn(login), 'write'))
+          .map(([key]) => key),
+        ...originSuspects.keys(),
+      ],
       events,
     }
   }
@@ -689,9 +715,15 @@ test('quarantineSuspect: a bearer death with no recorded suspect blames the newe
   const revoke = { ...deadGet('/api/keys'), method: 'POST', mutating: true, status: 200 }
   attribution.observe(revoke, {}, host)
   const quarantined = new Set<string>()
-  const none = { suspects: new Map(), originSuspects: new Map(), concurrency: new Map() }
+  const login = loginIn(Login.SigningIn())
+  const none = {
+    login,
+    heard: () => assert.fail(),
+    originSuspects: new Map(),
+    concurrency: new Map(),
+  }
   const clocks = { lastOkSentAt: new Map([['run\0m', 10]]), siblingMintAt: new Map() }
-  const stores = { ...none, ...clocks, credentialAt: null, quarantined, attribution }
+  const stores = { ...none, ...clocks, quarantined, attribution }
   quarantineSuspect(stores, deadGet('/api/feed'), livenessOf(deadGet('/api/me')), host)
   assert.deepEqual([...quarantined], ['run\0m\0POST\0/api/keys'])
   assert.deepEqual(events, [

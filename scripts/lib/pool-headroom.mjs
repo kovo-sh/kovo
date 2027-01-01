@@ -73,7 +73,7 @@ import {
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import { tasksPerCore } from './pool-cpu-pressure-rank.mts'
-import { capacityWait } from './pool-cpu-floor.mts'
+import { capacityWait, roomIsOverShared } from './pool-cpu-floor.mts'
 import { byPlacementTier } from './pool-placement-tier.mts'
 import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
 import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
@@ -581,7 +581,9 @@ function remoteWorkerRamFits(node, inflight, headroom, needRamGb, minRatio) {
  * (`sharesGateDemandNode`); `admitByPriorityReservation` refuses gate classes per node (`gates_saturated`: hot `io` PSI, or a static check eating the merge-gate reservation).
  * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }. A `cpuFloor`
  * profile's wait also names the least loaded node short of CPU only (`cpuFloor`, pool-cpu-floor.mts); pool-scheduler
- * `selectNode` places the job there. Every refusal above, RAM and the memory / IO pressure ceilings still hold.
+ * `selectNode` places the job there; so it does for one of many alike jobs (`evenly`) when the nodes with room already
+ * run so many of them that such a node costs it less (`roomIsOverShared`). Every refusal above, RAM and the memory / IO
+ * pressure ceilings still hold.
  */
 export function selectNodeForProfile(
   nodes,
@@ -593,6 +595,7 @@ export function selectNodeForProfile(
     lastPlacedAt = {},
     gateDemand = null,
     lightweight = false,
+    evenly = false,
   } = {},
 ) {
   const workloadClass = prof.workloadClass ?? 'worker'
@@ -694,7 +697,8 @@ export function selectNodeForProfile(
     a.order - b.order
   rows.sort((a, b) => b.h.effectiveFreeRatio - a.h.effectiveFreeRatio || tieBreak(a, b))
   let pool = rows.filter(r => r.eligible)
-  if (pool.length === 0) {
+  const spreadOut = evenly && prof.cpuFloor === true && roomIsOverShared(rows)
+  if (pool.length === 0 || spreadOut) {
     const healthyRatio = Math.max(minHeadroom, HEALTHY_HEADROOM_RATIO)
     return capacityWait(rows, { healthyRatio, cpuFloor: prof.cpuFloor === true, rejected })
   }

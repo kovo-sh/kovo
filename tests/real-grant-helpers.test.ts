@@ -43,7 +43,7 @@ test('what the run may read follows its stored origins and status', t => {
   assert.deepEqual(reads(), [false, false, false])
 })
 
-test('what it may write follows its environment, tier, approval policy and leases', t => {
+test('what it may write follows its environment, tier and approval policy', t => {
   const lab = realGrant(t, { origins: ['http://127.0.0.1:9'] })
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE'), true)
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE', 'shared_explore'), false)
@@ -62,7 +62,7 @@ test('what it may write follows its environment, tier, approval policy and lease
   store.grantApprovalLease(store.run(site.run.id), {
     ...{ origin: APP, method: 'POST', pathAndQuery: '/api/notes/1' },
   })
-  assert.equal(mayWrite(site, APP, 'POST'), true)
+  assert.equal(mayWrite(site, APP, 'POST'), false, 'a stored lease authorizes nothing')
 })
 
 test('a request through the egress context is sent as the account and recorded by the product', async t => {

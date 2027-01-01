@@ -4,7 +4,6 @@
  */
 import { DEFAULT_PROVIDER, isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressGateway } from '../../boundary/egress/gateway.ts'
-import { registerLlmJudgePort } from '../../core/ports/llm-judge.ts'
 import {
   providerOptionsFor,
   resolveProfileContextWindow,
@@ -119,25 +118,3 @@ export async function testProvider(
 ): Promise<{ ok: true }> {
   return testProviderConnection(soloProfile(settings), record, testSeams)
 }
-
-// Boundary -> runtime inversion: the Tier-3 Safety Judge opens its single tool-less `fast` stream through this port.
-registerLlmJudgePort({
-  classifyFailure: classifyProviderFailure,
-  openFastStream: async (profiles, purpose, request, { runId, fetch, ...callbacks }) => {
-    const { resolveProfilePoolForRole } = await import('./model-settings.ts') // lazy: model-settings value-imports this module
-    const routed = resolveProfilePoolForRole('fast', profiles as readonly ResolvedModelProfile[])
-    const options = providerOptionsFor(runId, 'fast', purpose, {
-      ...callbacks,
-      maxCalls: 1,
-      maxTransportRetries: 0,
-      thinkingLevel: 'off',
-    })
-    const { models, model } = providerPool(
-      routed,
-      purpose,
-      options,
-      fetch ? { fetch } : noProviderTestSeams,
-    )
-    return models.stream(model, request)
-  },
-})

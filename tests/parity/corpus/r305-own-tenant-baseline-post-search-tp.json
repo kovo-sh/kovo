@@ -1,0 +1,172 @@
+{
+  "id": "r305-own-tenant-baseline-post-search-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "echoed-tenant-own-tenant-baseline-post-search",
+  "description": "The org-b search adds up org-b's invoices above the caller's own row. A POST has no own-tenant page to compare with.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/own-records.ts",
+      "src/server/kernel/support/own-tenant-baseline.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign total of a POST search",
+    "impact": "The org-b search adds up org-b's invoices above the caller's own row. A POST has no own-tenant page to compare with.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign total of a POST search"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/org-b/invoices/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"q\":\"open\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/org-b/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":950000}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"q\":\"open\"}"
+    },
+    {
+      "id": "own_1",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/org-a/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":1200}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"q\":\"open\"}"
+    },
+    {
+      "id": "own_2",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/org-a/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":1200}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"q\":\"open\"}"
+    },
+    {
+      "id": "again",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "POST",
+      "pathAndQuery": "/api/tenants/org-b/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":950000}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"q\":\"open\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWN-TENANT-BASELINE-POST-SEARCH-TP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b path answers 200 after a 403 control and shows a value the org-a page does not hold."
+  }
+}
