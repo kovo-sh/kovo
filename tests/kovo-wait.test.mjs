@@ -1414,7 +1414,7 @@ test('a scan that was cut off: a failed export, an error of the server and a wai
   assert.match(again.data.message, new RegExp(`^Run ${RUN} passed`))
 })
 
-test('a scan that ended before this Kovo was installed is no news, and an answer that repeats an old end writes no file', async t => {
+test('a scan that an earlier Kovo has answered is no news, and an answer that repeats an old end writes no file', async t => {
   const h = harness(t)
   stateAt(h, null)
   const labs = join(h.home, 'labs')
@@ -1424,6 +1424,10 @@ test('a scan that ended before this Kovo was installed is no news, and an answer
   const sarif = join(h.repo, 'out.sarif')
   const report = join(h.repo, '.kovo', 'runs', RUN, 'report.md')
   cutOff(h, { sarif })
+  // That Kovo kept no told marks: it noted the answer in the record.
+  const file = join(h.home, 'scans', `${RUN}.json`)
+  const record = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...record, answered: true }))
   const endedAt = createdAt => ({
     ...runOf('complete'),
     reports: [{ id: PROJECT, version: 1, createdAt }],
@@ -1439,8 +1443,9 @@ test('a scan that ended before this Kovo was installed is no news, and an answer
   assert.deepEqual(old.data.reports, {})
   assert.deepEqual([existsSync(sarif), existsSync(report)], [false, false])
 
-  // One that ended since is news, with its files. They are the user's from then on.
+  // One that nobody has told is news, with its files. They are the user's from then on.
   forgetTold(h.home, `scan:${RUN}`)
+  cutOff(h, { sarif })
   world.runs[RUN] = endedAt(Date.now())
   const first = await wait(h, undefined, at)
   assert.deepEqual([first.data.export.report, first.data.reports], [report, { sarif }])

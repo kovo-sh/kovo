@@ -12,7 +12,8 @@ import { INSTALL_DIR } from './version.mjs'
  * @typedef {{ failOn: string, projectId: string | null, budget: { kind: 'preset' | 'custom', preset: string | null, usd: number },
  *   target: object | null, personas: object | null, sarif: string | null, markdown: string | null }} ScanAsked what the answer needs of
  *   the call; `sarif`, `markdown`: the files it was to write, by their full path
- * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked }} ScanRecord the process of that `kovo scan`
+ * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked, answered?: boolean }} ScanRecord the process of that
+ *   `kovo scan`; `answered`: only in the record of a Kovo from before `told.mjs`, which noted there whether the end was told
  */
 
 const folder = home => join(home, 'scans')
@@ -78,11 +79,16 @@ function isOlderThanKovo(data) {
 }
 
 /**
- * Whether the end of a run that is over is no news: an answer has told it, or it is older than this Kovo, and then nobody recorded
- * whether one has. The server gives no time of an end, but it writes the last report there. A run without one counts as news.
+ * Whether the end of a run that is over is no news: an answer has told it. Of a run that `kovo scan` recorded, Kovo knows that, also after
+ * an update. Of any other run without a mark nobody may have recorded it, so one that is older than this Kovo is no news either. The
+ * server gives no time of an end, but it writes the last report there. A run without one counts as news.
  * @param {string} home @param {string} runId @param {any} data its `runData`
  */
-export const isOldEnd = (home, runId, data) => isTold(home, scanEnd(runId, data)) || isOlderThanKovo(data)
+export function isOldEnd(home, runId, data) {
+  if (isTold(home, scanEnd(runId, data))) return true
+  const record = readScan(home, runId)
+  return record === null ? isOlderThanKovo(data) : record.answered === true
+}
 
 /**
  * The answer about that end that also writes the files of the run. Apart from {@link scanEnd}: an answer about something else, or a scan
@@ -94,10 +100,12 @@ export const scanFiles = (runId, data) => ({ thing: filesThing(runId), mark: sca
 export const forgetScanEnd = (home, runId) => [scanThing(runId), filesThing(runId)].forEach(thing => forgetTold(home, thing))
 
 /**
- * Whether the files of a run that is over are the user's by now: an answer has written them, or the run is older than this Kovo, and then
- * nobody recorded whether one has. @param {string} home @param {string} runId @param {any} data its `runData`
+ * Whether the files of a run that is over are the user's by now: an answer has written them. An earlier Kovo may have told the end without
+ * a mark for the files, so those of an old end from before this Kovo count as written too; an end that nobody has told has none yet.
+ * @param {string} home @param {string} runId @param {any} data its `runData`
  */
-export const hadFiles = (home, runId, data) => isTold(home, scanFiles(runId, data)) || isOlderThanKovo(data)
+export const hadFiles = (home, runId, data) =>
+  isTold(home, scanFiles(runId, data)) || (isOlderThanKovo(data) && isOldEnd(home, runId, data))
 
 /**
  * The runs that a `kovo scan` of this computer made at the server at `url`, without those whose last end has been told, and those whose
