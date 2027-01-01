@@ -64,107 +64,144 @@ function executionOf(t: TestContext, storage: Store): Execution {
 const eventsOf = (storage: Store, runId: string, kind: string) =>
   storage.eventsAfter(runId, 0).filter(e => e.kind === kind)
 
-describe('an unreadable source folder', { skip: process.getuid?.() === 0 && 'root ignores file modes' }, () => {
-  test('the list of mounted repos throws for the project folder and for an owner folder; a missing one is empty', t => {
-    const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'other/lib/b.ts': 'b\n' })
-    assert.deepEqual(listMountedRepos(root), ['/repos/acme/app', '/repos/other/lib'])
-    assert.deepEqual(listMountedRepos(join(root, 'missing')), [])
-    {
-      using _owner = lock(join(root, 'acme'))
-      assert.throws(() => listMountedRepos(root), { code: 'EACCES' })
-    }
-    using _project = lock(root)
-    assert.throws(() => listMountedRepos(root), { code: 'EACCES' })
-    assert.throws(() => listMountedRepos(join(root, 'acme')), { code: 'EACCES' }, 'not even its entry')
-  })
-
-  test('the disk quota check fails instead of counting 0 bytes', async t => {
-    const root = repoTree(t, { 'acme/app/a.ts': 'x'.repeat(5000) })
-    assert.ok((await measureProjectDiskBytes(root)) >= 5000)
-    using _locked = lock(root)
-    await assert.rejects(measureProjectDiskBytes(root), { code: 'EACCES' })
-  })
-
-  test('the least budget still keeps the money for judging', async t => {
-    const { storage, projectId, reposDir } = await approvedRun(t)
-    await seedEnabledModelProfile(storage, { name: 'm', model: 'vendor/m', prices: [1.25, 0.125, 10] })
-    const readable = leastScanBudget(storage, projectId)
-    assert.ok(readable)
-    {
-      using _locked = lock(reposDir)
-      assert.deepEqual(leastScanBudget(storage, projectId), readable)
-    }
-    rmSync(reposDir, { recursive: true })
-    const bare = leastScanBudget(storage, projectId)
-    assert.ok(bare && bare.usd < readable.usd, 'no source, nothing to judge')
-  })
-
-  for (const locked of [false, true])
-    test(`a session over ${locked ? 'an unreadable' : 'a readable'} folder: what the run and the report say`, async t => {
-      const { storage, runId, reposDir } = await approvedRun(t)
-      storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
-      const deps = {
-        ...{ storage, broker: new RequestBroker(), personaAuth: new PersonaAuthManager(), profiles: [] },
-        canaryBroker: new CanaryBroker({ storage }),
-        ...{ signal: new AbortController().signal, maxDurationMs: 60_000, permitted: () => true },
+describe(
+  'an unreadable source folder',
+  { skip: process.getuid?.() === 0 && 'root ignores file modes' },
+  () => {
+    test('the list of mounted repos throws for the project folder and for an owner folder; a missing one is empty', t => {
+      const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'other/lib/b.ts': 'b\n' })
+      assert.deepEqual(listMountedRepos(root), ['/repos/acme/app', '/repos/other/lib'])
+      assert.deepEqual(listMountedRepos(join(root, 'missing')), [])
+      {
+        using _owner = lock(join(root, 'acme'))
+        assert.throws(() => listMountedRepos(root), { code: 'EACCES' })
       }
-      using _locked = locked ? lock(reposDir) : null
-      let mounted: readonly string[] | undefined
-      await runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
-        kind: 'null',
-        worker: { title: 'source', objective: 'open the seam' },
-        prepare: (_graph, run) => run,
-        drive: async session => {
-          mounted = buildV9LiveSeam(session, { kind: 'disabled_no_llm' }).swarmRuntime?.mountedRepos
-        },
-      })
-      assert.deepEqual(mounted, locked ? [] : ['acme/app'])
-      const said = eventsOf(storage, runId, UNREADABLE_EVENT)
-      assert.deepEqual(said.map(e => e.detail), locked ? [{ errorName: 'EACCES' }] : [])
-      storage.writeReport(storage.run(runId), true)
-      const gaps = storage.runDetail(runId).reports[0]!.body.gaps
-      assert.equal(gaps.filter(gap => /repository could not be read/.test(gap)).length, locked ? 1 : 0)
+      using _project = lock(root)
+      assert.throws(() => listMountedRepos(root), { code: 'EACCES' })
+      assert.throws(
+        () => listMountedRepos(join(root, 'acme')),
+        { code: 'EACCES' },
+        'not even its entry',
+      )
     })
 
-  test('Phase 0 names the folder it could not read, and the run goes on', async t => {
-    const { storage, runId, reposDir } = await approvedRun(t)
-    const execution = executionOf(t, storage)
-    const run = storage.run(runId)
-    const task = { ...{ controller: new AbortController(), goalRevision: run.goalRevision }, scopeRevision: run.scopeRevision }
-    using _locked = lock(reposDir)
-    await execution.reconPlanner.prepareRunForV9(run, task)
-    const [discovery] = eventsOf(storage, runId, 'phase0.discovery')
-    const { staticWorkspace } = discovery!.detail as { staticWorkspace: { unreadable: object } | null }
-    assert.deepEqual(staticWorkspace?.unreadable, { dir_EACCES: 1 })
-  })
+    test('the disk quota check fails instead of counting 0 bytes', async t => {
+      const root = repoTree(t, { 'acme/app/a.ts': 'x'.repeat(5000) })
+      assert.ok((await measureProjectDiskBytes(root)) >= 5000)
+      using _locked = lock(root)
+      await assert.rejects(measureProjectDiskBytes(root), { code: 'EACCES' })
+    })
 
-  test('the time budget is not settled on "0 repos", and work that needs the source says why it stops', async t => {
-    const { storage, runId, projectId, reposDir } = await approvedRun(t)
-    const execution = executionOf(t, storage)
-    {
+    test('the least budget still keeps the money for judging', async t => {
+      const { storage, projectId, reposDir } = await approvedRun(t)
+      await seedEnabledModelProfile(storage, {
+        name: 'm',
+        model: 'vendor/m',
+        prices: [1.25, 0.125, 10],
+      })
+      const readable = leastScanBudget(storage, projectId)
+      assert.ok(readable)
+      {
+        using _locked = lock(reposDir)
+        assert.deepEqual(leastScanBudget(storage, projectId), readable)
+      }
+      rmSync(reposDir, { recursive: true })
+      const bare = leastScanBudget(storage, projectId)
+      assert.ok(bare && bare.usd < readable.usd, 'no source, nothing to judge')
+    })
+
+    for (const locked of [false, true])
+      test(`a session over ${locked ? 'an unreadable' : 'a readable'} folder: what the run and the report say`, async t => {
+        const { storage, runId, reposDir } = await approvedRun(t)
+        storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+        const deps = {
+          ...{
+            storage,
+            broker: new RequestBroker(),
+            personaAuth: new PersonaAuthManager(),
+            profiles: [],
+          },
+          canaryBroker: new CanaryBroker({ storage }),
+          ...{ signal: new AbortController().signal, maxDurationMs: 60_000, permitted: () => true },
+        }
+        using _locked = locked ? lock(reposDir) : null
+        let mounted: readonly string[] | undefined
+        await runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
+          kind: 'null',
+          worker: { title: 'source', objective: 'open the seam' },
+          prepare: (_graph, run) => run,
+          drive: async session => {
+            mounted = buildV9LiveSeam(session, { kind: 'disabled_no_llm' }).swarmRuntime
+              ?.mountedRepos
+          },
+        })
+        assert.deepEqual(mounted, locked ? [] : ['acme/app'])
+        const said = eventsOf(storage, runId, UNREADABLE_EVENT)
+        assert.deepEqual(
+          said.map(e => e.detail),
+          locked ? [{ errorName: 'EACCES' }] : [],
+        )
+        storage.writeReport(storage.run(runId), true)
+        const gaps = storage.runDetail(runId).reports[0]!.body.gaps
+        assert.equal(
+          gaps.filter(gap => /repository could not be read/.test(gap)).length,
+          locked ? 1 : 0,
+        )
+      })
+
+    test('Phase 0 names the folder it could not read, and the run goes on', async t => {
+      const { storage, runId, reposDir } = await approvedRun(t)
+      const execution = executionOf(t, storage)
+      const run = storage.run(runId)
+      const task = {
+        ...{ controller: new AbortController(), goalRevision: run.goalRevision },
+        scopeRevision: run.scopeRevision,
+      }
       using _locked = lock(reposDir)
-      assert.ok(execution.runMaxDurationMs({ id: runId }) > 0)
-      assert.equal(eventsOf(storage, runId, 'run.wall_clock_budget').length, 0)
-      assert.throws(() => execution.projectReposMount(projectId), /source folder could not be read \(EACCES\)/)
-    }
-    execution.runMaxDurationMs({ id: runId })
-    const [settled] = eventsOf(storage, runId, 'run.wall_clock_budget')
-    assert.equal((settled!.detail as { mountedRepos: number }).mountedRepos, 1)
-    assert.deepEqual(execution.projectReposMount(projectId), { reposDir, mountedRepos: ['/repos/acme/app'] })
-  })
+      await execution.reconPlanner.prepareRunForV9(run, task)
+      const [discovery] = eventsOf(storage, runId, 'phase0.discovery')
+      const { staticWorkspace } = discovery!.detail as {
+        staticWorkspace: { unreadable: object } | null
+      }
+      assert.deepEqual(staticWorkspace?.unreadable, { dir_EACCES: 1 })
+    })
 
-  test('a file the snapshot lists by content but cannot open is counted', t => {
-    const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'acme/app/locked.ts': 'b\n' })
-    const walk = () => {
-      const { files, walkStats } = buildStaticWorkspaceSnapshot(root, { retainSource: () => false })
-      assert.ok(walkStats.kind === 'walked')
-      return { files, unreadable: { ...walkStats.unreadable } }
-    }
-    assert.deepEqual(walk(), { files: ['acme/app/a.ts', 'acme/app/locked.ts'], unreadable: {} })
-    using _locked = lock(join(root, 'acme/app/locked.ts'))
-    assert.deepEqual(walk(), { files: ['acme/app/a.ts'], unreadable: { file_EACCES: 1 } })
-  })
-})
+    test('the time budget is not settled on "0 repos", and work that needs the source says why it stops', async t => {
+      const { storage, runId, projectId, reposDir } = await approvedRun(t)
+      const execution = executionOf(t, storage)
+      {
+        using _locked = lock(reposDir)
+        assert.ok(execution.runMaxDurationMs({ id: runId }) > 0)
+        assert.equal(eventsOf(storage, runId, 'run.wall_clock_budget').length, 0)
+        assert.throws(
+          () => execution.projectReposMount(projectId),
+          /source folder could not be read \(EACCES\)/,
+        )
+      }
+      execution.runMaxDurationMs({ id: runId })
+      const [settled] = eventsOf(storage, runId, 'run.wall_clock_budget')
+      assert.equal((settled!.detail as { mountedRepos: number }).mountedRepos, 1)
+      assert.deepEqual(execution.projectReposMount(projectId), {
+        reposDir,
+        mountedRepos: ['/repos/acme/app'],
+      })
+    })
+
+    test('a file the snapshot lists by content but cannot open is counted', t => {
+      const root = repoTree(t, { 'acme/app/a.ts': 'a\n', 'acme/app/locked.ts': 'b\n' })
+      const walk = () => {
+        const { files, walkStats } = buildStaticWorkspaceSnapshot(root, {
+          retainSource: () => false,
+        })
+        assert.ok(walkStats.kind === 'walked')
+        return { files, unreadable: { ...walkStats.unreadable } }
+      }
+      assert.deepEqual(walk(), { files: ['acme/app/a.ts', 'acme/app/locked.ts'], unreadable: {} })
+      using _locked = lock(join(root, 'acme/app/locked.ts'))
+      assert.deepEqual(walk(), { files: ['acme/app/a.ts'], unreadable: { file_EACCES: 1 } })
+    })
+  },
+)
 
 test('a directory removed while the walk looks at it is counted, and its sibling is still walked', t => {
   const root = repoTree(t, { 'kept/a.ts': 'a\n' })
@@ -176,6 +213,9 @@ test('a directory removed while the walk looks at it is counted, and its sibling
       return true
     },
   })
-  assert.deepEqual(walked.entries.map(e => e.rel), ['kept/a.ts'])
+  assert.deepEqual(
+    walked.entries.map(e => e.rel),
+    ['kept/a.ts'],
+  )
   assert.deepEqual(walked.unreadable, { realpath_ENOENT: 1 })
 })

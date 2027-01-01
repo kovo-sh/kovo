@@ -1,5 +1,8 @@
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
-import { resolveWhiteBoxRepoRoot, WHITE_BOX_REPO_UNREADABLE_EVENT } from '../core/fs/white-box-repo-root.ts'
+import {
+  resolveWhiteBoxRepoRoot,
+  WHITE_BOX_REPO_UNREADABLE_EVENT,
+} from '../core/fs/white-box-repo-root.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
 import type { Run, Store } from '../store.ts'
 
