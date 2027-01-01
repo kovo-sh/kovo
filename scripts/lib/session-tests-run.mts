@@ -11,6 +11,8 @@
  *   {"kind":"open","files":[{"file":..,"reason":..}]}  it did not prove these: they run here
  *   {"kind":"end"}                                  nothing more comes: what has no verdict runs here
  *
+ * `proven` and `open` come once per batch of the machine, in any order, and a file gets one of them at most.
+ *
  * `end` is written by the shell that holds the answer file on this node, once its input ends, however the coordinator died
  * (session-tests-broker.mts `openAnswer`). So a taken run always ends, and no side needs a time limit. A cut line, or one
  * that names a file nobody asked for, makes the whole answer void: every file it spoke for runs here.

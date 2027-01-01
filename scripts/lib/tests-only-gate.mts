@@ -28,6 +28,9 @@
  * line (pre-enqueue-shard-line.mts). A coding session's run (session-tests-broker.mts) reads both (`machinesWanted`): it
  * takes a machine only while nobody stands there, and gives it back after its current batch once somebody does.
  *
+ * A coding session hears of each finished list at once (`runOnMachine` `onList`): its run alone asks for a receipt per
+ * list. A gate and a pre-queue check judge the one receipt at the end, as ever.
+ *
  * What a machine printed stays in its own file beside the gate log. The gate log gets our words only (`shareLines`): the
  * readers of a gate log (blame, machine health, flake ledger, timings) must find nothing of it there.
  */
@@ -43,6 +46,7 @@ import {
   deliverGateBatch,
   shardLossText,
 } from './gate-batch-dispatch.mts'
+import { BATCH_RECEIPTS_FLAG, readBatchReceipt } from './fast-test-batch-receipts.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import type { HeldMachines } from './gate-shard-balance.mts'
 import { newJobWait } from './pool-critical-waiter.mts'
@@ -125,7 +129,13 @@ export interface TestsOnlySide {
   place(taken: readonly string[], want: 'every' | 'one'): Promise<TestsOnlyNode[]>
   /** Whether this gate wants one more machine from now on (`machinesWanted`). */
   waits(on: boolean): void
-  argv(node: TestsOnlyNode, head: readonly string[], token: string): readonly string[]
+  /** `receipts`: the run prints one per finished list too. */
+  argv(
+    node: TestsOnlyNode,
+    head: readonly string[],
+    token: string,
+    receipts: boolean,
+  ): readonly string[]
   readonly deliver: DeliverBatch
   /** The files of `handed` that the ended run does not prove. */
   judge(
@@ -134,6 +144,8 @@ export interface TestsOnlySide {
     node: TestsOnlyNode,
     handed: readonly string[],
   ): Promise<OpenFile[]>
+  /** The files of the finished list `files` that its `receipt` does not prove; null: only the end of the run can tell. */
+  judgeList(receipt: string, files: readonly string[]): OpenFile[] | null
 }
 
 /** What the gate lets these machines see and do. */
@@ -201,6 +213,8 @@ interface MachineRun {
 /**
  * One streamed run on a leased machine: `head`, then every list `more` hands out (null: no more). The lease is given back
  * when the run ends, before its receipt is judged. A run that broke, or could not start, leaves its files open.
+ * `onList` hears once of every list whose own receipt could be judged while the run went on. The result speaks for all
+ * files all the same, so a file `onList` has heard of may be open in it.
  */
 export async function runOnMachine(o: {
   readonly side: TestsOnlySide
@@ -209,23 +223,39 @@ export async function runOnMachine(o: {
   readonly more: () => readonly string[] | null
   readonly token: string
   readonly logPath: string
+  /** null: nobody waits for a part of the run, and it prints no receipt per list. */
+  readonly onList: ((files: readonly string[], open: readonly OpenFile[]) => void) | null
   /** Throws when nothing may start any more. */
   spawn(argv: readonly string[]): ShardHandle
 }): Promise<MachineRun> {
-  const { side, node, head, token, logPath } = o
+  const { side, node, head, token, logPath, onList } = o
   const own = createBatchDispatch([{ token, logPath, host: node.host }], o.more, side.deliver)
+  const [ledger] = own.ledgers
+  const heard = new Set<number>()
+  const poll = async () => {
+    const lost = await own.poll()
+    for (const [n, receipt] of onList ? ledger.receipts : []) {
+      if (heard.has(n)) continue
+      heard.add(n)
+      const batch = [...ledger.done, ...ledger.claimed].find(b => b.n === n)
+      const files = n === 0 ? head : (batch?.files ?? [])
+      const open = side.judgeList(receipt, files)
+      if (open) onList?.(files, open)
+    }
+    return lost
+  }
   let fault: string | null = null
   const run = async (): Promise<number> => {
-    const handle = o.spawn(side.argv(node, head, token))
+    const handle = o.spawn(side.argv(node, head, token, onList !== null))
     let exited = false
     const done = handle.done.finally(() => (exited = true))
     try {
       while (!exited) {
-        if ((await own.poll()).length > 0) handle.cancel()
+        if ((await poll()).length > 0) handle.cancel()
         await tick()
       }
       own.stop() // a WANT it printed before it ended takes no batch with it
-      await own.poll()
+      await poll()
     } catch (err) {
       fault = `batch dispatch failed: ${errText(err)}`
       handle.cancel()
@@ -240,7 +270,6 @@ export async function runOnMachine(o: {
   } finally {
     await node.release()
   }
-  const [ledger] = own.ledgers
   const lists = [head, ...[...ledger.done, ...ledger.claimed].map(b => b.files)]
   const handed = lists.flat()
   if (ledger.lost?.kind === 'protocol_violation') fault ??= shardLossText(ledger.lost)
@@ -304,7 +333,7 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     }
     const logPath = `${gate.logPath}.tests-only-${n}`
     const { lists, handed, open } = await runOnMachine({
-      ...{ side, node, head, more, token: `${id}-${n}`, logPath },
+      ...{ side, node, head, more, token: `${id}-${n}`, logPath, onList: null },
       spawn: argv => {
         if (gate.over()) throw new Error('the gate ended first')
         const handle = gate.spawn(argv, logPath)
@@ -532,6 +561,9 @@ export async function openTestsOnlySide(
   const board = gatesBoard(process.env)
   const owner = `${process.pid}.${randomBytes(4).toString('hex')}`
   let since: number | null = null
+  /** The one judgment of a receipt, whether it is of a list or of the whole run. */
+  const openOf = (r: Parameters<typeof openFiles>[0], files: readonly string[]) =>
+    openFiles(r, files, rules.usual).map(o => ({ ...o, reason: quoteUntrusted(o.reason) }))
   const hostOf = (n: { readonly name: string; readonly host?: string }) => n.host ?? n.name
   return {
     machines: entries.length,
@@ -578,8 +610,9 @@ export async function openTestsOnlySide(
       }
       return picked
     },
-    argv: (node, head, token) => {
-      const cmd = treeTestsCmd({ main, tip }, head, token)
+    argv: (node, head, token, receipts) => {
+      const tests = treeTestsCmd({ main, tip }, head, token)
+      const cmd = receipts ? `${tests} ${BATCH_RECEIPTS_FLAG}` : tests
       return treeGateArgv({ repo, node, main, baseRef, sha: tip, cmd, testOnly: true })
     },
     deliver: (shard, inbox, n, files) => {
@@ -592,8 +625,11 @@ export async function openTestsOnlySide(
       const known = new Set(handed)
       if (v.value.suites?.some(s => !known.has(s.file)))
         return unrun(handed, 'its receipt names a file it was not handed')
-      const open = openFiles(v.value, handed, rules.usual)
-      return open.map(o => ({ ...o, reason: quoteUntrusted(o.reason) }))
+      return openOf(v.value, handed)
+    },
+    judgeList(receipt, files) {
+      const suites = readBatchReceipt(receipt, files)
+      return suites && openOf({ ok: suites.every(s => s.ok), suites }, files)
     },
   }
 }
