@@ -27,7 +27,6 @@ const DAEMON = join(ROOT, 'scripts', 'merge-queue-daemon.mjs')
 const LIVE = bsl.bootIdentity(process.pid)
 const RECYCLED = { ...LIVE, pidStart: String(Number(LIVE.pidStart ?? '0') + 1) }
 const OTHER_BOOT = { ...LIVE, bootId: `${LIVE.bootId ?? 'x'}-previous-boot` }
-const procfs = LIVE.bootId !== null && LIVE.pidStart !== null
 
 type Claim = { branch: string; claimedBy: number | null; claimOwner?: unknown }
 const inFlight = (c: Claim, claimedAt: string) => ({
@@ -46,8 +45,7 @@ const CLAIMS: Claim[] = [
 ]
 const DEAD = ['agents/recycled-start', 'agents/recycled-boot', 'agents/null-pid']
 
-test('evaluateTrainStall + real ownerAlive: matching identity is live, a recycled PID is a dead claim', t => {
-  if (!procfs) return t.skip('no /proc boot identity on this host')
+test('evaluateTrainStall + real ownerAlive: matching identity is live, a recycled PID is a dead claim', () => {
   const nowMs = Date.now()
   const at = new Date(nowMs - stall.DEAD_CLAIM_SILENT_THRESHOLD_MS - 60_000).toISOString()
   const s = stall.evaluateTrainStall({
@@ -149,7 +147,6 @@ function gitRepo(t: TestContext) {
 }
 
 test('merge-queue-daemon --status --json (real process): only recycled claims are dead_claims', t => {
-  if (!procfs) return t.skip('no /proc boot identity on this host')
   const { repo, env } = gitRepo(t)
   const file = q.queuePath(env)
   for (const [i, c] of CLAIMS.entries())

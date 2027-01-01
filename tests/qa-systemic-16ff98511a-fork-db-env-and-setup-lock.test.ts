@@ -9,20 +9,13 @@
  *   (`EPERM`) is stale and taken over.
  */
 import assert from 'node:assert/strict'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { currentBootId, pidStartTime } from '../scripts/lib/file-lock.mts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -258,56 +251,62 @@ function lockHome(t: TestContext, record: unknown): string {
   return home
 }
 
-const procIdentity = (pid: number) => {
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-  return {
-    bootId: readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
-    startTime: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19],
-  }
+/** How the CLI records an owner process: boot id and start ticks on Linux, elsewhere the start time `ps` prints. */
+const ownerMarks = (pid: number) => {
+  const [bootId, startTime] = [currentBootId(), pidStartTime(pid)]
+  assert.ok(bootId !== null && startTime !== null, 'this host tells both facts')
+  const began = Number(startTime)
+  return process.platform === 'linux'
+    ? {
+        same: { bootId, startTime },
+        rebooted: { bootId: 'previous-boot', startTime },
+        recycled: { bootId, startTime: '1' },
+      }
+    : { same: lstart(began), rebooted: lstart(began - 86_400), recycled: lstart(began + 1) }
+}
+/** `ps -o lstart=` of a start in epoch seconds, in the C locale and UTC: `Thu Jan  1 00:00:01 1970`. */
+const lstart = (sec: number): string => {
+  const [day, date, month, year, time] = new Date(sec * 1000).toUTCString().split(/,? /)
+  return `${day} ${month} ${String(Number(date)).padStart(2)} ${time} ${year}`
 }
 
-test(
-  'setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it',
-  {
-    skip: !existsSync('/proc/sys/kernel/random/boot_id') && 'needs Linux /proc',
-  },
-  async t => {
-    const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
-    const owner = process.ppid // alive and owned by this user
-    const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
-    const live = lockHome(t, { ...base, identity: procIdentity(owner) })
-    assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
-    assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
+test('setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it', async t => {
+  const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
+  const owner = process.ppid // alive and owned by this user
+  const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
+  const marks = ownerMarks(owner)
+  const live = lockHome(t, { ...base, identity: marks.same })
+  assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
+  assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
 
-    const rebooted = lockHome(t, {
-      ...base,
-      identity: { ...procIdentity(owner), bootId: 'previous-boot' },
-    })
-    assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
-    const recycled = lockHome(t, { ...base, identity: { ...procIdentity(owner), startTime: '1' } })
-    assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
-    const lock = acquireSetupLock(recycled, Date.now())
-    assert.equal(lock.kind, 'acquired')
-    const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
-      pid: number
-      startedAt: string
-      identity: unknown
-    }
-    assert.deepEqual(written, {
-      pid: process.pid,
-      step: null,
-      startedAt: written.startedAt,
-      identity: procIdentity(process.pid),
-    })
-    lock.release?.()
+  const rebooted = lockHome(t, { ...base, identity: marks.rebooted })
+  assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
+  const recycled = lockHome(t, { ...base, identity: marks.recycled })
+  assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
+  const lock = acquireSetupLock(recycled, Date.now())
+  assert.equal(lock.kind, 'acquired')
+  const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
+    pid: number
+    startedAt: string
+    identity: unknown
+  }
+  assert.deepEqual(written, {
+    pid: process.pid,
+    step: null,
+    startedAt: written.startedAt,
+    // Where asking the system costs a program start, the writer names its start by its own clock instead.
+    ...(process.platform === 'linux'
+      ? { identity: ownerMarks(process.pid).same }
+      : { identity: null, processStart: performance.timeOrigin }),
+  })
+  lock.release?.()
 
-    if (process.getuid?.() !== 0) {
-      const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
-      assert.equal(
-        activeSetupRun(foreign),
-        null,
-        "an EPERM pid (another user's process) never blocks setup",
-      )
-    }
-  },
-)
+  if (process.getuid?.() !== 0) {
+    const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
+    assert.equal(
+      activeSetupRun(foreign),
+      null,
+      "an EPERM pid (another user's process) never blocks setup",
+    )
+  }
+})
