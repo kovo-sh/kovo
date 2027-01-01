@@ -116,7 +116,7 @@ describe('counters checkpoint writer', () => {
 describe('seam bridge: checkpoints + structured stop reason', () => {
   const seamHarness = (t: TestContext) =>
     realScanSeam(t, {
-      ...{ origins: ['http://app.test:8080'], budgetUsd: 5 },
+      ...{ origins: ['http://app.localhost:8080'], budgetUsd: 5 },
       personas: [
         {
           handle: 'victim',

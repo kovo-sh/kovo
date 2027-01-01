@@ -16,7 +16,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 /** The live seam of a run whose containers run every command, and stop only until `isClosing`. */
 function hangingShutdownSeam(t: TestContext, isClosing: () => boolean) {
   const close = () => (isClosing() ? new Promise<never>(() => {}) : Promise.resolve())

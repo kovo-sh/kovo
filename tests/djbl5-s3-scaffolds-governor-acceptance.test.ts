@@ -112,7 +112,7 @@ describe('M7 governor: one fault episode never double-escalates', () => {
 describe('live circuit telemetry', () => {
   test('the completed run result carries the run circuit live snapshot, not hardcoded zeros', async t => {
     const { seam, run } = realScanSeam(t, {
-      ...{ origins: ['http://app.test:8080'], budgetUsd: 5 },
+      ...{ origins: ['http://app.localhost:8080'], budgetUsd: 5 },
       personas: [
         {
           handle: 'victim',

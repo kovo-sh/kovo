@@ -45,7 +45,7 @@ import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-s
 import type { WorkerShellBackendPort } from '../src/server/engine/worker-shell-pool.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 const dirs: string[] = []
 const fresh = (prefix: string): string => {
   const d = mkdtempSync(join(tmpdir(), prefix))
