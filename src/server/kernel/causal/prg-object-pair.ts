@@ -58,10 +58,20 @@ function namesErrorPage(v: string): boolean {
   return isCode && !isNumber(v) && v.includes(digits)
 }
 
+const isHexLetter = (ch: string): boolean => ch >= 'a' && ch <= 'f'
+/** The digit-free words of a worded id, in order (`rejected` of `rejected-17`); a run of hex letters is a uuid part. */
+const wordsOf = (v: string): string =>
+  v
+    .toLowerCase()
+    .replaceAll('_', '-')
+    .split('-')
+    .filter(w => ![...w].some(isDigit) && ![...w].every(isHexLetter))
+    .join('-')
+
 /**
  * The one raw part two targets differ in: a path segment or a query value. `null` when they differ in more, or when
  * either value is no object id ({@link isIdSegment}, {@link namesErrorPage}). A numeric id never pairs with a worded
- * one (`/items/42` beside `/items/rejected-7`).
+ * one (`/items/42` beside `/items/rejected-7`), nor two worded ids of other words (`itm-42` beside `rejected-7`).
  */
 function splitObjectIds(c: PrgTarget, p: PrgTarget) {
   if (!isPlainPath(c.pathname) || !isPlainPath(p.pathname)) return null
@@ -74,7 +84,7 @@ function splitObjectIds(c: PrgTarget, p: PrgTarget) {
   const [at] = differing
   if (at === undefined || differing.length !== 1 || at.name !== at.otherName) return null
   const [control, probe] = [at.other, at.value]
-  if (isNumber(control) !== isNumber(probe)) return null
+  if (isNumber(control) !== isNumber(probe) || wordsOf(control) !== wordsOf(probe)) return null
   if (![control, probe].every(v => isIdSegment(v) && !namesErrorPage(v))) return null
   const byPath = at.i < ps.depth
   const page = p.pathname.split('/').slice(0, byPath ? at.i : ps.depth)
@@ -86,8 +96,9 @@ function splitObjectIds(c: PrgTarget, p: PrgTarget) {
 /**
  * CL-16k: the arms name one object each of the collection they posted to (`POST /items` -> `/items/43`) or of the one
  * that holds the posted form (`POST /items/new` -> `/items/43`). A redirect into any other collection (an
- * error-reference page) names nothing this operation creates. Only a path id directly inside the posted collection
- * makes its own page a witness: a `?flash=43` page or a page beside the posted route may show a refused submission.
+ * error-reference page) names nothing this operation creates. Only a numeric path id directly inside the posted
+ * collection makes its own page a witness: a `?flash=43` page, a page beside the posted route or a worded reference
+ * (`/items/rejected17`) may show a refused submission.
  */
 export function perObjectPair(route: string, c: PrgTarget, p: PrgTarget): PrgObjectPair | null {
   const ids = splitObjectIds(c, p)
@@ -108,6 +119,6 @@ export function perObjectPair(route: string, c: PrgTarget, p: PrgTarget): PrgObj
     control: objectOf(ids.control, c),
     probe: objectOf(ids.probe, p),
     collection: { origin: p.origin, pathname: ids.pathname, search: '' },
-    isObjectPageWitness: isPosted && ids.byPath,
+    isObjectPageWitness: isPosted && ids.byPath && isNumber(ids.probe),
   }
 }

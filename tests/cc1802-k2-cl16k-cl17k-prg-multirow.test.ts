@@ -275,6 +275,45 @@ describe('CL-16k: PRG arms that name one new object each', () => {
     })
   })
 
+  it('clean twin (R3-05): a refused submission stored under its own reference', () => {
+    const worded = { control: `${ITEMS}/itm-42`, probe: `${ITEMS}/rejected-17` }
+    for (const after of [[objectRead(worded.probe)], inList()])
+      rejects('another word', 'probe_denied', { ...worded, after })
+    rejects('one unbroken word', 'mutation_not_persisted', {
+      control: `${ITEMS}/itm42`,
+      probe: `${ITEMS}/rejected17`,
+      after: [objectRead(`${ITEMS}/rejected17`)],
+    })
+  })
+
+  it('clean twin (R3-05): a public form or a public page below the collection', () => {
+    const form = (at: string, attrs: string) =>
+      page('form', at, `<form method="post" ${attrs}><input name="name"></form>`, null)
+    const before = (e: Entry) => ({ before: [page('before', ITEMS, OLD_LIST), e] })
+    rejects('a form below', 'publicness', before(form(`${ITEMS}/new`, '')))
+    rejects(
+      'a form elsewhere',
+      'publicness',
+      before(form('/contact', `action="${ORIGIN}${ITEMS}"`)),
+    )
+    rejects('a relative form', 'publicness', before(form('/app/shop/home', 'action=items')))
+    rejects('a receipt page', 'publicness', {
+      after: [objectRead(), page('anon', `${ITEMS}/43/thanks`, 'Thanks', null)],
+    })
+    const url = 'https://3f9a1c7e5b2d48a6c0e9f1b7d3a5c8e2.kovo-mint.invalid/cb'
+    rejects('an escaped canary', 'publicness', {
+      sent: `name=${encodeURIComponent(url)}`,
+      after: [
+        objectRead(undefined, url),
+        page('anon', '/feed', url.replaceAll('/', '&#x2F;'), null),
+      ],
+    })
+    confirms('another form and a plain link', {
+      ...before(form('/home', 'action="/login"')),
+      after: [objectRead(), page('nav', '/', `<a href="${ITEMS}">Items</a>`, null)],
+    })
+  })
+
   it('clean twin: a sibling that refuses the signed-in caller too guards nothing', () => {
     rejects('403 signed in', 'missing_non_public_premise', { guard: guards(403) })
     rejects('no sibling', 'missing_non_public_premise', { guard: [] })
@@ -537,6 +576,44 @@ describe('CL-17k: a create that inserts several rows', () => {
     const body = { requestBody: JSON.stringify({ label }) }
     const patch = { authControl: body, probe: body }
     assert.equal(dbReason({ db: dbOf(named(AUTH_ROWS), named(ANON_ROWS)), patch }), 'confirmed')
+  })
+})
+
+describe('CL-17k (R3-05): what the other inserted rows say', () => {
+  const seen = (responseBody: string): Row =>
+    by(null, { exchangeId: 'seen', at: 340, pathAndQuery: '/feed', responseBody })
+
+  it('clean twin: an open comment beside its private job row', () => {
+    const posts = (...texts: string[]): Rows => [
+      row('media', '2', texts[0]!),
+      row('media', '3', texts[1]!),
+    ]
+    for (const texts of [
+      ['hello', 'hello'],
+      ['hello', 'nice post'],
+    ]) {
+      const [auth, anon] = posts(...texts)
+      const db = dbOf([auth!, row('jobs', '1', AUTH[0])], [anon!, row('jobs', '2', ANON[0])])
+      const feed = seen(JSON.stringify(texts.map((text, id) => ({ id, text }))))
+      assert.equal(dbReason({ db, extra: [feed] }), 'db_row_insert_readback_public', texts[1])
+    }
+  })
+
+  it('clean twin: a refused import leaves two activity rows and no media', () => {
+    const rows = (pk: number, names: readonly string[]): Rows =>
+      names.map((name, i) => row('jobs', String(pk + i), name))
+    const db = dbOf([row('media', '2', JOBS[0]), ...rows(1, AUTH)], rows(3, ANON))
+    assert.equal(dbReason({ db }), 'db_row_insert_no_shared_domain_table')
+  })
+
+  it('TP: one row per create, its state word listed in a public API document', () => {
+    const doc = seen('{"enum":["auto_approved","pending_review"]}')
+    const auth = row('media', '2', AUTH[0], 'auto_approved')
+    const anon = row('media', '3', ANON[0], 'pending_review')
+    assert.equal(dbReason({ db: dbOf([auth], [anon]), extra: [doc] }), 'confirmed')
+    const events = (...pks: string[]): Rows => pks.map(pk => row('jobs', pk, 'pending_review'))
+    const db = dbOf([auth, ...events('1')], [anon, ...events('2', '3')])
+    assert.equal(dbReason({ db, extra: [doc] }), 'confirmed', 'a side table of two rows')
   })
 })
 

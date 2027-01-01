@@ -97,6 +97,11 @@ import {
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlTokens,
+} from '../../core/http/html-wire-codec.ts'
+import {
   perObjectPair,
   type PrgObjectPair,
   type PrgRedirectPair,
@@ -279,10 +284,30 @@ export function prgObjectsAreNew<E extends AnonReadbackEntry>(
   })
 }
 
+/** `e` serves a form (or a submit button) whose target is the probe's own route: the create's public form. */
+function servesFormFor<E extends AnonReadEntry>(
+  e: E,
+  probe: E,
+  sameTarget: AnonReadPorts<E>['sameTarget'],
+): boolean {
+  const page = URL.parse(e.step.pathAndQuery ?? '', e.origin ?? e.step.origin)
+  return htmlTokens(e.step.body ?? '').some(t =>
+    ['action', 'formaction'].some(name => {
+      const raw = htmlAttributeOf(t, name)
+      const to =
+        raw === undefined ? null : URL.parse(decodeHtmlWireCharRefs(raw), page ?? undefined)
+      if (!to) return false
+      const posted = { ...e, origin: to.origin, step: { ...e.step, pathAndQuery: to.pathname } }
+      return sameTarget(posted, probe)
+    }),
+  )
+}
+
 /**
  * CL-16k publicness veto: the first credential-free served read that shows a per-object pair is open intake. It reads
- * the probe's own path (the form), the collection page or either object's page, whatever that page shows, or it is any
- * page that links either object or shows the probe's persisted canary.
+ * the probe's own path (the form), the collection page or either object's page, or any page below one of them
+ * (`/items/new` beside `POST /items`), whatever that page shows; or it is any page that serves a form posting to the
+ * probe's route, links either object or shows the probe's persisted canary in any spelling (HTML-escaped included).
  */
 export function prgPublicRead<E extends AnonReadEntry>(
   entries: readonly E[],
@@ -298,8 +323,16 @@ export function prgPublicRead<E extends AnonReadEntry>(
   return entries.find(e => {
     if (e === probe || !isSafeRead(e.step) || !ports.credentialFree(e) || !ports.served(e))
       return false
-    if ([probe, ...pages].some(page => ports.sameTarget(e, page))) return true
-    const shown = responsePlane(e.step).toLowerCase()
+    const isAtOrBelow = (page: E): boolean => {
+      const at = routeOf(page.step)
+      if (!routeOf(e.step).startsWith(`${at}/`)) return ports.sameTarget(e, page)
+      return ports.sameTarget({ ...e, step: { ...e.step, pathAndQuery: at } }, page)
+    }
+    if ([probe, ...pages].some(isAtOrBelow) || servesFormFor(e, probe, ports.sameTarget))
+      return true
+    const plane = responsePlane(e.step)
+    const unescaped = decodeHtmlWireCharRefs(plane).toLowerCase()
+    const shown = `${decodedPlaneSpellings(plane, e.step.body ?? '')}\n${unescaped}`
     return [canary.toLowerCase(), pair.control.address, pair.probe.address].some(v =>
       containsToken(shown, v),
     )

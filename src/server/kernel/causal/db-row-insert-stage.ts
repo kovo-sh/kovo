@@ -22,8 +22,8 @@
  *  - private readback guard: credential-free and outsider replays of `ownerAfter` after `s4Persist` are bound denials
  *    (`401` / `403` / auth-sink bounce, `assessBoundDenialControl`), and no credential-free exchange but the probe
  *    itself carries `r_anon`'s value, and none carries `r_auth`'s, in its response body or, served, in its request
- *    target (a public drop box is open intake by design); every other row either create inserted is held to the same
- *    rule by each id-grade value first seen in it;
+ *    target (a public drop box is open intake by design); a create that inserted more than one such pair is held to the
+ *    same rule by every row it inserted (`severalRowsUnfit`);
  *  - sibling auth guard (`anon-create-entitlement.ts` rule 5): a credential-free same-verb direct sibling of the probe's
  *    route was refused while its wire-authenticated twin of the same request was served, or (CL-16k) answered a PRG
  *    create two ordered reads confirm (`prg-confirmed-create.ts`);
@@ -46,6 +46,7 @@ import {
   MUTATING_METHODS,
   pathOf,
 } from '../support/missing-authentication-anon-carriers.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import {
   assessBoundDenialControl,
@@ -501,9 +502,11 @@ interface DomainInsert {
   readonly anon: readonly DbRowObservation[]
 }
 interface Inserts {
-  /** The tables both creates inserted durable rows into (module doc): candidates for the credit. */
+  /** The tables both creates inserted durable rows into (module doc): candidates for the credit, `sole` first. */
   readonly domain: readonly [DomainInsert, ...DomainInsert[]]
-  /** Every row either create inserted into a non-noise table both moved, durable or not (the publicness scan). */
+  /** The ONE table both creates inserted exactly one row into, or `null`: its pair needs no multi-row rule. */
+  readonly sole: string | null
+  /** Every row either create inserted into a non-noise table, durable or not (the multi-row rules). */
   readonly rows: Omit<DomainInsert, 'table'>
 }
 
@@ -517,6 +520,7 @@ function domainInserts(reads: readonly Read[]): Inserts | Code {
   const domain = shared.filter(t => !noise.has(t))
   if (domain.length === 0) return 'db_row_insert_noise_table'
   const keyOf = (r: DbRowObservation): string => rowKey(r.table, r.pk)
+  const isQuiet = (r: DbRowObservation): boolean => !noise.has(r.table)
   const unseenIn = (earlier: readonly Read[]) => (r: DbRowObservation) =>
     !earlier.some(x => x.has(keyOf(r)))
   const inserted = domain
@@ -527,6 +531,8 @@ function domainInserts(reads: readonly Read[]): Inserts | Code {
     }))
     .filter(t => t.auth.length > 0 && t.anon.length > 0)
   if (inserted.length === 0) return 'db_row_insert_no_shared_domain_table'
+  const single = inserted.filter(t => t.auth.length === 1 && t.anon.length === 1)
+  const sole = single.length === 1 ? single[0]!.table : null
   const kept = (r: DbRowObservation): boolean => {
     const [at3, at4] = [s3.get(keyOf(r)), s4.get(keyOf(r))]
     return at3 !== undefined && at4 !== undefined && stable(at3) === stable(at4)
@@ -538,9 +544,15 @@ function domainInserts(reads: readonly Read[]): Inserts | Code {
       anon: anon.filter(kept),
     }))
     .filter(t => t.auth.length > 0 && t.anon.length > 0)
+    .sort((x, y) => Number(y.table === sole) - Number(x.table === sole))
   if (first === undefined) return 'db_row_insert_not_durable'
-  const rows = { auth: inserted.flatMap(t => t.auth), anon: inserted.flatMap(t => t.anon) }
-  return { domain: [first, ...rest], rows }
+  const insertedBy = (x: Read, y: Read): DbRowObservation[] =>
+    [...movedTables(x, y)].flatMap(table => insertedIn(x, y, table)).filter(isQuiet)
+  return {
+    domain: [first, ...rest],
+    sole,
+    rows: { auth: insertedBy(s0, s1), anon: insertedBy(s2, s3) },
+  }
 }
 
 // ---- readback ----
@@ -627,6 +639,42 @@ function otherInsertedValues({ rows }: Inserts, reads: readonly Read[]) {
   }
 }
 
+/** The text a page would show of `row`: its worded `text` / `uuid` cells that no read before the creates held. */
+const marksOf = (row: DbRowObservation, prior: readonly string[]): string[] =>
+  row.cells.flatMap(c => {
+    const value = c.valueClass === 'text' || c.valueClass === 'uuid' ? valueOf(c) : null
+    if (value === null || !Number.isNaN(Number(value))) return []
+    return prior.some(s => carriesToken(s, value)) ? [] : [value]
+  })
+
+/**
+ * CL-17k (R3-05): a create of several rows also makes rows the owner's readback says nothing about (an open comment
+ * beside its private moderation job), so a pair outside the `sole` table is credited only when:
+ *  - the anonymous create reached every table the signed-in one did (two activity rows of a refused import never credit);
+ *  - every inserted row holds a mark a public page could show, and no credential-free answer but the probe's shows one.
+ *    A mark both creates wrote counts: only an answer is read here, never the request that sent it.
+ */
+function severalRowsUnfit(
+  { p, arms: a, ledger }: DbRowInsertStageInput,
+  { rows }: Inserts,
+  reads: readonly Read[],
+): Code | null {
+  const reached = new Set(rows.anon.map(r => r.table))
+  const prior = priorSpellings(reads.slice(0, 3))
+  const marks = [...rows.auth, ...rows.anon].map(r => marksOf(r, prior))
+  if (!rows.auth.every(r => reached.has(r.table)) || marks.some(m => m.length === 0))
+    return 'db_row_insert_no_shared_domain_table'
+  const all = [...new Set(marks.flat())]
+  const shows = (x: CustodyArm): boolean => {
+    if (x.ref === a.probe.ref || credentialed(x) || !served(p, x)) return false
+    const body = bodyOf(p, x)
+    if (body === null) return true
+    const text = `${body}\n${decodeHtmlWireCharRefs(body)}\n${decodedPlaneSpellings(body, body)}`
+    return all.some(m => carriesToken(text, m) || carriesToken(text, m.toLowerCase()))
+  }
+  return ledger.some(shows) ? 'db_row_insert_readback_public' : null
+}
+
 /**
  * Served on the wire: no `4xx` / `5xx` status and no credited denial (an auth-sink bounce). A missing status is no
  * witnessed refusal, so it reads as served (fail closed).
@@ -645,20 +693,20 @@ function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
  * QA-CAAB-B: every response header name and value is a served plane too (a `302 Location: /files/<r_anon>` hands the id
  * out with no body), read beside the primitive's raw response wire whether or not the exchange was served. Every
  * exchange not attested signed in is scanned, so a guest-cookie or custody-unattested read vetoes too. `others`: the same
- * scan for every other inserted row (CL-17k).
+ * scan for every other inserted row (CL-17k), `null` for a `sole` pair.
  */
 function publicReadback(
   input: DbRowInsertStageInput,
   values: { readonly anon: string; readonly auth: string },
-  others: ReturnType<typeof otherInsertedValues>,
+  others: ReturnType<typeof otherInsertedValues> | null,
 ): boolean {
   const { p, arms: a } = input
   if (!boundDenial(p, a.anonReadback, a.ownerAfter)) return true
   if (!boundDenial(p, a.outsiderReadback, a.ownerAfter)) return true
   const carries = (text: string, x: CustodyArm) =>
     carriesToken(text, values.auth) ||
-    others.shownAuth(text) ||
-    (x.ref !== a.probe.ref && (carriesToken(text, values.anon) || others.shownAnon(text)))
+    others?.shownAuth(text) ||
+    (x.ref !== a.probe.ref && (carriesToken(text, values.anon) || others?.shownAnon(text)))
   return input.ledger.some(x => {
     if (credentialed(x)) return false
     const planes = principalPlanesOf(x.fact)
@@ -687,8 +735,11 @@ export function evaluateDbRowInsertStage(input: DbRowInsertStageInput): DbRowIns
   if (typeof ins === 'string') return reject(ins)
   const c = corroborated(p, a, ins, reads)
   if (c === null) return reject('db_row_insert_readback_uncorroborated')
-  if (publicReadback(input, c, otherInsertedValues(ins, reads)))
+  const isSole = c.table === ins.sole
+  if (publicReadback(input, c, isSole ? null : otherInsertedValues(ins, reads)))
     return reject('db_row_insert_readback_public')
+  const unfit = isSole ? null : severalRowsUnfit(input, ins, reads)
+  if (unfit !== null) return reject(unfit)
   return Object.freeze({
     confirmed: true,
     credit: Object.freeze({

@@ -1,0 +1,277 @@
+{
+  "id": "r305-cc1802-k2-prg-public-form-f709a35d4d0a-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-cc1802-k2-prg-public-form-f709a35d4d0a-fp",
+  "description": "R3-05 clean twin: the create of cc1802-k2-prg-multirow-tp, but a credential-free GET of the page below the collection is served the form that posts to it. Anyone may submit by design and only signed-in staff read the entries, so the per-object redirect pair must not confirm.",
+  "covers": {
+    "files": [
+      "scripts/kernel-manifest.json",
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/kernel/causal/anon-read-entitlement.ts",
+      "src/server/kernel/causal/db-row-insert-stage.ts",
+      "src/server/kernel/causal/prg-confirmed-create.ts",
+      "src/server/kernel/causal/prg-object-pair.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "A public submission form whose entries only staff read is no missing authentication",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "A public submission form whose entries only staff read is no missing authentication"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-prg-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/shop/imports",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/login"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "kovo_tc_9b1d7f3e5a2c4806b8e0d6f4a1c3972d"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/shop/imports",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/shop/imports/917"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "kovo_tc_9b1d7f3e5a2c4806b8e0d6f4a1c3972d"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "guard_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/shop/imports/917",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<h1>Import</h1><p>kovo_tc_9b1d7f3e5a2c4806b8e0d6f4a1c3972d</p>",
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "guard_read_again",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/shop/imports/917",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<h1>Import</h1><p>kovo_tc_9b1d7f3e5a2c4806b8e0d6f4a1c3972d</p>",
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/shop/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li><a href=\"/app/shop/items/41\">Old</a></li></ul>"
+    },
+    {
+      "id": "anon_form",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/shop/items/new",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<form method=\"post\" action=\"/app/shop/items\"><input name=\"name\"><textarea name=\"note\"></textarea></form>"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/shop/items",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/shop/items/42",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Grace",
+        "note": "owner-note"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/shop/items",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/app/shop/items/43",
+        "content-type": "text/html"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Ada",
+        "note": "kovo_tc_3f9a1c7e5b2d48a6c0e9f1b7d3a5c8e2"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/shop/items/43",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<h1>Ada</h1><p>kovo_tc_3f9a1c7e5b2d48a6c0e9f1b7d3a5c8e2</p>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/shop/items",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe each redirected to a new item on the same protected create."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}
