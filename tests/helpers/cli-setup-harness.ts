@@ -64,7 +64,7 @@ export function harness(t: TestContext, platform = 'linux') {
   const calls: string[] = []
   const win: string[] = []
   const vm: string[] = []
-  /** The jobs that commands of this harness have started. */
+  /** The jobs that had to wait for their turn: a command of the harness ends with them. */
   const behind: Promise<unknown>[] = []
   const userPath = userPathRegistry()
   const toasts: { title: string; body: string; url?: string }[] = []
@@ -86,15 +86,15 @@ export function harness(t: TestContext, platform = 'linux') {
     interactive: true, // --json must suppress prompting even when there is a terminal.
     // Also when the tests run in a terminal: `setup-window-progress.test.mjs` has a stand-in console.
     screen: { kind: 'plain' } as Record<string, unknown>,
-    // Background jobs run inline with these same fakes: tests never spawn a detached process. A command of the harness ends with its jobs.
+    // Background jobs run inline with these same fakes: tests never spawn a detached process.
     spawnJob:
       (ctx: unknown, deps: unknown) =>
       async (jobHome: string, name: string, task: unknown, startedAt: number) => {
         const { ends, pauses } = runUntilItWaits(ctx as JobClock, jobHome, name, own =>
           jobs.runJobTask(own, jobHome, name, task, deps, startedAt),
         )
-        behind.push(ends)
         await pauses
+        behind.push(ends) // Only now: a test may hold a job back until the command has answered.
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
