@@ -6,7 +6,6 @@
   "description": "R3-05 clean twin: the create of cc1802-k2-prg-multirow-tp, but a credential-free GET of the page below the collection is served the form that posts to it. Anyone may submit by design and only signed-in staff read the entries, so the per-object redirect pair must not confirm.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/causal/anon-create-entitlement.ts",
       "src/server/kernel/causal/anon-read-entitlement.ts",
       "src/server/kernel/causal/db-row-insert-stage.ts",

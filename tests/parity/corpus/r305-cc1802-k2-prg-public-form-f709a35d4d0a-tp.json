@@ -6,7 +6,6 @@
   "description": "R3-05 noisy true positive beside the public-form veto: signed out, the form page below the collection and the new item are refused, and a public landing page serves only a sign-in form and a plain link to the collection. None of it opens the create, so the pair must still confirm.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/causal/anon-create-entitlement.ts",
       "src/server/kernel/causal/anon-read-entitlement.ts",
       "src/server/kernel/causal/db-row-insert-stage.ts",
