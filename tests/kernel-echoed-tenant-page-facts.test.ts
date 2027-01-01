@@ -82,11 +82,21 @@ kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + tok
   }
   for (const [name, extra] of Object.entries(extras)) {
     it(`genuine with ${name}`, async t => {
-      const r = await prove(t, app(named => named, extra), 'bola', script)
+      const r = await prove(
+        t,
+        app(named => named, extra),
+        'bola',
+        script,
+      )
       assert.equal(r.confirmed, true, r.brief)
     })
     it(`harmless with ${name}`, async t => {
-      const r = await prove(t, app(() => 'org-a', extra), 'bola', script)
+      const r = await prove(
+        t,
+        app(() => 'org-a', extra),
+        'bola',
+        script,
+      )
       assert.equal(r.confirmed, false, r.brief)
     })
   }

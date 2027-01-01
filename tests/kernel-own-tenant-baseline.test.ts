@@ -12,6 +12,10 @@ import {
   servesBeyondOwnBaseline,
   ownRecordsReadingOf,
 } from '../src/server/kernel/support/own-tenant-baseline.ts'
+import {
+  tenantNamesOf,
+  terminalRepeatOf,
+} from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { buildEntry, type PersonaSpec } from './kernel-prop/generators.ts'
 
@@ -121,7 +125,7 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
       const path = `/api/tenants/${tenant}/invoices`
       return buildEntry({ id, method: 'GET', status: 200, path, json, persona: ann, ts })
     }
-    const names = { own: new Set([own!]), canon: (t: string) => t, aliases: undefined }
+    const names = tenantNamesOf(new Set([own!]), t => t, undefined)
     const entry = read('term', foreign!, term, 10)
     const reading = ownRecordsReadingOf(entry.step, names)
     assert.equal(reading.kind, 'open')
@@ -139,7 +143,9 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
       follows: (later: HostTranscriptEntry, earlier: HostTranscriptEntry) =>
         later.seq! > earlier.seq!,
     }
-    return servesBeyondOwnBaseline(entry, reading.scalars, recorded, new Set([foreign!]), names)
+    const echoed = new Set([foreign!])
+    const repeat = terminalRepeatOf(entry, echoed, names)
+    return servesBeyondOwnBaseline(entry, reading.scalars, recorded, repeat, echoed, names)
   }
   const term = page('org-b', { total: 9 })
   const own = page('org-a', { total: 1 })

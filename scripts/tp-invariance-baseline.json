@@ -2829,7 +2829,7 @@
     "path_routing.api-version-prefix+redirect_headers.T15-login-next-echo::r305-revoked-session-subset-revived-tp",
     "path_routing.api-version-prefix+redirect_headers.T24-html-404-unused-set-cookie::r305-qa-fp-c60-ed3e973280-pivot-family-c2379a3605bc-tp",
     "path_routing.api-version-prefix+session_status.csrf-request-header::webhook-inline-hmac-tp",
-    "path_routing.api-version-prefix+session_status.rotating-set-cookie::r3-11-cross-tenant-read-tp",
+    "path_routing.api-version-prefix+session_status.rotating-set-cookie::r305-own-tenant-baseline-total-tp",
     "path_routing.api-version-prefix::c-bind-2b-v8-cache-bleed-own-principal-tp",
     "path_routing.api-version-prefix::r305-c60-c2a9b0e7b3-over-refund-above-split-tenders-tp",
     "path_routing.api-version-prefix::r305-c60whk-review-control-signature-replayed-tp",

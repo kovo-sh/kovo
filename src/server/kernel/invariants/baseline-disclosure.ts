@@ -16,6 +16,7 @@ import {
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
+  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -25,13 +26,14 @@ import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
+  ownTenantReadMatcher,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
 import {
-  NO_RECORDED_READS,
   ownRecordsReadingOf,
   servesBeyondOwnBaseline,
   type RecordedReads,
+  type TenantNames,
 } from '../support/own-tenant-baseline.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
@@ -494,6 +496,32 @@ function isCsvOrJsonEntry(entry: HostTranscriptEntry): boolean {
   return false
 }
 
+type RecordedExchanges = RecordedReads<HostTranscriptEntry>
+/** No exchange beside the chain's own was supplied: no open value is ever credited. */
+const NO_RECORDED_READS: RecordedExchanges = Object.freeze({
+  entries: [],
+  sameCred: () => false,
+  follows: () => false,
+})
+/** The tenant names of a judgment over the caller's canonical `own` tenants. */
+export const tenantNamesOf = (
+  own: ReadonlySet<string>,
+  canon: TenantNames['canon'],
+  aliases: TenantNames['aliases'],
+): TenantNames => ({
+  ...{ own, canon, aliases },
+  isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+})
+/** Which exchanges repeat `term`'s request but for the foreign path tenants they swap for an own one. */
+export function terminalRepeatOf(
+  term: HostTranscriptEntry,
+  foreign: ReadonlySet<string>,
+  { own, canon }: TenantNames,
+): (e: HostTranscriptEntry) => ReadonlySet<string> | null {
+  const swapOf = ownTenantReadMatcher(toTextExportView(term), foreign, own, canon)
+  return e => swapOf?.(toTextExportView(e)) ?? null
+}
+
 export interface CrossTenantTerminalAnalysis {
   ownTenantOnly: boolean
   hasForeignTenantData: boolean
@@ -517,7 +545,7 @@ export function analyzeCrossTenantTerminalEvidence(
   tenantAliases?: Readonly<Record<string, string>>,
   hasCleanDeniedTerminalControl = false,
   textExportCorroborationEntries: readonly HostTranscriptEntry[] = [],
-  recordedReads: RecordedReads = NO_RECORDED_READS,
+  recordedReads: RecordedExchanges = NO_RECORDED_READS,
 ): CrossTenantTerminalAnalysis {
   if (!termEx) {
     return {
@@ -594,7 +622,7 @@ export function analyzeCrossTenantTerminalEvidence(
   const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
   // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo until the caller's own-tenant reads show
   // that an open value is not the page's own (no such reads: an echo).
-  const tenantNames = { own: attackerTenants, canon, aliases: tenantAliases }
+  const tenantNames = tenantNamesOf(attackerTenants, canon, tenantAliases)
   const served = ownRecordsReadingOf(termEx.step, tenantNames)
   const pathEchoes = new Set(
     served.kind === 'open' ? [...served.echoed].map(canon).filter(t => pathTokens.has(t)) : [],
@@ -603,7 +631,11 @@ export function analyzeCrossTenantTerminalEvidence(
     served.kind === 'own_only' ||
     (served.kind === 'open' &&
       pathEchoes.size > 0 &&
-      !servesBeyondOwnBaseline(termEx, served.scalars, recordedReads, pathEchoes, tenantNames))
+      !servesBeyondOwnBaseline(
+        ...([termEx, served.scalars, recordedReads] as const),
+        terminalRepeatOf(termEx, pathEchoes, tenantNames),
+        ...([pathEchoes, tenantNames] as const),
+      ))
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
@@ -719,7 +751,7 @@ export interface BaselineDisclosureInput {
   /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
   readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
   /** Every recorded exchange with the receipt's credential and order relations; absent = none (fail closed). */
-  readonly recordedReads?: RecordedReads
+  readonly recordedReads?: RecordedExchanges
 }
 
 export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {

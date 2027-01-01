@@ -99,10 +99,14 @@ const read = (id: string, path: string, json: unknown, ts: number): HostTranscri
 const DIRECTORY = read('dir', '/api/directory', { orgs: [{ id: 'o_7', tenant_id: 'org-b' }] }, 1)
 const PATH = '/api/tenants/org-b/invoices'
 /** The reads the host sends after the terminal: the own-tenant page twice, then the terminal's request again. */
-const readsOf = (own: unknown, json: unknown, path: string): RecordedReads => {
+const readsOf = (own: unknown, json: unknown, path: string): RecordedReads<HostTranscriptEntry> => {
   const ownPath = path.replace('org-b', 'org-a')
   return {
-    entries: [read('own_1', ownPath, own, 3), read('own_2', ownPath, own, 4), read('again', path, json, 5)],
+    entries: [
+      read('own_1', ownPath, own, 3),
+      read('own_2', ownPath, own, 4),
+      read('again', path, json, 5),
+    ],
     sameCred: (a, b) => a.actorPersona === b.actorPersona,
     follows: (later, earlier) => later.seq! > earlier.seq!,
   }
@@ -111,7 +115,7 @@ const judge = (
   json: unknown,
   upstream: readonly HostTranscriptEntry[] = [DIRECTORY],
   path = PATH,
-  reads?: RecordedReads,
+  reads?: RecordedReads<HostTranscriptEntry>,
 ) =>
   analyzeCrossTenantTerminalEvidence(
     read('term', path, json, 2),
@@ -146,7 +150,7 @@ const ownPage = (v: unknown): unknown => {
 }
 /** The response alone is open: it confirms beside a differing own-tenant page, never without one or beside an equal one. */
 const confirmedBesideOwnPage = (name: string, json: unknown): void => {
-  const verdict = (reads?: RecordedReads) => {
+  const verdict = (reads?: RecordedReads<HostTranscriptEntry>) => {
     const r = judge(json, [DIRECTORY], PATH, reads)
     return [r.ownTenantOnly, r.crossTenantSatisfied]
   }
@@ -276,10 +280,18 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
         { id: 'd_2', title: 'y', tenant_id: 'org-b' },
       ],
     })
-    confirmedBesideOwnPage('settings with a viewer', { tenant_id: 'org-b', api_key: 'example-value', viewer })
+    confirmedBesideOwnPage('settings with a viewer', {
+      tenant_id: 'org-b',
+      api_key: 'example-value',
+      viewer,
+    })
     const rows = [{ id: 'inv_2', amount_cents: 5 }]
     confirmedBesideOwnPage('unmarked rows, viewer', { tenant_id: 'org-b', viewer, invoices: rows })
-    confirmedBesideOwnPage('name in meta, viewer', { meta: { tenant_id: 'org-b' }, viewer, invoices: rows })
+    confirmedBesideOwnPage('name in meta, viewer', {
+      meta: { tenant_id: 'org-b' },
+      viewer,
+      invoices: rows,
+    })
   })
 
   it('confirms a foreign record whatever its key, id, status or list is called', () => {
@@ -420,8 +432,16 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
       constructor: { id: 'c_2', points: 5 },
       rows: [A],
     })
-    confirmedBesideOwnPage('prototype', { tenant_id: 'org-b', prototype: { id: 'p_2', notes: 'x' }, rows: [A] })
-    confirmedBesideOwnPage('zeros', { tenant_id: 'org-b', monthly_totals: [0, 0, 0], invoices: [A] })
+    confirmedBesideOwnPage('prototype', {
+      tenant_id: 'org-b',
+      prototype: { id: 'p_2', notes: 'x' },
+      rows: [A],
+    })
+    confirmedBesideOwnPage('zeros', {
+      tenant_id: 'org-b',
+      monthly_totals: [0, 0, 0],
+      invoices: [A],
+    })
   })
 
   it('reads a sensitive key as the wire spells it, never through a case fold', () => {

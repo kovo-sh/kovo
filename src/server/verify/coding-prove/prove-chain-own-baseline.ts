@@ -10,6 +10,7 @@
  * but the finding.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { tenantNamesOf } from '../../kernel/invariants/baseline-disclosure.ts'
 import { ownRecordsReadingOf } from '../../kernel/support/own-tenant-baseline.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -64,7 +65,7 @@ function baselineDueOf(
   if (tenant === null) return null
   const reading = ownRecordsReadingOf(
     { body: terminal.responseBody, responseHeaders: terminal.responseHeaders },
-    { own: new Set([tenant.trim().toLowerCase()]), canon: t => t, aliases: undefined },
+    tenantNamesOf(new Set([tenant.trim().toLowerCase()]), t => t, undefined),
   )
   if (reading.kind !== 'open') return null
   const ownUrl = ownTenantUrlOf(core.targetOrigin, terminal, reading.echoed, tenant)
