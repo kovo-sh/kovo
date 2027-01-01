@@ -194,12 +194,20 @@ function viewApp(rolls = false) {
   return { handler }
 }
 
+interface GuestPage {
+  readonly guest?: 200 | 401
+  readonly isSamePage?: boolean
+}
 /**
  * Two cookies, `sid` and `view`, both turned on every answer. `either_half`: together they are the session, and the feed
  * shows any member the notes (the flaw). A status: `sid` is the session and `view` a preference every member has; the check
  * page answers a member without one with that status and no name, and only the `detail` view of a record has the notes.
+ * `guest` is what the check page answers a caller it does not know; `isSamePage`: a member without a view gets that body.
  */
-function guestPageApp(withoutView: 'either_half' | number) {
+function guestPageApp(
+  withoutView: 'either_half' | number,
+  { guest = 200, isSamePage = false }: GuestPage = {},
+) {
   const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
   const halves = new Map<string, string>(USERS.map(u => [SID[u], `start.${u}`]))
   const docs: { id: string; owner: User; notes: string }[] = []
@@ -233,10 +241,10 @@ function guestPageApp(withoutView: 'either_half' | number) {
       res.end(JSON.stringify(body))
     }
     if (pathname === '/api/me') {
-      if (!user) return reply(200, { guest: true })
+      if (!user) return reply(guest, { guest: true })
       if (isSplit || view !== null) return reply(200, { id: `user-${user}` })
       unnamed.push(withoutView)
-      return reply(withoutView, { hint: 'choose a view' })
+      return reply(withoutView, isSamePage ? { guest: true } : { hint: 'choose a view' })
     }
     if (!user) return reply(401, { error: 'unauthorized' })
     if (req.method === 'POST') {
@@ -489,19 +497,35 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.deepEqual(companions, [])
       assert.deepEqual(standings, ['alice refuted', 'bob refuted'], 'asked once per persona')
     })
-  it('TP twin: a session split over two cookies confirms where the check page serves a signed-out caller a 200', async t => {
-    const rt = await rig(t, guestPageApp('either_half'), threeCookies)
+  it('TP twin: a session split over two cookies confirms where the check page turns a signed-out caller away', async t => {
+    const rt = await rig(t, guestPageApp('either_half', { guest: 401 }), threeCookies)
     const out = await rt.kernel.runProofScript(FIELD)
     assert.equal(out.confirmed, true, why(out))
     const { companions, standings } = custodyOf(rt)
     assert.deepEqual([...new Set(standings)].sort(), ['alice proven', 'bob proven'])
-    assert.ok(companions.some(c => c.necessityProofs?.every(p => p.status === 200)))
+    assert.ok(companions.some(c => c.necessityProofs?.every(p => p.status === 401)))
+  })
+  // A `200` without a name looks the same when only a view is missing, so this real leak is given up.
+  it('a session split over two cookies stays unconfirmed where the check page serves a signed-out caller a 200', async t => {
+    const rt = await rig(t, guestPageApp('either_half'), threeCookies)
+    const out = await rt.kernel.runProofScript(FIELD)
+    assert.equal(out.confirmed, false, why(out))
+    const { companions, standings } = custodyOf(rt)
+    assert.deepEqual(companions, [])
+    assert.deepEqual([...new Set(standings)].sort(), ['alice refuted', 'bob refuted'])
   })
   // Without the view the check page gives no name, though the session is alive: that is not a signed-out caller's answer.
-  for (const status of [200, 204, 302, 400, 403, 404, 407, 408, 425, 429, 503])
+  const absences: readonly (readonly [number, GuestPage])[] = [
+    ...[200, 204, 302, 400, 403, 404, 407, 408, 425, 429, 503].flatMap(status =>
+      ([200, 401] as const).map(guest => [status, { guest }] as const),
+    ),
+    [200, { guest: 200, isSamePage: true }],
+    [401, { guest: 200 }],
+  ]
+  for (const [status, page] of absences)
     for (const lead of [0, 1, 2])
-      it(`clean twin: a turning view whose absence is answered with ${status} and no name is refuted (${lead} reads before)`, async t => {
-        const app = guestPageApp(status)
+      it(`clean twin: a turning view whose absence is answered with ${status} and no name is refuted (${lead} reads before, ${JSON.stringify(page)})`, async t => {
+        const app = guestPageApp(status, page)
         const rt = await rig(t, app, threeCookies)
         const turns = "await kovo.user(b.id).fetch('/api/none')\n".repeat(lead)
         const script = fieldScope.replace("await kovo.control('beforeRead'", `${turns}$&`)
@@ -744,17 +768,22 @@ describe('the kernel reads a companion renewal', () => {
     const b = sealWireAuthCustody({ kind: 'projected', custody: raw })?.hostPersonaBinding
     assert.deepEqual(b, { kind: 'persona', personaHandle: 'bob', atomHmacs: ['dark'] }, 'null')
   })
-  it('seals several renewed cookies only where each read was answered as a signed-out caller', () => {
-    const cookieOf = (name: string) => ({
-      ...{ name, valueHmac: h(`${name}-0`), rootHmac: h(`${name}-root`) },
-    })
-    const split = (status: unknown) => {
+  it('seals several renewed cookies only where each read was answered with a 401', () => {
+    interface Asked {
+      readonly first?: unknown
+      readonly view?: string
+      readonly carrier?: unknown
+    }
+    const split = (status: unknown, { first = 401, view = 'view-0', ...sent }: Asked = {}) => {
+      const cookieOf = (name: string) => ({
+        ...{ name, valueHmac: h(name === 'view' ? view : `${name}-0`), rootHmac: h(`${name}-root`) },
+      })
       const proofs = [
-        ['sid', 'view', 401],
+        ['sid', 'view', first],
         ['view', 'sid', status],
       ].map(([withheld, other, answered]) => ({
         ...{ withheld: cookieOf(String(withheld)), renewed: [cookieOf(String(other))] },
-        steady: [{ name: 'theme', valueHmac: h('dark') }],
+        steady: [{ name: 'theme', valueHmac: h('dark'), ...sent }],
         ...{ status: answered, proofExchangeId: `read-without-${String(withheld)}` },
       }))
       const companionRenewal = {
@@ -774,7 +803,23 @@ describe('the kernel reads a companion renewal', () => {
       return c.hostPersonaBinding.companionRenewal !== undefined
     }
     const every = Array.from({ length: 1000 }, (_, status) => status)
-    assert.deepEqual(every.filter(split), [200, 401])
+    assert.deepEqual(
+      every.filter(status => split(status)),
+      [401],
+    )
+    assert.deepEqual(
+      every.filter(status => split(401, { first: status })),
+      [401],
+    )
+    assert.deepEqual(
+      every.filter(status => split(status, { first: status })),
+      [401],
+    )
+    for (const view of ['sid-root', 'view-root', 'dark', 'sid-0'])
+      assert.equal(split(401, { view }), false, `asked at ${view}`)
+    assert.equal(split(401, { carrier: 'cookie' }), true)
+    for (const carrier of ['header', 'query', 'body', '', null, 1])
+      assert.equal(split(401, { carrier }), false, `steady in ${String(carrier)}`)
     for (const status of [undefined, null, '401', 401.5, -401, NaN, 'toString', [401]])
       assert.equal(split(status), false, String(status))
   })

@@ -211,11 +211,11 @@ export interface NecessityCookie {
 }
 
 /**
- * How an app answers a caller it does not know: a `401`, or the page itself without a name. No other status shows that a
- * cookie is the login: an outage, a limit, a timeout (`408`) or a proxy (`407`) answers for the app, and a `400`, `403`,
- * `404` or redirect may just as well be about a preference or an anti-forgery cookie that is missing.
+ * How an app says it does not know the caller. No other status shows that a cookie is the login: a page without a name
+ * (`200`), a `400`, `403`, `404` or redirect may be about a missing preference or anti-forgery cookie, and an outage, a
+ * limit, a timeout (`408`) or a proxy (`407`) answers for the app.
  */
-export type NecessityStatus = 200 | 401
+export type NecessityStatus = 401
 
 /**
  * What the host's identity read `proofExchangeId` carried when it left out one renewed cookie, `withheld`: every steady

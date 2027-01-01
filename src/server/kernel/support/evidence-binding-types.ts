@@ -148,17 +148,19 @@ const sealNecessityCookie = (c: Readonly<Record<string, unknown>>): NecessityCoo
         ...{ name: c.name, valueHmac: c.valueHmac, rootHmac: c.rootHmac },
       }) as NecessityCookie)
     : null
-/** The {@link NecessityStatus} values. Any other status may come from a proxy, a limit or a missing preference. */
-const SIGNED_OUT: Readonly<Record<NecessityStatus, true>> = Object.freeze({ 200: true, 401: true })
-const isSignedOut = (status: unknown): status is NecessityStatus =>
-  typeof status === 'number' && Object.hasOwn(SIGNED_OUT, status)
+/** The one {@link NecessityStatus}. Any other status may come from a proxy, a limit or a missing preference. */
+const UNAUTHENTICATED: NecessityStatus = 401
 function sealNecessityProof(p: Readonly<Record<string, unknown>>): NecessityProof | null {
   const withheld = isRecord(p.withheld) ? sealNecessityCookie(p.withheld) : null,
     renewed = sealAll(p.renewed, sealNecessityCookie),
-    steady = sealAll(p.steady, c => sealAtom({ carrier: 'cookie', ...c })),
+    steady = sealAll(p.steady, c =>
+      c.carrier === undefined || c.carrier === 'cookie'
+        ? sealAtom({ ...c, carrier: 'cookie' })
+        : null,
+    ),
     { status, proofExchangeId } = p
   if (!withheld || !renewed || !steady || !nonBlank(proofExchangeId)) return null
-  if (!isSignedOut(status)) return null
+  if (status !== UNAUTHENTICATED) return null
   const sent = steady.map(({ name, valueHmac }) => Object.freeze({ name, valueHmac }))
   return Object.freeze({
     ...{ withheld, renewed, steady: Object.freeze(sent), status, proofExchangeId },
@@ -170,7 +172,7 @@ const bagOf = (xs: readonly (readonly string[])[]): string =>
 /**
  * Seal the reads that showed each of several renewed `cookies` is needed: one stored read per cookie, that left out this
  * one and carried every steady cookie at its value on this hop and every other renewed one, under one value each in all of
- * them, and was answered as a signed-out caller. Without a whole set a mere preference may ride among them, and every rule
+ * them, and was answered with a `401`. Without a whole set a mere preference may ride among them, and every rule
  * that reads the sealed session would take its turns for the session's. Anything else: `null`.
  */
 function sealNecessity(
@@ -189,8 +191,9 @@ function sealNecessity(
     beside = bagOf(steady.map(a => [a.name, a.valueHmac]))
   if (bagOf(all.map(c => [c.name])) !== names || bagOf(all.map(c => [c.rootHmac])) !== roots)
     return null
-  const values = new Set<string>([...all.map(c => c.valueHmac), ...steady.map(a => a.valueHmac)])
-  if (values.size !== all.length + new Set(steady.map(a => a.valueHmac)).size) return null
+  const fixed = new Set<string>([...rootHmacs, ...steady.map(a => a.valueHmac)])
+  if (new Set(all.map(c => c.valueHmac)).size !== all.length) return null
+  if (all.some(c => fixed.has(c.valueHmac))) return null
   const isWhole = proofs.every(
     p =>
       bagOf([p.withheld, ...p.renewed].map(keyOf)) === bagOf(all.map(keyOf)) &&
