@@ -98,8 +98,7 @@ const headerOf = (ex: Pick<BodyExchange, 'requestHeaders'>, name: string): strin
 
 /** The request's own framing headers declare a body (RFC 9112 §6), whatever the record kept of it. */
 const declaresBody = (ex: BodyExchange): boolean =>
-  Number(headerOf(ex, 'content-length') ?? 0) > 0 ||
-  headerOf(ex, 'transfer-encoding') !== undefined
+  Number(headerOf(ex, 'content-length') ?? 0) > 0 || headerOf(ex, 'transfer-encoding') !== undefined
 
 /**
  * A byte-transport body as sent: `multipart` parts that are all plain text fields are the form, in order. One binary or

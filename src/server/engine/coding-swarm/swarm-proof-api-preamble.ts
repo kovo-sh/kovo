@@ -76,7 +76,7 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   The host settles every oracle its sealed facts admit; contradicting ones reject premise_conflict.
   Omit witness unless the round is one of these ({ kind } only):
   - 'handle_squat': the attacker claimed a handle first: control attackerClaim | commit
-  - 'identity_binding': a link / invite binds the signed-in caller to another principal (anonymous caller: omit it)
+  - 'identity_binding': a link / invite binds the signed-in caller to another
   - 'self_grant': the probe raises its own role: params restrictedWritePath, selfIdentityPath
   - 'secondary_fk': the probe names another tenant's object: params fkLeafPath
   - 'field_scope': the probe reaches a forbidden field of an object it may access

@@ -158,7 +158,9 @@ export function settleIdentityBindingCall(
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,
   )
-  const unsigned = [arms.probe, arms.afterRead].filter(ex => ex !== undefined && isCredentialFree(ex))
+  const unsigned = [arms.probe, arms.afterRead].filter(
+    ex => ex !== undefined && isCredentialFree(ex),
+  )
   if (result.confirmed || unsigned.length === 0) return result
   core.onCounter?.('coding_prove.identity_binding.credential_free_rerouted')
   const steps = unsigned.map(ex => stepOf(state.exchanges, ex!)).join(', ')

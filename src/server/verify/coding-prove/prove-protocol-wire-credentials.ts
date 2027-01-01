@@ -211,7 +211,8 @@ function requestCarriersOf(
 function formFieldValuesOf(ex: ScriptRequest): string[] {
   const reading = requestBodyViewOf(ex)
   return reading.kind === 'decoded' && reading.body.format === 'form'
-    ? reading.body.pairs.map(([, v]) => v) : []
+    ? reading.body.pairs.map(([, v]) => v)
+    : []
 }
 
 /** Texts of a script request a value it sent occurs in: path + query, every script-set header, body (also decoded). */

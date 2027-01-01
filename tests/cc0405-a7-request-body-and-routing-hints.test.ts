@@ -65,7 +65,9 @@ describe('a) request body reading', () => {
     const form = read('role=admin', { 'content-type': FORM })
     assert.ok(form.kind === 'decoded' && form.body.format === 'form')
     assert.deepEqual(form.body.pairs, [['role', 'admin']])
-    assert.deepEqual(read('role=admin', { 'content-type': 'text/plain' }), { kind: 'opaque_binary' })
+    assert.deepEqual(read('role=admin', { 'content-type': 'text/plain' }), {
+      kind: 'opaque_binary',
+    })
     for (const unread of [
       read('', { 'Content-Length': '12' }),
       read(undefined, { 'transfer-encoding': 'chunked' }),
@@ -99,7 +101,9 @@ describe('a) request body reading', () => {
       if (req.method === 'PATCH' && raw.startsWith('{')) {
         const body = JSON.parse(raw) as Record<string, unknown>
         if (typeof body['bio'] === 'string') user['bio'] = body['bio']
-        const proto = Object.getOwnPropertyDescriptor(body, '__proto__')?.value as object | undefined
+        const proto = Object.getOwnPropertyDescriptor(body, '__proto__')?.value as
+          | object
+          | undefined
         if (path.startsWith('/vuln') && proto) Object.assign(user, proto)
       }
       if (req.method !== 'POST') users.set(path, user)
@@ -135,7 +139,7 @@ describe('a) request body reading', () => {
     ] as const) {
       const out = await prove('vuln', init)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'protocol_state_param_malformed', out.hint)
+      assert.equal(out.reasonCode, 'protocol_state_param_malformed', out.hint ?? '')
       assert.match(out.hint ?? '', said)
     }
   })
@@ -200,7 +204,10 @@ describe('b) derived_copy: one followed redirect chain is one hop', () => {
   it('a write chain acts in its last write, a read chain in its final read', () => {
     const after = read(4, '/docs/a9')
     const landed = ex(3, { roleTag: 'probe', pathAndQuery: '/docs/a9' })
-    assert.deepEqual(bound(ex(2, { ...clone, ...to(303, '/docs/a9') }), landed, after), ['x2', 'x4'])
+    assert.deepEqual(bound(ex(2, { ...clone, ...to(303, '/docs/a9') }), landed, after), [
+      'x2',
+      'x4',
+    ])
     const moved = ex(3, { ...clone, pathAndQuery: '/v2/docs/b1/clone', status: 201 })
     const kept = ex(2, { ...clone, ...to(307, '/v2/docs/b1/clone') })
     assert.deepEqual(bound(kept, moved, after), ['x3', 'x4'])
@@ -275,11 +282,11 @@ describe('b) derived_copy: one followed redirect chain is one hop', () => {
       })
     const vuln = await prove()
     assert.equal(vuln.confirmed, false)
-    assert.equal(vuln.reasonCode, 'effect_policy_open', vuln.hint)
+    assert.equal(vuln.reasonCode, 'effect_policy_open', vuln.hint ?? '')
     clean = true
     const twin = await prove()
     assert.equal(twin.confirmed, false)
-    assert.equal(twin.reasonCode, 'probe_not_ok_or_empty_data', twin.hint)
+    assert.equal(twin.reasonCode, 'probe_not_ok_or_empty_data', twin.hint ?? '')
   })
 })
 
@@ -287,7 +294,13 @@ describe('c) changed mint handle', () => {
   const handle = '__KOVO_MINT_0123456789abcdef__'
   const seed: ProveCanaryMint[] = [{ ...SEED[0]!, handle }]
   const setup = (body: string, usedHandles: string[] = []) =>
-    ex(1, { method: 'POST', roleTag: 'victimSetup', status: 400, rawRequestBody: body, usedHandles })
+    ex(1, {
+      method: 'POST',
+      roleTag: 'victimSetup',
+      status: 400,
+      rawRequestBody: body,
+      usedHandles,
+    })
 
   it('a changed handle gets the format hint; an unsent one keeps the read-only pivot', () => {
     const changed = missingOwnerCanaryDiagnostic(seed, [setup(handle.toLowerCase())])
@@ -334,7 +347,10 @@ describe('d) identity_binding with no signed-in caller', () => {
     const guest = await prove('kovo.users.anon')
     assert.equal(guest.confirmed, false, 'the hint never loosens the verdict')
     assert.equal(guest.reasonCode, signedIn.reasonCode)
-    assert.match(guest.hint ?? '', /\[probe\] HTTP 200.* sent no credential: .*missing_authentication/s)
+    assert.match(
+      guest.hint ?? '',
+      /\[probe\] HTTP 200.* sent no credential: .*missing_authentication/s,
+    )
     assert.ok((rt.counters()[COUNTER] ?? 0) > 0)
   })
 })
@@ -351,6 +367,9 @@ describe('e) file_boundary mode of a snapshotting read', () => {
   it('the baseline arm keeps it a read, and the note says so', () => {
     assert.deepEqual(modes('baseline'), [null])
     assert.deepEqual(modes(), ['out_of_root_write'])
-    assert.match(fileBoundary.spec.note ?? '', /kovo\.control\('baseline', fn\) too: .*out_of_root_write/)
+    assert.match(
+      fileBoundary.spec.note ?? '',
+      /kovo\.control\('baseline', fn\) too: .*out_of_root_write/,
+    )
   })
 })
