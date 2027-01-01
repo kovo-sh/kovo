@@ -31,7 +31,7 @@ import {
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import type { DecodedSentinelScan } from '../support/decoded-sentinel-scan.ts'
+import { scanFacts, type DecodedSentinelScan } from '../support/decoded-sentinel-scan.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import {
   decodeComponentOrNull,
@@ -411,8 +411,11 @@ export function assessFileBoundaryAsyncReadback(
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
   if (readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs]) !== null)
     return no('control_surface_mismatch', { ...cite(v0), detail: 'readback_id_not_from_variant' })
-  const leaked = cs.find(x => probes.scan(x).kind !== 'absent')
-  if (leaked) return no('sentinel_in_baseline', cite(leaked))
+  for (const x of cs) {
+    const scan = probes.scan(x)
+    if (scan.kind !== 'absent')
+      return no('sentinel_in_baseline', { ...cite(x), ...scanFacts(scan) })
+  }
   const settledControl = cs[cs.length - 1]!
   if (!exchangeSucceeded(settledControl))
     return no('baseline_not_2xx', { status: settledControl.status })

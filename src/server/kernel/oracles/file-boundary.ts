@@ -70,11 +70,11 @@ import {
   headerText,
   hexCarries,
   scanDecodedSentinel,
+  scanFacts,
   scanText,
   sentinelForms,
   variantCarriesSentinel,
   type BodyScan,
-  type DecodedSentinelScan,
   type SentinelForms,
 } from '../support/decoded-sentinel-scan.ts'
 import {
@@ -803,10 +803,6 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
       : {}),
   })
 }
-
-/** What a reject cites of a scan that did not show absence: the gap of an opaque one. */
-const scanFacts = (scan: DecodedSentinelScan): Evidence =>
-  scan.kind === 'opaque' ? { opaque: scan.why } : {}
 
 /** Sentinel / recording predicates of one read-mode sentinel (shared with the async readback admission). */
 const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => {

@@ -186,6 +186,9 @@ export type DecodedSentinelScan =
   | { readonly kind: 'present' }
   | { readonly kind: 'absent'; readonly basis: 'exhaustive_decoded' }
   | { readonly kind: 'opaque'; readonly why: SentinelOpacity }
+/** What a reject cites of a scan that did not show absence: the gap of an opaque one. */
+export const scanFacts = (scan: DecodedSentinelScan): { readonly opaque?: SentinelOpacity } =>
+  scan.kind === 'opaque' ? { opaque: scan.why } : {}
 const PRESENT: DecodedSentinelScan = Object.freeze({ kind: 'present' })
 const ABSENT: DecodedSentinelScan = Object.freeze({ kind: 'absent', basis: 'exhaustive_decoded' })
 const opaque = (why: SentinelOpacity): DecodedSentinelScan => Object.freeze({ kind: 'opaque', why })
