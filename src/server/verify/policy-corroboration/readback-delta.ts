@@ -14,8 +14,10 @@
  *   - a leaf of that object, or of another principal's object that an earlier write put into the container the probe acted
  *     on (`isHeldByActedContainer`), that stood still over two reads before the probe, with no write between them, and shows
  *     another value after it (`movedLeavesOf`);
- *   - an entry appended to a counterparty's unchanged collection when the probe passed its destination path and the two
- *     pre-probe views agree in full (`quietAppendOf`).
+ *   - a change of a counterparty's list whose two views before the probe agree in full (`quietChangeOf`): entries added to
+ *     or gone from the collection whose path the probe passed, or the one entry the probe named by its id gone or changed.
+ *
+ * A list that only changed its order is no delta under any of them (`isOnlyReordered`).
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
  * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
@@ -26,7 +28,6 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { splitPathTail } from '../../core/url/host-marker-path.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
-import { isRecord } from '../../protocol/wire-error.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
 import {
   foldStatus,
@@ -49,6 +50,14 @@ import {
   attestsPostRead,
   type KisZeroMutationPostPlane,
 } from '../replay/kis-zero-mutation-post-codec.ts'
+import {
+  changedEntryOf,
+  collectionChangeOf,
+  idTextOf,
+  runLeavesOf,
+  textOf,
+  vanishedEntryOf,
+} from './collection-delta.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { completeBinaryOf } from './opaque-mint-carrier.ts'
@@ -151,6 +160,13 @@ export const pathIdsOf = (f: KisFact): readonly string[] => {
   return pathSegmentsOf(f.path).flatMap((seg, i) => (folded[i] === ':id' ? [`${i}:${seg}`] : []))
 }
 
+/** Every id the probe names: in its path, its query or its body. */
+export const probedIdsOf = (probe: KisFact): ReadonlySet<string> =>
+  new Set([
+    ...pathIdsOf(probe).map(id => id.slice(id.indexOf(':') + 1).toLowerCase()),
+    ...(sentScalarsOf(probe) ?? []).flatMap(([, value]) => idTextOf(value) || []),
+  ])
+
 /**
  * The arguments a multiplexed call passed, sorted, scalars as text (`id: 7` is `id: "7"`). GraphQL decodes them under
  * their root field (`deleteitem.id`), beside the bare variables: only the former are arguments, compared without the
@@ -236,34 +252,36 @@ export function actedObjectOf(
   return tie === 'stated' || tie === least ? 'sent_id' : 'unnamed'
 }
 
-/** A sent absolute path names the collection view, directly or through its query selector. */
+/** A REST or multiplexed path as a request passes it. */
+const isPathValue = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 1 && value.startsWith('/') && !value.startsWith('//')
+
+const hasRepeatedQueryNames = (f: KisFact): boolean => {
+  const query = new URLSearchParams(splitPathTail(pathAndQueryOf(f))[1])
+  return new Set(query.keys()).size !== query.size
+}
+
+/**
+ * The probe sent the path of the collection `read` shows: the one path the read passed in its query or body, or its own
+ * address when it passed none. A `POST` address may serve every operation, so alone it names no collection.
+ */
 function namesReadDestination(read: KisFact, probe: KisFact): boolean {
-  const decoded = decodedRequestOf(probe)
-  if (decoded.transport !== 'rest' || decoded.fidelity.kind !== 'exact') return false
-  if (decodedRequestOf(read).transport !== 'rest' || carriesBrokerCutMark(probe.requestHeaders))
-    return false
-  const args = objectArgsOf(probe, decoded)
-  if (args === null) return false
-  const queryOf = (f: KisFact) => new URLSearchParams(splitPathTail(pathAndQueryOf(f))[1])
-  const hasRepeatedNames = (query: URLSearchParams): boolean =>
-    new Set(query.keys()).size !== query.size
-  const query = queryOf(read)
-  if (hasRepeatedNames(query) || hasRepeatedNames(queryOf(probe))) return false
-  const isPath = (value: unknown): value is string =>
-    typeof value === 'string' &&
-    value.length > 1 &&
-    value.startsWith('/') &&
-    !value.startsWith('//')
-  const selectors = [...new Set([...query.values()].filter(isPath))]
-  const destination =
-    selectors.length === 0
-      ? pathAndQueryOf(read)
-      : selectors.length === 1
-        ? selectors[0]
-        : undefined
+  const [asked, sent] = [decodedRequestOf(read), decodedRequestOf(probe)]
+  if (asked.fidelity.kind !== 'exact' || sent.fidelity.kind !== 'exact') return false
+  if (carriesBrokerCutMark(probe.requestHeaders)) return false
+  if (hasRepeatedQueryNames(read) || hasRepeatedQueryNames(probe)) return false
+  const [selecting, passed] = [objectArgsOf(read, asked), objectArgsOf(probe, sent)].map(args =>
+    args === null ? null : scalarsWithinCeiling(args),
+  )
+  if (!selecting || !passed) return false
+  const selectors = new Set(selecting.map(([, value]) => value).filter(isPathValue))
+  const isOwnAddress = asked.transport === 'rest' && asked.isReadOperation
+  if (selectors.size === 0 && isOwnAddress) selectors.add(pathAndQueryOf(read))
+  const [destination, ...others] = selectors
   return (
-    isPath(destination) &&
-    scalarsWithinCeiling(args)?.some(([, value]) => value === destination) === true
+    isPathValue(destination) &&
+    others.length === 0 &&
+    passed.some(([, value]) => value === destination)
   )
 }
 
@@ -329,7 +347,6 @@ function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
   }
 }
 
-const textOf = (value: ScalarLeaf[1]): string => String(value).trim().toLowerCase()
 const pathKey = (path: ScalarLeaf[0]): string => JSON.stringify(path)
 
 /**
@@ -395,8 +412,8 @@ function movedLeavesOf(
     .map(([path]) => path.join('.'))
 }
 
-/** The complete JSON state of a served read, with exact numerals or duplicate keys left uncredited. */
-function appendViewOf(f: KisFact): unknown {
+/** The complete JSON state of a served read, with exact numerals, duplicate keys or a body past the ceiling left uncredited. */
+function jsonViewOf(f: KisFact): unknown {
   if (
     !isPlainOkStatus(f.status) ||
     carriesBrokerCutMark(f.responseHeaders) ||
@@ -404,39 +421,19 @@ function appendViewOf(f: KisFact): unknown {
   )
     return undefined
   const body = wireBodyOf(f.responseBody ?? f.responseJson)
-  if (body.kind === 'json_unique' && body.wire.exactNumerals.size === 0) return body.wire.value
-  if (body.kind === 'pre_parsed_lossy') return body.value
-  return undefined
+  const view =
+    body.kind === 'json_unique' && body.wire.exactNumerals.size === 0
+      ? body.wire.value
+      : body.kind === 'pre_parsed_lossy'
+        ? body.value
+        : undefined
+  return view === undefined || scalarsWithinCeiling(view) === null ? undefined : view
 }
 
-/** The new entries at the end of existing arrays, provided the rest of the document is intact. */
-function appendedLeavesOf(was: unknown, now: unknown): string[] {
-  const appended: ScalarLeaf[] = []
-  const sameExceptAppend = (before: unknown, after: unknown, path: ScalarLeaf[0]): boolean => {
-    if (isDeepStrictEqual(before, after)) return true
-    if (Array.isArray(before) && Array.isArray(after)) {
-      if (
-        before.length > after.length ||
-        !before.every((item, i) => isDeepStrictEqual(item, after[i]))
-      )
-        return false
-      for (let i = before.length; i < after.length; i++)
-        scalarLeaves(after[i], [...path, String(i)], appended)
-      return true
-    }
-    if (!isRecord(before) || !isRecord(after)) return false
-    const keys = Object.keys(before)
-    return (
-      keys.length === Object.keys(after).length &&
-      keys.every(
-        k => Object.hasOwn(after, k) && sameExceptAppend(before[k], after[k], [...path, k]),
-      )
-    )
-  }
-  if (!sameExceptAppend(was, now, [])) return []
-  return appended
-    .filter(([, value]) => clockOf(textOf(value)) === null)
-    .map(([path]) => path.join('.'))
+/** The two reads show the same lists in another order: a list with no order of its own may answer so at any time. */
+function isOnlyReordered({ before, after }: ReadWindow): boolean {
+  const [was, now] = [jsonViewOf(before), jsonViewOf(after)]
+  return was !== undefined && now !== undefined && collectionChangeOf(was, now).kind === 'reordered'
 }
 
 type ReadbackDelta = readonly [string, ...string[]]
@@ -676,31 +673,46 @@ export function quietViewsOf(
   if (!quiet(before, after)) return null
   const earlier = befores.filter(f => f !== before && quiet(f, after))
   if (!earlier.some(f => precedes(f, before))) return null
-  const was = appendViewOf(before)
-  const now = appendViewOf(after)
-  if (
-    was === undefined ||
-    now === undefined ||
-    scalarsWithinCeiling(was) === null ||
-    scalarsWithinCeiling(now) === null
-  )
-    return null
-  if (!earlier.every(f => isDeepStrictEqual(appendViewOf(f), was))) return null
-  if (
-    !afters.every(f => f === after || !quiet(before, f) || isDeepStrictEqual(appendViewOf(f), now))
-  )
+  const was = jsonViewOf(before)
+  const now = jsonViewOf(after)
+  if (was === undefined || now === undefined) return null
+  if (!earlier.every(f => isDeepStrictEqual(jsonViewOf(f), was))) return null
+  if (!afters.every(f => f === after || !quiet(before, f) || isDeepStrictEqual(jsonViewOf(f), now)))
     return null
   return { was, now }
 }
 
-function quietAppendOf(
+/**
+ * What changed in the lists another principal's quiet reads show, tied to the probe by the collection's path or by the id of
+ * the one entry. A list that lost every entry may be an error served as an empty one, so a removal must leave some.
+ */
+function quietChangeOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   window: ReadWindow,
-): string[] {
-  if (!namesReadDestination(window.before, probe)) return []
+): readonly string[] {
   const views = quietViewsOf(snapshot, probe, window)
-  return views === null ? [] : appendedLeavesOf(views.was, views.now)
+  if (views === null) return []
+  const { was, now } = views
+  const ids = probedIdsOf(probe)
+  const change = collectionChangeOf(was, now)
+  switch (change.kind) {
+    case 'inserted':
+      return namesReadDestination(window.before, probe) ? runLeavesOf(change.runs) : []
+    case 'removed': {
+      if (change.runs.some(({ entries, count }) => entries.length === count)) return []
+      const vanished = vanishedEntryOf(change, ids)
+      if (vanished.length > 0) return vanished
+      return namesReadDestination(window.before, probe) ? runLeavesOf(change.runs) : []
+    }
+    case 'reordered':
+      return []
+    case 'unexplained':
+      // No list gained or lost anything; the entry the probe named may still show another state in its place.
+      return changedEntryOf(was, now, ids)
+    default:
+      return assertNever(change, 'CollectionChange')
+  }
 }
 
 /** The first delta among the read targets whose view before the probe `bears` on the question asked. */
@@ -715,16 +727,17 @@ export function firstDeltaOf(
   for (const window of readWindowsOf(snapshot, probe)) {
     const { befores, afters, before, after, between, mayBeSeparated, precedes } = window
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
+    if (isOnlyReordered(window)) continue
     // The target must show the probed object: its own path, or a view that names it before or after the write.
     const isNamed = window.reads.some(f => f.path === probe.path || reach.statedObject(f))
     const isHeld = between.length === 0 && isHeldByActedContainer(snapshot, window, probe)
-    const append = (): ReadbackChange | null => {
+    const listChange = (): ReadbackChange | null => {
       if (between.length !== 0) return null
-      const [first, ...rest] = quietAppendOf(snapshot, probe, window)
+      const [first, ...rest] = quietChangeOf(snapshot, probe, window)
       return first === undefined ? null : { before, after, changed: [first, ...rest] }
     }
     if (!isNamed && !isHeld) {
-      const change = append()
+      const change = listChange()
       if (change !== null) return change
       continue
     }
@@ -770,7 +783,7 @@ export function firstDeltaOf(
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return { before, after, changed: [first, ...rest] }
-    const change = append()
+    const change = listChange()
     if (change !== null) return change
   }
   return null
