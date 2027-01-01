@@ -47,9 +47,11 @@ type WakeStep =
   | 'runtime_profiles'
   | 'retest_dispatch'
   | 'runnable_drive'
+  | 'stored_answers_look'
+  | 'end_settle'
 
 /** Run-agnostic wake phases: a throw is surfaced as a process warning and the remaining pass still runs. */
-type WakePassStep = 'retest_scan' | 'runnable_scan'
+type WakePassStep = 'retest_scan' | 'runnable_scan' | 'unsettled_end_scan'
 
 type WakeProfileLoad =
   | { ok: true; resolution: ReturnType<typeof resolveRuntimeModelProfiles> }
@@ -174,6 +176,18 @@ export function wakeExecution(ctx: ExecutionContext): void {
   for (const run of runnableRuns ?? []) {
     wakeStep(ctx, run.id, 'runnable_drive', () => driveRunnableRun(ctx, run, loadProfiles))
   }
+
+  // 4. A run that is over sends nothing more: now its stored answers are forced, and what a power cut took of them is said.
+  const unsettled = wakePassStep('unsettled_end_scan', () =>
+    ctx.storage.lostAnswers.unsettledEnds(),
+  )
+  for (const runId of unsettled ?? [])
+    trackMaintenance(
+      ctx,
+      ctx.storage.lostAnswers.settleEnd(runId).catch((error: unknown) => {
+        reportWakeStepFailure(ctx, runId, 'end_settle', error)
+      }),
+    )
 }
 
 /**
@@ -411,6 +425,16 @@ function driveRunnableRun(
   }
 
   if (run.phase === 'verification') {
+    // As `startThreatModel` does: what a power cut took is known before anything is judged by the record.
+    const looking = ctx.storage.lostAnswers.lookBeforeGoingOn(run.id)
+    if (looking) {
+      const goOn = looking.then(
+        () => ctx.scheduleWake(),
+        (error: unknown) => reportWakeStepFailure(ctx, run.id, 'stored_answers_look', error),
+      )
+      trackMaintenance(ctx, goOn)
+      return
+    }
     ctx.driveVerification(run)
     return
   }
@@ -431,7 +455,7 @@ function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown)
   }
   wakeStep(ctx, run.id, 'runtime_profiles', () => {
     const message = redact(error.message)
-    ctx.storage.transaction(() => {
+    const fail = () => {
       ctx.storage.setStatus(run, 'failed')
       ctx.storage.event(run.id, 'v9.option7.unconfigured', message, {
         code: error.code,
@@ -440,7 +464,8 @@ function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown)
       })
       ctx.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${message}`)
       ctx.storage.writeReport(ctx.storage.run(run.id), true)
-    })
+    }
+    ctx.storage.lostAnswers.endBeforeForcing(run.id, () => ctx.storage.transaction(fail))
   })
 }
 

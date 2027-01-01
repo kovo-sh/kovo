@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { forceTreeSync, forceTreeToDisk } from '../core/fs/durable-file.ts'
+import { forceTreeSync } from '../core/fs/durable-file.ts'
 import { parseBlobRef } from '../core/ids/custody-ids.ts'
 import { brandAcrossModuleCopies } from '../core/js/module-copy-brand.ts'
 import {
@@ -15,6 +15,7 @@ import {
 import { redact } from '../redact.ts'
 import type { NamedSecret } from '../redact.ts'
 import { isTerminalRunStatus } from '../run-status.ts'
+import { FilesToForce } from './files-to-force.ts'
 import { StoreSessionCore } from './store-session-core.ts'
 import {
   artifactShardFile,
@@ -40,16 +41,21 @@ export class BlobMissingError extends Error {
   }
 }
 
-/** The blob files of one run that a power cut may still take back. */
-interface UnforcedBlobs {
-  readonly files: Set<string>
-  /** What the disk said when it refused some. It says so once per file, so the end of the run has to be told from here. */
-  refusal: { readonly error: unknown } | null
+/** What this server knows of the stored files of one run, from its first write or its end on until all is settled. */
+interface RunFiles {
+  readonly toForce: FilesToForce
+  /** False: an earlier server left answers, and nobody has looked yet whether a power cut took some. */
+  answersKnown: boolean
+  isOver: boolean
 }
 
+/** `store_settings` key, one per run that is over and whose stored answers are not all forced, or not all looked at. */
+const UNSETTLED_END = 'unsettled_end:'
+
 export abstract class StoreSessionArtifacts extends StoreSessionCore {
-  /** By run, until the run ends or is deleted. */
-  private readonly unforced = new Map<string, UnforcedBlobs>()
+  private readonly runFiles = new Map<string, RunFiles>()
+  /** The run whose end does not wait for its files ({@link endBeforeForcing}). */
+  private endsFirst: string | null = null
 
   writeArtifactFile(
     runId: string,
@@ -59,6 +65,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     durable = true,
   ): void {
     writeArtifactFileOnDisk(this.directory, runId, id, content, group, durable)
+    this.noteWritten(runId, artifactShardFile(this.directory, runId, id, group))
   }
 
   readArtifactFile(runId: string, id: string, group?: string): string | null {
@@ -118,65 +125,156 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
   ): void {
     writeBlobFile(file, bytes, durable)
     // Also one that was there: another run, or a server that is gone, may have written it a moment ago.
-    if (runId && !this.runIsOver(runId)) this.unforcedOf(runId).files.add(file)
+    if (runId) this.noteWritten(runId, file)
   }
 
-  private runIsOver(runId: string): boolean {
-    if (this.unforced.has(runId)) return false
-    const row = this.rawClient.prepare('SELECT status FROM runs WHERE id = ?').get(runId) as
-      | { status: string }
-      | undefined
-    return row === undefined || isTerminalRunStatus(row.status)
+  private noteWritten(runId: string, file: string): void {
+    const known = this.runFiles.get(runId)
+    const status = known ? null : this.statusOf(runId)
+    if (!known && status === null) return // no such run: nobody can ask for the file
+    const isOver = known ? known.isOver && !known.toForce.isForcing : isTerminalRunStatus(status!)
+    if (!isOver) return this.filesOf(runId).toForce.add(file)
+    // No end comes any more that would force it: a retest, or an answer that was on its way when the run ended.
+    try {
+      forceTreeSync([file], this.directory)
+    } catch (error) {
+      // The answer itself stays: the next start looks whether it is lost, and says so.
+      this.filesOf(runId).toForce.refuse(error)
+      this.noteUnsettledEnd(runId)
+    }
   }
 
-  private unforcedOf(runId: string): UnforcedBlobs {
-    const known = this.unforced.get(runId)
+  private statusOf(runId: string): string | null {
+    const row = this.rawClient.prepare('SELECT status FROM runs WHERE id = ?').get(runId)
+    return (row as { status: string } | undefined)?.status ?? null
+  }
+
+  private filesOf(runId: string): RunFiles {
+    const known = this.runFiles.get(runId)
     if (known) return known
     // Asked for the first time: what an earlier server left of this run may not be on the disk either.
     const tenant = this.effectiveRunTenant(runId) ?? 'default'
-    const rows = this.rawClient
-      .prepare(
-        `SELECT body_artifact_id AS id FROM broker_exchanges WHERE run_id = ? AND body_artifact_id IS NOT NULL
-         UNION SELECT req_body_artifact_id FROM broker_exchanges WHERE run_id = ? AND req_body_artifact_id IS NOT NULL`,
-      )
-      .all(runId, runId) as Array<{ id: string }>
-    const files = rows.flatMap(({ id }) => [
-      tenantBlobFile(this.directory, tenant, id),
-      artifactShardFile(this.directory, runId, id, 'blobs'),
-    ])
-    const unforced: UnforcedBlobs = { files: new Set(files), refusal: null }
-    this.unforced.set(runId, unforced)
-    return unforced
+    const idsOf = (sql: string, ...values: string[]) =>
+      (this.rawClient.prepare(sql).all(...values) as Array<{ id: string }>).map(({ id }) => id)
+    const answers = idsOf(
+      `SELECT body_artifact_id AS id FROM broker_exchanges WHERE run_id = ? AND body_artifact_id IS NOT NULL
+       UNION SELECT req_body_artifact_id FROM broker_exchanges WHERE run_id = ? AND req_body_artifact_id IS NOT NULL`,
+      runId,
+      runId,
+    )
+    const proofs = idsOf('SELECT id FROM evidence WHERE run_id = ?', runId)
+    const files = [
+      ...answers.flatMap(id => [
+        tenantBlobFile(this.directory, tenant, id),
+        artifactShardFile(this.directory, runId, id, 'blobs'),
+      ]),
+      ...proofs.map(id => artifactShardFile(this.directory, runId, id)),
+    ]
+    const left: RunFiles = {
+      toForce: new FilesToForce(this.directory, files),
+      answersKnown: answers.length === 0,
+      isOver: false,
+    }
+    this.runFiles.set(runId, left)
+    return left
   }
 
   /**
-   * Ahead of the end of a run: its blobs are on the disk when this resolves, and the event loop goes on meanwhile. The end itself
+   * Ahead of the end of a run: its files are on the disk when this resolves, and the event loop goes on meanwhile. The end itself
    * ({@link forceBlobsAtCommit}) then has only those of the last moment left to wait for. `null`: there is nothing to wait for.
-   * A disk that refuses is said by that end.
+   * A disk that refuses is said by that end. Only for a run that sends no more requests; else {@link endBeforeForcing}.
    */
   forceBlobs(runId: string): Promise<void> | null {
-    if (this.runIsOver(runId)) return null
-    const unforced = this.unforcedOf(runId)
-    const files = [...unforced.files]
-    if (files.length === 0) return null
-    return forceTreeToDisk(files, this.directory).then(
-      () => {
-        for (const file of files) unforced.files.delete(file)
-      },
-      (error: unknown) => {
-        unforced.refusal ??= { error }
-      },
-    )
+    const known = this.runFiles.get(runId)
+    if (known ? known.isOver : isTerminalRunStatus(this.statusOf(runId) ?? 'stopped')) return null
+    return this.filesOf(runId).toForce.forceOnce()
   }
 
-  /** The open transaction ends the run: nobody can read that before every blob of the run is on the disk, with its folders. */
+  /**
+   * The open transaction ends the run: nobody can read that before every file of the run is on the disk, with its folders. An end
+   * that came first ({@link endBeforeForcing}), that the disk refused, or whose answers nobody has looked at is noted in the same
+   * commit, for `LostAnswers.settleEnd`.
+   */
   forceBlobsAtCommit(runId: string): void {
+    const run = this.filesOf(runId)
+    const comesFirst = this.endsFirst === runId
+    let isSettled = !comesFirst && run.answersKnown
+    if (!isSettled) this.noteUnsettledEnd(runId)
     this.dbContext.forceAtCommit(() => {
-      const { files, refusal } = this.unforcedOf(runId)
-      forceTreeSync(files, this.directory)
-      if (refusal) throw refusal.error
+      if (comesFirst) return
+      try {
+        run.toForce.forceAllSync()
+      } catch (error) {
+        isSettled = false
+        this.noteUnsettledEnd(runId)
+        throw error
+      }
     })
-    this.afterCommit(() => void this.unforced.delete(runId))
+    this.afterCommit(() => {
+      run.isOver = true
+      if (isSettled) this.runFiles.delete(runId)
+    })
+  }
+
+  /**
+   * Runs `end`, which ends the run while it may still send requests: that holds at once, and does not wait for the files. Until they
+   * are forced (`LostAnswers.settleEnd`), the database says so: a start after a power cut looks for what was lost.
+   */
+  endBeforeForcing<T>(runId: string, end: () => T): T {
+    const outer = this.endsFirst
+    this.endsFirst = runId
+    try {
+      return end()
+    } finally {
+      this.endsFirst = outer
+    }
+  }
+
+  /** Every file of a run that is over is on the disk when this resolves, unless {@link clearUnsettledEnd} says why not. */
+  async forceEndedRun(runId: string): Promise<void> {
+    const run = this.filesOf(runId)
+    run.isOver = true
+    await run.toForce.forceAll()
+  }
+
+  areAnswersKnown(runId: string): boolean {
+    return this.filesOf(runId).answersKnown
+  }
+
+  /** Somebody looked at every stored answer of the run and said which are lost. */
+  noteAnswersKnown(runId: string): void {
+    this.filesOf(runId).answersKnown = true
+  }
+
+  private noteUnsettledEnd(runId: string): void {
+    this.rawClient
+      .prepare(
+        'INSERT INTO store_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING',
+      )
+      .run(UNSETTLED_END + runId, '1', Date.now())
+  }
+
+  /** The runs that are over and not settled, without those whose files the disk refused this server: the next one tries again. */
+  unsettledEnds(): string[] {
+    const rows = this.rawClient
+      .prepare('SELECT key FROM store_settings WHERE substr(key, 1, ?) = ?')
+      .all(UNSETTLED_END.length, UNSETTLED_END) as Array<{ key: string }>
+    return rows
+      .map(({ key }) => key.slice(UNSETTLED_END.length))
+      .filter(runId => !this.runFiles.get(runId)?.toForce.refusal)
+  }
+
+  /** The end of the run is settled, unless the disk refused one of its files: then it stays noted, and the refusal is returned. */
+  clearUnsettledEnd(runId: string): { readonly error: unknown } | null {
+    const refusal = this.runFiles.get(runId)?.toForce.refusal ?? null
+    if (refusal) return refusal
+    this.forgetUnsettledEnd(runId)
+    this.afterCommit(() => void this.runFiles.delete(runId))
+    return null
+  }
+
+  protected forgetUnsettledEnd(runId: string): void {
+    this.rawClient.prepare('DELETE FROM store_settings WHERE key = ?').run(UNSETTLED_END + runId)
   }
 
   /** A text blob decoded as UTF-8 (lossy for a binary body: {@link readBlobBytes} is the byte-exact read). */
@@ -323,7 +421,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     flatArtifactIds: readonly string[],
     tenantBlobFiles: readonly string[] = [],
   ): string[] {
-    this.unforced.delete(runId)
+    this.runFiles.delete(runId)
     return cleanupRunFilesOnDisk(
       this.directory,
       runId,

@@ -600,15 +600,15 @@ export class Execution {
         const source = useV9 ? createLlmTurnSource(concurrency, this.engine) : createNullTurnSource(this.engine)
         await runRunSession(graph, prepared, source)
       } catch (error) {
-        await this.storage.forceBlobs(run.id)
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
-        this.storage.transaction(() => {
+        // First no more requests, then the disk: the wake below forces what the run stored.
+        this.storage.lostAnswers.endBeforeForcing(run.id, () => this.storage.transaction(() => {
           const current = this.storage.run(run.id)
           this.storage.setStatus(current, 'failed')
           this.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${msg}`)
           this.storage.writeReport(this.storage.run(run.id), true)
-        })
+        }))
       } finally {
         // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
         if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)

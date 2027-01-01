@@ -1,17 +1,21 @@
 /**
- * Before a scan goes on, what it has on record is looked at: a stored answer whose file is gone or damaged, as after a power cut, is
- * named in the log of the run and as a gap of its report. Every reader takes such an answer for missing (`readBlobFile`), and a
- * finding keeps its confirmation: that rests on its sealed snapshot, which is in the database with the bodies it cites. What is
- * lost is the record to show the finding again from, so the user is told which ones to test again.
+ * Before a scan that was cut off goes on, and when it ends instead, what it has on record is looked at: a stored answer whose file
+ * is gone or damaged, as after a power cut, is named in the log of the run and as a gap of its report. Every reader takes such an
+ * answer for missing (`readBlobFile`), and a finding keeps its confirmation: that rests on its sealed snapshot, which is in the
+ * database with the bodies it cites. What is lost is the record to show the finding again from, so the user is told which ones to
+ * test again.
  */
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { isActiveFinding } from '../../../report-summary.ts'
 import { inSlices } from '../../core/async/sliced-steps.ts'
 import * as tables from '../schema.ts'
 import { BlobMissingError } from '../store-session-artifacts.ts'
 import type { DbSession } from '../store-session.ts'
 
-/** Run event: stored answers were lost when the scan was taken up (`{ answers, requests, findingIds }`). The report names it as a gap. */
+/**
+ * Run event: stored answers were lost when the scan was taken up or had ended (`{ answers, requests, findingIds }`). The report
+ * names it as a gap.
+ */
 export const STORED_ANSWERS_LOST_EVENT = 'run.stored_answers_lost'
 
 /** Reads every blob that `ids` name, one per step. */
@@ -66,8 +70,19 @@ function findingsOn(
 
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-/** Says which stored answers of the run are lost, if any. The event loop goes on meanwhile. */
-export async function recordLostAnswers(session: DbSession, runId: string): Promise<void> {
+type Moment = 'went on' | 'ended'
+
+interface Loss {
+  readonly message: string
+  readonly detail: {
+    readonly answers: number
+    readonly requests: number
+    readonly findingIds: readonly string[]
+  }
+}
+
+/** Which stored answers of the run are lost; `null`: none. The event loop goes on meanwhile. */
+async function lossOf(session: DbSession, runId: string, moment: Moment): Promise<Loss | null> {
   session.flushNow()
   const x = tables.brokerExchanges
   const rows = session.db
@@ -77,7 +92,7 @@ export async function recordLostAnswers(session: DbSession, runId: string): Prom
     .all()
   const ids = rows.flatMap(({ answer, sent }) => [answer, sent]).filter(id => id !== null)
   const lost = await inSlices(lostAmong(session, runId, new Set(ids)))
-  if (lost.size === 0) return
+  if (lost.size === 0) return null
   const hit = rows.filter(({ answer, sent }) =>
     [answer, sent].some(id => id !== null && lost.has(id)),
   )
@@ -89,10 +104,92 @@ export async function recordLostAnswers(session: DbSession, runId: string): Prom
       ? ''
       : ` ${counted(findingIds.length, 'finding rests', 'findings rest')} on them and may not be shown again in full from the record. ` +
         `Test again before you rely on it: ${findingIds.join(', ')}.`
-  session.event(
-    runId,
-    STORED_ANSWERS_LOST_EVENT,
-    `When this scan went on, ${answers} ${requests}${findings}`,
-    { answers: lost.size, requests: hit.length, findingIds },
-  )
+  return {
+    message: `When this scan ${moment}, ${answers} ${requests}${findings}`,
+    detail: { answers: lost.size, requests: hit.length, findingIds },
+  }
+}
+
+/** Says which stored answers of the run are lost, if any, before it goes on. */
+export async function recordLostAnswers(session: DbSession, runId: string): Promise<void> {
+  const loss = await lossOf(session, runId, 'went on')
+  if (loss) session.event(runId, STORED_ANSWERS_LOST_EVENT, loss.message, { ...loss.detail })
+  session.noteAnswersKnown(runId)
+}
+
+/** The report of a run that is over was written before the loss was known. */
+function addToReport({ db }: DbSession, runId: string, gap: string): void {
+  const { reports } = tables
+  const report = db
+    .select({ id: reports.id, body: reports.body })
+    .from(reports)
+    .where(eq(reports.runId, runId))
+    .orderBy(desc(reports.version))
+    .limit(1)
+    .get()
+  if (!report || report.body.gaps.includes(gap)) return
+  const body = { ...report.body, gaps: [...report.body.gaps, gap] }
+  db.update(reports).set({ body }).where(eq(reports.id, report.id)).run()
+}
+
+/** What is still to be done for the stored answers of runs that were cut off, or that ended before their files were on the disk. */
+export class LostAnswers {
+  private readonly looking = new Map<string, Promise<void>>()
+  private readonly settling = new Map<string, Promise<void>>()
+  private readonly session: DbSession
+
+  constructor(session: DbSession) {
+    this.session = session
+  }
+
+  /** {@link recordLostAnswers} once for a run that an earlier server left. `null`: what it has on record is known. */
+  lookBeforeGoingOn(runId: string): Promise<void> | null {
+    if (this.session.areAnswersKnown(runId)) return null
+    return onceAtATime(this.looking, runId, () => recordLostAnswers(this.session, runId))
+  }
+
+  /** `end` ends the run at once. Its files are forced after that: by {@link settleEnd}, which the caller or the next wake starts. */
+  endBeforeForcing<T>(runId: string, end: () => T): T {
+    return this.session.endBeforeForcing(runId, end)
+  }
+
+  /** The runs that are over, and that {@link settleEnd} is still to be called for. */
+  unsettledEnds(): string[] {
+    return this.session.unsettledEnds().filter(runId => !this.settling.has(runId))
+  }
+
+  /** The run is over: its files are on the disk when this resolves, and what was lost is in its log and its report. */
+  settleEnd(runId: string): Promise<void> {
+    return onceAtATime(this.settling, runId, () => this.settle(runId))
+  }
+
+  private async settle(runId: string): Promise<void> {
+    const { session } = this
+    if (!session.unsettledEnds().includes(runId)) return
+    await session.forceEndedRun(runId)
+    const loss = session.areAnswersKnown(runId) ? null : await lossOf(session, runId, 'ended')
+    const refusal = session.transaction(() => {
+      // A run that was deleted meanwhile has nothing to say it in.
+      if (loss && session.effectiveRunTenant(runId) !== null) {
+        session.event(runId, STORED_ANSWERS_LOST_EVENT, loss.message, { ...loss.detail })
+        addToReport(session, runId, loss.message)
+        session.dbContext.forceAtCommit()
+      }
+      session.noteAnswersKnown(runId)
+      return session.clearUnsettledEnd(runId)
+    })
+    if (refusal) throw refusal.error
+  }
+}
+
+function onceAtATime(
+  running: Map<string, Promise<void>>,
+  runId: string,
+  start: () => Promise<void>,
+): Promise<void> {
+  const known = running.get(runId)
+  if (known) return known
+  const started = start().finally(() => running.delete(runId))
+  running.set(runId, started)
+  return started
 }

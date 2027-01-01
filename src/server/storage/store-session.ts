@@ -595,6 +595,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   } {
     const runTenant = this.effectiveRunTenant(runId) ?? 'default'
     const { sessionIds, artifactIds } = this.collectRunCleanupFiles(runId)
+    this.forgetUnsettledEnd(runId)
 
     // Note: tenant_audit_log is an append-only immutable audit table with a BEFORE DELETE trigger
     // and no FK to runs, so it is intentionally preserved on both cascade and legacy paths.

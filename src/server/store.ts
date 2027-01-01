@@ -31,6 +31,7 @@ import { VerificationLeadsRepository } from './storage/repos/verification-leads.
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
 import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { LostAnswers } from './storage/repos/lost-answers.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -274,6 +275,7 @@ export class Store {
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
   /** Tier 3 Source-Evidenced findings (advisory; never wire-proven, never findings, never a CI exit code). */
   readonly sourceEvidenced: SourceEvidencedFindingsRepository
+  readonly lostAnswers: LostAnswers
   private readonly processLock: StoreProcessLock
   /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
@@ -380,6 +382,7 @@ export class Store {
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
       this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)
+      this.lostAnswers = new LostAnswers(this.session)
       if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
