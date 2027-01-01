@@ -301,7 +301,7 @@ export function modelKeyProgress(source, place = OPENROUTER_PLACE) {
 /**
  * Save the kept key through the server that runs now. A key the server itself does not take is dropped, or every later call would
  * try it again; when the server was not reached, the key stays. `mark`: of the key, if the record has one.
- * @param {object} ctx @param {string} home @param {typeof import('./setup-deps.mjs').setupDeps} deps
+ * @param {any} ctx @param {string} home @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @param {Parameters<typeof import('./openrouter-auth.mjs').saveOpenRouter>[3]} before
  */
 export async function saveKeptKey(ctx, home, deps, before) {

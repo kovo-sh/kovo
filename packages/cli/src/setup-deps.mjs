@@ -18,7 +18,7 @@ import {
 import { windowsUserKey } from './found-model-key.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
-import { enableModel, listSavedModels, moveModel } from './model-in-use.mjs'
+import { enableModel, listSavedKeys, listSavedModels, moveModel } from './model-in-use.mjs'
 import { providerAt, wantedPlace } from './model-providers.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -131,6 +131,7 @@ export const setupDeps = {
   saveOpenRouter,
   testModel: testModelProfile,
   listSavedModels,
+  listSavedKeys,
   enableModel,
   moveModel,
   stageModel,

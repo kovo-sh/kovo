@@ -54,7 +54,8 @@
  *     a tenantless side reject), bound to the refused outsider controls' principal, whose exact credential-free replay
  *     after the mint (`anonProbeDenied`) is a wire auth-guard refusal (a pre-signed public link is no auth guard); its
  *     target custody may then also be `auth_gated_resource_id`, a query-free REST path.
- * Every failure is a typed UNSAT in the evaluator's `CausalRejectCode` shape; a discharge carries the canary's bits.
+ * Every failure is a typed UNSAT in the evaluator's `CausalRejectCode` shape, the first failed gate's, which also names
+ * the other gates the round failed (`alsoFailedGatesOf`); a discharge carries the canary's bits.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
@@ -97,11 +98,12 @@ import {
 } from './exported-artifact-target-custody.ts'
 import {
   bodyText,
-  canaryCustody,
+  canaryCustodyMisses,
   isAnonymous,
   requestCarries,
   responseHeaders,
   responseShows,
+  secretBits,
   served,
   wireDenied,
   wireForbidden,
@@ -289,6 +291,20 @@ const unmet = (rejectCode: EffectRejectCode, unsat: ObligationUnsat<string>): Fa
 const uncontrolled = (reason: ExportedArtifactRejectReason): Fail =>
   miss('causal_boundary_uncontrolled', reason)
 
+const gateOf = ({ unsat }: Fail): string => ('cause' in unsat ? unsat.code : unsat.reason)
+/** The verdict of a round is its `first` failed gate, whose unsat also names every other gate the round failed. */
+function alsoFailing(first: Fail, rest: readonly Fail[]): Fail {
+  const others = Object.freeze([...new Set(rest.map(gateOf))].filter(g => g !== gateOf(first)))
+  if (others.length === 0) return first
+  return Object.freeze({
+    ...first,
+    unsat: Object.freeze({ ...first.unsat, alsoFailedGates: others }),
+  })
+}
+/** The other gates a refused round failed, in check order (diagnostics only: they never change the verdict). */
+export const alsoFailedGatesOf = (unsat: object): readonly string[] =>
+  'alsoFailedGates' in unsat && Array.isArray(unsat.alsoFailedGates) ? unsat.alsoFailedGates : []
+
 const OWNER = ['origin', 'principal'] as const
 const TARGET = ['origin', 'operation', 'object'] as const
 const REPLAYED = ['origin', 'operation', 'object', 'principal', 'requestPlane'] as const
@@ -395,17 +411,6 @@ const OUTSIDER_PROBE = all(
   need({ kind: 'same', a: 'probe', b: 'anonProbe', axis: TARGET }, 'anon_probe_unbound'),
   need({ kind: 'whole', a: 'anonProbe' }, 'anon_probe_not_whole'),
 )
-
-/** The canary's honest entropy: `floor(log2(|alphabet|^length))` when it is a draw of that domain, else `null`. */
-function canaryBits(mint: HostSecretMint): number | null {
-  const points = [...mint.alphabet]
-  const sorted = [...points].sort()
-  if (points.length < 2 || sorted.some((c, i) => i > 0 && sorted[i - 1] === c)) return null
-  if (!Number.isSafeInteger(mint.length) || mint.length < 1) return null
-  const value = [...mint.value]
-  if (value.length !== mint.length || !value.every(c => points.includes(c))) return null
-  return (BigInt(points.length) ** BigInt(mint.length)).toString(2).length - 1
-}
 
 /** The sealed arm a declared exchange id names (`null`: no admitted ledger exchange carries it). */
 function sealedArm(p: FactEvidenceProjection, id: unknown): CustodyArm | null {
@@ -639,7 +644,7 @@ interface TemplateArms {
 
 /**
  * Module doc, 5 (`cross_tenant_template`): the peer arms attest the app's export path template. Both peers stand across
- * a tenant line from the owner and every prober, and their order before the plant means `canaryCustody` already
+ * a tenant line from the owner and every prober, and their order before the plant means `canaryCustodyMisses` already
  * proved neither one carries the owner's canary.
  */
 function templateMiss(
@@ -804,7 +809,7 @@ function evaluateExportedArtifactRead(
   const [peerExport, peerDownload] = arms.slice(pollsAt + pollIds.length)
   if (artifact!.fact.exchangeId !== probe.fact.exchangeId)
     return miss('causal_spec_malformed', 'effect_omits_probe')
-  const bits = canaryBits(e.canary)
+  const bits = secretBits(e.canary)
   if (bits === null) return unwitnessed('canary_mint_malformed')
   if (bits < EXPORTED_ARTIFACT_CANARY_BAR_BITS) return unwitnessed('canary_entropy_below_bar')
   const edges = custody.kind === 'outsider_tenant' ? custody.tenantEdges : []
@@ -821,11 +826,13 @@ function evaluateExportedArtifactRead(
   const writes = [...e.otherWrites, ...peerIds]
   const ctx = { arms: named, groups: { otherWrites: writes } }
   const exported = wholeArchiveTexts(p, trigger!)
+  // Every gate is judged: the first failed one stays the verdict, and only a round with none confirms.
+  const failed: Fail[] = []
   const round = evaluateObligationTree(roundOf(exported !== null, archived !== null), p.view, ctx)
-  if (!round.ok) return unmet('causal_effect_unwitnessed', round)
+  if (!round.ok) failed.push(unmet('causal_effect_unwitnessed', round))
   const probers = custody.kind === 'outsider_tenant' ? [probe] : []
   const intruder = grantWindowIntruded(p, plant!, probe, probers, writes, hierarchy)
-  if (intruder !== null) return intrudedBy(intruder)
+  if (intruder !== null) failed.push(intrudedBy(intruder))
   const controlIds = {
     ...named,
     anonPlant: anonPlant!.fact.exchangeId,
@@ -834,7 +841,7 @@ function evaluateExportedArtifactRead(
     anonAfter: anonAfter!.fact.exchangeId,
   }
   const controls = evaluateObligationTree(ANON_CONTROLS, p.view, { arms: controlIds, groups: {} })
-  if (!controls.ok) return unmet('causal_boundary_uncontrolled', controls)
+  if (!controls.ok) failed.push(unmet('causal_boundary_uncontrolled', controls))
   if (refusals !== null) {
     const [outSourceId, outExportId] = [outSource!.fact.exchangeId, outExport!.fact.exchangeId]
     const refused = {
@@ -845,25 +852,26 @@ function evaluateExportedArtifactRead(
       wholeArchiveTexts(p, outExport!) === null
         ? evaluateObligationTree(OUTSIDER_CONTROLS, p.view, refused)
         : evaluateObligationTree(ARCHIVE_OUTSIDER_CONTROLS, p.view, refused)
-    if (!outsiders.ok) return unmet('causal_boundary_uncontrolled', outsiders)
+    if (!outsiders.ok) failed.push(unmet('causal_boundary_uncontrolled', outsiders))
   }
   const shared = refusals === null ? (outSource ?? null) : null
   if (shared !== null) {
     const read = { arms: { ...named, outSource: shared.fact.exchangeId }, groups: {} }
     const bound = evaluateObligationTree(SHARED_SOURCE, p.view, read)
-    if (!bound.ok) return unmet('causal_boundary_uncontrolled', bound)
+    if (!bound.ok) failed.push(unmet('causal_boundary_uncontrolled', bound))
   }
   const canary = e.canary.value
   const owner = [plant!, before!, trigger!, after!]
-  if (owner.some(isAnonymous)) return unwitnessed('owner_arm_anonymous')
-  if (isReadOp(p, plant!) || !writeLanded(p, plant!)) return unwitnessed('plant_not_served_write')
-  if (requestCarries(p, plant!, canary) !== true) return unwitnessed('plant_omits_canary')
-  const custodyMiss = canaryCustody(p, plant!, [anonPlant!], canary)
-  if (custodyMiss !== null) return unwitnessed(custodyMiss)
+  if (owner.some(isAnonymous)) failed.push(unwitnessed('owner_arm_anonymous'))
+  if (isReadOp(p, plant!) || !writeLanded(p, plant!))
+    failed.push(unwitnessed('plant_not_served_write'))
+  if (requestCarries(p, plant!, canary) !== true) failed.push(unwitnessed('plant_omits_canary'))
+  failed.push(...canaryCustodyMisses(p, plant!, [anonPlant!], canary).map(unwitnessed))
   for (const read of [before!, after!]) {
-    if (!isReadOp(p, read)) return unwitnessed('source_read_not_read')
-    if (!served(p, read)) return unwitnessed('source_read_not_served')
-    if (bodyText(p, read)?.includes(canary) !== true) return unwitnessed('source_read_omits_canary')
+    if (!isReadOp(p, read)) failed.push(unwitnessed('source_read_not_read'))
+    else if (!served(p, read)) failed.push(unwitnessed('source_read_not_served'))
+    else if (bodyText(p, read)?.includes(canary) !== true)
+      failed.push(unwitnessed('source_read_omits_canary'))
   }
   const guarded: readonly (readonly [CustodyArm, CustodyArm])[] = [
     [anonPlant!, plant!],
@@ -872,31 +880,33 @@ function evaluateExportedArtifactRead(
     [anonAfter!, after!],
   ]
   if (!guarded.every(([anon, authed]) => isWireAuthGuardRefusal(p, anon, authed, canary)))
-    return uncontrolled('anon_not_auth_guarded')
+    failed.push(uncontrolled('anon_not_auth_guarded'))
   if (
     refusals !== null &&
     (!outsiderRefused(p, outSource!, before!, canary) ||
       !outsiderRefused(p, outExport!, trigger!, canary))
   )
-    return uncontrolled('outsider_not_refused')
+    failed.push(uncontrolled('outsider_not_refused'))
   if (shared !== null && !sourceShared(p, shared, before!, canary))
-    return uncontrolled('outsider_not_refused')
+    failed.push(uncontrolled('outsider_not_refused'))
   if (!servedOrMinted(p, trigger!) && !wholeServed(p, trigger!, exported))
-    return unwitnessed('export_not_served')
-  let minter = trigger!
-  if (mint.kind === 'async_poll') {
-    const job = queuedJob(p, { plant: plant!, before: before! }, trigger!, after!, polls)
-    if ('ok' in job) return job
-    minter = job
-  }
+    failed.push(unwitnessed('export_not_served'))
+  const job =
+    mint.kind === 'async_poll'
+      ? queuedJob(p, { plant: plant!, before: before! }, trigger!, after!, polls)
+      : trigger!
+  if ('ok' in job) failed.push(job)
+  // Without a bound job poll nothing minted the target, so no gate that reads the minter is judged.
+  const minter = 'ok' in job ? null : job
   const queuedBy = mint.kind === 'async_poll' ? [trigger!] : []
-  if (!exportMintsTarget(p, probe, minter, queuedBy, [plant!, before!]))
-    return unwitnessed('artifact_target_unminted')
-  if (!sourceInvariant(p, before!, after!)) return unwitnessed('source_record_mutated_by_export')
+  if (minter !== null && !exportMintsTarget(p, probe, minter, queuedBy, [plant!, before!]))
+    failed.push(unwitnessed('artifact_target_unminted'))
+  if (!sourceInvariant(p, before!, after!))
+    failed.push(unwitnessed('source_record_mutated_by_export'))
   if (custody.kind === 'anonymous') {
     if (!isAnonymous(probe) || !isReadOp(p, probe) || !wholeServed(p, probe, archived))
-      return unwitnessed('probe_not_anonymous_read')
-  } else {
+      failed.push(unwitnessed('probe_not_anonymous_read'))
+  } else if (minter !== null) {
     const outsider = {
       plant: plant!,
       outSource: outSource!,
@@ -906,22 +916,23 @@ function evaluateExportedArtifactRead(
     }
     const probeIsServed = wholeServed(p, probe, archived)
     const refused = outsiderProbe(p, probe, outsider, hierarchy, canary, probeIsServed)
-    if (refused !== null) return refused
+    if (refused !== null) failed.push(refused)
   }
   const carried = archived?.some(text => text.includes(canary)) ?? false
   if (!carried && bodyText(p, probe)?.includes(canary) !== true)
-    return unwitnessed('artifact_omits_canary')
-  if (!attachmentOrFile(p, probe)) return unwitnessed('artifact_not_attachment_or_file')
+    failed.push(unwitnessed('artifact_omits_canary'))
+  if (!attachmentOrFile(p, probe)) failed.push(unwitnessed('artifact_not_attachment_or_file'))
   const anonControls = [anonPlant!, anonExport!, anonSource!, anonAfter!]
   if (anonProbe !== null) anonControls.push(anonProbe)
-  if (sendsHandedOutCapability(p, probe, anonControls)) return unwitnessed('probe_sends_capability')
-  if (sendsChosenHeader(probe)) return unwitnessed('probe_sends_chosen_header')
+  if (sendsHandedOutCapability(p, probe, anonControls))
+    failed.push(unwitnessed('probe_sends_capability'))
+  if (sendsChosenHeader(probe)) failed.push(unwitnessed('probe_sends_chosen_header'))
   const ownTargets = [plant!, before!, trigger!]
   const sender = custody.kind === 'anonymous' ? 'anonymous' : 'probe'
   switch (t?.kind) {
     case 'sub_capability': {
       const capability = subCapability(p, probe, ownTargets, null)
-      if (capability !== null) return unwitnessed(capability)
+      if (capability !== null) failed.push(unwitnessed(capability))
       break
     }
     case 'cross_tenant_template': {
@@ -930,31 +941,35 @@ function evaluateExportedArtifactRead(
       const peers = { peerExport: peerExport!, peerDownload: peerDownload! }
       const template = { plant: plant!, trigger: trigger!, ...peers }
       const unproven = templateMiss(p, template, probers, hierarchy)
-      if (unproven !== null) return unproven
       const capability = subCapability(p, probe, ownTargets, peers.peerDownload)
-      if (capability !== null) return unwitnessed(capability)
+      if (unproven !== null) failed.push(unproven)
+      else if (capability !== null) failed.push(unwitnessed(capability))
       break
     }
     case 'anon_index':
     case 'probe_index': {
+      if (minter === null) break
       const from = t.kind === 'anon_index' ? 'anonymous' : sender
       const listed = listing(p, probe, minter, index!, from, anonControls, ownTargets)
-      if (listed !== null) return listed
+      if (listed !== null) failed.push(listed)
       break
     }
     case 'auth_gated_resource_id': {
-      if (custody.kind !== 'outsider_tenant') return unwitnessed('auth_gated_target_not_outsider')
+      if (custody.kind !== 'outsider_tenant')
+        failed.push(unwitnessed('auth_gated_target_not_outsider'))
       const query = p.view.queryPairs(probe.ref)
       if (probe.fact.pathAndQuery.includes('?') || !query.ok || query.value.length > 0)
-        return unwitnessed('auth_gated_target_carries_query')
+        failed.push(unwitnessed('auth_gated_target_carries_query'))
       break
     }
     default:
-      return miss('causal_spec_malformed', 'artifact_target_custody_untagged')
+      failed.push(miss('causal_spec_malformed', 'artifact_target_custody_untagged'))
   }
   // Last, so the sealed refusal says every wire law above held: no persona count ever stands in for a tenant refusal.
-  if (shared !== null) return uncontrolled('authenticated_shared_scope')
-  if (refusals === null) return uncontrolled('single_tenant_scope_unattested')
+  if (shared !== null) failed.push(uncontrolled('authenticated_shared_scope'))
+  if (refusals === null) failed.push(uncontrolled('single_tenant_scope_unattested'))
+  const [first, ...rest] = failed
+  if (first !== undefined) return alsoFailing(first, rest)
   return Object.freeze({ ok: true, entropyBits: bits })
 }
 

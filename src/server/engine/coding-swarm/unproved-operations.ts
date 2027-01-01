@@ -185,7 +185,7 @@ function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly Set
  * absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser binding settles only
  * beside the host fact that its page rendered without the nonce.
  */
-function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
+export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
   const { verdict, reasonCode, nonceReflection } = proof
   switch (verdict.kind) {
     case 'confirmed':

@@ -153,7 +153,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     this.#noteRoundLogin({ x, jar: s.jar, req, grant })
     if (isDeclaredHop(req) || s.loginRide !== 'whole') return result
     const isRefused = status === 401 || status === 403 || status === 404 || s.readsSignedOut
-    if (!isRefused || x.callerAuthHeaders.length > 0 || s.sessionStanding === 'ended') return result
+    if (!isRefused || x.callerAuthHeaders.length > 0) return result
     if (s.sessionVerifiedAlive || s.personaSession === null) return result
     if (this.authCustody.sessionWindows.unverifiedServes(x) === null) return result
     const signal = s.signal ?? s.deadline

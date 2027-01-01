@@ -73,7 +73,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
- *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, setupId?:string,
+ *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -81,6 +81,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `usedModels` are the profile ids of the models that were in use at the providers Kovo has left, for the way back;
  *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
  *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
@@ -244,6 +245,7 @@ export function validateSetupState(value) {
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
+  if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
@@ -473,6 +475,7 @@ export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
     ...(keptKey === undefined ? {} : { keptKey }),
+    ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
   if (Object.keys(answers).length > 0) saveSetupState(kovoHome, { ...next, ...answers })

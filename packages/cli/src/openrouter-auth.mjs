@@ -658,11 +658,11 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
  * choice of hosts stay as the user set them there.
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
  * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace}} prepared
- * @param {{ earlier: unknown, say: (text: string) => void }} before `earlier`: what `profileBefore` says; `say`: takes what the user has
- *   to know before the key is saved
+ * @param {{ state: import('./setup-state.mjs').SetupState, say: (text: string) => void }} before `state`: which model is of the key
+ *   before; `say`: takes what the user has to know before the key is saved
  * @returns {Promise<ConnectReady | SaveBlocked>}
  */
-export async function saveOpenRouter(ctx, conn, prepared, { earlier, say }) {
+export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
   const { key, source, credit, place = OPENROUTER_PLACE } = prepared
   const { name } = providerAt(place)
   /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>) | undefined} */
@@ -671,8 +671,8 @@ export async function saveOpenRouter(ctx, conn, prepared, { earlier, say }) {
   try {
     const models = await rpcCall(ctx, conn, 'listModels', undefined)
     if (!Array.isArray(models)) throw new CliError('The server does not say which AI models it has.')
-    profile = { ...modelProfile(place), ...keptLimits(models, place, earlier) }
-    const lost = lostLimit(models, place, earlier)
+    profile = { ...modelProfile(place), ...keptLimits(models, place, state) }
+    const lost = lostLimit(models, place, state)
     if (lost !== null) say(lost)
     saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
   } catch (error) {

@@ -134,7 +134,8 @@ export function placeOfModel(model) {
 
 /**
  * What of the setup state says whose key it is.
- * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace,
+ * @typedef {Partial<Record<ProviderId, string>>} UsedModels
+ * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace, usedModels?: UsedModels,
  *   steps: Record<'model_key', any> }} KeyState
  */
 

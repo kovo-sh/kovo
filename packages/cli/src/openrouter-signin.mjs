@@ -27,7 +27,6 @@ import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
-import { profileBefore } from './model-region.mjs'
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
@@ -435,9 +434,9 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
     const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
     if (!isMine()) return replaced()
-    const earlier = profileBefore(loadSetupState(home, ctx.now()))
+    const state = loadSetupState(home, ctx.now())
     // OpenRouter offers every choice, so there is nothing to say.
-    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared, { earlier, say: () => {} })
+    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared, { state, say: () => {} })
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved
