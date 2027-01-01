@@ -209,6 +209,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },
+      tier1Reach: null,
     } as const
     const input = { oracle: 'cross_tenant_read', targetPath: '/api/orders/7' }
     assert.equal(rejectedProveOf(input, { confirmed: true }, disposition, 'w1'), null)

@@ -41,6 +41,21 @@ interface RolePremiseGapObservation {
   readonly crossTenantPivot: TenancyTopologyGapFacts | null
 }
 
+/**
+ * No Tier 1 claim accepts the round's shape: the target served the probe `2xx`, nothing recorded refuses the prober, and a
+ * refusal is the one premise missing (`prove-tier1-reach.ts`). Information for the author, never a limit: a round with new
+ * evidence, or another oracle, is judged as ever.
+ */
+export interface Tier1Unreachable {
+  readonly kind: 'unreachable_unrefused_2xx'
+  readonly missingPremise: 'policy_refusal'
+  readonly operation: 'read' | 'write'
+  /** The Tier 1 claims that need that refusal. */
+  readonly closedClaims: readonly ['wire_rbac', 'scope']
+  /** The sealed effect is kept: the source review decides it. */
+  readonly handoff: 'queued_for_tier2_policy_review'
+}
+
 /** Whether the round's capsule carries a live effect the Tier 2 policy review admits (set at round close, `prove-host-gap.ts`). */
 type WireEffectStanding =
   | { readonly wireEffectSealed: false }
@@ -50,7 +65,14 @@ type WireEffectStanding =
       readonly sealedClaims: readonly string[]
     }
 
-export type RolePremiseGapFacts = RolePremiseGapObservation & WireEffectStanding
+/** `tier1Reach` is `null` where the host rules no Tier 1 claim out. */
+type RoleEffectStanding =
+  | Extract<WireEffectStanding, { readonly wireEffectSealed: false }>
+  | (Extract<WireEffectStanding, { readonly wireEffectSealed: true }> & {
+      readonly tier1Reach: Tier1Unreachable | null
+    })
+
+export type RolePremiseGapFacts = RolePremiseGapObservation & RoleEffectStanding
 
 /** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */
 type GrantReanchor =

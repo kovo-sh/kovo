@@ -40,6 +40,8 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import type { Tier1Unreachable } from '../../verify/coding-prove/prove-reject-facts-types.ts'
+import type { ProveRejectionFacts } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isOnExactTemplate } from './exact-template-match.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -90,6 +92,11 @@ export interface ProveDisposition {
   /** The machine reason the verdict recorded (`classifyProveSettlement`), `null` when none. */
   readonly reasonCode: string | null
   readonly scope: ProveDispositionScope
+  /**
+   * Why no Tier 1 claim accepts a `policy_sealed` round's shape (`null`: the host rules none out). Information only: it
+   * settles nothing, and the operation stays owed and provable as its `scope` says.
+   */
+  readonly tier1Reach: Tier1Unreachable | null
 }
 
 /** The `METHOD /path/template oracle` label the JSON surfaces print (`null`: no operation); hosts read the fields. */
@@ -167,6 +174,22 @@ export function settledOracleOf(
   return isUniversalProveOracle(declared) && settled !== undefined && settled !== ''
     ? settled
     : declared
+}
+
+/** The reach fact of a sealed round, off its typed witness (`core` erases the witness to its discriminant). */
+function tier1ReachIn(
+  outcome: Pick<ProveOutcomeEvidence, 'rejectionFacts'>,
+): Tier1Unreachable | null {
+  const witness = (outcome.rejectionFacts as ProveRejectionFacts | undefined)?.witness
+  const fact = witness?.kind === 'typed_fact' ? witness.fact : null
+  switch (fact?.kind) {
+    case 'policy_effect_sealed':
+      return fact.tier1Reach
+    case 'role_premise_gap':
+      return fact.wireEffectSealed ? fact.tier1Reach : null
+    default:
+      return null
+  }
 }
 
 /** The settled verdict's host-attested facts the operation key reads before any `--op` the prove named. */
@@ -317,5 +340,6 @@ export function proveDispositionOf(
   const origin = attestedOriginOf(outcome)
   const targetPath = probedPathOf(outcome)
   const { reasonCode } = settlement
-  return { kind, operation, origin, targetPath, oracle, reasonCode, scope }
+  const tier1Reach = kind === 'policy_sealed' ? tier1ReachIn(outcome) : null
+  return { kind, operation, origin, targetPath, oracle, reasonCode, scope, tier1Reach }
 }
