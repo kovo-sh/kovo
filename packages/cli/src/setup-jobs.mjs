@@ -44,6 +44,7 @@ import * as windows from './runtime/windows.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
+import { bootId } from './setup-host.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { dropOutdatedReady, dropQuestion, keptStart, labJobName, START_JOB } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
@@ -68,14 +69,14 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
   bootFlags, bootSource, dropOutdatedReady, dropQuestion, dropRuntimeReady, installRuntimeJob, keepYes, keptStart, labBootTask, labJobName,
-  liveLabBoot, pollLabTask, pollTask, readQuestion, throwQuestion, waitsOnHuman, yesFor,
+  liveLabBoot, pollLabTask, readQuestion, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, LAB_STARTED, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
   markFailureShown, progressText, runningJobData, stepJobStatus, UAC_THEN, withLastStart, workNow,
 } from './setup-job-report.mjs'
 export {
-  dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay, startRevival,
+  bringStackUp, dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay,
   takeRestoreWarnings,
   unreadRestoreWarnings,
 } from './setup-revival.mjs'
@@ -117,15 +118,18 @@ export {
  *   & { source?: BootSource, labNews?: import('./lab-news.mjs').LabNews[] }} LabJobResult
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine). `source`: only a
  *   boot that ran to its end has one
- * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' }>
+ * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' | 'restart_required' }>
+ *   | Extract<import('./setup-recovery.mjs').InstallResult, { kind: 'restart_required', reason: string }>
+ *   | { kind: 'restart_required', resumeCommand: string, bootId: string }
  *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string,
  *   labNews?: import('./lab-news.mjs').LabNews[] } | JobError} RuntimeJobResult the install result without the ready
  *   runtime's argv functions (the job record is JSON). `restarted`: the engine started again under Kovo and its lab, which
- *   still have to come back. `notice`: a sentence about the sandbox that the user has to know
+ *   still have to come back. `notice`: a sentence about the sandbox that the user has to know. `bootId`: the boot of Windows that the
+ *   restart has to end
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine, labRpc: typeof serverRpc,
- *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
+ *   enableLocalLab: typeof enableLocalLab, bootId: typeof bootId, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   imageDownloads: typeof imageDownloads, scanWorkerReady: typeof scanWorkerReady,
  *   removeOlderImages: typeof removeOlderImages,
@@ -609,6 +613,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       const host = { ...ctx, onRuntimeNotice, sandboxUse: () => deps.sandboxUse(ctx, home) }
       const result = await deps.runtime(host, false).install()
+      if (result.kind === 'restart_required' && !('reason' in result)) return { ...result, bootId: await deps.bootId(ctx) }
       if (result.kind !== 'ready') return result
       const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted }
       // Kovo's VM says when it was restarted or ends with the login, and native Docker when it is the user's own, or
@@ -769,6 +774,7 @@ export const jobDeps = {
   labEngine,
   labRpc: serverRpc,
   enableLocalLab,
+  bootId,
   runtime: runtimeFor,
   startStack,
   readContainerSessionToken,

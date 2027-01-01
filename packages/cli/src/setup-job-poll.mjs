@@ -12,6 +12,7 @@ import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
+import { isOfEarlierBoot } from './process-identity.mjs'
 import { dropVendorKeys } from './user-steps.mjs'
 import * as windows from './runtime/windows.mjs'
 import { nameEnd } from './told.mjs'
@@ -181,12 +182,28 @@ export const appRepo = state => (state.app === null || state.app.kind === 'url' 
 export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
 
 /**
- * Start or poll the Windows sandbox job (setup's runtime step). A crashed job becomes a blocked install result.
+ * This computer has restarted since the sandbox job asked for that, and nobody has read it: the job finds out anew what is left to do.
+ * On Linux the record of a job names its boot already.
+ * @param {JobCtx} local @param {string} home @param {JobDeps} deps
+ */
+async function dropDoneRestart(local, home, deps) {
+  const job = readJob(home, RUNTIME_JOB)
+  if (job?.kind !== 'finished' || job.result.kind !== 'restart_required') return
+  const isDone = 'bootId' in job.result ? job.result.bootId !== (await deps.bootId(local)) : isOfEarlierBoot(job.identity)
+  if (!isDone) return
+  const isAsk = end => end.kind === 'finished' && end.result.kind === 'restart_required'
+  markRead(local, home, RUNTIME_JOB, isAsk)
+  dropRead(home, RUNTIME_JOB, local.now(), isAsk)
+}
+
+/**
+ * Start or poll the sandbox job (setup's runtime step). A crashed job becomes a blocked install result.
  * @param {JobCtx} local @param {string} home @param {JobDeps} deps @param {number} deadline @param {JobReader} reader
  * @returns {Promise<{ kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
  *   | { kind: 'finished', result: RuntimeJobResult }>}
  */
 export async function installRuntimeJob(local, home, deps, deadline, reader) {
+  await dropDoneRestart(local, home, deps)
   const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, onRunning(reader))
   switch (poll.kind) {
     case 'running':
@@ -214,7 +231,7 @@ export function dropOutdatedReady(ctx, home, name) {
 }
 
 /**
- * The sandbox is missing or lacks something, so an install's "ready" nobody read is from before.
+ * The sandbox is missing or lacks something, or setup begins anew, so an install's "ready" nobody read is from before.
  * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home
  */
 export const dropRuntimeReady = (ctx, home) => void dropOutdatedReady(ctx, home, RUNTIME_JOB)

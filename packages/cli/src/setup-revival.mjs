@@ -67,15 +67,25 @@ import { assertNever, lookAtState } from './util.mjs'
  * dockerd that died can leave its containers serving), so with a lab recorded the engine is proven here first; the
  * proven runtime is kept on `local` so the lab probe that follows does not start it a second time. Two cheap signals
  * replace that proof: the containers the last full probe saw still run (`live-proof.mjs`), or a lab job is driving the
- * engine right now. What a start job that ended since the last call has to say is told, whatever state the server is in by now.
+ * engine right now.
  * @param {JobCtx} local setup context (KOVO_HOME set) @param {string} home @param {SetupState} state setup state
  * @param {JobDeps} deps @param {number} deadline @param {Announce} announce @param {JobReader} reader @param {Tell} tell
  * @returns {Promise<StackRevival>}
  */
-export async function reviveStack(local, home, state, deps, deadline, announce, reader, tell) {
-  if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
+export const reviveStack = async (local, home, state, deps, deadline, announce, reader, tell) =>
+  isPassed(state.steps.start)
+    ? bringStackUp(local, home, state, deps, deadline, announce, onRunning(reader), tell)
+    : { kind: 'live', lab: 'unproven' }
+
+/**
+ * {@link reviveStack}, and setup's start step itself. That a start job ended well says only that Kovo was started once, also when nobody
+ * has read it yet: what it has to say is told, and whether Kovo runs now, Kovo is asked. Before any such end Kovo is started.
+ * @param {JobCtx} local @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
+ * @param {Announce} announce @param {ReturnType<typeof onRunning>} whileRunning @param {Tell} tell @returns {Promise<StackRevival>}
+ */
+export async function bringStackUp(local, home, state, deps, deadline, announce, whileRunning, tell) {
   const start = async () => {
-    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, onRunning(reader)))
+    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, whileRunning))
     if (started.kind !== 'live') return started
     tell(started.note)
     return { kind: started.kind, lab: started.lab }
@@ -85,8 +95,13 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     announce('start')
     return start()
   }
+  const isFirst = !isPassed(state.steps.start)
+  const job = isFirst ? readJob(home, START_JOB) : null
   const ended = dropOutdatedReady(local, home, START_JOB)
   if (ended !== null && 'note' in ended) tell(ended.note)
+  if (isFirst && ended === null) return start()
+  // The step took that long.
+  if (job?.kind === 'finished' && job.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())

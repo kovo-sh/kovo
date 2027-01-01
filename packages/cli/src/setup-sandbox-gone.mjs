@@ -6,6 +6,7 @@ import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { keptData } from './kept-data.mjs'
 import { keyName, wantedPlace } from './model-providers.mjs'
+import { readSignInState } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
 import { forgetRestart, mayAskRestart } from './runtime/linux-restart.mjs'
 import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft, usersDockerGone } from './sandbox-left.mjs'
@@ -80,7 +81,7 @@ async function installAgain(ctx, home, state, install) {
  * Deal with a missing sandbox: open the steps again when it is proven gone, install again around data that is still there,
  * else say what is there. Every sentence for the user is given to `say` before an install starts.
  * @param {object} ctx setup context (KOVO_HOME set) @param {string} home @param {SetupState} state
- * @param {{ checkHealth: Function }} deps
+ * @param {{ checkHealth: Function, stopSignInListener: (home: string) => unknown }} deps
  * @param {() => Promise<Install>} install the sandbox step's own install @param {(note: string) => void} say
  * @returns {Promise<Recovery>}
  */
@@ -104,8 +105,9 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
       say(note)
       const next = reopenLostSandbox(state, ctx.platform)
       saveSetupState(home, next)
-      // They belong to the lost server.
+      // They belong to the lost server, and so does the key that a finished sign-in saved there.
       rmSync(sessionPath(home), { force: true })
+      if (readSignInState(home)?.kind === 'saved') deps.stopSignInListener(home)
       recordStartedStack(home, null)
       dropRuntimeReady(ctx, home)
       return { kind: 'reopened', state: next }

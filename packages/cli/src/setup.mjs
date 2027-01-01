@@ -34,7 +34,7 @@ import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
-import { appRepo as folderOfApp, onRunning } from './setup-job-poll.mjs'
+import { appRepo as folderOfApp, onRunning, START_JOB } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { confirm } from './setup-host.mjs'
 import { recordLabBoot } from './lab-boot-consent.mjs'
@@ -100,7 +100,10 @@ import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
+  bringStackUp,
+  dropOutdatedReady,
   dropReadyOfDownLab,
+  dropRuntimeReady,
   dropShownFailures,
   emitRunning,
   installRuntimeJob,
@@ -113,12 +116,10 @@ import {
   labReturn,
   labWarnings,
   pollLabTask,
-  pollTask,
   reviveLab,
   reviveStack,
   settleOtherLabs,
   setupLabTask,
-  startRevival,
   startStoppedLabs,
   stepJobStatus,
   takeRestoreWarnings,
@@ -399,6 +400,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     reset(home, ctx.now())
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
+    // Jobs that ended well before that have done nothing for the setup that begins now.
+    dropRuntimeReady(ctx, home)
+    dropOutdatedReady(ctx, home, START_JOB)
     if (left !== null) hasLeft(home)
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
@@ -785,7 +789,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
         if (outcome.kind === 'done') tell(await deps.wslNews(local))
         if (outcome.kind === 'restart_required') {
-          const bootId = await deps.bootId(ctx)
+          const { bootId } = job.result
           state = {
             ...applyOutcome(state, step, outcome, ctx.now(), jobsMs ?? callMs()),
             restart: withChat(ctx, surface, { ...state.restart, bootId, choice: 'pending' }),
@@ -798,13 +802,12 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, jobDeadline(), onStart)))
+        const started = await recover(await bringStackUp(local, home, state, deps, jobDeadline(), announce, onStart, tell))
         if (started.kind === 'installing') return atWork('runtime', started.poll)
         if (started.kind === 'reopened') state = started.state
         // Nothing to record for this step: the loop goes on with the first open one.
         if (started.kind === 'reopened' || started.kind === 'repaired') continue
         if (started.kind !== 'live') return notStarted(step, started)
-        tell(started.note)
         const open = await holdLabs()
         if (open !== null) return open
         tellLabWarnings(await offWarnings())
