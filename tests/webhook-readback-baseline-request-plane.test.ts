@@ -2,8 +2,9 @@
 /**
  * A receiver serves one delivery list per tenant header. The list of tenant B, or the list served without the header,
  * never held tenant A's delivery, so reading it before the probe says nothing about tenant A's list. The baseline shows
- * that the record was absent only when it carries the readback's request headers. Every other earlier read of the same
- * target can still veto.
+ * that the record was absent only when no header of the two reads may have chosen another list. A field that describes
+ * one request (a validator, a fresh proof, a page's own headers) and a cookie the baseline's answer rolled may differ.
+ * Every other earlier read of the same target can still veto.
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -74,7 +75,7 @@ function confirms(label: string, v: ReturnType<typeof judge>): void {
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 }
 
-describe('the baseline of a webhook readback carries the headers of the readback', () => {
+describe('the baseline of a webhook readback reads the list of the readback', () => {
   test('TP twin: the same headers confirm, whatever their case, order or trace ids', () => {
     confirms('same', between(TENANT_A, TENANT_A))
     confirms('none on either', between({}, {}))
@@ -99,6 +100,80 @@ describe('the baseline of a webhook readback carries the headers of the readback
     })) {
       rejects(label, between(other, TENANT_A))
       rejects(`${label}, reversed`, between(TENANT_A, other))
+    }
+  })
+
+  const rolled = (before: string, setCookie: string, after: string) => {
+    const baseline = read('before', { ...TENANT_A, cookie: before }, [])
+    return judge([
+      CONTROL,
+      { ...baseline, responseHeaders: { ...baseline.responseHeaders, 'set-cookie': setCookie } },
+      PROBE,
+      read('after', { ...TENANT_A, cookie: after }, STORED),
+    ])
+  }
+
+  test('TP twin: fields that describe one request may differ', () => {
+    for (const [label, before, after] of [
+      ['a validator', {}, { 'if-none-match': 'W/"2-abc"' }],
+      ['a date validator', {}, { 'If-Modified-Since': 'Fri, 01 Jan 2027 10:00:00 GMT' }],
+      ['a DPoP proof', { dpop: 'proof-1' }, { DPoP: 'proof-2' }],
+      ['an anti-forgery token', { 'x-csrf-token': 'n1' }, { 'x-csrf-token': 'n2' }],
+      ['a page of the same site', {}, { referer: `${ORIGIN}/admin/hooks`, 'sec-ch-ua': '"x"' }],
+    ] as const) {
+      const sent = { ...TENANT_A, authorization: 'DPoP tok1' }
+      confirms(label, between({ ...sent, ...before }, { ...sent, ...after }))
+      confirms(`${label}, reversed`, between({ ...sent, ...after }, { ...sent, ...before }))
+      // The same noise never hides a tenant swap.
+      const other = { ...sent, 'x-tenant-id': 'tenant-b' }
+      rejects(`${label}, tenant swap`, between({ ...other, ...before }, { ...sent, ...after }))
+    }
+  })
+
+  test("TP twin: the readback sends the jar the baseline's answer left", () => {
+    confirms('rolled', rolled('sid=s1', 'sid=s2; Path=/; HttpOnly', 'sid=s2'))
+    confirms('not adopted', rolled('sid=s1', 'sid=s2; Path=/', 'sid=s1'))
+    confirms('first issued', rolled('', 'sid=s2; Expires=Fri, 01 Jan 2100 10:00:00 GMT', 'sid=s2'))
+    confirms('one of two', rolled('org=a; sid=s1', 'sid=s2', 'sid=s2; org=a'))
+    confirms('two rolled', rolled('sid=s1; t=1', 'sid=s2; Path=/, t=2; Path=/', 'sid=s2; t=2'))
+    confirms('cleared', rolled('sid=s1; flash=1', 'flash=; Max-Age=0', 'sid=s1'))
+  })
+
+  test("FP: a cookie the baseline's answer did not leave in the jar names another list", () => {
+    rejects('never issued', rolled('org=b', 'sid=s2', 'org=a; sid=s2'))
+    rejects('another value', rolled('sid=s1', 'sid=s2', 'sid=s3'))
+    rejects('a selector swapped under a roll', rolled('org=b; sid=s1', 'sid=s2', 'org=a; sid=s2'))
+    rejects('dropped', rolled('org=b; sid=s1', 'sid=s2', 'sid=s2'))
+    rejects('sent though cleared', rolled('org=b', 'org=; Max-Age=0', 'org=a'))
+    rejects('repeated name', rolled('org=b', 'org=a', 'org=a; org=c'))
+    rejects('redacted', rolled('sid=s1', 'sid=[redacted]', 'sid=[redacted]'))
+    rejects('two readings', rolled('sid=s1', 'sid=s2,org=a', 'sid=s2'))
+    // Another answer issued the value: it switched the organisation.
+    const switched = step(
+      'switch',
+      { route: '/switch-org', pathAndQuery: '/switch-org', requestJson: { org: 'a' } },
+      {},
+    )
+    rejects(
+      'issued by a switch',
+      judge([
+        CONTROL,
+        read('before', { cookie: 'org=b' }, []),
+        PROBE,
+        { ...switched, responseHeaders: { 'set-cookie': 'org=a' } },
+        read('after', { cookie: 'org=a' }, STORED),
+      ]),
+    )
+  })
+
+  test('FP: a page of another site names another tenant front', () => {
+    rejects('opaque origin', between({ ...TENANT_A, origin: 'null' }, TENANT_A))
+    confirms('relative page', between({ ...TENANT_A, referer: '/admin/hooks' }, TENANT_A))
+    for (const name of ['origin', 'referer']) {
+      const other = { ...TENANT_A, [name]: 'https://tenant-b.test' }
+      rejects(name, between(other, TENANT_A))
+      rejects(`${name}, reversed`, between(TENANT_A, other))
+      confirms(`${name}, own`, between({ ...TENANT_A, [name]: ORIGIN }, TENANT_A))
     }
   })
 

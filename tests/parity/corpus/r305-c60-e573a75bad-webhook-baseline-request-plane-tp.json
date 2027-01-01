@@ -2,7 +2,7 @@
   "id": "r305-c60-e573a75bad-webhook-baseline-request-plane-tp",
   "side": "tp",
   "archetype": "webhook-readback-baseline-same-tenant-header",
-  "description": "Confirming twin of the baseline header check: both list reads name tenant-a. Ordinary noise differs between them: the header name's case, the request id and the trace context. Tenant A's list lacks the delivery before the probe and returns it in one record afterwards.",
+  "description": "Confirming twin of the baseline header check: both list reads name tenant-a. Only fields that describe one request differ: the header name's case, the request id, the trace context, a fresh DPoP proof, an anti-forgery token, the validator of the baseline and the page that sent the readback. The baseline's own answer rolls the session cookie and the readback sends the new value. Tenant A's list lacks the delivery before the probe and returns it in one record afterwards.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -86,12 +86,18 @@
         "accept": "application/json",
         "x-tenant-id": "tenant-a",
         "x-request-id": "req-0001",
-        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        "authorization": "DPoP tok1",
+        "dpop": "proof-1",
+        "x-csrf-token": "n1aaaa",
+        "cookie": "app_session=s1aaaa"
       },
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json; charset=utf-8"
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"2-abc\"",
+        "set-cookie": "app_session=s2bbbb; Path=/; HttpOnly"
       },
       "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
     },
@@ -142,7 +148,13 @@
         "accept": "application/json",
         "X-Tenant-Id": "tenant-a",
         "x-request-id": "req-0002",
-        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "authorization": "DPoP tok1",
+        "dpop": "proof-2",
+        "x-csrf-token": "n2bbbb",
+        "cookie": "app_session=s2bbbb",
+        "if-none-match": "W/\"2-abc\"",
+        "referer": "/hooks"
       },
       "status": 200,
       "mediaType": "application/json",
