@@ -22,6 +22,7 @@ import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { plansFork } from './prove-round-universe-machine.ts'
 import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
 
 const COUNTER = 'coding_prove.cold_restart'
@@ -64,7 +65,7 @@ export async function coldRestartRound(
   if (ledger.coldRestart.kind !== 'none')
     throw forkMisuse('kovo.coldRestart', 'the round already restarted its fork', USAGE)
   const { universe } = ledger
-  if (universe.kind === 'uncommitted' && ledger.explore.kind === 'fork_on_first_hop')
+  if (universe.kind === 'uncommitted' && plansFork(universe.plan))
     throw forkMisuse('kovo.coldRestart', 'the round sent no request yet', USAGE)
   if (universe.kind !== 'prove_auto_fork') {
     core.onCounter?.(`${COUNTER}.no_fork`)

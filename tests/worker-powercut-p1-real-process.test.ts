@@ -6,7 +6,7 @@
  *   - G6: the remote preflight starts the detached GC, which removes provably dead `kovo-remote-*` dirs (prior boot,
  *     dead owner, pre-record dirs older than the boot) with their git worktrees and keeps live / young / held /
  *     stranded / in-use ones;
- *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) is recorded and fetched by the next
+ *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) stays there and is fetched by the next
  *     job's preflight on that node;
  *     re-dispatched stream continues from the recovered commits, and one planned on another base never drops them;
  *   - G8: a result kept by a failed out-bundle step (REMOTE_JOB_KEPT) carries the `out.kept` marker, and the next
@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -151,14 +152,14 @@ function sandbox(t: TestContext) {
     const out = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>
     return { ...r, out }
   }
-  const ledger = () =>
-    existsSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'))
-      ? readFileSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'), 'utf8')
-          .trim()
-          .split('\n')
-          .map(l => JSON.parse(l) as Record<string, string>)
-      : []
-  return { dir, local, remote, kt, ctl, run, ledger }
+  /** What the node holds: every finished result, as its own `out.json` tells it. */
+  const results = () =>
+    globSync(join(kt, 'kovo-remote-??????', 'out.json')).map(f => {
+      const note = JSON.parse(readFileSync(f, 'utf8')) as Record<string, string>
+      return { ...note, remoteTmp: dirname(f) } as Record<string, string>
+    })
+  const ledger = join(dir, 'state', 'remote-stranded-bundles.jsonl')
+  return { dir, local, remote, kt, ctl, run, results, ledger }
 }
 
 test('G1 real process: a node that rebooted under the job reports node_lost exit 75, not a job failure', t => {
@@ -243,15 +244,16 @@ test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktr
   )
 })
 
-test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on the node's next preflight", t => {
-  const { local, ctl, run, ledger } = sandbox(t)
+test('G7 real process: a REMOTE_BUNDLE_KEPT result stays on the node and is fetched on its next preflight', t => {
+  const { local, ctl, run, results, ledger } = sandbox(t)
   writeFileSync(join(ctl, 'fail-pull'), '')
   const first = run("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'job result'")
   assert.equal(first.out.reason, 'pull_bundle_failed', first.stderr)
   assert.equal(first.out.exitCode, 76)
   assert.match(first.stderr, /REMOTE_BUNDLE_KEPT /)
-  const [row] = ledger()
-  assert.equal(row?.kind, 'kept')
+  const [row, ...others] = results()
+  assert.deepEqual(others, [])
+  assert.equal(row?.repoDir, local)
   assert.equal(row?.branch, BRANCH)
   assert.ok(existsSync(join(row?.remoteTmp ?? '', 'out.bundle')), 'the only copy stays on the node')
   assert.equal(
@@ -269,13 +271,8 @@ test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on th
   )
   assert.equal(git(local, 'rev-parse', `refs/heads/${BRANCH}`), row?.sha)
   assert.equal(existsSync(row?.remoteTmp ?? ''), false, 'the remote dir is removed after the fetch')
-  assert.deepEqual(
-    ledger().map(r => [r.kind, r.runId, r.outcome]),
-    [
-      ['kept', row?.runId, undefined],
-      ['resolved', row?.runId, 'fetched'],
-    ],
-  )
+  assert.deepEqual(results(), [])
+  assert.equal(existsSync(ledger), false, 'the host keeps no list')
   // Exactly once: a third visit finds nothing pending.
   assert.doesNotMatch(run('true').stderr, /REMOTE_BUNDLE_RECOVERED/)
 })
@@ -299,9 +296,10 @@ test('G7 real process: a re-dispatched stream continues from the commits it reco
 })
 
 test('G7 real process: a re-dispatch planned on another base keeps the recovered commits under a ref', t => {
-  const { local, ctl, run, ledger } = sandbox(t)
+  const { local, ctl, run, results } = sandbox(t)
   writeFileSync(join(ctl, 'fail-pull'), '')
   assert.equal(run(commit('run-1')).out.reason, 'pull_bundle_failed')
+  const sha = results()[0]?.sha
   rmSync(join(ctl, 'fail-pull'))
   git(local, 'commit', '-q', '--allow-empty', '-m', 'main moved on')
   const second = run(commit('run-2'))
@@ -309,7 +307,7 @@ test('G7 real process: a re-dispatch planned on another base keeps the recovered
   assert.deepEqual(filesOf(local, BRANCH), ['run-2'])
   const kept = /REMOTE_PULL_REPLACES .* kept=(\S+) /.exec(second.stderr)?.[1]
   assert.ok(kept, second.stderr)
-  assert.equal(git(local, 'rev-parse', kept), ledger()[0]?.sha)
+  assert.equal(git(local, 'rev-parse', kept), sha)
 })
 
 test('G8 real process: a REMOTE_JOB_KEPT dir is marked kept and the next preflight GC never collects it', async t => {

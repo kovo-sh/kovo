@@ -87,7 +87,7 @@ const AMBIENT_TIMERS: ReadonlySet<string> = new Set(['setTimeout', 'setInterval'
 const TIMER_MODULE = /^(node:)?timers(\/promises)?$/
 
 /** The ambient clock or timer `node` reads, else `null`; type positions (`ReturnType<typeof setTimeout>`) count too. */
-function ambientSourceOf(node: ts.Node): string | null {
+export function ambientSourceOf(node: ts.Node): string | null {
   if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
     return TIMER_MODULE.test(node.moduleSpecifier.text) ? node.moduleSpecifier.text : null
   if (ts.isPropertyAccessExpression(node)) {

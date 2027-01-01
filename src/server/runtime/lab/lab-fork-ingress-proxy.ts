@@ -167,6 +167,11 @@ export class AttachRunIngress {
     return this.#opened(caller, On.Died({ caller, binding }), signal)
   }
 
+  #send(runId: string, event: AnyOf<typeof On>): void {
+    const sent = this.#runs.send(runId, event)
+    if (isErr(sent)) throw new Error(`lab attach proxy of run ${runId} ${sent.error}`)
+  }
+
   /** What the start that `event` asks for ends in. A caller's abort ends only its own wait; the last one's ends the start. */
   async #opened(
     caller: ProxyCaller,
@@ -175,11 +180,10 @@ export class AttachRunIngress {
   ): Promise<AttachProxyBinding> {
     const { runId } = caller
     const isWaiting = (s: Proxy) => s.kind === 'Opening' && s.callers.has(caller)
-    const asked = this.#runs.send(runId, event)
-    if (isErr(asked)) throw new Error(`lab attach proxy of run ${runId} ${asked.error}`)
+    this.#send(runId, event)
     const end = this.#runs.until(runId, s => !isWaiting(s))
     const now = await untilAborted(end, signal).finally(() =>
-      this.#runs.send(runId, On.Leave({ caller })),
+      this.#send(runId, On.Leave({ caller })),
     )
     if (now.kind === 'Open') return now.binding
     if (now.kind === 'Failed') throw now.failure.error
@@ -188,7 +192,7 @@ export class AttachRunIngress {
 
   /** Remove the run's proxy, its holder bridge and its dir; what a failure leaves is retried by the next call. */
   async drop(runId: string): Promise<void> {
-    this.#runs.send(runId, On.Drop())
+    this.#send(runId, On.Drop())
     const end = await this.#runs.until(runId, s => s.kind !== 'Dropping')
     if (end.kind === 'Failed') throw end.failure.error
   }
