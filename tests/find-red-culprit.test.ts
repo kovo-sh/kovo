@@ -58,13 +58,11 @@ const write = (root: string, files: Files) => {
   }
 }
 
-/** GitHub for the command: run 1 green at `green`, run 2 red at `head` by `jobs` (job name -> its log lines). */
-function github(
-  dir: string,
-  green: string,
-  head: string,
-  jobs: Readonly<Record<string, readonly string[]>>,
-) {
+/** Job name -> its log lines when it failed, or its conclusion when it ended in another way, without a log. */
+type Jobs = Readonly<Record<string, readonly string[] | string>>
+
+/** GitHub for the command: run 1 green at `green`, run 2 red at `head` by `jobs`. */
+function github(dir: string, green: string, head: string, jobs: Jobs) {
   const gh = fakeGh(dir)
   const run = (databaseId: number, headSha: string, conclusion: string) => ({
     ...{ databaseId, headSha, conclusion, headBranch: 'main' },
@@ -73,16 +71,18 @@ function github(
   })
   const step = (job: string) => `Run ${job}`
   const log = Object.entries(jobs).flatMap(([job, lines]) =>
-    lines.map(l => `${job}\t${step(job)}\t2027-01-01T09:02:00Z ${l}\n`),
+    (typeof lines === 'string' ? [] : lines).map(
+      l => `${job}\t${step(job)}\t2027-01-01T09:02:00Z ${l}\n`,
+    ),
   )
-  const failed = Object.keys(jobs).map(name => ({
-    ...{ name, conclusion: 'failure' },
-    steps: [{ name: step(name), conclusion: 'failure' }],
-  }))
+  const ended = Object.entries(jobs).map(([name, how]) => {
+    const conclusion = typeof how === 'string' ? how : 'failure'
+    return { name, conclusion, steps: [{ name: step(name), conclusion }] }
+  })
   gh.reply({
     list: JSON.stringify([run(1, green, 'success')]),
     [RUN_FIELDS]: JSON.stringify(run(2, head, 'failure')),
-    jobs: JSON.stringify({ jobs: failed }),
+    jobs: JSON.stringify({ jobs: ended }),
     '--log-failed': log.join(''),
   })
   return gh
@@ -120,6 +120,7 @@ function rig(t: TestContext) {
     write(root, files)
     git('add', '-A')
     git('commit', '-q', '-m', subject)
+    return git('rev-parse', 'HEAD')
   }
   const branch = (name: string, files: Files, from = 'main') => {
     git('checkout', '-q', '-b', name, from)
@@ -135,8 +136,8 @@ function rig(t: TestContext) {
     return merge(name)
   }
   /** The command on the red run of main as it is now; it leaves no trace in the repository. */
-  const find = async (jobs: Readonly<Record<string, readonly string[]>>, silent = '') => {
-    const gh = github(dir, green, git('rev-parse', 'main'), jobs)
+  const find = async (jobs: Jobs, silent = '', since = green) => {
+    const gh = github(dir, since, git('rev-parse', 'main'), jobs)
     const state = () => git('for-each-ref') + git('status', '--porcelain') + git('worktree', 'list')
     git('fetch', '-q', 'origin', 'main')
     const before = state()
@@ -209,15 +210,70 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     assert.deepEqual(named(r.json), [['tests/unit/a.test.ts', ['agents/breaks-a'], broke]], r.why)
   })
 
-  it('a test that came with a landing and fails there is new in it', async t => {
+  it('a test that came with a landing and fails there: nothing proves who broke it, and it says so', async t => {
     const sb = rig(t)
     sb.land('agents/before', DOCS('1'))
     const added = sb.land('agents/adds-c', { 'tests/c.test.ts': '// new\n', ...BROKEN('c') })
     sb.land('agents/after', DOCS('2'))
     const r = await sb.find(fast('tests/c.test.ts'))
-    assert.deepEqual(named(r.json), [['tests/c.test.ts', ['agents/adds-c'], added]], r.why)
-    assert.equal(r.json.files[0].isNew, true)
+    assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
+    const brought = `without ${added.slice(0, 12)} (Merge agents/adds-c (merge batch)) there is no such test`
+    assert.ok(r.json.files[0].reason.endsWith(brought), r.why)
   })
+
+  it('a landing that brought a test is not named once its own break is repaired', async t => {
+    const sb = rig(t)
+    sb.land('agents/adds-c', { 'tests/c.test.ts': '// new\n', ...BROKEN('c') })
+    sb.land('agents/breaks-2', { 'src/c/two.txt': 'broken\n' })
+    sb.land('agents/breaks-3', { 'src/c/three.txt': 'broken\n' })
+    sb.land('agents/repairs-c', K('c', 'fine'))
+    const r = await sb.find(fast('tests/c.test.ts'))
+    assert.equal(r.json.files[0].kind, 'nobody', r.why)
+  })
+
+  it('a test that was removed and put back: the landing that broke it while it was away', async t => {
+    const sb = rig(t)
+    sb.git('checkout', '-q', '-b', 'agents/takes-a-out')
+    sb.git('rm', '-q', A)
+    sb.commit({}, 'take a out')
+    sb.git('checkout', '-q', 'main')
+    sb.merge('agents/takes-a-out')
+    const broke = sb.land('agents/breaks-a', BROKEN('a'))
+    sb.land('agents/puts-a-back', { [A]: testText('a') })
+    const r = await sb.find(fast(A))
+    assert.deepEqual(named(r.json), [[A, ['agents/breaks-a'], broke]], r.why)
+  })
+
+  it('a branch from before the green run that main moved onto does not hide the landing', async t => {
+    const sb = rig(t)
+    sb.commit(BROKEN('a'), 'an old break')
+    sb.branch('agents/old', DOCS('old'))
+    const green = sb.land('agents/repairs-a', K('a', 'fine'))
+    const broke = sb.land('agents/breaks-a', { 'src/a/two.txt': 'broken\n' })
+    sb.git('checkout', '-q', 'agents/old')
+    const sync = 'Merge origin/main into agents/old (kovo-dispatch target sync)'
+    sb.git('merge', '-q', '--no-ff', '-m', sync, 'main')
+    sb.git('checkout', '-q', 'main')
+    sb.git('merge', '-q', '--ff-only', 'agents/old')
+    const r = await sb.find(fast(A), '', green)
+    assert.deepEqual(named(r.json), [[A, ['agents/breaks-a'], broke]], r.why)
+  })
+
+  for (const others of [{}, fast(A)])
+    it(`a part without a result is listed, and not every file has an answer (${Object.keys(others).length} red parts)`, async t => {
+      const sb = rig(t)
+      sb.land('agents/breaks-a', BROKEN('a'))
+      const ended = { 'fast-tests (2)': 'cancelled', 'fast-tests (3)': 'a_new_kind' }
+      const fine = { lint: 'success', docs: 'skipped' }
+      const r = await sb.find({ ...others, ...ended, ...fine })
+      assert.equal(r.code, 75, r.why)
+      const listed = Object.entries(ended).map(([job, how]) => ({
+        job,
+        why: `has no result (${how})`,
+      }))
+      assert.deepEqual(r.json.notSearched, listed)
+      assert.equal(r.json.files.length, Object.keys(others).length)
+    })
 
   it('a branch that took main in and landed without a merge commit is not named for main', async t => {
     const sb = rig(t)

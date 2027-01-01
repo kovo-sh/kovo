@@ -9,17 +9,17 @@
  * It takes the failing test files of the run and runs them on every landing since the last green run, on the pool (where
  * ci-auto-heal runs its own re-runs), then on the red head with the suspect taken out (lib/red-culprit-judge.mts says why).
  * For a named landing it also says whether `git revert` of it applies to main now. Failing jobs that name no test file
- * (typecheck, lint) are listed as not searched; the job that only repeats the other jobs' results is left out.
+ * (typecheck, lint) or have no result (cancelled, out of time) are listed as not searched; the job that only repeats the other
+ * jobs' results is left out.
  *
- * Exit: 0 every file has an answer, which may be "nobody" with the reason; 75 a run got no free node or was lost, or GitHub
- * or git gave no answer: ask again; 2 wrong use.
+ * Exit: 0 every file has an answer, which may be "nobody" with the reason; 75 not every file has one: a run got no free
+ * node or was lost, a job has no result or no log, or GitHub or git gave no answer: ask again; 2 wrong use.
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseArgs as healDefaults } from './lib/ci-heal-args.mts'
 import {
   type ExecResult,
-  failedJobsOf,
   FAILED_CONCLUSIONS,
   isAggregatorJob,
   splitLogLine,
@@ -78,7 +78,15 @@ interface NotSearched {
   readonly job: string
   readonly why: string
 }
-/** The failing test files of a run, and its failed jobs that do not name all of theirs. */
+interface GhPart {
+  readonly name: string
+  readonly conclusion: string
+  readonly steps?: readonly GhPart[]
+}
+/** Of the others only `failure` is a result; any other conclusion, also one that GitHub adds later, is none. */
+const isFine = ({ conclusion }: GhPart) => conclusion === 'success' || conclusion === 'skipped'
+
+/** The failing test files of a run, and its jobs that do not name all of theirs. */
 function failuresOf(runId: string) {
   const jobsJson = ghJson('view', runId, '--json', 'jobs')
   const logRes = gh('view', runId, '--log-failed')
@@ -88,22 +96,24 @@ function failuresOf(runId: string) {
   const said = Map.groupBy(logRes.stdout.split('\n').map(splitLogLine), l => l.job)
   const files = new Set<string>()
   const notSearched: NotSearched[] = []
-  let logsMissing = false
-  for (const { jobName: job, failedSteps } of failedJobsOf(jobsJson)) {
+  const { jobs } = jobsJson as { jobs: readonly GhPart[] }
+  let isPartial = false
+  for (const { name: job, conclusion, steps = [] } of jobs.filter(j => !isFine(j))) {
+    const failedSteps = steps.filter(s => !isFine(s)).map(s => s.name)
     const log = said.get(job)?.map(l => l.msg) ?? []
     const named = new Set(log.flatMap(m => gateFailFile(m) ?? []))
     if (isAggregatorJob({ failingTests: [...named], failedSteps })) continue
     for (const f of named) files.add(f)
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
-    if (log.length === 0) {
-      // A runner that was lost before any step failed leaves no log; any other failed job has one.
-      logsMissing ||= failedSteps.length > 0
-      notSearched.push({ job, why: 'GitHub has no log of it' })
-    } else if (named.size === 0) notSearched.push({ job, why: 'names no test file' })
+    const hasResult = conclusion === 'failure'
+    isPartial ||= !hasResult || log.length === 0
+    if (!hasResult) notSearched.push({ job, why: `has no result (${conclusion})` })
+    else if (log.length === 0) notSearched.push({ job, why: 'GitHub has no log of it' })
+    else if (named.size === 0) notSearched.push({ job, why: 'names no test file' })
     else if (named.size < failed)
       notSearched.push({ job, why: `names only ${named.size} of its ${failed} failed files` })
   }
-  return { files: [...files].sort(), notSearched, logsMissing }
+  return { files: [...files].sort(), notSearched, isPartial }
 }
 
 function redRun(runId: string): GhRun {
@@ -188,7 +198,7 @@ function table(rows: readonly (readonly string[])[]): string[] {
 
 async function find(runId: string, root: string) {
   const red = redRun(runId)
-  const { files, notSearched, logsMissing } = failuresOf(runId)
+  const { files, notSearched, isPartial } = failuresOf(runId)
   const { git, isAncestor, landings, nameOn, revertOn } = repository(defaultExec, root)
   const fetched = defaultExec('git', ['-C', root, 'fetch', '--quiet', 'origin', branch], {
     timeout: REMOTE_EXEC_TIMEOUT_MS,
@@ -209,13 +219,13 @@ async function find(runId: string, root: string) {
   const answers = found.map(({ file, answer, seen }) => {
     const runs = [...seen].map(([commit, all]) => ({ commit, seen: all }))
     if (answer.kind !== 'named') return { file, ...answer, runs }
-    const { landing, branches, isNew } = answer
+    const { landing, branches } = answer
     const { sha: commit, parent, subject } = landing
     if (!reverts.has(commit)) reverts.set(commit, revertOn(main, landing))
     const revert = reverts.get(commit)!
-    return { file, kind: answer.kind, commit, parent, subject, branches, isNew, revert, runs }
+    return { file, kind: answer.kind, commit, parent, subject, branches, revert, runs }
   })
-  const isOpen = logsMissing || answers.some(a => a.kind === 'open')
+  const isOpen = isPartial || answers.some(a => a.kind === 'open')
   const report = {
     run: { id: runId, url: red.url, headSha: red.headSha },
     lastGreen: green && { id: `${green.databaseId}`, headSha: green.headSha },
@@ -237,8 +247,7 @@ function text({ run, lastGreen, landings, main, files, notSearched }: Report): s
     if (f.kind === 'nobody') return [f.file, `nobody: ${f.reason}`, '']
     if (f.kind === 'open') return [f.file, `still open: ${f.reason}`, '']
     const who = f.branches.length > 0 ? f.branches.join(' + ') : `"${f.subject}"`
-    const isNew = f.isNew ? ' (the test is new in this landing)' : ''
-    return [f.file, `${who}, commit ${short(f.commit)}${isNew}`, REVERT(f.revert)]
+    return [f.file, `${who}, commit ${short(f.commit)}`, REVERT(f.revert)]
   })
   const jobs = notSearched.map(({ job, why }) => [`job ${job}`, `not searched: ${why}`, ''])
   const header = ['FAILED', 'BROKEN BY', `REVERT ON MAIN NOW (${short(main)})`]

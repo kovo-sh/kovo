@@ -53,10 +53,13 @@ class History {
   /** Commit that wrote a break -> the landing that brought it to main. */
   readonly owner = new Map<string, string>()
   readonly batches = new Map<string, ReadonlySet<string>>()
+  /** The commit before the green one: the test fails on it. */
+  readonly old: string
   readonly green: string
   main: string
   constructor(tree: Record<string, string>) {
-    this.green = this.main = this.commit([], new Map(Object.entries(tree)), 'green')
+    this.old = this.commit([], new Map(Object.entries({ ...tree, k0: 'broken c0' })), 'old')
+    this.green = this.main = this.change(this.old, { k0: tree.k0! })
   }
   tree = (sha: string): Tree => this.all.get(sha)!.tree
   commit(parents: readonly string[], tree: Tree, subject: string): string {
@@ -74,20 +77,20 @@ class History {
     }
     return seen
   }
-  /** One commit on top of `from`; `{sha}` in a text is the commit itself. */
-  change(from: string, files: Readonly<Record<string, string>>): string {
+  /** One commit on top of `from`; `{sha}` in a text is the commit itself, and null removes the file. */
+  change(from: string, files: Readonly<Record<string, string | null>>): string {
     const tree = new Map(this.tree(from))
     const sha = `c${this.all.size}-`.padEnd(40, '0')
-    for (const [path, text] of Object.entries(files)) tree.set(path, text.replace('{sha}', sha))
+    for (const [path, text] of Object.entries(files))
+      if (text === null) tree.delete(path)
+      else tree.set(path, text.replace('{sha}', sha))
     return this.commit([from], tree, 'change')
   }
   merge(into: string, other: string, subject: string): string {
     const shared = this.ancestors(into)
     // The histories below never have two best common ancestors with different content for one path that matters.
-    const base = [...this.ancestors(other)]
-      .filter(s => shared.has(s))
-      .sort()
-      .at(-1)!
+    const theirs = this.ancestors(other)
+    const base = [...this.all.keys()].findLast(s => shared.has(s) && theirs.has(s))!
     return this.commit(
       [into, other],
       merge3(this.tree(base), this.tree(into), this.tree(other)),
@@ -131,7 +134,9 @@ class History {
     this.main = behind
       ? this.merge(tip, this.main, `Merge origin/main into agents/${name} (target sync)`)
       : tip
-    for (const sha of this.ancestors(this.main)) if (!before.has(sha)) this.owner.set(sha, sha)
+    const isOld = !this.ancestors(tip).has(this.green)
+    for (const sha of this.ancestors(this.main))
+      if (!before.has(sha)) this.owner.set(sha, isOld ? this.main : sha)
     return this.main
   }
   state(tree: Tree): Seen {
@@ -149,6 +154,10 @@ class History {
 }
 const writer = (text: string) => text.split(' ')[1]!
 
+/** The red head with the change of one commit really left out. */
+const leftOut = (h: History, sha: string, parent: string): Tree =>
+  merge3(h.tree(sha), h.tree(h.main), h.tree(parent))
+
 interface Asked {
   readonly answer: Answer
   readonly runs: number
@@ -160,7 +169,7 @@ function ask(h: History, lost: (sha: string) => boolean = () => false): Asked {
   const without = (sha: string, parent: string): string | null => {
     if (sha === h.main) return parent
     if (made.has(sha)) return made.get(sha)!
-    const tree = merge3(h.tree(sha), h.tree(h.main), h.tree(parent))
+    const tree = leftOut(h, sha, parent)
     if ([...tree].join() === [...h.tree(h.main)].join()) return null
     made.set(sha, h.commit([h.main], tree, `without ${sha}`))
     return made.get(sha)!
@@ -168,7 +177,7 @@ function ask(h: History, lost: (sha: string) => boolean = () => false): Asked {
   const range = new Map(
     [...h.ancestors(h.main)].filter(s => !old.has(s)).map(s => [s, h.all.get(s)!]),
   )
-  const line = lineOf(range, h.main, without)
+  const line = lineOf(range, h.green, h.main, without)
   const seen = new Map<string, Seen[]>()
   for (let runs = 0; ;) {
     const step = judge(line, sha => seen.get(sha) ?? [])
@@ -182,13 +191,13 @@ function ask(h: History, lost: (sha: string) => boolean = () => false): Asked {
 }
 
 /** Null when `named` is right; else what is wrong with it. */
-function wrong(h: History, { landing, isNew }: Answer & { kind: 'named' }): string | null {
+function wrong(h: History, { landing }: Answer & { kind: 'named' }): string | null {
   const fails = (sha: string) => h.state(h.tree(sha)).kind === 'fail'
   const { sha, parent } = landing
-  if (!fails(sha)) return 'the file does not fail on it'
-  if (isNew) return h.tree(parent).has('test') ? 'the test file is not new' : null
+  if (h.state(leftOut(h, sha, parent)).kind !== 'pass')
+    return 'the red head without it does not pass'
   // Nothing it merged fails, so what breaks the test first met in this merge.
-  const met = h.all.get(sha)!.parents.every(p => !fails(p))
+  const met = fails(sha) && h.all.get(sha)!.parents.every(p => !fails(p))
   const has = (text: string) => [...h.tree(sha).values()].includes(text)
   const brought = (text: string) =>
     h.owner.get(writer(text)) === sha || h.batches.get(sha)?.has(writer(text))
@@ -212,7 +221,8 @@ function drawn(seed: number, features: ReadonlySet<string>): History {
     const kinds = ['harmless', 'harmless', 'break']
     if (has('repair') && broken.length > 0) kinds.push('repair', 'repair')
     for (const f of ['move', 'skip', 'halves']) if (has(f)) kinds.push(f)
-    if (has('new') && !tree.has('test')) kinds.push('add')
+    if (has('new') && !tree.has('test')) kinds.push('add', 'add', 'add and break')
+    if (has('remove') && tree.has('test')) kinds.push('remove')
     switch (pick(kinds)) {
       case 'break':
         return h.change(from, { [pick(FILES)]: 'broken {sha}' })
@@ -226,12 +236,16 @@ function drawn(seed: number, features: ReadonlySet<string>): History {
         return h.change(from, { [pick(['u', 'v'])]: 'half {sha}' })
       case 'add':
         return h.change(from, { test: 'tests/a.test.ts' })
+      case 'add and break':
+        return h.change(from, { test: 'tests/a.test.ts', [pick(FILES)]: 'broken {sha}' })
+      case 'remove':
+        return h.change(from, { test: null })
       default:
         return h.change(from, { [`docs/${h.all.size}`]: 'text' })
     }
   }
   const branch = (): string => {
-    let tip = mains[Math.max(0, mains.length - 1 - below(3))]!
+    let tip = has('old') && chance(0.2) ? h.old : mains[Math.max(0, mains.length - 1 - below(3))]!
     for (let n = 1 + below(2); n > 0; n -= 1) tip = edit(tip)
     return tip === mains.at(-1) || h.ancestors(h.main).has(tip)
       ? h.change(h.main, { 'docs/x': '{sha}' })
@@ -247,7 +261,17 @@ function drawn(seed: number, features: ReadonlySet<string>): History {
   return h
 }
 
-const EVERYTHING = new Set(['repair', 'move', 'skip', 'halves', 'new', 'batch', 'ff'])
+const EVERYTHING = new Set([
+  'repair',
+  'move',
+  'skip',
+  'halves',
+  'new',
+  'remove',
+  'old',
+  'batch',
+  'ff',
+])
 
 describe('drawn histories', () => {
   it('a wrong landing is never named, whatever happened and whichever runs were lost', () => {
@@ -272,8 +296,9 @@ describe('drawn histories', () => {
   it('one break and nothing that hides it: its landing is always named', () => {
     let named = 0
     for (let seed = 0; seed < 3000; seed += 1) {
-      const h = drawn(seed, new Set(['batch', 'ff', 'move']))
-      const wrote = new Set([...h.all.values()].flatMap(c => h.causes(c.tree).map(String)))
+      const h = drawn(seed, new Set(['batch', 'ff', 'move', 'old']))
+      const since = [...h.all.values()].filter(c => c.sha !== h.old)
+      const wrote = new Set(since.flatMap(c => h.causes(c.tree).map(String)))
       if (wrote.size !== 1 || h.causes(h.tree(h.main)).length !== 1) continue
       const { answer } = ask(h)
       assert.equal(answer.kind, 'named', `seed ${seed}: ${JSON.stringify(answer)}`)

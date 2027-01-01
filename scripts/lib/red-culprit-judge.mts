@@ -4,8 +4,8 @@
  *
  * Passing before a landing and failing since is not enough to blame it: its break may have been repaired while a later
  * one kept the file red, and every run in between looks the same. So a landing is named only when the red head, with just
- * this landing's change taken out, passes (`Landing.without`). The one exception is a landing that brought the test file
- * itself and on which the file fails: without it there is nothing to run.
+ * this landing's change taken out, passes (`Landing.without`). A commit without the test file proves nothing: a break may have
+ * landed while the file was away. And a landing without which there is no test file cannot be proven to have broken it.
  */
 import { CI_ONLY_RERUNS } from './ci-heal-local-verify.mts'
 
@@ -17,7 +17,7 @@ export type Seen =
   | { readonly kind: 'pass' | 'fail' | 'absent' }
   | { readonly kind: 'untold' | 'lost'; readonly why: string }
 
-/** A commit on main's first-parent line, or on such a line inside a merge. */
+/** A commit on main's own line, or on a first-parent line inside a merge. */
 export interface Landing {
   readonly sha: string
   /** The commit before it on its line. */
@@ -42,8 +42,6 @@ export type Answer =
       readonly landing: Landing
       /** Several for a batch whose branches could not be told apart; none when no branch is known. */
       readonly branches: readonly string[]
-      /** The test file came with this landing, and no earlier name of it is known. */
-      readonly isNew: boolean
     }
   /** The runs are all there, and they name nobody. */
   | { readonly kind: 'nobody'; readonly reason: string }
@@ -91,49 +89,49 @@ export function judge(line: Line, seenAt: (sha: string) => readonly Seen[]): Ans
     return sha && stateOf(sha, runs, `the red head without ${short(l.sha)}`)
   }
 
-  function search({ base, landings }: Line): Answer {
+  function search(on: Line): Answer {
+    const { base, landings } = on
     const points = [base, ...landings.map(l => l.sha)]
     need(points.map(p => [p, 1]))
-    const head = stateOf(points.at(-1)!, 1)
-    if (head !== 'fail')
-      return nobody(
-        `it ${head === 'pass' ? 'passes' : 'does not exist'} on ${short(points.at(-1)!)}`,
-      )
-    let first = landings.length
-    while (first > 0 && stateOf(points[first - 1]!, 1) === 'fail') first -= 1
-    if (first === 0)
+    const head = points.at(-1)!
+    const now = stateOf(head, 1)
+    if (on === line && now !== 'fail')
+      return nobody(`it ${now === 'pass' ? 'passes' : 'does not exist'} on ${short(head)}`)
+    const passed = points.findLastIndex(p => stateOf(p, 1) === 'pass')
+    if (passed < 0 && stateOf(base, 1) === 'fail')
       return nobody(`it fails on ${short(base)} already, before the first of these landings`)
 
-    const [at, ...later] = landings.slice(first - 1) as [Landing, ...Landing[]]
-    need([at.parent, at.sha, at.without()].map(sha => [sha, CI_ONLY_RERUNS]))
-    const isNew = stateOf(at.parent, CI_ONLY_RERUNS) === 'absent'
-    stateOf(at.sha, CI_ONLY_RERUNS) // one failing run may be a flake
-    const left = stateWithout(at, CI_ONLY_RERUNS)
-    if (left === 'pass') return within(at, isNew)
+    const suspects = landings.slice(Math.max(passed, 0))
+    const [at, ...later] = suspects as [Landing, ...Landing[]]
+    need([at.parent, head, at.without()].map(sha => [sha, CI_ONLY_RERUNS]))
+    for (const sha of [at.parent, head]) stateOf(sha, CI_ONLY_RERUNS) // one run may be a flake
+    if (stateWithout(at, CI_ONLY_RERUNS) === 'pass') return within(at)
 
     // Its break is over, or not the only one: look for the later landing without which the red head passes.
     need(later.map(l => [l.without(), 1]))
     const open = later.findLast(l => stateWithout(l, 1) === 'pass')
-    if (open && stateWithout(open, CI_ONLY_RERUNS) === 'pass') return within(open, false)
-    if (isNew && left === 'absent') return within(at, true)
+    if (open && stateWithout(open, CI_ONLY_RERUNS) === 'pass') return within(open)
+    const brought = suspects.find(l => stateWithout(l, 1) === 'absent')
     return nobody(
-      `cannot be told: it fails from ${short(at.sha)} on, but taking out that landing, or any one after it, ` +
-        'does not make the red head pass',
+      `cannot be told: no landing after ${short(at.parent)} makes the red head pass when it alone is taken out` +
+        (brought
+          ? `; without ${short(brought.sha)} (${brought.subject}) there is no such test`
+          : ''),
     )
   }
 
-  /** `l`, or the landing inside it that brought the failure. A merge is to blame only when nothing it merged fails. */
-  function within(l: Landing, isNew: boolean): Answer {
+  /** `l`, or the landing inside it that brought the failure. A merge is to blame only when all it merged passes. */
+  function within(l: Landing): Answer {
     const sides = l.sides()
     const tipOf = (side: Line) => side.landings.at(-1)!.sha
     need(sides.map(s => [tipOf(s), 1]))
-    const inside = sides.filter(s => stateOf(tipOf(s), 1) === 'fail').map(search)
+    const inside = sides.filter(s => stateOf(tipOf(s), 1) !== 'pass').map(search)
     const found = inside.find(a => a.kind === 'named')
     if (found) return found
     // A batch landed as one: when none of its branches explains the failure alone, all of them are named.
     const noneFails = inside.length === 0 && (sides.length === 0 || stateOf(l.parent, 1) !== 'fail')
     if (noneFails || l.branch !== null)
-      return { kind: 'named', landing: l, branches: branchesOf(l), isNew }
+      return { kind: 'named', landing: l, branches: branchesOf(l) }
     const why =
       inside.map(a => ('reason' in a ? a.reason : '')).join('; ') ||
       'only what was there before it fails'
@@ -171,12 +169,14 @@ function landedBranch(subject: string): string | null {
 }
 
 /**
- * The landings up to `head`. `commits`: everything in `<last green>..<head>`. A merge is the landing of one branch when its
+ * The landings from `green` to `head`. `commits`: everything in `<green>..<head>`. Main may have moved onto a branch that had
+ * merged it, so main's own line goes on with the first parent that contains `green`. A merge is the landing of one branch when its
  * subject names a branch other than main and that branch merged nothing main did not have already; any other one keeps the
  * lines it merged, to be looked into.
  */
 export function lineOf(
   commits: ReadonlyMap<string, Commit>,
+  green: string,
   head: string,
   without: (sha: string, parent: string) => string | null,
 ): Line {
@@ -190,21 +190,24 @@ export function lineOf(
     }
     return seen
   }
-  const lineTo = (tip: string, known: ReadonlySet<string>): Line => {
-    const own: Commit[] = []
-    for (let c = commits.get(tip); c && !known.has(c.sha); c = commits.get(c.parents[0]!))
-      own.push(c)
-    own.reverse()
-    return { base: own[0]!.parents[0]!, landings: own.map(landing) }
+  const hasGreen = (sha: string) =>
+    sha === green || [...reach(sha)].some(s => commits.get(s)!.parents.includes(green))
+  const lineTo = (tip: string, known: ReadonlySet<string>, isMain: boolean): Line => {
+    const own: Landing[] = []
+    for (let c = commits.get(tip); c && !known.has(c.sha); c = commits.get(own[0]!.parent))
+      own.unshift(landing(c, (isMain && c.parents.find(hasGreen)) || c.parents[0]!))
+    return { base: own[0]!.parent, landings: own }
   }
-  function landing({ sha, parents, subject }: Commit): Landing {
-    const [parent, ...merged] = parents as [string, ...string[]]
-    const branch = landedBranch(subject)
+  function landing({ sha, parents, subject }: Commit, parent: string): Landing {
+    const merged = parents.filter(p => p !== parent)
+    // On main's own line, a merge whose first parent is not main took main into the branch that landed with it.
+    const into = parent === parents[0] ? null : / into (\S+)/.exec(subject)
+    const branch = into ? into[1]! : landedBranch(subject)
     const sides = once(() => {
       if (merged.length === 0) return []
       const known = reach(parent)
       const isNews = (p: string) => commits.has(p) && !known.has(p)
-      const lines = merged.filter(isNews).map(p => lineTo(p, known))
+      const lines = merged.filter(isNews).map(p => lineTo(p, known, branch === null))
       const oneBranch = lines.every(l =>
         l.landings.every(c => !commits.get(c.sha)!.parents.slice(1).some(isNews)),
       )
@@ -212,7 +215,7 @@ export function lineOf(
     })
     return { sha, parent, subject, branch, without: once(() => without(sha, parent)), sides }
   }
-  return lineTo(head, new Set())
+  return lineTo(head, new Set(), true)
 }
 
 function once<T>(make: () => T): () => T {

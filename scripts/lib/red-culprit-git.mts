@@ -40,7 +40,7 @@ export function repository(exec: Run, root: string) {
     git(...args)
       .split('\n')
       .filter(Boolean)
-  /** The tree of `onto` after `git revert` of a landing (`-m 1` when it is a merge), and the files that conflict. */
+  /** The tree of `onto` after `git revert` of a landing (a merge: back to its `parent`), and the files that conflict. */
   const takeOut = (landing: { sha: string; parent: string }, onto: string, ...how: string[]) => {
     const merge = ['merge-tree', '--write-tree', '--name-only', '--no-messages', ...how]
     const r = run([...merge, `--merge-base=${landing.sha}`, onto, landing.parent], [0, 1])
@@ -64,7 +64,7 @@ export function repository(exec: Run, root: string) {
         const { tree, isSame } = takeOut({ sha, parent }, head, '-X', 'ours')
         return isSame ? null : git('commit-tree', tree, '-p', head, '-m', `${head} without ${sha}`)
       }
-      return lineOf(new Map(commits.map(c => [c.sha, c])), head, without)
+      return lineOf(new Map(commits.map(c => [c.sha, c])), green, head, without)
     },
 
     /** The name `file` has on a commit: its own, or an earlier one that a landing since `green` renamed; else null. */
