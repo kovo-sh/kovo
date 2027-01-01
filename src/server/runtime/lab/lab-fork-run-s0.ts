@@ -130,7 +130,12 @@ export async function freezeOpaqueS0(
     key => (stack.sources.get(key)?.holders.length ?? 0) > 1,
   )
   opaqueFrozen.publish({
-    ...{ by: 1, runId, siblings: siblings.map(({ live }) => live.name), appRootfs: app.rootfs.kind },
+    ...{
+      by: 1,
+      runId,
+      siblings: siblings.map(({ live }) => live.name),
+      appRootfs: app.rootfs.kind,
+    },
     ...{ appMounts: mounts.length, sharedSources: shared.length, pausedMs },
   })
   return { kind: 'frozen', siblings, app, observers, sources, appNetworks, digest, held }

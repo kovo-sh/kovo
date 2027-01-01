@@ -51,6 +51,7 @@ import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
+import { parityPagesOf, withForkParity } from './run-fork-parity.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import {
   closeRunSession,
@@ -409,7 +410,14 @@ export function openRunSession(
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkTeardown = forkSource === null ? null : forkTeardownOnceOf(forkSource, run.id)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  const labForks = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  // No round gets a fork before the first one answered as the live target does.
+  const forkUniverse = withForkParity(labForks, {
+    ...{ broker: graph.broker, runId: run.id, assignmentId: assignment.id, signal: graph.signal },
+    ...{ origin: primaryOrigin, grant: () => grant },
+    pages: () => parityPagesOf(personas, graph.capturedWireVault.listReplayable(), primaryOrigin),
+    event: (kind, message, detail) => storage.event(run.id, kind, message, detail),
+  })
   sealRunEgress(graph.broker, run.id, {
     authority: 'run_session',
     approvedOrigins: [primaryOrigin, ...approvedOrigins],

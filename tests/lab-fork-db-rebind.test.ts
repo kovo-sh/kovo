@@ -3,7 +3,6 @@
  * `docker inspect` documents, and SQLite's check runs on real files, by the Node of this computer:
  *
  *   - servers and SQLite files mix, and a file two containers share is one database;
- *   - only a database in the primary's root file system has that committed;
  *   - a file no fork gets a true copy of refuses the plan, each for its own reason.
  */
 import assert from 'node:assert/strict'

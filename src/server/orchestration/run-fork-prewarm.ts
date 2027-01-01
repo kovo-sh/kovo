@@ -36,7 +36,7 @@ import type {
 import type { RunSession, TurnSource } from './run-session.ts'
 
 /** The run's fork universe as the session holds it: the prove-host port plus the lab router's `forkability` and standby `prewarm`. */
-type RunForkUniverse =
+export type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: DbBoundForkPort }
   | { readonly kind: 'bound'; readonly copies: 'installed_lab'; readonly port: DbBoundForkPort }
   | Exclude<ProveForkUniversePort, { readonly kind: 'bound' }>
@@ -113,7 +113,7 @@ export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
 type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort }
 
 /** The lab's fork port whose every checkout carries its fork-bound snapshot port (CF-01: never the live DB's). */
-type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
+export type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
   fork<N extends ForkNeed>(
     signal: AbortSignal,
     purpose: ForkCheckoutPurpose,
