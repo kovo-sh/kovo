@@ -84,7 +84,7 @@ const BAKE =
 const lines = (path: string): string[] => readFileSync(path, 'utf8').trimEnd().split('\n')
 
 test('the script parses', async t => {
-  const { status, stderr } = await spawnAsync(t, 'bash', ['-n', SCRIPT], { signal: t.signal })
+  const { status, stderr } = await spawnAsync(t, 'bash', ['-n', SCRIPT], { cwd: REPO_ROOT, signal: t.signal })
   assert.equal(status, 0, stderr)
 })
 
@@ -96,10 +96,7 @@ test('the smoke VM boots in the isolated slice, keeps its SSH forward and stays 
   const qemu = lines(join(log, 'qemu'))
   assert.deepEqual(lines(join(log, 'systemd-run')), [...SLICE_ARGS, 'qemu-system-x86_64', ...qemu])
   assert.equal(qemu[qemu.indexOf('-name') + 1], 'kovo-release-smoke')
-  assert.equal(
-    qemu[qemu.indexOf('-netdev') + 1],
-    `user,id=net0,hostfwd=tcp:127.0.0.1:${port}-:22`,
-  )
+  assert.equal(qemu[qemu.indexOf('-netdev') + 1], `user,id=net0,hostfwd=tcp:127.0.0.1:${port}-:22`)
   assert.equal(
     readFileSync(join(log, 'qemu-pid'), 'utf8'),
     pid,
@@ -131,6 +128,7 @@ test('no VM starts when the slice cannot be entered', async t => {
 test('the prerequisite check fails when systemd-run is missing or has no user manager', async t => {
   const { bin, env } = sandbox(t, SYSTEMD_RUN_NO_USER_MANAGER)
   const unreachable = await spawnAsync(t, 'bash', [SCRIPT, '--check-prereqs'], {
+    cwd: REPO_ROOT,
     env,
     signal: t.signal,
   })
