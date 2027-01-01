@@ -302,7 +302,7 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
       assert.equal(await inspect(gate, '{{.RestartCount}}'), '1')
       await delay(100)
     }
-    // It ended with 137, as one without memory does, but the engine names no lack of it: nobody guesses.
+    // It ended with 137, as one without memory does, but the kernel counted no lack of it: nobody guesses.
     expectKind(await ask(server, { kind: 'lost', lab: lab.project }), 'not_known')
     assert.deepEqual(await copiesNow(), [])
   })

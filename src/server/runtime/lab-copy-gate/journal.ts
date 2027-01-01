@@ -31,8 +31,8 @@ export interface Made extends Thing {
 /** The request a gate is at work on. */
 export interface Work {
   readonly lab: LabName
-  /** When it began, in seconds as the engine counts them. */
-  readonly since: number
+  /** How that gate ended over it, as far as anyone saw (`watch.ts`). */
+  readonly end: 'not_known' | 'out_of_memory'
 }
 
 interface JournalFile {
@@ -71,8 +71,10 @@ function madeOf(raw: unknown): Made[] {
 /** Undefined when `raw` is not in the form of a {@link Work}. A journal from before there was such an entry has none. */
 function workOf(raw: unknown): Work | null | undefined {
   if (raw === undefined || raw === null) return null
-  const { lab, since } = asRecord(raw)
-  return isLabName(lab) && typeof since === 'number' ? { lab, since } : undefined
+  const { lab, end } = asRecord(raw)
+  return isLabName(lab) && (end === 'not_known' || end === 'out_of_memory')
+    ? { lab, end }
+    : undefined
 }
 
 /** The journal in `file`, null when there is none or it is not in its form. */
@@ -120,7 +122,13 @@ export class Journal {
   }
 
   working(lab: LabName): void {
-    this.#write({ ...this.#now, work: { lab, since: Date.now() / 1000 } })
+    this.#write({ ...this.#now, work: { lab, end: 'not_known' } })
+  }
+
+  /** The gate that was at work has ended, for want of memory. */
+  ranOutOfMemory(): void {
+    if (this.work !== null)
+      this.#write({ ...this.#now, work: { ...this.work, end: 'out_of_memory' } })
   }
 
   idle(): void {

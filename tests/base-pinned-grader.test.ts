@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,6 +26,7 @@ import {
   BASE_PINNED_GRADER_FAULT,
   basePinnedGraderCmd,
   runBasePinnedGrader,
+  runBasePinnedGraders,
 } from '../scripts/lib/base-pinned-grader.mts'
 import { runHostDeliverableGate } from '../scripts/lib/host-deliverable-gate.mts'
 import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
@@ -112,6 +114,23 @@ test("the base's grader runs against the candidate's subject and cwd data; a rew
   assert.match(r.stdout, /^grader=base subject=bad cwd-data=candidate-data$/m)
   assert.doesNotMatch(r.stdout, /grader=candidate/)
   assert.deepEqual(readdirSync(scratch), [])
+})
+
+test("the base's copy of the subject is never unpacked, only the candidate's is there", () => {
+  const bin = mkdtempSync(join(tmpdir(), 'pinned-grader-tar-'))
+  try {
+    const list = join(bin, 'list')
+    const tar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).stdout.trim()
+    writeFileSync(join(bin, 'tar'), `#!/bin/sh\n'${tar}' -tf "$2" >'${list}'\nexec '${tar}' "$@"\n`)
+    chmodSync(join(bin, 'tar'), 0o755)
+    const r = run({}, { PATH: `${bin}:${process.env.PATH}` })
+    assert.match(r.stdout, /grader=base subject=bad/)
+    const unpacked = readFileSync(list, 'utf8').split('\n')
+    assert.ok(unpacked.includes('scripts/grade.mts'))
+    assert.ok(!unpacked.includes('src/subject.txt'))
+  } finally {
+    rmSync(bin, { recursive: true, force: true })
+  }
 })
 
 test('clean twin: a candidate whose subject is good passes the base grader', () => {
@@ -203,14 +222,19 @@ const alive = (pid: number): boolean => {
 }
 
 /** A process that waits for a hung grader; it leads its own process group, so the test's teardown also reaps a grader that outlived it. */
-async function hungGrader(t: TestContext, name: string, path = process.env.PATH) {
+async function hungGrader(
+  t: TestContext,
+  name: string,
+  path = process.env.PATH,
+  runner: 'runBasePinnedGrader' | 'runBasePinnedGraders' = 'runBasePinnedGrader',
+) {
   const [callerPid, graderPid] = [join(root, `${name}.pid`), join(root, `${name}-grader.pid`)]
   const lib = new URL('../scripts/lib/base-pinned-grader.mts', import.meta.url).href
   const at = { cwd: g.repo, timeoutMs: 600_000, maxBufferBytes: 1 << 20 }
   const script = `import { writeFileSync } from 'node:fs'
-import { runBasePinnedGrader } from ${JSON.stringify(lib)}
+import { ${runner} } from ${JSON.stringify(lib)}
 writeFileSync(${JSON.stringify(callerPid)}, String(process.pid))
-runBasePinnedGrader(${JSON.stringify(grader)}, { ...${JSON.stringify(at)}, env: process.env })`
+${runner}(${JSON.stringify(runner === 'runBasePinnedGraders' ? [grader] : grader)}, { ...${JSON.stringify(at)}, env: process.env })`
   const env = {
     ...gitEnv,
     KOVO_TMPDIR: scratch,
@@ -235,6 +259,35 @@ test('a caller killed outright (a cancelled gate shard) takes its hung grader an
   assert.equal((await caller).signal, 'SIGKILL')
   await until('the hung grader stopped', () => !alive(graderPid))
   await until('its temp tree is gone', () => readdirSync(scratch).length === 0)
+})
+
+test('a caller killed outright takes the graders it runs side by side with it', async t => {
+  const { caller, callerPid, graderPid } = await hungGrader(
+    t,
+    'side-by-side',
+    process.env.PATH,
+    'runBasePinnedGraders',
+  )
+  process.kill(callerPid, 'SIGKILL')
+  assert.equal((await caller).signal, 'SIGKILL')
+  await until('the hung grader stopped', () => !alive(graderPid))
+  await until('its temp trees are gone', () => readdirSync(scratch).length === 0)
+})
+
+test('graders that ran side by side leave no watcher of their caller behind', () => {
+  const runs = runBasePinnedGraders([grader, grader], {
+    cwd: g.repo,
+    env: { ...gitEnv, KOVO_TMPDIR: scratch, NODE_TEST_CONTEXT: undefined },
+    timeoutMs: 60_000,
+    maxBufferBytes: 1 << 20,
+  })
+  for (const r of runs) {
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /^grader=base /)
+  }
+  const left = spawnSync('pgrep', ['-f', `^tail --pid=${process.pid} `], { encoding: 'utf8' })
+  assert.equal(left.stdout, '')
+  assert.deepEqual(readdirSync(scratch), [])
 })
 
 test('a group signalled again while its grader cleans up leaves no temp tree', async t => {

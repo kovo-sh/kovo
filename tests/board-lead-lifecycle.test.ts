@@ -333,6 +333,7 @@ describe('acquit', () => {
           persona: 'p2',
           universe: { kind: 'canonical' },
           answer: { kind: 'access_denied', status: 403 },
+          attestedOwners: [],
         },
       ],
       summary: 'the other org is refused',

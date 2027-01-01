@@ -54,9 +54,10 @@ function shardMatrix(job: Job | undefined, name: string, expected: number[]): nu
   return shards
 }
 
-test('fast-tests is 7-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
+test('fast-tests is 14-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
   const { jobs } = loadWorkflow()
-  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', [1, 2, 3, 4, 5, 6, 7]).length
+  const parts = Array.from({ length: 14 }, (_, i) => i + 1)
+  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', parts).length
   assert.ok(
     runText(jobs['fast-tests']).includes(
       `bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard \${{ matrix.shard }}/${fastN}`,
@@ -217,6 +218,14 @@ test('fast-tests installs ripgrep before the suites, mirroring the worker image 
   assert.ok(install < suites, 'ripgrep must be installed before the fast suites run')
   const dockerfile = readFileSync(join(REPO_ROOT, 'worker/Dockerfile'), 'utf8')
   assert.match(dockerfile, /apt-get install[^\n]*\bripgrep\b/, 'worker image is the runtime ripgrep contract CI mirrors')
+})
+
+test('plain-docker-suites lifts the userns restriction before the suites, as the preflight of `kovo up` demands', () => {
+  const plain = steps(loadWorkflow().jobs['plain-docker-suites'])
+  const lift = plain.findIndex(s => /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/.test(s.run ?? ''))
+  const suites = plain.findIndex(s => /mac-docker-suites\.mts/.test(s.run ?? ''))
+  assert.ok(lift >= 0 && suites >= 0 && lift < suites, 'the restriction must be lifted before the suites run')
+  assert.equal(plain[lift]!.if, undefined, 'the restriction must be lifted on every run')
 })
 
 test('verify aggregator needs every job and fails closed on any non-success result', () => {

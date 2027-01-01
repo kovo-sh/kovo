@@ -243,8 +243,9 @@ export async function prepareSubmit(
     const act = async (): Promise<void> =>
       await onPage(p, target, takes, async (element, leftMs) => {
         submitting.press()
-        const timeout = leftMs()
-        await (by === 'click' ? element.click({ timeout }) : element.press('Enter', { timeout }))
+        // What the page does then is waited for as the answer to the press (`answerToPress`).
+        const options = { timeout: leftMs(), noWaitAfter: true }
+        await (by === 'click' ? element.click(options) : element.press('Enter', options))
       })
     if (instead === null) return await act()
     // The password field came after the look above: nothing was pressed, and the step goes on with that field.

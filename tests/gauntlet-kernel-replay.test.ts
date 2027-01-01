@@ -358,7 +358,7 @@ test(
   async () => {
     assert.equal(
       await peerMonotoneWrite('vulnerable'),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   },
 )
@@ -370,6 +370,6 @@ test('same-tenant-peer-derived-copy-fk: the clean twin rejects', async () => {
 test('same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms', async () => {
   assert.equal(
     await peerDerivedCopy('vulnerable'),
-    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    'effect_policy_open: effect_policy_open: no_comparable_own_control',
   )
 })

@@ -141,8 +141,7 @@ export function proveAbsence(q: AbsenceQuestion, ports: AbsenceProofPorts): Prov
     named: namedFiles(root, release, f),
     adaptation: q.adaptation?.toString('utf8') ?? null,
   })
-  const commits = [trees.fault, trees.fix, trees.release]
-  const answer = ports.askReviewer({ reviewId, prompt, commits })
+  const answer = ports.askReviewer({ reviewId, prompt, trees })
   if (answer.kind === 'no_answer') throw new NoAbsenceProofError(`no review: ${answer.why}`)
   const problem = notPassed(answer.text, reviewId)
   if (problem !== null) throw new NoAbsenceProofError(problem)

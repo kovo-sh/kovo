@@ -181,7 +181,9 @@ const fullFacts: RootFooterFacts = {
     getOnlyPaths: 1,
     unsentAllowedPaths: 1,
     siblings: {
-      unsentMutating: [{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'] }],
+      unsentMutating: [
+        { op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+      ],
       unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
       unsentAllowed: [{ path: '/b', origin, methods: ['PUT', 'DELETE'], exchangeId: 'x1' }],

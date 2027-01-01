@@ -16,6 +16,7 @@ import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { followWork, refusedError, watchRefusal } from './server-refusal.mjs'
+import { isUnproven } from './server-worked.mjs'
 import { beforeNewServer, cmdBack, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
@@ -233,7 +234,7 @@ async function upgradeStack(ctx, flags) {
   }
 
   // The saved tag alone does not tell: an upgrade that failed half way, or took longer than its wait, has saved the new one.
-  const same = (before.formerServers?.from ?? null) === null && previousTag === config.tag &&
+  const same = !isUnproven(before) && previousTag === config.tag &&
     before.kovoImage === config.kovoImage && before.workerImage === config.workerImage &&
     isDeepStrictEqual(before.server?.running, server.running)
   const summary = {

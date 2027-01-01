@@ -265,17 +265,21 @@ export class Rig {
 
   /**
    * Has the gate run out of its memory now: a process beside it takes all there is, and the kernel is told to end the gate first.
-   * Settles when its container ended.
+   * Then it takes no more, or the kernel may end `watch.ts` too: in an installation nothing else runs there. Settles when the
+   * container ended.
    */
   async starve(): Promise<void> {
     await this.runsOut(async () => {
       const js = `const fs = require('node:fs')
         const isGate = pid => {
-          try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').startsWith('node\\0--max-old') } catch { return false }
+          try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').includes('/lab-copy-gate/serve.ts') } catch { return false }
         }
         const gate = fs.readdirSync('/proc').find(name => Number(name) > 0 && isGate(name))
         fs.writeFileSync('/proc/' + gate + '/oom_score_adj', '1000')
-        for (const all = []; ; ) all.push(Buffer.alloc(1 << 24, 1))`
+        const ended = () => /^oom_kill [1-9]/m.test(fs.readFileSync('/sys/fs/cgroup/memory.events', 'utf8'))
+        const all = []
+        while (!ended()) all.push(Buffer.alloc(1 << 24, 1))
+        setInterval(() => all, 1e9)`
       await assert.rejects(docker('exec', this.gate, 'node', '-e', js), { code: 137 })
     })
   }
@@ -318,6 +322,7 @@ export class Rig {
     record: string,
     freeMemory: () => number,
     freeDisk = (): number => Infinity,
+    interim = (): void => {},
   ): (request: unknown) => Promise<LabCopyAnswer> {
     const dir = join(this.root, name)
     mkdirSync(dir)
@@ -331,7 +336,7 @@ export class Rig {
     const never = new AbortController().signal
     return async request =>
       JSON.parse(
-        String(await gate.answer(JSON.stringify(request), never, () => {}, collected().send)),
+        String(await gate.answer(JSON.stringify(request), never, interim, collected().send)),
       )
   }
 
