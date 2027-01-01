@@ -32,7 +32,7 @@ import {
   denialRoleDifferential,
   type PrivilegeOrder,
 } from './oracle-invariants-role-premise.ts'
-import { sameImpactPrincipal, sameImpactTarget, sameReadTarget } from './impact-step-binding.ts'
+import { sameImpactPrincipal, sameImpactTarget } from './impact-step-binding.ts'
 import type { ImpactAssessment, ImpactStep } from '../ir/oracle-invariants-types.ts'
 import {
   isSuccess,
@@ -400,7 +400,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         if (vcRoot !== null && bRoot !== null && vcRoot !== bRoot) return false
         const vcIds = resourceIdsInJson(vcView)
         if (vcIds.size > 0 && bIds.size > 0) return [...bIds].some(id => vcIds.has(id))
-        if (!sameReadTarget(vc, b)) return true
+        // c60-49a9e74132: with no id on one side only the recorded fields bind the two reads, on any pair of targets.
         const order = hostOrder(vc, mutatingProbe)
         if (order === 'concurrent') return false // a control straddling the write reads neither side of it
         const [vf, rf] = [flattenJson(vcView), flattenJson(order === 'before' ? bView : aView)]
