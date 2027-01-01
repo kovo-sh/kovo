@@ -88,7 +88,7 @@ If your computer reaches the internet only through a proxy, setup can stop. Some
 
 ### Over ssh {#ssh}
 
-- **OpenRouter:** open the link on any device. Its page shows a code: paste that into the chat. Never paste a key there.
+- **OpenRouter:** the link cannot get back to the other computer. Create a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) and type it into `kovo setup --key-prompt` in your own terminal.
 - **Dashboard:** ask your agent for the command that connects it to your browser.
 - **Windows on the other computer:** keep the ssh session open. Kovo stops a few minutes after it ends.
 
