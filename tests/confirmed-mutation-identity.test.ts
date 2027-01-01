@@ -200,7 +200,8 @@ test('a planted path names the one input that carried it; a second copy or an un
 })
 
 test('whole_operation and unrecorded keep the operation-wide fingerprint; an input extends it', () => {
-  const base = { origin: ORIGIN, cwe: 'CWE-89', endpoint: '/search', method: 'GET', opId: '' }
+  const at = { origin: ORIGIN, endpoint: '/search', method: 'GET', opId: '', dispatch: '' }
+  const base = { ...at, cwe: 'CWE-89' }
   const legacy = createHash('sha256').update(`${ORIGIN}|/search|GET||CWE-89`).digest('hex')
   for (const kind of ['whole_operation', 'unrecorded'] as const)
     assert.equal(confirmedFindingFingerprint({ ...base, mutation: { kind } }), legacy, kind)

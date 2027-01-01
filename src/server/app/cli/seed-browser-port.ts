@@ -69,13 +69,12 @@ export const SEED_BROWSER_HOST: SeedBrowserHost = {
   loadChromium: () => loadPlaywrightChromium<SeedBrowser>(),
   // A seed step writes by design, and only to its own lab stack.
   createProxy: lab =>
-    defaultEgressBoundary.createLoopbackProxy({
-      ...exactOriginProxyPolicy(lab, async hop => {
+    defaultEgressBoundary.createLoopbackProxy(
+      exactOriginProxyPolicy(lab, async hop => {
         if (hop.kind === 'request' && hop.url.origin !== lab.origin)
           throw new Error(`seed browser admits only ${lab.origin}`)
       }),
-      labTargetOrigin: origin => origin === lab.origin,
-    }),
+    ),
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

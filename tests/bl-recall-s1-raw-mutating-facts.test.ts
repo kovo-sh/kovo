@@ -62,7 +62,7 @@ function harness() {
       elapsedSec: () => 0,
       counter: () => {},
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     activeAuditors: 0,
     maxChildren: 0,
     secondsLeft: null,

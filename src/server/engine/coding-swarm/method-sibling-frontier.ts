@@ -21,11 +21,18 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { catchAllProjectionOf } from './catch-all-projection.ts'
-import { mountedSpellingsOf, standsAsSpelled } from './mounted-source-spelling.ts'
+import {
+  mountedSpellingsOf,
+  standsAsSpelled,
+  type MountedSpelling,
+} from './mounted-source-spelling.ts'
+import { assertNever } from './seam-contracts.ts'
+import { hasActed } from './unproved-operations.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -102,6 +109,30 @@ interface AllowDeclaration extends SurfacePath {
 /** Whether a request reached the operation. */
 export const wasSent = (o: SurfaceOperationRecord): boolean =>
   o.answers.length > 0 || o.proofs.length > 0
+
+/**
+ * How far the run got on an operation:
+ * - `unsent`: no request reached it.
+ * - `probed_unserved`: requests reached it and the app acted on none (`4xx`, `5xx`, a GraphQL refusal, a redirect that
+ *   shows no effect).
+ * - `acted`: the app acted on a request (`hasActed`), or a proof round witnessed its effect.
+ */
+export type OperationReachState = 'unsent' | 'probed_unserved' | 'acted'
+
+/** Reads each operation's {@link OperationReachState}; `mounts`: every mount the run observed. */
+export function operationReachOf(
+  mounts: readonly ObservedMountFact[],
+): (o: SurfaceOperationRecord) => OperationReachState {
+  const mountsOn = signInMountsOf(mounts)
+  return o => {
+    if (!wasSent(o)) return 'unsent'
+    const { origin, operation } = o.identity
+    const isActed =
+      o.answers.some(a => hasActed(a, operation, mountsOn(origin))) ||
+      o.proofs.some(({ verdict: { kind } }) => kind === 'confirmed' || kind === 'policy_sealed')
+    return isActed ? 'acted' : 'probed_unserved'
+  }
+}
 
 /**
  * The HTTP methods a `405` or an `OPTIONS` answer's `Allow` header names (RFC 9110 §10.2.1), in header order; `[]` for
@@ -201,16 +232,32 @@ export class MethodSiblingFrontier {
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const sibling2xxOf = this.sibling2xxOf(operations)
     const unsent = new Map<string, OperationPlace>()
+    const listUnsent = (origin: CanonicalOrigin, spellings: readonly MountedSpelling[]): void => {
+      for (const { operation, record } of spellings)
+        if (record === null || !wasSent(record))
+          unsent.set(`${origin} ${operation.key}`, { origin, operation })
+    }
+    const reachOf = operationReachOf(mounts)
     for (const o of operations) {
       const { origin, operation } = o.identity
-      if (!wasSent(o)) {
-        const mounted = spellingsOf(o)
-        if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
-        for (const at of standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted) {
-          if (at.record !== null && wasSent(at.record)) continue
-          unsent.set(`${origin} ${at.operation.key}`, { origin, operation: at.operation })
+      const reach = reachOf(o)
+      switch (reach) {
+        case 'unsent': {
+          const mounted = spellingsOf(o)
+          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
+          else if (!catchAlls.hides(o)) listUnsent(origin, [{ operation, record: o }])
+          continue
         }
-        continue
+        case 'probed_unserved': {
+          // Not served as the source spells it: each mount the app serves that path under is still to be sent.
+          const mounted = spellingsOf(o)
+          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
+          break
+        }
+        case 'acted':
+          break
+        default:
+          assertNever(reach, 'OperationReachState')
       }
       const place = placeOf(o.identity)
       sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))

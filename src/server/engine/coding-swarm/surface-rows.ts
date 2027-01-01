@@ -18,6 +18,7 @@ import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type {
   GetOnlyPathRow,
   MethodSiblings,
+  OperationReachState,
   UnsentAllowedRow,
   UnsentMutatingRow,
   UnsentReadRow,
@@ -43,8 +44,8 @@ export interface SurfaceOperationRow {
   /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
   readonly op: string
   readonly origin: CanonicalOrigin
-  /** `unsent`: something named it and no request reached it yet. */
-  readonly state: 'unsent' | 'sent'
+  /** How far the run got on it: never sent, sent and never served, or acted on. */
+  readonly state: OperationReachState
   /** What named it (`[]`: only the wire did). */
   readonly sources: readonly SurfaceDiscoverySource[]
   /** The request parameters a spec declares there (`[]`: none, or no spec names it). */
@@ -146,6 +147,8 @@ export interface RouteLedgerTally {
   readonly discovered: number
   /** Distinct operations a request reached. */
   readonly wireSent: number
+  /** Those of them the app acted on no request of (`OperationReachState`). */
+  readonly probedUnserved: number
   /** Distinct operations something named and no request reached. */
   readonly unsent: number
   /** Distinct operations the wire served (`isServedAnswer`) or answered `3xx`. */

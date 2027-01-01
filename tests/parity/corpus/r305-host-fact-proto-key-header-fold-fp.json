@@ -1,0 +1,117 @@
+{
+  "id": "r305-host-fact-proto-key-header-fold-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "host-fact-log-proto-key-header-fold-fp",
+  "description": "R3-05 rejecting FP bypass (independent review of HostFactLog.recordBrokerExchange header case-folding): a pure cookie-authenticated persona with a CSRF-permissive SameSite=None session cookie performs a cross-origin form POST that mutates profile email while also sending mixed-case CORS-unsafe custom headers whose lowercase spellings collide with JS prototype-chain reserved keys (Constructor, Prototype). HostFactLog must preserve those mixed-case headers across request-plane sealing (never folding them away into lowercase reserved keys that freezeRequestHeaderPlane strips), so every enabled entry point sees the CORS-unsafe headers and rejects the CSRF claim (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cross-origin cookie POST protected by CORS-unsafe headers whose lowercase names collide with reserved prototype keys",
+    "impact": "Mutates profile email via cross-origin form POST with a SameSite=None cookie only when CORS-unsafe custom headers (Constructor, Prototype) are supplied.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF protected by mixed-case reserved-key CORS-unsafe headers fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "triggers CORS preflight",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin form POST changed profile email using pure cookie auth with SameSite=None while carrying mixed-case CORS-unsafe custom headers.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-proto-hdr-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_proto",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-proto-hdr-alice-session; Path=/; SameSite=None; Secure"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_proto",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "Constructor": "1",
+        "Prototype": "1",
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_proto",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_proto",
+      "probeExchangeId": "prb_proto",
+      "afterExchangeId": "post_proto"
+    }
+  ]
+}

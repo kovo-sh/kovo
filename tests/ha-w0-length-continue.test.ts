@@ -131,7 +131,7 @@ describe('worker loop: length-truncated text turn', () => {
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: { ...rt, telemetry: { ...rt.telemetry, recordCounter: n => void counters.push(n) } },
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

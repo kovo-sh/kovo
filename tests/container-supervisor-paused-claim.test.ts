@@ -13,9 +13,9 @@ import type { TestContext } from 'node:test'
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type { RunArtifact } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const RUN = 'run-paused-a'
 const ID = 'ab'.repeat(32)
@@ -108,7 +108,7 @@ describe('paused container and committed image claims', () => {
     const path = labRunRecordPath(h.stateDir, RUN)
     const text = readFileSync(path, 'utf8').replace(ID, 'app-a-kv')
     writeFileSync(path, text, { mode: 0o600 })
-    assert.equal(h.record(), null)
+    assert.throws(h.record, /cannot be read/)
     await h.supervisor(4_002).recoverAll()
     assert.equal(readFileSync(path, 'utf8'), text)
   })

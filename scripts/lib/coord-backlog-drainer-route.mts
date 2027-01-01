@@ -21,11 +21,19 @@ const MERGE_FAILURE_SOURCE = 'merge-train'
 const MERGE_FAILURE_REF_PREFIX = 'merge-train-failure-class:'
 
 /**
- * Feeder lanes in priority order: 1 `wave` (approved wave-ledger jobs), 2 `backlog` (approved tracks), 3 `offload`
+ * Feeder lanes in priority order: 1 `wave` (approved wave-ledger jobs), 2 `backlog` (every other row), 3 `offload`
  * (mechanical debt), then `deferred` (transient merge-failure-class rows, only after real work).
  */
 export type FeedLane = 'wave' | 'backlog' | 'offload' | 'deferred'
 export const FEED_LANES: readonly FeedLane[] = ['wave', 'backlog', 'offload', 'deferred']
+
+/** An open p0 / p1 pull row, whatever its track. Lower priorities start only as a job of an approved wave. */
+export const startsByItself = (
+  item: Pick<BacklogItem, 'status' | 'urgency' | 'priority'>,
+): boolean =>
+  item.status === 'open' &&
+  item.urgency === 'pull' &&
+  (item.priority === 'p0' || item.priority === 'p1')
 
 const mergeFailureRow = (item: BacklogItem) =>
   item.source === MERGE_FAILURE_SOURCE && item.ref?.startsWith(MERGE_FAILURE_REF_PREFIX) === true

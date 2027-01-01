@@ -88,7 +88,7 @@ function harness(t: TestContext) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -164,7 +164,7 @@ const finish = (root: RootOrchestrator) =>
   })
 
 describe('open claims on served operations', () => {
-  const ALL = '(authz,input_execution,header_contract)'
+  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
 
   test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
@@ -192,7 +192,7 @@ describe('open claims on served operations', () => {
     assert.equal(next(), null)
     h.judge('POST', '/notes', 'alice')
     h.answer('DELETE', '/orders/7', 'alice', 204)
-    const LEFT = '(input_execution,header_contract)'
+    const LEFT = '(input_execution,header_contract) untested=anonymous'
     assert.equal(next(), `3 +[POST /notes ${LEFT}; DELETE /orders/:id ${ALL}]`)
     h.settle('POST', '/notes', 'alice')
     assert.equal(next(), '2 -[POST /notes]')
@@ -259,7 +259,7 @@ async function runCommands(h: ReturnType<typeof harness>, commands: readonly str
   }
   await runMinimalCodingWorker({
     role: { kind: 'subworker', duty: 'prover', brief: '' },
-    ...{ rt, llm: endsByTask(llm), board: new SwarmBoard(() => {}), ledger: h.run },
+    ...{ rt, llm: endsByTask(llm), board: new SwarmBoard(), ledger: h.run },
     ...{ workerId: 'w1', area: 'src', target: ORIGIN, sessionId: 's-w1' },
     ...hostOnlySession(join(h.dir, 'w1')),
     signal: new AbortController().signal,

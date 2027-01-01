@@ -15,7 +15,9 @@
  *  - the field path is the ONE JSON leaf of the probe response spelling the mint verbatim (a host codec walk over a host
  *    value, never a key name); none or several: `unarmed`;
  *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
- *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
+ *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`);
+ *  - a cross-tenant viewer the app never refused this request reaches no kernel: a shared document answers the same, so the
+ *    round stands as an open policy (`settleUnrefusedForeignRead`).
  * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
  * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
  * target ownership the kernel alone judges (`victimOwnsTarget`, R3-05: a wire denial of the viewer's canonical read never
@@ -47,6 +49,7 @@ import type { CodecLeaf, CodecPath } from '../../kernel/causal/entity-binding.ts
 import { isDecimalIntKey } from '../../kernel/support/carries-token.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { CanarylessWriteSettlement } from './prove-canaryless-write-settlement.ts'
+import { settleUnrefusedForeignRead } from './prove-unrefused-foreign-read.ts'
 import { positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
   bindSensitiveDisclosureSpec,
@@ -192,6 +195,12 @@ export async function settleCanarylessCausalRead(
   if (paths.length > 1) return unarmed('secret_leaf_ambiguous')
   // The producer cites the exposure's latest anonymous replay after the plant (a safe read: replayed after the probe).
   await armPlannedAnonReplay(core, state, call, probe)
+  const shown = secret.find(v => leafPathsOf(probe.responseJson, v).length > 0)
+  const standing =
+    shown === undefined
+      ? null
+      : await settleUnrefusedForeignRead(core, state, { plant, probe, secret: shown, pathTemplate })
+  if (standing !== null) return { kind: 'settled', result: standing }
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,

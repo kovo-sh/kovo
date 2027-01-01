@@ -37,7 +37,7 @@ function harness(t: TestContext) {
   writeFileSync(join(dir, 'src/reports.ts'), "router.post('/api/reports/:id/close', close)\n")
   const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
   const counters = new Map<string, number>()
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const mirror = new SharedFactMirror(() => [])
   mirror.bindPlane(plane)
   board.bindFactPlane({

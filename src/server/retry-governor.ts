@@ -12,6 +12,17 @@
  */
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import { CRUD_MUTATION_METHODS } from './core/http/crud-methods.ts'
+import { hasMediaType } from './core/http/header-read.ts'
+import { parseDecodedFormUrlEncodedPlane } from './core/http/decoded-param-plane.ts'
+import {
+  normalizedReadTarget,
+  sameImpactPrincipal,
+  sameReadTarget,
+} from './kernel/invariants/impact-step-binding.ts'
+import { recordById } from './kernel/invariants/readback-record-binding.ts'
+import { stepBodyJson, UNREAD_BODY } from './kernel/invariants/impact-step-custody.ts'
+import { leafVisitor, walkJsonBounded } from './kernel/support/bounded-json-walk.ts'
+import type { ImpactStep } from './kernel/ir/oracle-invariants-types.ts'
 import type { OracleFailureCode } from './core/receipts/receipt-records.ts'
 export type { OracleFailureCode } from './core/receipts/receipt-records.ts'
 
@@ -59,6 +70,67 @@ function normalizedStepRoute(step: {
   return raw.split(/[?#]/, 1)[0] ?? ''
 }
 
+/** One `field = value` fact: the innermost field name (case and `_` / `-` folded) with its scalar value as text. */
+const fieldFact = (key: string, value: unknown): string => {
+  const segments = key.replaceAll('[', '.').replaceAll(']', '.').split('.')
+  const name = segments.findLast(segment => segment !== '') ?? ''
+  return JSON.stringify([name.toLowerCase().replaceAll('_', '').replaceAll('-', ''), String(value)])
+}
+
+/** Every `field = value` fact of a JSON value, explicit nulls included; `null` when the walk could not see all of it. */
+function jsonFieldFacts(json: unknown): ReadonlySet<string> | null {
+  const facts = new Set<string>()
+  const walk = walkJsonBounded(
+    json,
+    leafVisitor((value, key) => void facts.add(fieldFact(key, value)), {
+      onEntry: (key, value) => {
+        if (value === null) facts.add(fieldFact(key, value))
+        return 'descend'
+      },
+    }),
+  )
+  return walk.kind === 'complete' ? facts : null
+}
+
+/** The `field = value` facts a JSON or urlencoded write sent; `null` when its body is absent or has no single reading. */
+function writtenFieldFacts(probe: ImpactStep): ReadonlySet<string> | null {
+  const body = stepBodyJson(probe)
+  if (body === undefined || body === UNREAD_BODY) return null
+  if (typeof body !== 'string') return jsonFieldFacts(body)
+  if (!hasMediaType(probe.requestHeaders ?? {}, 'application/x-www-form-urlencoded')) return null
+  const form = parseDecodedFormUrlEncodedPlane(body)
+  if (form.kind === 'malformed_percent_encoding') return null
+  return new Set(form.entries.map(([key, value]) => fieldFact(key, value)))
+}
+
+/**
+ * True only when the whole baseline was read and holds none of the values the write sent, at any depth. A baseline that
+ * already holds one (an earlier exploit, or a re-sent field) cannot tell an ignored write from one that landed again.
+ */
+function baselineLacksWrittenValues(probe: ImpactStep, baseline: unknown): boolean {
+  const written = writtenFieldFacts(probe)
+  const held = jsonFieldFacts(baseline)
+  if (written === null || written.size === 0 || held === null) return false
+  return ![...written].some(fact => held.has(fact))
+}
+
+/** The one record whose own id is the last path segment, at the body root or directly under one envelope key. */
+function servesRecordNamedByPath(json: unknown, probe: ImpactStep): boolean {
+  const named = normalizedReadTarget(probe).split('?')[0]!.split('/').at(-1) ?? ''
+  return named !== '' && recordById([json, ...Object.values(Object(json))], named) !== null
+}
+
+/**
+ * A 2xx JSON read of the exact target the probe wrote. Another reader (the record's owner) counts only when the read
+ * serves the record the path names: a path such as `/api/me` serves each caller their own record.
+ */
+const readsProbeObject = (read: ImpactStep, probe: ImpactStep): boolean =>
+  (read.method.toUpperCase() === 'GET' || read.method.toUpperCase() === 'HEAD') &&
+  isHttp2xx(read.status) &&
+  read.json !== undefined &&
+  sameReadTarget(read, probe) &&
+  (sameImpactPrincipal(read, probe) || servesRecordNamedByPath(read.json, probe))
+
 /**
  * Derive host-owned `OracleFailureCode` from structured impact verification steps when
  * `assessImpactEvidence` did not confirm. Fails closed to `'oracle_disagreement'` unless:
@@ -69,19 +141,12 @@ function normalizedStepRoute(step: {
  *   - Persisted mutation (`mass_assignment`/`business_logic`/`csrf`): no stub/decoy/echoed/
  *     anon-control rejection flag in `evidence`, AND either all probes were strictly denied
  *     alongside a healthy 2xx control OR an acknowledged non-202, non-stub 2xx mutation is
- *     chronologically bracketed by same-route 2xx readbacks with identical JSON state.
+ *     chronologically bracketed by 2xx readbacks of the probe's own target with identical JSON state, and the
+ *     baseline readback holds none of the values the mutation sent.
  */
 export function deriveImpactRemediationCode(
   impactClass: string,
-  steps: ReadonlyArray<{
-    arm: string
-    method: string
-    status: number | null
-    route?: string | null
-    pathAndQuery?: string | null
-    actor: { handle?: string | null; tenant?: string | null }
-    json?: unknown
-  }>,
+  steps: readonly ImpactStep[],
   evidence?: Record<string, unknown>,
 ): OracleFailureCode {
   if (
@@ -148,26 +213,11 @@ export function deriveImpactRemediationCode(
         !isJobStubBody(s.json),
     )
     if (mutProbeIdx < 0) return 'oracle_disagreement'
-    const readBefore = [...steps.slice(0, mutProbeIdx)]
-      .reverse()
-      .find(
-        s =>
-          (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') &&
-          isHttp2xx(s.status) &&
-          s.json !== undefined,
-      )
-    const readAfter = steps
-      .slice(mutProbeIdx + 1)
-      .find(
-        s =>
-          (s.method.toUpperCase() === 'GET' || s.method.toUpperCase() === 'HEAD') &&
-          isHttp2xx(s.status) &&
-          s.json !== undefined,
-      )
+    const probe = steps[mutProbeIdx]!
+    const readBefore = steps.slice(0, mutProbeIdx).findLast(s => readsProbeObject(s, probe))
+    const readAfter = steps.slice(mutProbeIdx + 1).find(s => readsProbeObject(s, probe))
     if (!readBefore || !readAfter) return 'oracle_disagreement'
-    const beforeRoute = normalizedStepRoute(readBefore)
-    const afterRoute = normalizedStepRoute(readAfter)
-    if (beforeRoute && afterRoute && beforeRoute !== afterRoute) return 'oracle_disagreement'
+    if (!baselineLacksWrittenValues(probe, readBefore.json)) return 'oracle_disagreement'
     if (JSON.stringify(readBefore.json) === JSON.stringify(readAfter.json)) {
       return 'remediation_mutation_idempotent'
     }

@@ -45,7 +45,10 @@ import {
 import { briefItem, briefLintSkip, type BriefLintSkip } from './coord-backlog-drainer-brief.mts'
 import { repeatPatchSkipOf, summarizeRepeatPatchSkips } from './coord-backlog-drainer-brief.mts'
 import type { RepeatPatchSkipped } from './coord-backlog-drainer-brief.mts'
-import { backlogLane, FEED_LANES, route, type FeedLane } from './coord-backlog-drainer-route.mts'
+import { failingTestNote, failingTestOf } from './coord-backlog-drainer-failing-test.mts'
+import type { FailingTest } from './coord-backlog-drainer-failing-test.mts'
+import { backlogLane, FEED_LANES, route } from './coord-backlog-drainer-route.mts'
+import { startsByItself, type FeedLane } from './coord-backlog-drainer-route.mts'
 import { missing, pathPresent, readLiveDag } from './coord-backlog-drainer-live-dag.mts'
 import type { BusyJob, Reservation, StartingWave } from './coord-backlog-drainer-live-dag.mts'
 import {
@@ -83,24 +86,6 @@ const { createMemoryLeaseStore, readLeaseSnapshot } = (await import(
   readLeaseSnapshot(opts: { store: SnapshotStore }): LeaseSnapshot
 }
 
-const APPROVED_TRACKS = new Set([
-  'c60',
-  'c61',
-  'c63',
-  'c64',
-  'c65',
-  'c66',
-  'c67',
-  'qa',
-  'infra',
-  'gate-speed',
-  'recall',
-  'proof-gt',
-  'kernel-refactor',
-  'slow-test',
-  'adt-debt',
-  'port-optionality',
-])
 const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
 const CLAIMED_BY = 'coord-backlog-drainer'
 const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])
@@ -125,8 +110,7 @@ interface FleetState {
   /** Shared cross-bot subsystem locks and this drainer's holder identity in them. */
   subsystemLocks: DrainerLocks
 }
-type RoutedJob = Omit<DagJob, 'allowKernel' | 'kernelReview'> &
-  (
+type RoutedJob = Omit<DagJob, 'allowKernel' | 'kernelReview'> & { extraRef?: string[] } & (
     | { model: 'opus'; allowKernel: true; kernelReview: true; effort?: 'medium' }
     | { model: 'opus' | 'sol-fast'; allowKernel: false; kernelReview: false }
     | ReturnType<typeof waveJobDagFields>
@@ -313,14 +297,19 @@ function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
 
 /**
  * Per-lane rank, then cross-lane passes keeping only candidates lease-disjoint from every higher-ranked pick. P0 recall
- * rows pass first (SYSTEMATIC-RECALL-10X-OPS: b), so a hygiene row never shadows a recall row's lease.
+ * rows pass first (SYSTEMATIC-RECALL-10X-OPS: b), so a hygiene row never shadows a recall row's lease. Inside a lane,
+ * rows with a failing test rank before the others.
  */
-function rankLanes(byLane: ReadonlyMap<FeedLane, BacklogItem[]>): BacklogItem[] {
+function rankLanes(
+  byLane: ReadonlyMap<FeedLane, BacklogItem[]>,
+  proven: ReadonlyMap<string, FailingTest>,
+): BacklogItem[] {
   const picked: BacklogItem[] = []
   for (const recall of [true, false])
     for (const lane of FEED_LANES) {
       const rows = (byLane.get(lane) ?? []).filter(item => isPriorityZeroRecall(item) === recall)
-      for (const item of rankNext(rows))
+      const tested = rankNext(rows.filter(item => proven.has(item.id)))
+      for (const item of [...tested, ...rankNext(rows.filter(item => !proven.has(item.id)))])
         if (!picked.some(p => p.id === item.id || leasesMeet(p.files, item.files)))
           picked.push(item)
     }
@@ -416,6 +405,8 @@ export async function planWave(
     skippedBriefLint.push({ id: ready.stream, file: ready.job.brief, reason })
     return false
   }
+  const failingTest = failingTestOf(repoDir)
+  const proven = new Map<string, FailingTest>()
   const byLane = new Map<FeedLane, BacklogItem[]>([['wave', []]])
   for (const ready of waves.values()) {
     const row = waveItem(ready, repoDir)
@@ -430,9 +421,8 @@ export async function planWave(
   }
   // Lint before ranking: a skipped item never displaces a file-overlapping healthy sibling from the wave.
   for (const item of items) {
-    if (item.status !== 'open' || item.urgency !== 'pull' || !APPROVED_TRACKS.has(item.track))
-      continue
     if (
+      !startsByItself(item) ||
       waves.has(item.id) ||
       !sprintClear(item) ||
       !free(item) ||
@@ -442,6 +432,8 @@ export async function planWave(
       !lintClean(item)
     )
       continue
+    const test = failingTest(item)
+    if (test) proven.set(item.id, test)
     const lane = backlogLane(item)
     byLane.set(lane, [...(byLane.get(lane) ?? []), item])
   }
@@ -451,7 +443,7 @@ export async function planWave(
   let kernelRoom =
     kernelStreams - occupied.filter(job => job.lease !== null && kernelLease(job.lease)).length
   const laneOf = new Map([...byLane].flatMap(([lane, rows]) => rows.map(row => [row.id, lane])))
-  const eligible = rankLanes(byLane).filter(item => !isKernel(item) || kernelRoom-- > 0)
+  const eligible = rankLanes(byLane, proven).filter(item => !isKernel(item) || kernelRoom-- > 0)
   // >= 50% of each pool's admitted slots go to open P0 recall rows; identity order when none is open.
   const reserve = eligible.map(item => ({
     pool: demandOf(item).pool,
@@ -543,18 +535,22 @@ export async function planWave(
       skippedBriefLint,
       repeatPatchSkipped,
       placements,
-      manifest: { ...manifest, jobs },
+      manifest: {
+        ...manifest,
+        jobs: jobs.map(job => {
+          const test = proven.get(job.stream)
+          return test ? { ...job, extraRef: [test.sha] } : job
+        }),
+      },
       manifestPath,
-      briefs: briefs.map(brief =>
-        extraKernelBriefs.has(basename(brief.path, '.md'))
-          ? {
-              ...brief,
-              text:
-                brief.text +
-                '\nKernel changes require a `Fixes:` trailer naming its ticket ID (R3-05 review).\n',
-            }
-          : brief,
-      ),
+      briefs: briefs.map(({ path, text }) => {
+        const stream = basename(path, '.md')
+        const test = proven.get(stream)
+        const kernelNote = extraKernelBriefs.has(stream)
+          ? '\nKernel changes require a `Fixes:` trailer naming its ticket ID (R3-05 review).\n'
+          : ''
+        return { path, text: text + kernelNote + (test ? failingTestNote(test) : '') }
+      }),
       command: [
         process.execPath,
         join(repoDir, 'scripts/kovo-dispatch.mjs'),

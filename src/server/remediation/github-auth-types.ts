@@ -5,6 +5,9 @@ export type GithubPatSource = 'vault' | 'fixture'
 export type GithubPatKind = 'fine_grained' | 'classic' | 'github_app' | 'unknown'
 export type GithubAuthKind = 'github_app_device' | 'pat'
 
+/** The files in the workspace's `credentials` folder that hold the GitHub connection. */
+export type GithubVaultFile = 'github.pat' | 'github-app.json'
+
 export interface GithubPatStatus {
   configured: boolean
   source: GithubPatSource | null
@@ -27,6 +30,8 @@ export interface GithubAuthStatus extends GithubPatStatus {
   clientIdSource: 'env' | 'vault' | null
   appSlug: string | null
   installUrl: string | null
+  /** Saved files that exist but cannot be read, so `configured: false` is not mistaken for "never set up". */
+  unreadableFiles: GithubVaultFile[]
   installations?: GithubAppInstallationSummary[]
   needsAppInstall?: boolean
   privateRepoCount?: number
@@ -77,7 +82,8 @@ export type PollGithubDeviceFlowResult =
       status: 'authorized'
       login: string | null
       authKind: 'github_app_device'
-      repoCount: number
+      /** `null` when the repositories were not listed. */
+      repoCount: number | null
       expiresAt: string | null
       accountStatus: GithubAuthStatus
     }

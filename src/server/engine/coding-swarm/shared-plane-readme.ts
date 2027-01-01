@@ -111,7 +111,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "plus one outcome: 'rejected' raw fact line per kernel-settled unconfirmed prove",
     schema:
       "{outcome: 'confirmed', seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', " +
-      "severity, cvssScore, primitive, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
+      "severity, cvssScore, primitive, mutation, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
       "operationKey, targetPath, scope: {kind: 'operation'} | {kind: 'actor', persona} | " +
       "{kind: 'claim', persona, attestedOwners} | {kind: 'no_round'}} " +
       '(actor: only that persona was judged; claim: only that persona, owner and oracle; no_round: no kernel round ran)',
@@ -126,7 +126,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the same writer, one capsule per confirmed row: an agentic row carries the host-persisted proof script ' +
       '(reuse it as a template; re-prove, never cite it as evidence); a floor row has proof: null',
     schema:
-      '{seq, receiptId, workerId, oracle, operationKey, confirmedBy, severity, cvssScore, primitive, proof: ' +
+      '{seq, receiptId, workerId, oracle, operationKey, confirmedBy, severity, cvssScore, primitive, mutation, proof: ' +
       "null | {source: 'host_artifact'|'worker_script', scriptSource, scriptSha256?, mode?, targetPath?, args?}}",
     oneLiner: `jq -r '.proof.scriptSource // empty' ${S(RECEIPT_CAPSULES_SUBDIR)}/<receiptId>.json`,
   },
@@ -201,9 +201,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       '(open_operations and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, or under which two routes of the ' +
       'same handler file answered 2xx, and only 404 or a redirect there as the source spells it). ' +
+      'state probed_unserved: requests reached it and the app acted on none. ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
-      "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
+      "{operations: [{op, origin, state: 'unsent'|'probed_unserved'|'acted', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialBearing, requestAuth?, ' +

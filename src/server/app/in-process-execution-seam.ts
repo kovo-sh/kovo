@@ -345,7 +345,8 @@ function createApprovedRun(
   } catch (err) {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
     try {
-      storage.deleteProject(project.id)
+      const { leftOnDisk } = storage.deleteProject(project.id)
+      if (leftOnDisk.length > 0) throw new Error(`Still on disk: ${leftOnDisk.join(', ')}`)
     } catch (cleanupErr) {
       throw new AggregateError([err, cleanupErr], 'in-process cell setup failed', { cause: err })
     }

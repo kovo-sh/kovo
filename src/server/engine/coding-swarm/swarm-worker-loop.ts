@@ -64,6 +64,7 @@ import type { SwarmBoard } from './swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from './swarm-contracts.ts'
 import { PEAK_CONCURRENCY_COUNTER, SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
 import { childFailureDisposition, describeFailure, failureCausesOf } from './worker-failure.ts'
+import { buildProverForkHandoffText, type WorkerContext } from './worker-context-fork.ts'
 import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import { startWorkerTimeline, type WorkerTimeline } from './worker-timeline.ts'
@@ -105,6 +106,14 @@ function settledWithin(
     }
     work.then(done, done)
   })
+}
+
+/** The context a child's session opens on: a fork of a prover reads `brief`, the one it was launched with, in its handoff. */
+function sessionContextOf(context: WorkerContext, brief: string): WorkerContext {
+  if (context.kind !== 'forked' || context.fork.snapshot.parentKind === 'auditor') return context
+  const { snapshot, handoff } = context.fork
+  const text = buildProverForkHandoffText(snapshot.workerId, brief)
+  return { ...context, fork: { snapshot, handoff: `${handoff}\n\n${text}` } }
 }
 
 export interface SwarmWorkerPoolOptions {
@@ -344,6 +353,7 @@ export class SwarmWorkerPool {
       workspace = await w.timeline.openWorkspace(opening)
       if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
+      const brief = renderRootWorkerBrief(workerId, w.spec)
       const result = await runMinimalCodingWorker({
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
         rt: this.meteredRuntime(
@@ -367,8 +377,8 @@ export class SwarmWorkerPool {
         role: {
           kind: 'subworker',
           duty: w.spec.duty,
-          brief: renderRootWorkerBrief(workerId, w.spec),
-          context: w.spec.context,
+          brief,
+          context: sessionContextOf(w.spec.context, brief),
         },
         sessionId: this.sessionIdOf(workerId),
         scratchDir,

@@ -218,7 +218,8 @@ function boundaryStage<D extends BoundaryDimension>(
   acceptance: ProbeAcceptanceMode,
   slot: RequestSlotCarrier | null,
 ): Fail | NegControlKind {
-  const r = dischargeNegControl(p, spec.claim, spec.control, acceptance, slot)
+  const guestCanary = spec.effect.kind === 'baseline_private_leaf_read' ? spec.effect.canary : null
+  const r = dischargeNegControl(p, spec.claim, spec.control, acceptance, slot, guestCanary)
   if (!r.ok) return boundaryMiss(r.reject)
   return controlOrderMiss(p, spec) ?? r.control
 }

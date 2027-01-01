@@ -86,6 +86,7 @@ function kernelOutcome(path: string): ConfirmedOutcome {
     method: 'GET',
     path,
     mutation: { kind: 'whole_operation' },
+    dispatch: '',
     vulnClass: 'bola',
     sourceOrigins: [ORIGIN],
     receipt: {
@@ -430,7 +431,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
   const containerOpen = () => true
   const workspaces = { kind: 'provisioned', open, leaseModeOf, containerOpen } as const
   const rt: MinimalSwarmRuntime = { ...seam, workspaces }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
     llm: {

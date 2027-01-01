@@ -38,8 +38,8 @@ import {
   stopReasonOf,
   swarmRoleCostOf,
   terminalDispositionOf,
+  swarmStopReasonOf,
   type SwarmRoleCost,
-  STOP_GATE_TRIPPED_COUNTER_PREFIX,
 } from './types.ts'
 
 export { buildCodingSwarmRuntimeFromSeam }
@@ -146,7 +146,7 @@ function projectSeamRunResult(
     authXRaySummary: null,
     circuitBreakerSnapshot: runProviderCircuitSnapshot(runId),
     turnsExecuted: turnsUsed,
-    usdBudgetReached: measured(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}usd_budget`) > 0,
+    stopReason: swarmStopReasonOf(snapshot.counters),
     notes: [`engine:${engine.id}`],
     swarm: {
       runId,

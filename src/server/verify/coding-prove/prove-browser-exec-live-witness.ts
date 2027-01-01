@@ -55,6 +55,7 @@ import {
 } from './prove-browser-principal.ts'
 import {
   prewriteTwinForProbe,
+  type AttestedLoadOf,
   samePage,
   wirePageOf,
   type SettlementPrewriteTwins,
@@ -159,6 +160,8 @@ export interface LiveWitnessHost {
   ) => string
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
   readonly prewrite: SettlementPrewriteTwins | null
+  /** Which pre-write twins the broker attested the sender of. */
+  readonly isAttested: AttestedLoadOf
   /** A persona's host credential identity: writer / viewer distinctness is decided on it, never on labels alone. */
   readonly credentialOf: BrowserCredentialOf
   readonly emitCounter: (name: string) => void
@@ -449,7 +452,7 @@ export async function liveWitnessNavigationsOf(
   const controlPages = controls.map(c => c.probe)
   const pairOf = ({ probe, mint }: LiveLease): LiveJudged => ({
     probe,
-    twin: prewriteTwinForProbe(state, probe, mint, host.prewrite),
+    twin: prewriteTwinForProbe(state, probe, mint, host.prewrite, host.isAttested),
   })
   const executedSelection = (): LiveExecutedSelection | null => {
     const tainted = executing.find(c => !clean(c))

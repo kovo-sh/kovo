@@ -14,7 +14,7 @@
  *      leased by an open/claimed backlog row or a live DAG job, and ids already on the backlog (any status).
  *
  * Steps 1-3 read local state only, so a yielding pass never probes the pool. Rows land as `bl-wordlist-*` on the
- * drainer-approved `qa` track through the atomic `mutateBacklog` + `addItem` store primitive; every generated brief
+ * `qa` track through the atomic `mutateBacklog` + `addItem` store primitive; every generated brief
  * must pass scripts/check-worker-brief.mjs first (fail closed: nothing written, exit 1). A seeding pass touches
  * `<state>/drainer-wake.stamp` (signalDrainerWake) so the drainer wakes at once.
  *
@@ -64,7 +64,7 @@ const { lintDispatchJobs } = (await import(
 
 export const BL_ID_PREFIX = 'bl-wordlist-'
 const SOURCE = 'fleet-saturation-backfill'
-/** The drainer only dispatches APPROVED_TRACKS rows; `qa` is the approved Claude lane for this work. */
+/** These p2 rows never start by themselves: the drainer starts only p0 / p1 rows, whatever their track. */
 const TRACK = 'qa'
 const REF_PREFIX = 'bl-wordlist:'
 const SCAN_ROOT = 'src/server'

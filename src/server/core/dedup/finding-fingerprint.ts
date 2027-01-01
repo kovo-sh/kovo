@@ -51,6 +51,11 @@ export interface FindingFingerprintInput {
    * ignored so REST fingerprints stay byte-identical.
    */
   opId?: string | null
+  /**
+   * The sorted `name=value` pairs that name the handler of one path (`action=a`, see `confirmed-dispatch.ts`). Absent or
+   * empty, the key is byte-identical to one without it; a query left on `endpoint` is never read.
+   */
+  dispatch?: string | null
   /** HTTP verb of the probed step. Defaults to `any` so findings without a method never fragment. */
   method?: string | null
   /** Primary injectable/read parameter (query/body/header name). Empty when the route itself is the unit. */
@@ -230,12 +235,13 @@ export function computeFindingFingerprint(input: FindingFingerprintInput): Compu
   const origin = normalizeOrigin(input.origin)
   const cwe = normalizeCwe(input.cwe, input.category)
   const normalizedEndpoint = withOperationSuffix(normalizeEndpointTemplate(input.endpoint), input.opId)
+  const operation = input.dispatch ? `${normalizedEndpoint}?${input.dispatch}` : normalizedEndpoint
   const method = (input.method?.trim().toUpperCase() || 'ANY')
   const mutated = normalizeMutatedInput(input.mutated)
   const handler = normalizeHandlerRef(input.handler?.trim() ? input.handler : input.verifiedEndpoint)
   // A distinct verified handler means a distinct unit of work even when the public path matches
   // (`/api/orders/:id` fronted by two microservices). Handler-less findings keep the v5 key shape.
-  const endpointComponent = handler ? `${normalizedEndpoint}#${handler}` : normalizedEndpoint
+  const endpointComponent = handler ? `${operation}#${handler}` : operation
   // The key unit is the *explicitly* mutated input: parameter, header, GraphQL operation or RPC
   // procedure. `Object.keys(jsonBody)[0]` is only consulted when no explicit mutation was reported.
   const mutationToken = mutated ? `mutated:${mutated.kind}:${mutated.name}` : legacyMutationToken(input)

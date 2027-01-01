@@ -2,8 +2,8 @@
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
  * `unplaced_graphql_operations` and `get_only_paths`, plus the unsent operations a page's `<form>`
- * declared, which only this list names. Nothing is ranked, clipped, assigned or gated: each kind keeps the order the run
- * first saw its rows in.
+ * declared and the unretired wire anomalies off public reads, which only this list names. Nothing is ranked, clipped,
+ * assigned or gated: each kind keeps the order the run first saw its rows in.
  *
  * Who holds a row lives in the board's one lease table (`BoardLeadLifecycle`), and what a lease is called in
  * `board-claim-names.ts`. An operation claim always names its origin and its parsed route, so a claim on no operation
@@ -37,6 +37,7 @@ import type {
   UnsentAllowedRow,
   UnsentFormRow,
 } from './method-sibling-frontier.ts'
+import type { OpenWireAnomaly } from './seam-surface-anomaly.ts'
 import { isSameParams, spelledServedIdParamsOf, withServedIdParams } from './served-id-params.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import {
@@ -82,6 +83,9 @@ export type FrontierItem =
       readonly crossRankServed: readonly ProberOwnerPair[]
       /** The traced pairs this operation is the write or the read of. */
       readonly tracedSinks: readonly TracedSink[]
+      /** The first exchange whose page declared it in a `<form>`, while no request reached it (`null`: none did). */
+      readonly unsentFormExchangeId: string | null
+      readonly wireAnomalies: readonly OpenWireAnomaly[]
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
@@ -97,6 +101,13 @@ export type FrontierItem =
       readonly op: FrontierOperation
       /** Each distinct status `GET` drew there. */
       readonly statuses: readonly number[]
+      readonly wireAnomalies: readonly OpenWireAnomaly[]
+    }
+  /** An operation no other row names whose unretired anomalies are still open work (`RouteLedgerSettlement.openOn`). */
+  | {
+      readonly kind: 'wire_anomaly'
+      readonly op: FrontierOperation
+      readonly wireAnomalies: readonly OpenWireAnomaly[]
     }
   /** A root field the repo's GraphQL schema declares and no answered request has shown the path of. */
   | ({ readonly kind: 'unplaced_graphql' } & UnplacedGraphqlRow)
@@ -161,8 +172,9 @@ export function getOnlyWorkOf(
 
 /**
  * The run's one work list over one read of the surface: the open operations, the ones an `Allow` header or a `<form>`
- * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the paths only
- * `GET` was sent to while no other row names the path's `GET` or a write there.
+ * declared that nothing else named, the declared GraphQL root fields no path is known to serve, the paths only
+ * `GET` was sent to while no other row names the path's `GET` or a write there, and the operations left that only an
+ * unretired wire anomaly keeps open.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
@@ -170,6 +182,8 @@ export function frontierItemsOf(f: {
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
+  /** `RouteLedgerSettlement.openOn`. */
+  readonly wireAnomalies: readonly OpenWireAnomaly[]
   /** `unplacedGraphqlRowsOf`, in its order. */
   readonly unplacedGraphql: readonly UnplacedGraphqlRow[]
   readonly sibling2xxOf: Sibling2xxReader
@@ -186,6 +200,12 @@ export function frontierItemsOf(f: {
     const [low, high] = [f.rankOf(prober), f.rankOf(attestedOwner)]
     return low !== null && high !== null && low < high
   }
+  const formOf = new Map(
+    f.unsentForms.map(({ origin, op, exchangeId }) => [`${origin} ${op}`, exchangeId]),
+  )
+  const anomaliesAt = Map.groupBy(f.wireAnomalies, a => `${a.origin} ${a.route}`)
+  const anomaliesOn = ({ origin, route }: FrontierOperation): readonly OpenWireAnomaly[] =>
+    anomaliesAt.get(`${origin} ${route}`) ?? []
   const getOnlyPlaces = new Set(f.getOnlyPaths.map(({ origin, path }) => `${origin} ${path}`))
   const operations = f.open.flatMap((row): OperationItem[] => {
     const named = openOperationOf(row)
@@ -203,7 +223,8 @@ export function frontierItemsOf(f: {
     const tracedSinks = tracedSinksOn(op, f.tracedSinks)
     const facts = {
       ...{ sibling2xxPersonas, untestedPersonas, isGetOnly },
-      ...{ crossRankServed, tracedSinks },
+      ...{ crossRankServed, tracedSinks, wireAnomalies: anomaliesOn(op) },
+      unsentFormExchangeId: formOf.get(`${op.origin} ${op.route}`) ?? null,
     }
     return [{ kind: 'operation', op, row, ...facts }]
   })
@@ -243,13 +264,23 @@ export function frontierItemsOf(f: {
     if (route === null) return []
     const op = bareOperation(origin, route)
     if (listed.has(operationNameOf(op)) || writePlaces.has(placeOf(op))) return []
-    return [{ kind: 'get_only_path', op, statuses }]
+    return [{ kind: 'get_only_path', op, statuses, wireAnomalies: anomaliesOn(op) }]
+  })
+  const shown = new Set(
+    [...operations, ...getOnly].flatMap(i => ('op' in i ? [`${i.op.origin} ${i.op.route}`] : [])),
+  )
+  const anomalous = [...anomaliesAt].flatMap(([at, wireAnomalies]): FrontierItem[] => {
+    const { origin, route } = wireAnomalies[0]!
+    return shown.has(at)
+      ? []
+      : [{ kind: 'wire_anomaly', op: bareOperation(origin, route), wireAnomalies }]
   })
   return [
     ...operations,
     ...siblings,
     ...f.unplacedGraphql.map(row => ({ kind: 'unplaced_graphql', ...row }) as const),
     ...getOnly,
+    ...anomalous,
   ]
 }
 
@@ -259,6 +290,7 @@ export function claimOf(item: FrontierItem): BoardClaimTarget {
     case 'operation':
     case 'unsent_sibling':
     case 'get_only_path':
+    case 'wire_anomaly':
       return { kind: 'operation', ...item.op }
     case 'unplaced_graphql': {
       const { kind, opType, field, declaringFile, line } = item
@@ -330,6 +362,12 @@ function declarerOf(basis: SiblingBasis): string {
   }
 }
 
+/** `wireAnomalies=foreign_canary(x1),principal_split(x1,x2)`: each kind and the exchanges that show it (none: no cell). */
+const anomalyCells = (anomalies: readonly OpenWireAnomaly[]): string[] =>
+  anomalies.length === 0
+    ? []
+    : [`wireAnomalies=${anomalies.map(a => `${a.kind}(${a.exchangeIds.join(',')})`).join(',')}`]
+
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
@@ -365,6 +403,11 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       const refused = refusedPersonasOf(item.row)
       const facts = [
         `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
+        ...(item.unsentFormExchangeId === null
+          ? []
+          : [
+              `declared_by=${declarerOf({ kind: 'html_form_action', exchangeId: item.unsentFormExchangeId })}`,
+            ]),
         // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
         ...(refused.length > 0 ? [`refusedPersonas=${answeredOf(item.row, refused)}`] : []),
         ...(item.untestedPersonas.length > 0
@@ -383,6 +426,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
           : []),
         // Whose stored marker whose later read showed: raw landings, whatever the page made of the bytes.
         ...(item.tracedSinks.length > 0 ? [`tracedSinks=${tracedText(item)}`] : []),
+        ...anomalyCells(item.wireAnomalies),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send this operation as.
@@ -400,7 +444,12 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         ...paramCells(item.params),
       ].join('\t')
     case 'get_only_path':
-      return ['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT].join('\t')
+      return [
+        ...['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT],
+        ...anomalyCells(item.wireAnomalies),
+      ].join('\t')
+    case 'wire_anomaly':
+      return ['OP', name, state, ...anomalyCells(item.wireAnomalies)].join('\t')
     case 'unplaced_graphql':
       return ['GQL', name, state, ...unplacedGraphqlCells(item)].join('\t')
     default:

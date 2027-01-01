@@ -23,6 +23,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { AuthnCredentialCustody } from '../src/server/kernel/causal/credential-custody.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { roundFactExchanges } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -114,12 +115,10 @@ function round(
   ids: readonly string[],
 ): { core: ProveHostCore; state: RoundState; counters: Map<string, number> } {
   const counters = new Map<string, number>()
-  const core = {
-    evidence: factLog
-      ? { kind: 'recorded', factLog, recordedIds: new Set(ids) }
-      : { kind: 'unbound' },
-    onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    ...(factLog ? { evidence: { kind: 'recorded', factLog, recordedIds: new Set(ids) } } : {}),
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+  })
   const state = {
     choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),

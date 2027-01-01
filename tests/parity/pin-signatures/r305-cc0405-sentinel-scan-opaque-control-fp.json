@@ -1,0 +1,4 @@
+{
+  "id": "r305-cc0405-sentinel-scan-opaque-control-fp",
+  "signature": "file_boundary/benign_control_tripped_sentinel+sentinel_in_baseline"
+}

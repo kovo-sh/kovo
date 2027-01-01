@@ -785,6 +785,7 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
     const e: JwtOauthBypassEvidence = {
       family: 'jwt_oauth_bypass',
       probe,
+      baseline: effect.kind === 'count_dose' ? effect.witness.baseline : probe,
       carrier: { kind: 'authorization_bearer' },
       forgery,
       control,
@@ -918,6 +919,7 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
       ledger: ledgerOf(raws, sid => sid),
       premises: [],
       probe: 'ex-3',
+      baseline: 'ex-2',
       carrier: { kind: 'authorization_bearer' },
       forgery: { ...forgery, invalidControl: 'ex-7' },
       control: { kind: 'anon_denied', ctrl: 'ex-1' },
