@@ -60,6 +60,7 @@ import { readLiveSourceDirs } from './live-source-dirs.ts'
 import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { personaExchangeCounts } from './persona-exchange-coverage.ts'
+import { bindDroppedCases } from './dropped-cases.ts'
 import { bindPersonaAuthNotes, type PersonaAuthNotesBinding } from './persona-auth-notes.ts'
 import {
   openSwarmWorkspace,
@@ -595,6 +596,9 @@ async function runCodingSwarmCoordinator(
   gate.onFirstTrip(loopOver)
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
+  const unbindDropped = bindDroppedCases(srt.runId, board, HOST_ID, text =>
+    redact(text, vaultSecrets()),
+  )
   const ledger = createSwarmRunLedger()
   // C98 M1a + Flash W1: every hop and explore round of the run lands in the run's ONE surface ledger; each bound,
   // unretired anomaly is counted once by kind and bars a source-only acquittal on its route. None is posted to the board.
@@ -708,6 +712,7 @@ async function runCodingSwarmCoordinator(
       await hostRt.transcript.flush()
     } finally {
       untapHops()
+      unbindDropped()
       liveness.unbind()
       authNotes.unbind()
       collapse.dispose()

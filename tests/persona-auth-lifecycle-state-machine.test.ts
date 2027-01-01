@@ -65,6 +65,7 @@ type AppResponse = { status: number; headers?: Record<string, string>; body?: un
 function harness(
   handles: readonly string[],
   route: (r: AppRequest, isolatedLive: ReadonlySet<string>) => AppResponse,
+  loginConfig: ResolvedPersona['loginConfig'] = null,
 ) {
   const runId = `run-lifecycle-${randomUUID()}`
   let skew = 0
@@ -77,6 +78,7 @@ function harness(
   const persona = (handle: string): ResolvedPersona => ({
     ...{ id: `p_${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: tokenOf(handle), canaryMarkers: [] },
+    loginConfig,
   })
   const grant: Grant = {
     origin: ORIGIN,
@@ -476,6 +478,44 @@ test('with the fence lifted by an isolated login, every refusal of the dead shar
   }
   const own = await h.send('member', 'GET', '/api/admin', 'round-1')
   assert.deepEqual([own.status, own.evidenceInvalid], [403, undefined], 'its own login lives')
+})
+
+test('TP twin: a write the dead shared login still gets applied stays evidence when it answers a redirect', async t => {
+  let dead = false
+  let location: string | null = null
+  const signIn = { adapter: 'json', loginUrl: `${ORIGIN}/login`, email: 'member@app.example' }
+  const app = (r: AppRequest, isolated: ReadonlySet<string>): AppResponse => {
+    if (r.path === '/api/save')
+      return { status: 303, ...(location === null ? {} : { headers: { location } }) }
+    if (r.path === '/api/saved' || r.path === '/login' || isolated.has(r.token))
+      return { status: 200 }
+    return { status: !dead && r.token !== '' ? 200 : 401 }
+  }
+  const h = harness(['member'], app, signIn as ResolvedPersona['loginConfig'])
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  await h.send('member', 'GET', '/api/me', 'round-1')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  h.mint.live.clear()
+  h.advance(INTERVAL + 1)
+  // The isolated login lifts the fence, and the shared one stays dead.
+  assert.equal((await h.send('member', 'GET', '/api/me', 'round-1')).status, 200)
+  for (const [to, status] of [
+    [null, 303],
+    ['/api/saved', 200],
+  ] as const) {
+    location = to
+    const answer = await h.send('member', 'POST', '/api/save')
+    assert.deepEqual([answer.status, answer.evidenceInvalid], [status, undefined], `${to}`)
+  }
+  // FP twin: sent to sign in, the write was refused, and the login page never becomes its answer.
+  location = '/login'
+  await assert.rejects(
+    h.send('member', 'POST', '/api/save'),
+    (err: unknown) => err instanceof BrokerDenied && err.reasonCode === 'persona_degraded',
+  )
+  assert.ok(!h.wire.some(r => r.path === '/login'))
 })
 
 test('the refusal that finds a login dead still voids what the round was served before it', async t => {

@@ -401,6 +401,7 @@ function hopOf(
   const slots = {
     ...{
       evidenceInvalid: null,
+      readsSignedOut: false,
       sessionSentAt: sentAt,
       sessionStanding: 'open',
       personaSession: null,
@@ -449,13 +450,13 @@ function stampOf(
 }
 
 /** The windows, and the logins their records belong to: `renewed` is a new one everywhere, `renewedOn` one for an origin. */
-function windowsOf() {
+function windowsOf(isEnded = false) {
   const began = new Map<string, number>()
   const on = (key: string, origin: string) => `${key}\0${origin}`
   const windows = new PersonaSessionWindows(
     ({ personaKey, origin }) =>
       Math.max(began.get(personaKey) ?? 0, began.get(on(personaKey, origin)) ?? 0),
-    () => false,
+    () => isEnded,
   )
   return Object.assign(windows, {
     renewed: (key: string) => void began.set(key, windows.tick()),
@@ -522,6 +523,29 @@ describe('when a persona session was last known to live', () => {
       windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
       assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
     }
+  })
+  it('a login found dead is refused by an error or a sign-in redirect, and any other redirect is a serve', () => {
+    const answers = [
+      [200, false, false],
+      [302, false, false],
+      [303, false, false],
+      [304, false, false],
+      [302, true, true],
+      [303, true, true],
+      [401, true, true],
+      [403, false, true],
+      [404, false, true],
+      [500, false, true],
+    ] as const
+    for (const [status, readsSignedOut, isVoid] of answers)
+      for (const isEnded of [true, false]) {
+        const windows = windowsOf(isEnded)
+        const hop = hopOf({ method: 'POST', path: '/docs', status })
+        hop.s.readsSignedOut = readsSignedOut
+        const { evidenceInvalid } = stampOf(windows, windows.tick(), hop)
+        const expected = isVoid && isEnded ? 'stale_generation' : null
+        assert.equal(evidenceInvalid, expected, `${status} ${readsSignedOut} ${isEnded}`)
+      }
   })
   it('a dead login in a revocation round is read as sent', () => {
     const windows = windowsOf()
