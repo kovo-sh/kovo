@@ -304,7 +304,11 @@ describe('BrowserResourceSurface: what a page loads', () => {
     )
     const hashed = { 'cache-control': 'public, max-age=31536000, immutable' }
     assert.equal(kindOf('/a/logo.3fa9.png', hashed), 'static_media')
-    assert.equal(kindOf('/a/logo.png', {}), 'static_media', 'a file server may send no cache header')
+    assert.equal(
+      kindOf('/a/logo.png', {}),
+      'static_media',
+      'a file server may send no cache header',
+    )
     const dynamic: [string, Record<string, string>][] = [
       ['/scans/7', MODIFIED],
       ['/scan.png?id=7', MODIFIED],
