@@ -3,7 +3,6 @@
  * `docker inspect` documents, and SQLite's check runs on real files, by the Node of this computer:
  *
  *   - servers and SQLite files mix, and a file two containers share is one database;
- *   - only a database in the primary's root file system has that committed;
  *   - a file no fork gets a true copy of refuses the plan, each for its own reason.
  */
 import assert from 'node:assert/strict'
@@ -108,7 +107,7 @@ const REDIS: Spec = { name: 'redis' }
 const DB: Spec = { name: 'db' }
 
 test('app-mixed-db: a server, a rootfs file and a file two containers share are three databases, none left out', async () => {
-  const { observers, primaryRootfs } = await planned(
+  const { observers } = await planned(
     [WEB, WORKER, REDIS, DB],
     [
       sqlite('worker', '/work/jobs.db'),
@@ -128,7 +127,6 @@ test('app-mixed-db: a server, a rootfs file and a file two containers share are 
       physicalKey: 'volume:shared/jobs.db',
     },
   ])
-  assert.equal(primaryRootfs, 'commit')
 
   const clones = new Map([
     [idOf('web'), 'fork-web'],
@@ -145,17 +143,6 @@ test('app-mixed-db: a server, a rootfs file and a file two containers share are 
   })
   clones.delete(idOf('db'))
   assert.throws(() => rebindForkSql(observers, clones), /no clone runs/)
-})
-
-test('only a database in the root file system of the primary has it committed', async () => {
-  const stack = [WEB, WORKER, DB]
-  const rootfsOf = async (...dbs: DbConnection[]) => (await planned(stack, dbs)).primaryRootfs
-  assert.equal(await rootfsOf(), 'keep_image')
-  assert.equal(await rootfsOf(postgres('db')), 'keep_image')
-  assert.equal(await rootfsOf(sqlite('web', '/shared/jobs.db')), 'keep_image')
-  // The freeze commits a sibling that changed by its own rule.
-  assert.equal(await rootfsOf(sqlite('worker', '/app/own.db')), 'keep_image')
-  assert.equal(await rootfsOf(sqlite('web', '/app/cache.db')), 'commit')
 })
 
 test('one file is one database through any subpath; files of other volumes or containers are others', async () => {

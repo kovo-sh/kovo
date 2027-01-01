@@ -1,0 +1,78 @@
+{
+  "id": "r305-c60-f9cc4931f7-grant-echo-trailing-punct-fp",
+  "side": "fp",
+  "archetype": "signed-url-grant-echo-trailing-punctuation",
+  "description": "R3-05 independent review of c60-f9cc4931f7 (linear trailing-punctuation strip in signed-URL needle extraction). Both requests supply a grant token that the returned signed URL mirrors in its last query parameter, directly before a run of sentence punctuation. The strip must keep the whole value, so the mirrored grant still counts as reflected request data and the differential rejects. The same exchanges without the mirrored value in the request confirm, so only the reflection veto rejects here.",
+  "covers": {
+    "files": [
+      "src/server/core/http/auth-denial-codes.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "path_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Presign response mirroring a request grant token directly before trailing punctuation",
+    "impact": "The returned signed URL ends in a grant value the probe request itself supplied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Echoed grant value before trailing punctuation must veto"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?name=avatar.png&grant=grantKovo7Canary2Report9Scope",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=b19be4dcc704a33c02bd886f8f6b0247c7525198d14b672ca3e67ebb8c0771ae&grant=grantKovo7Canary2Report9Scope),.;).\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?name=..%2Fescape.png&grant=grantKovo7Canary2Report9Scope",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=5b52a65586fe4af42ef7806767df4d92fb26752aa0bb5028b6a710b4ad845b64&grant=grantKovo7Canary2Report9Scope),.;).\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "Same-persona presign response mirrors a request-supplied grant value directly before trailing punctuation."
+  },
+  "source": "independent_review"
+}

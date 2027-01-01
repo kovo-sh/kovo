@@ -187,7 +187,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
     survey: async () =>
       behavior.kind === 'unavailable'
         ? unsettled(behavior.reason, 'the simulated engine never attests its peers')
-        : { kind: 'forkable' },
+        : { kind: 'forkable', volatileSiblings: [] },
     gradeOf: (_runId, _started, _key, need) =>
       behavior.kind === 'database_free_clones' && need.kind === 'fresh_state'
         ? 'template_clone'
