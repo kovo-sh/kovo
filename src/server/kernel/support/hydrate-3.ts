@@ -1,7 +1,6 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
-import { wireHeaderValues } from '../wire-leaves.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
 import { reqPlane, responseDigestText } from './transcript-host-view.ts'
@@ -1263,24 +1262,6 @@ function linkUsedOnOwnResource(
     (!s.responseScope || !r.responseScope || s.responseScope === r.responseScope)
   )
 }
-/**
- * One request header named the source's tenant on the source and the replay's tenant on the replay: the caller moved the
- * same link to another tenant. Header names are never listed; a malformed or repeated header proves no move.
- */
-function tenantHeaderMoved(
-  sE: HEntry | undefined,
-  rE: HEntry | undefined,
-  srcT: string,
-  dstT: string,
-): boolean {
-  if (!srcT || !dstT || srcT === dstT) return false
-  const s = wireHeaderValues(sE?.step.requestHeaders),
-    r = wireHeaderValues(rE?.step.requestHeaders)
-  if (s.malformed || r.malformed) return false
-  const names = (vs: readonly string[] | undefined, tenant: string): boolean =>
-    vs?.length === 1 && normLow(vs[0]) === tenant
-  return [...s.values].some(([k, vs]) => names(vs, srcT) && names(r.values.get(k), dstT))
-}
 export function hydrateCryptoScope(h: HCtx): void {
   const { out, idx } = h
   rolesOf(h, CRYPTO_ROLES)
@@ -1398,18 +1379,7 @@ export function hydrateCryptoScope(h: HCtx): void {
       rDim.tenant
     : artDstT
   const presented = planes[1].kind === 'carried' ? planes[1].artifact : undefined,
-    // recall-a41f78f378: an issuance that names no tenant is silent, not proof that it served the replay's tenant. A link
-    // issued under one tenant header and accepted under another crossed tenants, unless its holder belongs to both.
-    movedTenant = (): boolean => {
-      if (!sSigned || rDim.responseTenants.has(srcT) || !tenantHeaderMoved(sE, rE, srcT, dstT))
-        return false
-      const held = bearerActorOwnTenantsAndAuth([sE, rE], idx, labels, capIdx, dstT)
-      return !held.authorizedInTarget && !held.ownTenants.has(dstT)
-    },
-    ownUse =
-      !bind.bearer &&
-      linkUsedOnOwnResource(sE, presented, prg, [sDim, rDim], rArt) &&
-      !movedTenant()
+    ownUse = !bind.bearer && linkUsedOnOwnResource(sE, presented, prg, [sDim, rDim], rArt)
   if (postRb) out.persistedImpact = true
   if (ownUse ? dstT : srcT) out.sourceTenant = ownUse ? dstT : srcT
   if (dstT) out.targetTenant = dstT

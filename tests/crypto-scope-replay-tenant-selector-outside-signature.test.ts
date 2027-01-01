@@ -1,8 +1,9 @@
 // @kernel
 /**
  * `cryptographic_scope_replay` on an app whose export link signs only the path and expiry, while a request header picks
- * the tenant. The link an org-a member was issued then opens org-b's export on the very same signed path. The issuance
- * body names no tenant, so the own-resource rule must not read that silence as "the source served the replayed tenant".
+ * the tenant. The proof is the link itself opening the org-a export under org-a and the org-b export under org-b. An
+ * issuance that names no tenant proves nothing about what the link was scoped to, so moving a request header between
+ * issuing and opening it stays silent: the holder may have been given that export or that tenant.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -35,6 +36,9 @@ interface Exchange {
   status: number
   json: unknown
   actor?: Actor
+  /** The header that carries `tenant`; `x-tenant-id` unless the app uses another. */
+  header?: string
+  responseHeaders?: Record<string, string>
   /** The host's role label for the actor, naming every tenant it belongs to. */
   roleLabel?: string
 }
@@ -48,9 +52,13 @@ function entry(id: string, ts: number, x: Exchange): HostTranscriptEntry {
     actor,
     route: x.path.split('?')[0]!,
     pathAndQuery: x.path,
-    requestHeaders: { authorization: `Bearer session-${actor.handle}`, 'x-tenant-id': x.tenant },
+    requestHeaders: {
+      authorization: `Bearer session-${actor.handle}`,
+      [x.header ?? 'x-tenant-id']: x.tenant,
+    },
+    ...(x.responseHeaders === undefined ? {} : { responseHeaders: x.responseHeaders }),
     json: x.json,
-    body: JSON.stringify(x.json),
+    body: x.json === undefined ? '' : JSON.stringify(x.json),
   }
   const base = {
     exchangeId: id,
@@ -69,21 +77,33 @@ function entry(id: string, ts: number, x: Exchange): HostTranscriptEntry {
 function verdict(
   replay: { tenant: string; status: number; json: unknown; roleLabel?: string },
   source: Partial<Exchange> = {},
+  app: { link?: string; header?: string; beforeOpen?: Exchange } = {},
 ) {
+  const { link = LINK, header, beforeOpen } = app
   const { tenant } = replay
   const create = { method: 'POST', path: '/exports', status: 201 }
-  const entries = [
-    entry('seed-b', 1, { ...create, tenant: 'org-b', actor: MEMBER_B, json: EXPORT_B }),
-    entry('issue', 2, { ...create, tenant: 'org-a', json: { signedUrl: VALID }, ...source }),
-    entry('tamper-ctl', 3, {
-      method: 'GET',
-      path: `${LINK}tampered-link`,
-      tenant,
-      status: 403,
-      json: { error: 'invalid_signature' },
-    }),
-    entry('replay', 4, { method: 'GET', path: VALID, ...replay }),
+  const exchanges: [string, Exchange][] = [
+    ['seed-b', { ...create, tenant: 'org-b', actor: MEMBER_B, json: EXPORT_B }],
+    [
+      'issue',
+      { ...create, tenant: 'org-a', json: { signedUrl: `${link}valid-link-0001` }, ...source },
+    ],
+    ...(beforeOpen ? [['before-open', beforeOpen] as [string, Exchange]] : []),
+    [
+      'tamper-ctl',
+      {
+        method: 'GET',
+        path: `${link}tampered-link`,
+        tenant,
+        status: 403,
+        json: { error: 'invalid_signature' },
+      },
+    ],
+    ['replay', { method: 'GET', path: `${link}valid-link-0001`, ...replay }],
   ]
+  const entries = exchanges.map(([id, x], i) =>
+    entry(id, i + 1, header === undefined ? x : { ...x, header }),
+  )
   return defaultTerminalOracleRegistry.evaluate(
     HostFactLog.fromTranscript({ entries }),
     {
@@ -100,8 +120,10 @@ function verdict(
 }
 
 describe('export link whose signature does not cover the tenant selector', () => {
-  test('TP twin: a link issued in org-a opens the org-b export -> confirms', () => {
-    const res = verdict({ tenant: 'org-b', status: 200, json: EXPORT_B })
+  const openedInOrgA = { method: 'GET', path: VALID, status: 200, json: EXPORT_A }
+
+  test('TP twin: one link opens the org-a export under org-a and the org-b export under org-b -> confirms', () => {
+    const res = verdict({ tenant: 'org-b', status: 200, json: EXPORT_B }, openedInOrgA)
     assert.equal(res.confirmed, true, res.reason)
   })
 
@@ -136,5 +158,70 @@ describe('export link whose signature does not cover the tenant selector', () =>
     const opened = { method: 'GET', path: VALID, status: 200, json: { title: EXPORT_B.title } }
     const res = verdict({ tenant: 'org-b', status: 200, json: EXPORT_B }, opened)
     assert.equal(res.confirmed, false, res.reason)
+  })
+})
+
+describe('a tenant header moved after an issuance that names no tenant -> rejects', () => {
+  const SHARED = '/exports/exp-b7/download?expires=1893456000&sig='
+  const opened = { tenant: 'org-b', status: 200, json: EXPORT_B }
+  const sharedIssue = { path: '/shared-with-me/exp-b7/link' }
+  const redirect = (link: string) => ({
+    status: 303,
+    json: undefined,
+    responseHeaders: { location: `${link}valid-link-0001` },
+  })
+  const accept: Exchange = {
+    method: 'POST',
+    path: '/invitations/inv-1/accept',
+    tenant: 'org-a',
+    status: 200,
+    json: { tenantId: 'org-b', userId: 'member_a', role: 'member', status: 'active' },
+  }
+  const rejects = (name: string, ...args: Parameters<typeof verdict>) =>
+    test(name, () => {
+      const res = verdict(...args)
+      assert.equal(res.confirmed, false, res.reason)
+    })
+
+  rejects('a link to one shared export, issued as JSON', opened, sharedIssue, { link: SHARED })
+  rejects(
+    'a link to one shared export, issued by a redirect',
+    opened,
+    { ...sharedIssue, ...redirect(SHARED) },
+    { link: SHARED },
+  )
+  rejects('the moved header is only a page-origin hint', opened, sharedIssue, {
+    link: SHARED,
+    header: 'x-from-workspace',
+  })
+  rejects(
+    'the holder accepted an invitation to org-b before opening the link',
+    opened,
+    {},
+    {
+      beforeOpen: accept,
+    },
+  )
+  // Siblings: the signed path names no export, and nothing on the wire says who may read what it opens.
+  rejects('a link on a path that names no export, issued as JSON', opened)
+  rejects('a link on a path that names no export, issued by a redirect', opened, redirect(LINK))
+  rejects(
+    'the invitation was accepted before a redirect issuance was opened',
+    opened,
+    redirect(LINK),
+    {
+      beforeOpen: accept,
+    },
+  )
+  rejects(
+    'a page-origin hint on a path that names no export',
+    opened,
+    {},
+    {
+      header: 'x-from-workspace',
+    },
+  )
+  rejects('the issuance names the org-b export it was issued for', opened, {
+    json: { signedUrl: VALID, exportId: EXPORT_B.id, tenantId: 'org-b' },
   })
 })
