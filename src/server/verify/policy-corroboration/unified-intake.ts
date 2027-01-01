@@ -53,6 +53,8 @@ import {
 import { standaloneRecordsOf } from './prober-recipient.ts'
 import { acquittalObligationOf } from './escalated-effect.ts'
 import { personaProbeOf } from './sibling-facts.ts'
+import { besideGrants } from './beside-grants.ts'
+import { caseRouteOf, type CaseRoute } from './sibling-policy-reopen.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
@@ -146,6 +148,7 @@ export type ReviewIntake =
   | {
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
+      readonly route: CaseRoute
       readonly case: SealedEffectCase
       readonly acquittalObligation: AcquittalObligation
       readonly storedSink: StoredSinkRoute | 'none'
@@ -458,31 +461,23 @@ function taintedByPolluted(
   })
 }
 
-/** The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. */
+/**
+ * The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. An
+ * attempt that overlapped `w` may hold grants on both sides of `w`'s probe: one on the run's record after it is left out.
+ */
 function suspectedGrantsOn(
   w: SettledWitness,
   settled: readonly SettledWitness[],
   run: RunAuthority,
 ): KisFact[] {
-  const reaching = settled.filter(p => p === w || taintedByPolluted(w, [p], run))
-  const grants = reaching.flatMap(({ suspected, snapshot }) => {
-    const ids = new Set(suspected.flatMap(s => s.exchangeIds))
-    return snapshot.facts.filter(f => ids.has(f.exchangeId))
+  const probe = probeOf(w)
+  const isLater = (f: KisFact): boolean => probe !== undefined && run.recordedBefore(probe, f)
+  const grants = settled.flatMap(p => {
+    if (p !== w && !taintedByPolluted(w, [p], run)) return []
+    const ids = new Set(p.suspected.flatMap(s => s.exchangeIds))
+    return p.snapshot.facts.filter(f => ids.has(f.exchangeId) && (p === w || !isLater(f)))
   })
   return [...new Map(grants.map(f => [f.exchangeId, f])).values()]
-}
-
-/** `snapshot` holding each of `grants`: one another attempt recorded rides as a run-wide exchange. */
-function besideGrants(
-  snapshot: KernelInputSnapshotV1,
-  grants: readonly KisFact[],
-): KernelInputSnapshotV1 {
-  const held = new Set(snapshot.facts.map(f => f.exchangeId))
-  const added = grants.filter(f => !held.has(f.exchangeId))
-  if (added.length === 0) return snapshot
-  const { claims, facts } = snapshot
-  const priorRunGrants = [...(claims.priorRunGrants ?? []), ...added.map(f => f.exchangeId)]
-  return { ...snapshot, facts: [...facts, ...added], claims: { ...claims, priorRunGrants } }
 }
 
 /**
@@ -693,8 +688,7 @@ function decideLead(
     kind: 'review',
     ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
-    suspectedGrantIds,
-    claims,
+    ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
     case: {
       kind: 'sealed_effect',
       doc,

@@ -172,7 +172,7 @@ for (const disk of ['fine', 'full'] as const) {
       [
         ...[...HARDENED_NODE_FLAGS, ...PRELOAD, join(ROOT, 'scripts/cli.ts')],
         // An unknown run to resume ends the scan before it asks a model.
-        ...['scan', '--origin', 'https://app-a.example', '--resume-run', 'no-such-run'],
+        ...['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', 'no-such-run'],
         ...['--output-dir', join(root, 'out')],
       ],
       { ...env, KOVO_DATA_DIR: join(root, 'operator') },

@@ -15,10 +15,7 @@ import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { Run } from '../store-session.ts'
-import {
-  commitStaleApprovalCancelOnThrow,
-  grantUnscopedRouteLease,
-} from './runs-approval-decisions.ts'
+import { commitStaleApprovalCancelOnThrow } from './runs-approval-decisions.ts'
 import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsSurfaceRepository } from './runs-surface.ts'
 
@@ -132,6 +129,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
    * Operator "Approve all pending": acts ONLY on `approvalIds` (the cards the operator saw). Rows created
    * after the client's snapshot are left pending, and a listed row already past `expiresAt` is skipped
    * (the run actor settles it to `expired`) — the bulk action never widens beyond the visible set.
+   * Each card is approved `once`: the bulk action never grants a lease.
    */
   approveAllPending(run: Run, approvalIds: readonly string[]): number {
     return this.session.transaction(
@@ -143,7 +141,6 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           visible.has(req.id),
         )
         let approvedCount = 0
-        let leaseWithheldCount = 0
         let lapsedCount = 0
         for (const req of pending) {
           if (req.scopeRevision !== currentRun.scopeRevision) {
@@ -158,16 +155,14 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
             lapsedCount += 1
             continue
           }
-          // Same fail-closed lease gate as unscoped `decide_approval`: ineligible cards approve once.
-          const leaseWithheld = grantUnscopedRouteLease(this, currentRun, req)
-          if (leaseWithheld) leaseWithheldCount += 1
           this.session.db
             .update(tables.approvalRequests)
             .set({
               status: 'approved',
               decidedBy: 'operator',
               decidedAt: now,
-              policyNote: `Batch-approved by operator (Approve all pending)${leaseWithheld ? `; no route lease (${leaseWithheld})` : ''}.`,
+              policyNote:
+                'Batch-approved once by operator (Approve all pending; no durable lease).',
             })
             .where(eq(tables.approvalRequests.id, req.id))
             .run()
@@ -178,7 +173,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           'approval.batch_approved',
           `Operator batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'request' : 'requests'}` +
             (lapsedCount > 0 ? ` (${lapsedCount} past expiry left for settlement).` : '.'),
-          { approvedCount, leaseWithheldCount },
+          { approvedCount },
         )
         if (approvedCount > 0) {
           this.session.message(

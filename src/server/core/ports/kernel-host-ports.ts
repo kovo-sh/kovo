@@ -178,11 +178,24 @@ export type WireBindingHmac = string & { readonly __brand: 'WireBindingHmac' }
 /** Request plane one credential atom rode on. */
 export type WireCredentialCarrier = 'header' | 'cookie' | 'query'
 
+/**
+ * What one wire credential value was before redaction, read off its own bytes: a compact JWS that names a signing
+ * algorithm and has a signature, one that is unsecured (`alg: none`, or no signature), or anything else. Secret-free.
+ */
+export type WireAtomJwsCustody = 'signed_jws' | 'unsecured_jws' | 'non_jws'
+
 export interface WireCredentialAtom {
   readonly carrier: WireCredentialCarrier
   /** Lowercased header name, verbatim cookie name, or verbatim query parameter name. */
   readonly name: string
   readonly valueHmac: WireBindingHmac
+  /** Absent: a recording older than the stamp, which the kernel seals as `non_jws`. */
+  readonly jwsCustody?: WireAtomJwsCustody
+}
+
+/** An atom that states its {@link WireAtomJwsCustody}: what every live producer writes and the kernel seals. */
+export type StampedWireCredentialAtom = WireCredentialAtom & {
+  readonly jwsCustody: WireAtomJwsCustody
 }
 
 export type SetCookieTransition =

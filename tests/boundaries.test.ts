@@ -82,14 +82,14 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   )
   assert.equal(attempted.length, 0)
 
-  // local-lab requires BOTH grant.allowLocalLab=true AND KOVO_ALLOW_LOCAL_LAB=1
+  // A local-lab grant alone reaches this computer, and no process switch: a name that also resolves elsewhere is refused.
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
     assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
-      /public addresses/,
+      /resolved to public address \(93\.184\.216\.34\); a lab is only on this computer/,
     ),
   )
   {
@@ -298,7 +298,7 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     origin: northstar, method: 'POST', pathAndQuery: '/other', rationale: 'Second probe', requestPreview: 'POST /other',
   })
   assert.equal(storage.listApprovalRequests(runId, 'pending').length, 2)
-  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req1.id, decision: 'approved' })
+  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req1.id, decision: 'approved', scope: 'once' })
   storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req2.id, decision: 'denied' })
   assert.equal(storage.getApprovalRequest(runId, req1.id).status, 'approved')
   assert.equal(storage.getApprovalRequest(runId, req2.id).status, 'denied')

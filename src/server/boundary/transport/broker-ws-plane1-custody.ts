@@ -22,6 +22,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
+  StampedWireCredentialAtom,
   WireCredentialProvenance,
   WireCredentialSource,
 } from '../../core/ports/kernel-host-ports.ts'
@@ -38,7 +39,6 @@ import {
   type BrokerWireAuthCustody,
   projectWireAuthCustody,
   type WireBindingHmac,
-  type WireCredentialAtom,
 } from './wire-auth-atoms.ts'
 
 /** Storage event: a WS upgrade attested a principal credential pre-redaction (live counter). */
@@ -93,7 +93,7 @@ export interface WsUpgradeCustodyInput {
 export interface WsPlane1Custody {
   readonly runKey: string
   readonly attestation: WsCredentialAttestation
-  readonly wireCredentialAtoms: readonly WireCredentialAtom[]
+  readonly wireCredentialAtoms: readonly StampedWireCredentialAtom[]
   /** `null` when the upgrade carried no credential atom. */
   readonly wireBindingHmac: WireBindingHmac | null
   /** `null` when the upgrade carried no principal credential. */
@@ -124,7 +124,7 @@ function provenanceSource(vault: boolean, jar: boolean, caller: boolean): WireCr
 
 function wireProvenance(
   input: WsUpgradeCustodyInput,
-  atoms: readonly WireCredentialAtom[],
+  atoms: readonly StampedWireCredentialAtom[],
 ): WireCredentialProvenance {
   const headerNames = sortedUnique(atoms.filter(a => a.carrier === 'header').map(a => a.name))
   const cookieNames = sortedUnique(atoms.filter(a => a.carrier === 'cookie').map(a => a.name))

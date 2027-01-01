@@ -5,7 +5,8 @@
  *   - `plant`: the call's recorded setup; `probe`: its recorded probe;
  *   - the job polls: the ONE sealed `kovo.settle` series (`RoundState.settleSeries`) whose every read the plant's persona
  *     sent strictly between the plant and the probe; or, when the script looped plain hops instead, the ONE read the
- *     plant's persona repeated between the export and the re-read ({@link repeatedReadsOf});
+ *     plant's persona repeated between the export and the re-read ({@link repeatedReadsOf}). A synchronous export has no
+ *     poll: none is required when the ONE write's own response names the probe's file ({@link namesFileOf});
  *   - `exportTrigger`: the ONE non-read exchange the plant's persona sent strictly between the plant and those polls; when
  *     it sent none there, the export is a safe method (`GET /export`): the ONE exchange between its first read after the
  *     plant and those polls ({@link safeExportsOf});
@@ -14,6 +15,8 @@
  * Any zero or several candidates is a typed gap (fail closed); the producer and the kernel judge everything else.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { singleHeader } from '../../core/http/rfc-transport-headers.ts'
+import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -33,6 +36,26 @@ const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolea
   a.origin === b.origin &&
   a.method.toUpperCase() === b.method.toUpperCase() &&
   a.pathAndQuery === b.pathAndQuery
+
+/**
+ * Whether the recorded response of `exporter` (its body, `Location` or `Content-Disposition`) spells the last path
+ * segment of `download`'s target. It only picks candidates; the kernel proves that the export minted that name.
+ */
+export function namesFileOf(
+  exporter: RecordedProveExchange,
+  download: RecordedProveExchange,
+): boolean {
+  const file = download.pathAndQuery
+    .split('?')[0]!
+    .split('/')
+    .findLast(segment => segment !== '')
+  if (file === undefined) return false
+  const headers = ['location', 'content-disposition'].map(name =>
+    singleHeader(exporter.responseHeaders, name),
+  )
+  const named = [exporter.responseBody, ...headers.map(h => (h.ok ? (h.value ?? '') : ''))]
+  return [file, decodeURIComponentSafe(file)].some(name => named.some(text => text.includes(name)))
+}
 
 /** The round state the ledger arms are derived from. */
 interface LedgerSource {
@@ -135,7 +158,13 @@ export function ledgerArmsOf(state: LedgerSource): LedgerArms {
       exportTrigger.seq,
       sourceReadAfter.seq,
     )
-    if (jobs.length !== 1) return { kind: 'gap', role: 'job poll', count: jobs.length }
+    // No poll: a synchronous export, when the ONE write's response names a probed file that is not the source itself.
+    const isSync =
+      jobs.length === 0 &&
+      writes.length === 1 &&
+      !sameRequest(probe, sourceReadBefore) &&
+      namesFileOf(exportTrigger, probe)
+    if (jobs.length !== 1 && !isSync) return { kind: 'gap', role: 'job poll', count: jobs.length }
   }
   return { kind: 'derived', plant, sourceReadBefore, exportTrigger, sourceReadAfter, probe }
 }

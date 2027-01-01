@@ -278,27 +278,26 @@ test('A9b: cURL tokenizer handles Chrome/Firefox DevTools copy-as-cURL, $ quotes
 // Wave A9d: Local-lab transport schemas & resolvePrimaryLabRepoDir + IAST wiring
 // ---------------------------------------------------------------------------
 
-test('A9d: addCandidate & importProjectSpec accept localhost under KOVO_ALLOW_LOCAL_LAB=1 while public projects stay strict, and resolvePrimaryLabRepoDir resolves <projectId>/<owner>/<repo>', t => {
+test('A9d: addCandidate & importProjectSpec accept localhost with no opt-in while public projects stay strict, and resolvePrimaryLabRepoDir resolves <projectId>/<owner>/<repo>', t => {
   const prev = process.env.KOVO_ALLOW_LOCAL_LAB
   t.after(() => {
     if (prev === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
     else process.env.KOVO_ALLOW_LOCAL_LAB = prev
   })
-
-  // Without KOVO_ALLOW_LOCAL_LAB=1, localhost is rejected at transport schema layer
   delete process.env.KOVO_ALLOW_LOCAL_LAB
-  assert.equal(addCandidate.safeParse({ origin: 'http://localhost:3000', source: 'manual', thirdParty: false }).success, false)
+
+  // Neither a public origin nor a lab on this computer: rejected at the transport schema layer
+  assert.equal(addCandidate.safeParse({ origin: 'http://192.168.1.20:3000', source: 'manual', thirdParty: false }).success, false)
   assert.equal(importProjectSpec.safeParse({
     requestId: randomUUID(),
     projectId: randomUUID(),
     name: 'OpenAPI',
     kind: 'openapi',
-    origin: 'http://localhost:3000',
+    origin: 'http://192.168.1.20:3000',
     content: 'openapi: 3.0.0',
   }).success, false)
 
-  // With KOVO_ALLOW_LOCAL_LAB=1, transport schemas accept localhost
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  // Transport schemas accept localhost
   const cand = addCandidate.parse({ origin: 'http://localhost:3000', source: 'manual', thirdParty: false })
   assert.equal(cand.origin, 'http://localhost:3000')
   const spec = importProjectSpec.parse({

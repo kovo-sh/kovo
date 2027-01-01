@@ -3,7 +3,8 @@
  *   - `kovo-board open` and the Root's `[host facts]` lines print one projection of a row: whose object a read served, the
  *     open writes beside it, and that read's pairs on each write of the same path;
  *   - a queued export started with a safe method (`GET /export`) gets its owner arms from the host ledger, through the real
- *     prove host, live egress and the untouched kernel. Its clean twins never confirm.
+ *     prove host, live egress and the untouched kernel. Its clean twins never confirm;
+ *   - so does a synchronous `POST` export whose own response names the file, with no job poll.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -160,7 +161,7 @@ describe('one projection of the owners served on a path', () => {
 type Who = 'owner' | 'outsider'
 const TENANT: Readonly<Record<Who, string>> = { owner: 'tenant-a', outsider: 'tenant-b' }
 
-/** One record whose export `GET` queues; the landed file is served to anyone, or to its owner alone. */
+/** One record whose export `GET` queues and whose export `POST` answers with the file's URL; the landed file is served to anyone, or to its owner alone. */
 function exportApp(isFileChecked: boolean) {
   const secretOf: Record<Who, string> = {
     owner: `p92_owner_${randomBytes(12).toString('hex')}`,
@@ -182,6 +183,10 @@ function exportApp(isFileChecked: boolean) {
       const job = `/api/jobs/${randomBytes(12).toString('hex')}`
       jobs.set(job, { polls: 0, csv: `id,notes\n42,${notes}\n` })
       return json(202, { job })
+    }
+    if (path === '/api/records/42/export' && method === 'POST') {
+      file = `id,notes\n42,${notes}\n`
+      return json(201, { file: '/api/records/42/export.csv' })
     }
     const job = jobs.get(path)
     if (job === undefined) return json(path === '/api/me' ? 200 : 404, { who })
@@ -213,8 +218,12 @@ const SETTLE = `const s = await kovo.settle(() => owner.fetch(job), {
 })
 const done = s.reads.at(-1).value`
 
-/** The universal round: only the plant and the probe are marked. `extra`: one more owner read before the polls. */
-async function prove(t: TestContext, isFileChecked: boolean, poll: string, extra = '') {
+const QUEUED = `const { job } = await (await owner.fetch(rec + '/export')).json()`
+/** A synchronous export: the `POST`'s own answer names the file, and nothing is polled. */
+const SYNC = `const done = await owner.fetch(rec + '/export', { method: 'POST' })`
+
+/** The universal round: only the plant and the probe are marked. `exported`: the export, up to the answer `done`. */
+async function prove(t: TestContext, isFileChecked: boolean, exported: string) {
   const { handler, secretOf } = exportApp(isFileChecked)
   const { origin } = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(origin, TENANT, secretOf)
@@ -226,9 +235,7 @@ const rec = '/api/records/42'
 const notes = kovo.mint('mutationCanary', { format: 'slug' })
 await kovo.setup(() => owner.fetch(rec, { method: 'PUT', json: { notes } }))
 await owner.fetch(rec)
-const { job } = await (await owner.fetch(rec + '/export')).json()
-${extra}
-${poll}
+${exported}
 const { file } = await done.json()
 await owner.fetch(rec)
 await kovo.probe(() => kovo.users.anon.fetch(file))
@@ -238,56 +245,87 @@ await kovo.probe(() => kovo.users.anon.fetch(file))
   return { out, count }
 }
 
-describe('a queued export the owner started with GET', { concurrency: true }, () => {
-  let saved: string | undefined
-  before(() => {
-    saved = process.env.KOVO_ALLOW_LOCAL_LAB
-    process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  })
-  after(() => {
-    if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
-    else process.env.KOVO_ALLOW_LOCAL_LAB = saved
-  })
+describe(
+  'an export the owner started with a polled GET or a synchronous POST',
+  { concurrency: true },
+  () => {
+    let saved: string | undefined
+    before(() => {
+      saved = process.env.KOVO_ALLOW_LOCAL_LAB
+      process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+    })
+    after(() => {
+      if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+      else process.env.KOVO_ALLOW_LOCAL_LAB = saved
+    })
 
-  for (const [label, poll] of [
-    ['plain polls', PLAIN],
-    ['kovo.settle', SETTLE],
-  ] as const) {
-    it(`TP (${label}): the file is served to anyone -> CONFIRMED`, async t => {
-      const { out, count } = await prove(t, false, poll)
+    for (const [label, poll] of [
+      ['plain polls', PLAIN],
+      ['kovo.settle', SETTLE],
+    ] as const) {
+      it(`TP (${label}): the file is served to anyone -> CONFIRMED`, async t => {
+        const { out, count } = await prove(t, false, `${QUEUED}\n${poll}`)
+        assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+        assert.equal(out.oracle, 'exported_artifact_download')
+        assert.ok(count('provenance_bound.async_poll') > 0)
+        assert.ok(count('causal_confirmed') > 0)
+      })
+
+      it(`clean twin (${label}): the file checks its owner -> never confirms`, async t => {
+        const { out, count } = await prove(t, true, `${QUEUED}\n${poll}`)
+        assert.equal(out.confirmed, false)
+        assert.ok(count('provenance_bound.async_poll') > 0, 'the round reaches the kernel')
+        assert.equal(count('causal_confirmed'), 0)
+      })
+
+      it(`fail closed (${label}): a second read before the polls leaves two exports`, async t => {
+        const { out, count } = await prove(
+          t,
+          false,
+          `${QUEUED}\nawait owner.fetch('/api/me')\n${poll}`,
+        )
+        assert.equal(out.confirmed, false)
+        assert.equal(count('provenance_bound.async_poll'), 0)
+      })
+    }
+
+    it('TP (synchronous POST): its answer names a file served to anyone -> CONFIRMED', async t => {
+      const { out, count } = await prove(t, false, SYNC)
       assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
       assert.equal(out.oracle, 'exported_artifact_download')
-      assert.ok(count('provenance_bound.async_poll') > 0)
+      assert.ok(count('provenance_bound.sync') > 0)
       assert.ok(count('causal_confirmed') > 0)
     })
 
-    it(`clean twin (${label}): the file checks its owner -> never confirms`, async t => {
-      const { out, count } = await prove(t, true, poll)
+    it('clean twin (synchronous POST): the file checks its owner -> never confirms', async t => {
+      const { out, count } = await prove(t, true, SYNC)
       assert.equal(out.confirmed, false)
-      assert.ok(count('provenance_bound.async_poll') > 0, 'the round reaches the kernel')
+      assert.ok(count('provenance_bound.sync') > 0, 'the round reaches the kernel')
       assert.equal(count('causal_confirmed'), 0)
     })
-
-    it(`fail closed (${label}): a second read before the polls leaves two exports`, async t => {
-      const { out, count } = await prove(t, false, poll, "await owner.fetch('/api/me')")
-      assert.equal(out.confirmed, false)
-      assert.equal(count('provenance_bound.async_poll'), 0)
-    })
-  }
-})
+  },
+)
 
 describe('the arms a ledger pins', () => {
   type Source = Parameters<typeof ledgerArmsOf>[0]
-  const arms = (...ops: string[]) => {
+  /** What the export (every `POST`, and any `/x`) answered; the other exchanges answer nothing. */
+  type Answer = { responseBody: string; responseHeaders: Record<string, string> }
+  const SILENT: Answer = { responseBody: '', responseHeaders: {} }
+  const arms = (ops: readonly string[], exportAnswer: Answer) => {
     const exchanges = ops.map((op, i) => {
       const [method = '', pathAndQuery = '', actorPersona = 'owner'] = op.split(' ')
-      return { exchangeId: `x${i}`, seq: i, origin: APP, method, pathAndQuery, actorPersona }
+      const answer = method === 'POST' || pathAndQuery === '/x' ? exportAnswer : SILENT
+      return {
+        ...{ exchangeId: `x${i}`, seq: i, origin: APP, method, pathAndQuery, actorPersona },
+        ...answer,
+      }
     })
     const proveCalls = [{ setup: 'x0', probe: `x${ops.length - 1}` }]
     return ledgerArmsOf({ exchanges, proveCalls, settleSeries: [] } as unknown as Source)
   }
-  const exportOf = (...ops: string[]) => {
-    const a = arms(...ops)
+  const exportOf = (...ops: string[]) => exportAnswering(SILENT, ...ops)
+  const exportAnswering = (answer: Partial<Answer>, ...ops: string[]) => {
+    const a = arms(ops, { ...SILENT, ...answer })
     return a.kind === 'derived' ? a.exportTrigger.exchangeId : `${a.role}:${a.count}`
   }
   const POLLED = ['GET /j', 'GET /j', 'GET /r', 'GET /f anonymous'] as const
@@ -307,6 +345,41 @@ describe('the arms a ledger pins', () => {
     assert.equal(
       exportOf('PUT /r', 'GET /r', 'GET /x', 'GET /r', 'GET /f anonymous'),
       'exportTrigger:0',
+    )
+  })
+
+  const NAMED = { responseBody: '{"file":"https://app-a.test/files/q4%20notes.csv"}' }
+  const UNPOLLED = ['GET /r', 'GET /files/q4%20notes.csv anonymous'] as const
+
+  it('TP: a synchronous export is the ONE write whose own response names the probed file', () => {
+    const answers: readonly Partial<Answer>[] = [
+      NAMED,
+      { responseHeaders: { Location: '/files/q4%20notes.csv' } },
+      { responseHeaders: { 'content-disposition': 'attachment; filename="q4 notes.csv"' } },
+    ]
+    for (const answer of answers)
+      assert.equal(exportAnswering(answer, 'PUT /r', 'GET /r', 'POST /x', ...UNPOLLED), 'x2')
+  })
+
+  it('clean twins: an unpolled export stays unbound unless ONE write names the file', () => {
+    const named = (...ops: string[]) => exportAnswering(NAMED, 'PUT /r', 'GET /r', ...ops)
+    assert.equal(named('GET /x', ...UNPOLLED), 'exportTrigger:0')
+    assert.equal(named('POST /x', 'POST /y', ...UNPOLLED), 'exportTrigger:2')
+    assert.equal(named('POST /x bob', ...UNPOLLED), 'exportTrigger:0')
+    assert.equal(
+      named('POST /x', 'GET /j', 'GET /j', 'GET /k', 'GET /k', ...UNPOLLED),
+      'job poll:2',
+    )
+    assert.equal(exportOf('PUT /r', 'GET /r', 'POST /x', ...UNPOLLED), 'job poll:0')
+    const job = { responseBody: '{"job":"/j"}' }
+    assert.equal(
+      exportAnswering(job, 'PUT /r', 'GET /r', 'POST /x', 'GET /j', ...UNPOLLED),
+      'job poll:0',
+    )
+    const record = { responseBody: '{"url":"/r"}' }
+    assert.equal(
+      exportAnswering(record, 'PUT /r', 'GET /r', 'POST /x', 'GET /r', 'GET /r anonymous'),
+      'job poll:0',
     )
   })
 })

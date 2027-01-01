@@ -3,14 +3,14 @@
 //
 //   const q = useDecisions()
 //   q.sections.decide / review / follow / done   // base queue minus decided items
-//   q.decide('ap:<id>', 'approve', { command: approvalCommand(id, 'approve'), message: 'Approved POST …' })
+//   q.decide('ap:<id>', 'approve', { command: decideOnceCommand(id, 'approve'), message: 'Approved POST …' })
 //
 // Every queue decision is a real server command: it stamps immediately and
 // sends to the server right away. Local-only browser triage is intentionally
 // absent so Queue never contradicts Report/SARIF/Overview.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { ApprovalScope } from '../../domain.ts'
+import type { ApprovalScope, DenialScope } from '../../domain.ts'
 import { useRun } from './data.tsx'
 import type { Command } from './data.tsx'
 import { plural } from './format.ts'
@@ -40,15 +40,22 @@ export function actionsFor(it: QueueItem | undefined | null, now = Date.now()): 
   return []
 }
 
-/** The real command for an approval decision. */
-export function approvalCommand(approvalId: string, act: 'approve' | 'deny', scope?: ApprovalScope): Command {
-  return {
-    action: 'decide_approval',
-    approvalId,
-    decision: act === 'approve' ? 'approved' : 'denied',
-    ...(scope ? { scope } : {}),
-  }
-}
+type DecideApproval = Extract<Command, { action: 'decide_approval' }>
+
+/** The command that approves a card. The caller names how far it reaches: more than `once` only where the operator saw it. */
+export const approveCommand = (
+  approvalId: string,
+  scope: ApprovalScope,
+): Extract<DecideApproval, { decision: 'approved' }> =>
+  ({ action: 'decide_approval', approvalId, decision: 'approved', scope })
+
+/** The command that denies a card; `route` also denies the duplicate pending cards of its route. */
+export const denyCommand = (approvalId: string, scope: DenialScope): DecideApproval =>
+  ({ action: 'decide_approval', approvalId, decision: 'denied', scope })
+
+/** For a plain Approve / Deny button that names no scope: that one request only. */
+export const decideOnceCommand = (approvalId: string, act: 'approve' | 'deny'): DecideApproval =>
+  act === 'approve' ? approveCommand(approvalId, 'once') : denyCommand(approvalId, 'once')
 
 /** Queue progress summary ensuring `handledCount <= initialCount` and ratio stays within `[0, 1]`. */
 export function computeQueueProgress(openCount: number, handledCount: number) {
