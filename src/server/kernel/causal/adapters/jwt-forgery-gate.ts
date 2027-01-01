@@ -132,7 +132,7 @@ export function baselineGenuine(
     (custody === 'host_issued' || custody === 'server_minted') &&
     served.kind === 'ok' &&
     served.payload !== 'partial' &&
-    baseline.fact.status !== 206
+    p.view.read(p.view.status(baseline.ref)) !== 206
   )
 }
 

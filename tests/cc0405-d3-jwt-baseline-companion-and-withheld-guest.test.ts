@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKernel, type JwtOauthBypassCausalRequest } from '../src/server/kernel/index.ts'
+import { canaryAbsent } from '../src/server/kernel/causal/neg-control.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
   buildJwtOauthBypassCausalRequest,
@@ -477,7 +478,11 @@ function corpusPins() {
       SERVED,
       d3Request(guestHtml, unauth(page('<template><p>Welcome, guest</p></template>'))),
     ),
-    fp('canary-word-not-host-drawn', GAP('canary_not_host_drawn'), d3Request(html, drawnAs('About'))),
+    fp(
+      'canary-word-not-host-drawn',
+      GAP('canary_not_host_drawn'),
+      d3Request(html, drawnAs('About')),
+    ),
     fp(
       'baseline-status-206',
       'causal_boundary_uncontrolled:baseline_not_genuine',
@@ -495,7 +500,8 @@ function corpusPins() {
       'guest-view-text-trailing-newline': d3Request(
         guestHtml,
         r => {
-          for (const a of Object.values(r.arms)) a.responseHeaders = { 'content-type': 'text/plain' }
+          for (const a of Object.values(r.arms))
+            a.responseHeaders = { 'content-type': 'text/plain' }
         },
         edit('baseline', a => void (a.body = `About ${CANARY}\n`)),
         edit('probe', a => void (a.body = `About ${CANARY}\n`)),
@@ -554,6 +560,22 @@ describe('corpus cc0405-d3-jwt-baseline-companion-withheld-fp', () => {
       [html, 'causal_effect_unwitnessed:canary_not_host_drawn'],
     ] as const)
       assert.equal(jwtCausalVerdict(d3Request(shape, numeric)).rejectedBy, why)
+  })
+
+  it('TP twin: hashes, encoded ids and a 7-character overlap in a guest page are no piece of the canary', () => {
+    const other = '0d4c6b1e9a7f42358bc1d06e5f93a72e'
+    const noise = [
+      `/assets/app.${other}.js`,
+      b64u(other),
+      Buffer.from(other).toString('hex'),
+      `integrity="sha256-${createHmac('sha256', KEY).update(other).digest('base64')}"`,
+      TAIL.slice(0, 7),
+      'kovo_tc_',
+    ]
+    assert.equal(canaryAbsent([page(noise.join(' '))], CANARY), true)
+    for (const piece of [TAIL.slice(0, 8), TAIL.slice(9, 17), TAIL.slice(-8)])
+      for (const shown of [piece, b64u(piece), b64u(piece.toUpperCase()), b64u(`x${piece}`)])
+        assert.equal(canaryAbsent([page(`${noise.join(' ')} ${shown}`)], CANARY), false, shown)
   })
 
   it('a write capsule recorded before D3 replays on the owner read its own effect cites', async () => {

@@ -532,7 +532,8 @@ function settleSealed(
           req.effect.kind === 'baseline_canary_leaf_read'
             ? {
                 kind: 'baseline_private_leaf_read' as const,
-                canary: req.effect.kind === 'baseline_canary_leaf_read' ? canaryOf(req.effect) : null,
+                canary:
+                  req.effect.kind === 'baseline_canary_leaf_read' ? canaryOf(req.effect) : null,
                 baseline: c.arm(req.effect.baseline),
                 probe: c.arm(req.effect.probe),
                 // R3-05: unnamed (`cite`, never `c`): a list cannot vouch for a write in it. The real controls are named above.
