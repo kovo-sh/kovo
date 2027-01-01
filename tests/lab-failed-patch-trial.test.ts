@@ -16,6 +16,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { OnWorker } from '../src/server/storage/assignment-machine.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -191,7 +192,8 @@ async function confirmedOnLab(t: TestContext) {
   store.updateRun(runId, { candidates: [asset], approved: [asset.id] })
   const run = store.run(runId)
   const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
-  store.updateWorker(author.id, { status: 'canceled' })
+  store.sendWorker(author.id, OnWorker.Cancel())
+  assert.equal(store.worker(author.id)?.status, 'canceled')
   const findingId = randomUUID()
   const finding = {
     ...{ origin, title: 'Row filter takes SQL', severity: 'high' as const, cwe: 'CWE-89' },
