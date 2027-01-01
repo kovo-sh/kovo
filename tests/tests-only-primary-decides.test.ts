@@ -51,7 +51,8 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
     const rig = primaryAndTestsOnly(t)
     const { out, runs, stderr } = await rig.fanout({
       [MAC]: { skip: 'first' },
-      [PRIMARY]: { fail: 'first' },
+      // As processes: the exit code of a red run is the scheduler's own.
+      [PRIMARY]: { fail: 'first', ownProcess: true },
     })
     const verdict = verdictOf(out)
     if (verdict === 'single-node') return t.skip('no fan-out: the single-node check decides')

@@ -287,18 +287,27 @@ export const missingCiBusy = (): string | null =>
 /**
  * Each remote run starts node twice to end what still works in its worktree and once to collect old temporary folders,
  * and mostly finds neither. This `node` of a rig's machines looks first: the real one starts when there is a process to
- * end or a folder past the age it is given, when it cannot tell, and for every other program; also once per test process for
- * each of the two (noted in the folder `once`), so that a program that fails is seen.
+ * end or a folder past the age it is given, when it cannot tell, and for every other program. Until a program has passed
+ * once in this test process (noted in the folder `passed`) it always starts, so that a broken one fails every run.
  */
-const nodeOfMachines = (once: string) => `
-first() { [ ! -e '${once}'/"$1" ] && : > '${once}'/"$1"; }
+const nodeOfMachines = (passed: string) => `
 case "$1 $2" in
-"-e "*'worktree cleanup: SIGKILLed'*)
-  if ! first ended && root=$(cd -P -- "\${4%/*}" && pwd -P); then
+"-e "*'worktree cleanup: SIGKILLed'*) what=end ;;
+"-e "*'remote-tmp-gc: removed'*) what=collect ;;
+*) exec '${process.execPath}' "$@" ;;
+esac
+if [ ! -e '${passed}'/$what ]; then
+  '${process.execPath}' "$@" || exit
+  : > '${passed}'/$what
+  exit
+fi
+case $what in
+end)
+  if root=$(cd -P -- "\${4%/*}" && pwd -P); then
     case "$(readlink /proc/[0-9]*/cwd)" in *"$root/\${4##*/}"*) ;; *) exit 0 ;; esac
   fi ;;
-"-e "*'remote-tmp-gc: removed'*)
-  if ! first collected && old=$(find "$4/" -maxdepth 1 -name 'kovo-remote-*' -mmin "+$(($5 / 60000 - 1))"); then
+collect)
+  if old=$(find "$4/" -maxdepth 1 -name 'kovo-remote-*' -mmin "+$(($5 / 60000 - 1))"); then
     [ -n "$old" ] || exit 0
   fi ;;
 esac
