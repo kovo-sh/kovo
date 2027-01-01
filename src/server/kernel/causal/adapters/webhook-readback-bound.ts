@@ -99,8 +99,8 @@ function cookiesOf(step: ImpactStep): Map<string, string> | null {
 
 /**
  * The readback sent the cookies of the baseline, or those the baseline's own answer left in the client's jar: a server
- * that rolls a session on each answer serves the same client. A value from any other answer may have switched the list
- * (`POST /switch-org`), and a value nobody was seen to issue may name another one, so both differ.
+ * that rolls a session on each answer serves the same client. A value from the answer to another request may have
+ * switched the list (`POST /switch-org`), and a value nobody was seen to issue may name another one, so both differ.
  */
 function sameJar(baseline: ImpactStep, readback: ImpactStep): boolean {
   const linesOf = (step: ImpactStep): string =>
@@ -190,6 +190,7 @@ export function webhookReadbackBound(
     ),
   )
   if (delivery.kind === 'budget_exhausted') return false
+  const round = steps.map(({ step }) => step)
   const pOrigin = normalizeExchangeOrigin(probe)
   const sentOf = (step: ImpactStep): string | null => {
     const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
@@ -224,6 +225,18 @@ export function webhookReadbackBound(
     sentOf(other) === sent &&
     (other.actor?.handle ?? null) === (read.actor?.handle ?? null)
   /**
+   * `readback` asked for the list of `baseline` ({@link sameList}), directly or through the same read sent again in
+   * between: a client that polls the list sends the cookie the last poll rolled, not the one the baseline's answer left.
+   */
+  const readSameList = (baseline: ImpactStep, readback: ImpactStep, sent: string): boolean => {
+    const reads = [baseline]
+    const continues = (next: ImpactStep): boolean =>
+      reads.some(read => stepSpanBefore(read, next) && sameList(read, next))
+    for (const next of round.toSorted((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)))
+      if (mayRepeat(next, readback, sent) && continues(next)) reads.push(next)
+    return continues(readback)
+  }
+  /**
    * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
    * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
    * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
@@ -231,7 +244,7 @@ export function webhookReadbackBound(
    * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
    * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
    * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window,
-   * sent for the readback's list ({@link sameList}), shows absence.
+   * sent for the readback's list ({@link readSameList}), shows absence.
    */
   const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
@@ -251,7 +264,7 @@ export function webhookReadbackBound(
         ({ step: b, cited, followsEveryDelivery, reading: r }) =>
           cited &&
           followsEveryDelivery &&
-          sameList(b, readback) &&
+          readSameList(b, readback, sent) &&
           stepSpanBefore(control, b) &&
           r.kind === 'parsed' &&
           typeof r.value === 'object' &&
@@ -259,7 +272,6 @@ export function webhookReadbackBound(
       ) && !baselines.some(served)
     )
   }
-  const round = steps.map(({ step }) => step)
   /** The record of `id` that `read` serves is still served by every later readable answer to the same read. */
   const holds = (read: ImpactStep, sent: string, id: string): boolean => {
     const [sentProbe, readback] = [probe, read].map(s => recordedFact(s))

@@ -139,6 +139,33 @@ describe('the baseline of a webhook readback reads the list of the readback', ()
     confirms('cleared', rolled('sid=s1; flash=1', 'flash=; Max-Age=0', 'sid=s1'))
   })
 
+  /** One read that sends `sent` and whose answer leaves `left` in the jar. */
+  const roll = (id: string, sent: string, left: string, rows: unknown[], over: Headers = {}) => {
+    const r = read(id, { ...TENANT_A, cookie: sent, ...over }, rows)
+    return { ...r, responseHeaders: { ...r.responseHeaders, 'set-cookie': `${left}; Path=/` } }
+  }
+
+  test('TP twin: a client that polls the list sends the cookie of the last poll', () => {
+    const polls = [roll('poll1', 'sid=s2', 'sid=s3', []), roll('poll2', 'sid=s3', 'sid=s4', [])]
+    const [before, after] = [
+      roll('before', 'sid=s1', 'sid=s2', []),
+      roll('after', 'sid=s4', 'sid=s5', STORED),
+    ]
+    confirms('after the probe', judge([CONTROL, before, PROBE, ...polls, after]))
+    confirms('before the probe', judge([CONTROL, before, ...polls, PROBE, after]))
+  })
+
+  test('FP: a poll of another list carries no cookie over to the readback', () => {
+    const before = roll('before', 'org=b', 'org=b', [])
+    const after = roll('after', 'org=a', 'org=a', STORED)
+    const through = (poll: ImpactStep) => judge([CONTROL, before, PROBE, poll, after])
+    rejects('the poll already named it', through(roll('poll', 'org=a', 'org=a', [])))
+    const tenantB = { 'x-tenant-id': 'tenant-b' }
+    rejects('another tenant header', through(roll('poll', 'org=b', 'org=a', [], tenantB)))
+    const page = { route: '/orgs/a', pathAndQuery: '/orgs/a' }
+    rejects('another target', through({ ...roll('poll', 'org=b', 'org=a', []), ...page }))
+  })
+
   test("FP: a cookie the baseline's answer did not leave in the jar names another list", () => {
     rejects('never issued', rolled('org=b', 'sid=s2', 'org=a; sid=s2'))
     rejects('another value', rolled('sid=s1', 'sid=s2', 'sid=s3'))
