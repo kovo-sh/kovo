@@ -4,14 +4,16 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import {
   isOwnerBoundIdentityLocal,
   probeOwnsServedRecord,
   responseScopedToOwnTenant,
 } from '../../proof-kernel/publicness.ts'
+import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { isDecimalIntKey } from '../support/carries-token.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeHttpStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import type { ImpactStep, RegisteredCanaryMarker } from '../ir/oracle-invariants-types.ts'
 import {
@@ -20,7 +22,12 @@ import {
   selfReadJsonReadings,
 } from './authorization-step-readings.ts'
 import { stepBodyJson, UNREAD_BODY } from './impact-step-custody.ts'
-import { normalizedReadTarget, readsCreatedObject, sameReadTarget } from './impact-step-binding.ts'
+import {
+  normalizedReadTarget,
+  readsCreatedObject,
+  sameReadTarget,
+  segmentReadings,
+} from './impact-step-binding.ts'
 import {
   actorsAreCrossTenant,
   actorTenants,
@@ -39,39 +46,89 @@ export interface WriteRecordOwnership {
   readonly removedRecordOwnedByPeer: (b: ImpactStep | null, cross: boolean) => boolean
 }
 
-/** The own id of one object, read as the one row of a collection (`recordById`); `null`: none. */
-const ownIdOf = (v: unknown, idsOf: (json: unknown) => ReadonlySet<string>): string | null =>
-  v === null || typeof v !== 'object' || Array.isArray(v)
-    ? null
-    : ([...idsOf(v)].find(id => recordById([v], id) !== null) ?? null)
+type IdsOf = (json: unknown) => ReadonlySet<string>
 
-/** The `[path, value]` fields a write sent, as JSON or as a form (an unread body sent none). */
-function sentFields(c: ImpactStep): readonly (readonly [string, string])[] {
-  const body = stepBodyJson(c)
-  if (body === UNREAD_BODY) return []
-  if (typeof body !== 'string') return [...flattenJson(body)]
-  const form = parseDecodedFormUrlEncodedPlane(body)
-  return form.kind === 'unique' ? form.entries : []
+/** One object of a response: the ids that name it, and where it sits. */
+interface ServedObject {
+  readonly value: object
+  /** Every own id (`id`, `_id`, `uuid`) when it has one (`own`), else its other resource ids (`{"order_id": 7}`). */
+  readonly ids: ReadonlySet<string>
+  readonly own: boolean
+  /** Inside an object that has its own id: a part of that record (its author), not a record served beside it. */
+  readonly nested: boolean
+  /** The nearest list around it, else `null`. */
+  readonly list: readonly unknown[] | null
+  readonly depth: number
+}
+
+/** `key` is an own-id key, in any case (`recordById` owns the list of them). */
+const isOwnId = ([key, v]: readonly [string, unknown]): boolean =>
+  recordById([{ [key.toLowerCase()]: v }], String(v).trim()) !== null
+
+/** Every object of `json` that an id names. */
+function servedObjects(json: unknown, idsOf: IdsOf): readonly ServedObject[] {
+  const out: ServedObject[] = []
+  const stack: (Pick<ServedObject, 'nested' | 'list' | 'depth'> & { readonly v: unknown })[] = [
+    { v: json, nested: false, list: null, depth: 0 },
+  ]
+  for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+    const { v, nested, list, depth } = at
+    if (v === null || typeof v !== 'object') continue
+    if (Array.isArray(v)) {
+      for (const el of v) stack.push({ v: el, nested, list: v, depth: depth + 1 })
+      continue
+    }
+    const scalars = Object.entries(v).filter(([, x]) => x !== null && typeof x !== 'object')
+    const ownIds = idsOf(Object.fromEntries(scalars.filter(isOwnId)))
+    const own = ownIds.size > 0
+    const ids = own ? ownIds : idsOf(Object.fromEntries(scalars))
+    if (ids.size > 0) out.push({ value: v, ids, own, nested, list, depth })
+    for (const x of Object.values(v))
+      stack.push({ v: x, nested: nested || own, list, depth: depth + 1 })
+  }
+  return out
 }
 
 /**
- * The id of the one record a creation response serves: the only own id at the shallowest level that holds one (through
- * envelopes, never through a list), else its only resource id (`{"order_id": 7}`). Two records side by side are ambiguous.
+ * The object that is the one record a response serves under `id`: at the shallowest level outside any list that holds an
+ * own id, else the only other resource id outside any list. Two records side by side are ambiguous (`null`).
  */
-function servedRecordId(
-  json: unknown,
-  idsOf: (json: unknown) => ReadonlySet<string>,
-): string | null {
-  const members = (v: unknown): unknown[] =>
-    v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.values(v) : []
-  for (let level: unknown[] = [json]; level.length > 0; level = level.flatMap(members)) {
-    const own = new Set(level.map(v => ownIdOf(v, idsOf)).filter(id => id !== null))
-    if (own.size > 0) return own.size === 1 ? [...own][0]! : null
-  }
-  const ids = [...idsOf(json)]
-  const listed = [...flattenJson(json).keys()].some(k => k.includes('['))
-  return ids.length === 1 && !listed ? ids[0]! : null
+function soleRecord(objects: readonly ServedObject[], id: string): ServedObject | null {
+  const unlisted = objects.filter(o => o.list === null)
+  const owned = unlisted.filter(o => o.own)
+  const depth = Math.min(...owned.map(o => o.depth))
+  const level = owned.length > 0 ? owned.filter(o => o.depth === depth) : unlisted
+  const one = owned.length > 0 || new Set(level.flatMap(o => [...o.ids])).size === 1
+  return one && level.every(o => o.ids.has(id)) ? (level[0] ?? null) : null
 }
+
+/** The fields a write sent, as JSON, multipart (file parts aside) or urlencoded (an unread body sent none). */
+function sentFields(c: ImpactStep): Iterable<readonly [string, string]> {
+  const body = stepBodyJson(c)
+  if (body === UNREAD_BODY) return []
+  if (typeof body !== 'string') return flattenJson(body)
+  const headers = c.requestHeaders ?? {}
+  const form = hasMediaType(headers, 'multipart/form-data')
+    ? decodeMultipartEnvelope(headerCI(headers, 'content-type'), body)
+    : null
+  if (form)
+    return form.parts.flatMap(p =>
+      p.name === null || p.filename !== undefined ? [] : [[p.name, p.rawBody] as const],
+    )
+  const plane = decodeUrlencodedPlane(body, 'form')
+  return plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
+}
+
+/** `leaf=value` of each non-blank field. `note[title]`, `note.title` and `title` are one leaf; outer space and case fold. */
+const fieldFacts = (fields: Iterable<readonly [string, string]>): ReadonlySet<string> =>
+  new Set(
+    [...fields].flatMap(([path, raw]) => {
+      const names = path.replaceAll(']', '').replaceAll('[', '.').split('.')
+      const leaf = names.findLast(n => n !== '' && !(Number(n) >= 0)) ?? path
+      const value = raw.trim().toLowerCase()
+      return value === '' ? [] : [`${normalizeFieldLeaf(leaf)}=${value}`]
+    }),
+  )
 
 /** A target's path, query dropped. */
 const pathOf = (s: ImpactStep): string => normalizedReadTarget(s).split('?')[0]!
@@ -133,8 +190,10 @@ export function writeRecordOwnership(args: {
   // c60-cc9e385c17: a 2xx POST that returns the id may be a search or a lookup. It created the record `r` addresses only
   // when it serves that one record, the host places it before the baseline and the probe, and no earlier response served
   // the record. A `201` says so itself; another 2xx must post to the record's own collection a value the record holds.
+  // A post to that collection may serve the record beside others (its author) when only the record holds what was sent.
   const createdRecordOf = (c: ImpactStep, b: ImpactStep, r: ImpactStep): boolean => {
     if (!readsCreatedObject(allSteps, c, r, idsOf)) return false
+    if (hostOrder(c, b) !== 'before' || hostOrder(c, mutatingProbe) !== 'before') return false
     const readings = selfReadJsonReadings(c)
     if (readings.length !== 1) return false
     const saysCreated = outcomeHttpStatus(foldStatus(c.status)) === 201
@@ -142,32 +201,66 @@ export function writeRecordOwnership(args: {
     const [served] = readings
     const row: unknown =
       saysCreated && Array.isArray(served) && served.length === 1 ? served[0] : served
-    const id = servedRecordId(row, idsOf)
+    const objects = servedObjects(row, idsOf)
     const at = pathOf(r).split('/')
-    const idAt = id === null ? -1 : at.lastIndexOf(id)
-    if (id === null || idAt < 1) return false
-    if (hostOrder(c, b) !== 'before' || hostOrder(c, mutatingProbe) !== 'before') return false
-    if (!saysCreated) {
-      const held = new Map(
-        [...flattenJson(probeReadView(b))].map(([k, v]) => [normalizeFieldLeaf(k), v]),
+    const names = (segment: string, o: ServedObject): string | undefined =>
+      segmentReadings(segment, 'credit').find(v => o.ids.has(v))
+    const idAt = at.findLastIndex(segment => objects.some(o => names(segment, o) !== undefined))
+    if (idAt < 1) return false
+    const id = segmentReadings(at[idAt]!, 'credit')[0]
+    const sent = fieldFacts(sentFields(c))
+    const held = (v: unknown): ReadonlySet<string> =>
+      new Set([...fieldFacts(flattenJson(v))].filter(f => sent.has(f)))
+    const heldByRecord = held(probeReadView(b))
+    // `/teams/5/notes` is a collection of `/notes/7` too, so only the collection's own name is compared.
+    const name = (path: readonly string[]): string => `/${path.at(-1) ?? ''}`
+    const ownCollection = samePath(name(pathOf(c).split('/')), name(at.slice(0, idAt)))
+    const beside = (): ServedObject | null => {
+      const records = objects.filter(o => o.own && !o.nested)
+      const others = records.filter(o => !o.ids.has(id))
+      const isCreated = (o: ServedObject): boolean => {
+        const mine =
+          others.length > 0 ? held(o.value) : new Set([...heldByRecord, ...held(o.value)])
+        // Rows of one list were created together.
+        return (
+          mine.size > 0 &&
+          others
+            .filter(x => x.list === null || x.list !== o.list)
+            .map(x => held(x.value))
+            .every(theirs => theirs.size < mine.size && [...theirs].every(f => mine.has(f)))
+        )
+      }
+      return (
+        records.find(o => o.ids.has(id) && (saysCreated || o.list === null) && isCreated(o)) ?? null
       )
-      // `/teams/5/notes` is a collection of `/notes/7` too, so only the collection's own name is compared.
-      const name = (path: readonly string[]): string => `/${path.at(-1) ?? ''}`
-      if (!samePath(name(pathOf(c).split('/')), name(at.slice(0, idAt)))) return false
-      if (!sentFields(c).some(([k, v]) => v.trim() !== '' && held.get(normalizeFieldLeaf(k)) === v))
-        return false
     }
-    // A table-local number names this record only at its own address or in a collection above it.
-    const addresses = at.map((_, i) => at.slice(0, i + 1).join('/')).filter(Boolean)
-    const namesRecord = (s: ImpactStep): boolean =>
-      !isDecimalIntKey(id) || addresses.some(a => samePath(a, pathOf(s)))
+    const sole =
+      saysCreated || (ownCollection && heldByRecord.size > 0) ? soleRecord(objects, id) : null
+    const made = sole ?? (ownCollection ? beside() : null)
+    if (made === null) return false
+    // A table-local number names this record at its own address and as a row of its collection. Elsewhere in a path above
+    // it (or nested in another record) it may be an author or a parent, so there it must hold what the creation sent.
+    const addresses = at.map((_, i) => at.slice(0, i + 1).join('/'))
+    const serves = (s: ImpactStep, json: unknown, v: string): boolean => {
+      if (!idsOf(json).has(v)) return false
+      if (!isDecimalIntKey(v)) return true
+      const level = addresses.findIndex(a => a !== '' && samePath(a, pathOf(s)))
+      if (level < 0) return false
+      if (level === idAt) return true
+      const earlier = servedObjects(json, idsOf).filter(o => o.ids.has(v))
+      return (
+        (level === idAt - 1 &&
+          (recordById(json, v) !== null || earlier.some(o => o.depth === 0))) ||
+        (heldByRecord.size > 0 &&
+          earlier.map(o => held(o.value)).some(h => [...heldByRecord].every(f => h.has(f))))
+      )
+    }
     return !allSteps.some(
       s =>
         s.id !== c.id &&
         outcomeIsOk(foldStatus(s.status)) &&
         hostOrder(s, c) !== 'after' &&
-        selfReadJsonReadings(s).some(json => idsOf(json).has(id)) &&
-        namesRecord(s),
+        selfReadJsonReadings(s).some(json => [...made.ids].some(v => serves(s, json, v))),
     )
   }
   // c60-9cadf70954: a removal readback (2xx -> 404/410, or a 200 collection without the row) shows only that a record

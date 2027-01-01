@@ -214,4 +214,164 @@ describe('a same-tenant removal credits a peer creation, never a peer listing PO
     const v = verdicts(chain, [chain[0]!])
     assert.equal(v.impact.satisfied, true, v.impact.reason)
   })
+
+  /** The removal chain of `rec` at `path` (uncited `earlier` traffic first) after the peer's create `made`. */
+  const chainOf = (
+    rec: Record<string, unknown>,
+    path: string,
+    made: ImpactStep,
+    earlier: readonly ImpactStep[] = [],
+  ) => {
+    const steps = [
+      made,
+      step('ctl_peer', 'control', D, 'DELETE', path, 403, { error: 'forbidden' }),
+      step('ctl_b_before', 'control', B, 'GET', path, 200, rec),
+      step('prb', 'probe', A, 'DELETE', path, 204),
+      step('ctl_b_after', 'control', B, 'GET', path, 404, { error: 'not found' }),
+    ]
+    return assessAuthorizationImpact({
+      impactClass: 'authorization',
+      steps,
+      allTranscriptSteps: [...earlier, ...steps],
+    })
+  }
+  const raw = (body: string, contentType: string, json: unknown = record): ImpactStep => ({
+    ...mk(200, '/api/notes', json, undefined),
+    requestBody: body,
+    requestHeaders: {
+      authorization: 'Bearer listing-post-member_b',
+      'content-type': contentType,
+    },
+  })
+  const FORM = 'application/x-www-form-urlencoded'
+  const MULTIPART = 'multipart/form-data; boundary=x'
+  const part = (head: string, value: string) =>
+    `--x\r\nContent-Disposition: form-data; ${head}\r\n\r\n${value}\r\n`
+  const two = { ...record, id: 41, uuid: '3f2b8c1e-7a4d' }
+  const encoded = { ...record, id: 'Tm90ZTox==' }
+  const seven = { ...record, id: 7 }
+  const author = { id: 'u_b', name: 'B' }
+  const list = (path: string, json: unknown) => step('tx_ls', 'control', B, 'GET', path, 200, json)
+  const made201 = (json: unknown, path = '/api/notes') => mk(201, path, json, title)
+
+  const credited: [string, ReturnType<typeof chainOf>][] = [
+    ['a record addressed by its uuid', chainOf(two, '/api/notes/3f2b8c1e-7a4d', made201(two))],
+    [
+      'an id percent-encoded in the path',
+      chainOf(encoded, '/api/notes/Tm90ZTox%3D%3D', made201(encoded)),
+    ],
+    [
+      'an id an earlier listing held only as an author',
+      chainOf(seven, '/api/notes/7', made201(seven), [
+        list('/api/notes', [{ id: 3, title: 'Old', author: { id: 7 } }]),
+      ]),
+    ],
+    [
+      'an id an earlier listing held only as a foreign key',
+      chainOf(seven, '/api/notes/7', made201(seven), [
+        list('/api/notes', [{ id: 3, title: 'Old', task_id: 7 }]),
+      ]),
+    ],
+    [
+      'a note numbered like a team listed above it',
+      chainOf(seven, '/api/teams/5/notes/7', made201(seven, '/api/teams/5/notes'), [
+        list('/api/teams', [{ id: 7, name: 'Core' }]),
+      ]),
+    ],
+    ['a record beside its author', chainOf(record, NOTE, made201({ note: record, author }))],
+    [
+      'a 200 with the record beside its author',
+      chainOf(record, NOTE, mk(200, '/api/notes', { note: record, author }, title)),
+    ],
+    [
+      'a record below its viewer',
+      chainOf(record, NOTE, made201({ viewer: author, data: { note: record } })),
+    ],
+    [
+      'an upper-case ID key beside a nested author ID',
+      chainOf(record, NOTE, made201({ ID: 'n_a1', Title: 'Shared plan', User: { ID: 'u_b' } })),
+    ],
+    ['a one-row envelope', chainOf(record, NOTE, made201({ data: [record] }))],
+    [
+      'a row created with another one',
+      chainOf(
+        record,
+        NOTE,
+        mk(201, '/api/notes', { data: [record, { id: 'n_a2', title: 'Two' }] }, [
+          title,
+          { title: 'Two' },
+        ]),
+      ),
+    ],
+    [
+      'a multipart create',
+      chainOf(record, NOTE, raw(`${part('name="title"', 'Shared plan')}--x--\r\n`, MULTIPART)),
+    ],
+    [
+      'a multipart create with a file',
+      chainOf(
+        record,
+        NOTE,
+        raw(
+          `${part('name="f"; filename="a.txt"', 'x')}${part('name="note[title]"', 'Shared plan')}--x--\r\n`,
+          MULTIPART,
+        ),
+      ),
+    ],
+    ['a repeated form field', chainOf(record, NOTE, raw('title=Shared+plan&tag=a&tag=b', FORM))],
+    ['a bracketed form field', chainOf(record, NOTE, raw('note%5Btitle%5D=Shared+plan', FORM))],
+    [
+      'a value the app trims',
+      chainOf(record, NOTE, mk(200, '/api/notes', record, { title: ' Shared plan ' })),
+    ],
+  ]
+  for (const [name, impact] of credited)
+    it(`TP twin: ${name} confirms`, () => assert.equal(impact.satisfied, true, impact.reason))
+
+  const reply = { title: 'Reply', team_id: 't_5' }
+  const inTeam = { ...record, team_id: 't_5' }
+  const refused: [string, ReturnType<typeof chainOf>][] = [
+    [
+      'a reply served beside the note it answers',
+      chainOf(
+        inTeam,
+        NOTE,
+        mk(201, '/api/notes', { note: { id: 'n_b2', ...reply }, parent: inTeam }, reply),
+      ),
+    ],
+    [
+      'a copy served beside its source',
+      chainOf(record, NOTE, made201({ note: { ...record, id: 'n_b2' }, source: record })),
+    ],
+    [
+      'an export on another collection that lists the one matching note',
+      chainOf(record, NOTE, made201({ items: [record] }, '/api/exports')),
+    ],
+    [
+      'a 200 search envelope on the collection',
+      chainOf(record, NOTE, mk(200, '/api/notes', { data: [record] }, title)),
+    ],
+    [
+      'a multipart search whose value the record lacks',
+      chainOf(record, NOTE, raw(`${part('name="q"', 'plan')}--x--\r\n`, MULTIPART)),
+    ],
+    [
+      'a numbered note an earlier listing served as a row',
+      chainOf(seven, '/api/notes/7', made201(seven), [list('/api/notes', { items: [{ id: 7 }] })]),
+    ],
+    [
+      'a numbered note its team served earlier',
+      chainOf(seven, '/api/teams/5/notes/7', made201(seven, '/api/teams/5/notes'), [
+        list('/api/teams/5', { id: 5, notes: [seven] }),
+      ]),
+    ],
+    [
+      'a note an earlier listing served under its other id',
+      chainOf(two, '/api/notes/3f2b8c1e-7a4d', made201(two), [
+        list('/api/notes', [{ id: 41, title: 'Shared plan' }]),
+      ]),
+    ],
+  ]
+  for (const [name, impact] of refused)
+    it(`FP pin: rejects ${name}`, () => assert.equal(impact.satisfied, false, impact.reason))
 })
