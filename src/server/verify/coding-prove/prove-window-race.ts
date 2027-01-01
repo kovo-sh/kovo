@@ -10,7 +10,6 @@
  * be applied later, a sign-in never waits at the barrier, and a record without a dispatch has no known sender.
  */
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
 
 /** Who wrote inside a proof window beside the round. */
 export type WindowRace = 'none' | 'parallel_worker' | 'unattributed'
@@ -26,17 +25,25 @@ export function noteWindowRace(round: { windowRace: WindowRace }, race: WindowRa
   if (race !== 'none' && round.windowRace !== 'unattributed') round.windowRace = race
 }
 
-/** The lease a disturbed round is replayed under (`null`: it is not replayed). `claimed`: the hold its oracle takes. */
-export function quietReplayHoldOf(
-  core: Pick<ProveHostCore, 'onCounter'>,
+/** Whether a round asks for a replay under an exclusive lease, and what disturbed it. */
+export type QuietLeaseAsk =
+  | { readonly kind: 'nothing' }
+  | {
+      readonly kind: 'quiet_lease'
+      readonly hold: QuiesceHoldKind
+      readonly disturbed: 'burst' | 'window'
+    }
+export const NO_REPLAY: QuietLeaseAsk = Object.freeze({ kind: 'nothing' })
+
+/** The lease a disturbed round asks for. `claimed`: the hold its oracle takes; `race`: that of its proof windows. */
+export function quietLeaseAskOf(
   claimed: QuiesceHoldKind | null,
-  out: { readonly burstContaminated: boolean; readonly windowRace: WindowRace },
-): QuiesceHoldKind | null {
-  if (out.burstContaminated && claimed !== 'exclusive_burst') {
-    core.onCounter?.('coding_prove.quiesce.exclusive_burst_replay')
-    return 'exclusive_burst'
-  }
-  if (out.windowRace !== 'parallel_worker') return null
-  core.onCounter?.('coding_prove.quiesce.window_race_replay')
-  return claimed ?? 'exclusive_prove'
+  burstContaminated: boolean,
+  race: WindowRace,
+): QuietLeaseAsk {
+  if (burstContaminated && claimed !== 'exclusive_burst')
+    return { kind: 'quiet_lease', hold: 'exclusive_burst', disturbed: 'burst' }
+  return race === 'parallel_worker'
+    ? { kind: 'quiet_lease', hold: claimed ?? 'exclusive_prove', disturbed: 'window' }
+    : NO_REPLAY
 }

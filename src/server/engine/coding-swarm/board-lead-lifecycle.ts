@@ -279,8 +279,6 @@ export class BoardLeadLifecycle {
   private readonly anomalies: WireAnomaly[] = []
   /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
   readonly sealedFootholds: SealedProof[] = []
-  /** Every case the review dropped that a clean copy can settle, kept because the review may be faster than its proof's seal. */
-  private readonly dropped: ReportedDrop[] = []
   private readonly count: (name: string) => void
   /** Reads the run's surface ledger once the coordinator binds it; a board without one knows of no variant and no mount. */
   private readonly routes = new LeadRouteReader()
@@ -410,16 +408,18 @@ export class BoardLeadLifecycle {
     this.reopenDropped()
   }
 
-  /** Each case reopens its lead once: the next proof of that lead is another case. */
+  /** Each case reopens its lead and lists its operation once: the next proof there is another case. */
   observeDroppedCase(dropped: ReportedDrop): void {
-    if (this.dropped.some(d => d.probeExchangeId === dropped.probeExchangeId)) return
     if (!canRunOnCleanCopy(dropped)) return this.count('board.dropped_case_without_clean_copy')
-    this.dropped.push(dropped)
-    this.reopenDropped()
+    if (this.routes.ledger.recordDroppedProof(dropped)) this.reopenDropped()
   }
 
   private reopenDropped(): void {
-    const reopening = leadsOfDropped(this.rows(), this.sealedFootholds, this.dropped)
+    const reopening = leadsOfDropped(
+      this.rows(),
+      this.sealedFootholds,
+      this.routes.ledger.droppedProofs(),
+    )
     for (const { row, roundId, announce } of reopening) {
       this.apply(row, { kind: 'review_dropped', roundId, revision: announce().seq })
       this.count('board.lead_reopened_review_dropped')
@@ -627,7 +627,6 @@ export class BoardLeadLifecycle {
     this.enforcedRounds.clear()
     this.anomalies.length = 0
     this.sealedFootholds.length = 0
-    this.dropped.length = 0
     this.routes.clear()
   }
 

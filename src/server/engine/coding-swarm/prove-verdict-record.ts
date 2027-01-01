@@ -4,7 +4,6 @@ import {
   nonceReflectionOf,
   reachedNoProveRound,
   proofSettlementStateOf,
-  sealedClaimsOf,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import { type SurfaceProve, surfaceOutcomeOf } from '../../core/coverage/surface-ledger-types.ts'
@@ -72,7 +71,10 @@ export function recordProveVerdict(
   outcome: ProofScriptOutcome,
   probeExchangeId: string | null,
 ): void {
-  if (reachedNoProveRound(outcome)) return bump('surface.prove_outcomes_no_round')
+  // An outage that cut the round short leaves only its relabel, and no verdict either.
+  const isCutShort =
+    outcome.errorClass === 'http_error' && outcome.reasonCode === 'infra_unavailable'
+  if (reachedNoProveRound(outcome) || isCutShort) return bump('surface.prove_outcomes_no_round')
   const sent = sentRequestOf(outcome, probeExchangeId, factLog)
   const operation = attestedOperationOf(outcome)
   if (sent === null || operation === null) return bump('surface.prove_outcomes_unkeyed')
@@ -82,14 +84,12 @@ export function recordProveVerdict(
     sent.exchangeId === null || canonicalPersonaId(persona) !== ANONYMOUS_PERSONA
       ? null
       : anonymousCarriersOf(factLog.getExchange(sent.exchangeId))
-  const sealedClaims = sealedClaimsOf(outcome)
   const settled = {
     ...sentSpellingOf(operation, sent.pathAndQuery),
     origin: sent.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona,
     ...(anonymousCarriers === null ? {} : { anonymousCarriers }),
-    ...(sealedClaims === null ? {} : { sealedClaims }),
     attestedOwners: outcome.attestedOwners ?? [],
     wireObservedServedIdParams: sent.exchangeId === null ? [] : servedIdParamsOf(sent.exchangeId),
     verdict,

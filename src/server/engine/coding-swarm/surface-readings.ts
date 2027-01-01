@@ -12,11 +12,12 @@ import { operationReachOf, type MethodSiblings, wasSent } from './method-sibling
 import { openWorkRowsOf, probedUnservedRowsOf } from './open-work-rows.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
 import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
-import type {
-  RouteFileRow,
-  RouteLedgerTally,
-  SurfaceCoverage,
-  SurfaceWorkCounts,
+import {
+  shownProofOf,
+  type RouteFileRow,
+  type RouteLedgerTally,
+  type SurfaceCoverage,
+  type SurfaceWorkCounts,
 } from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -156,7 +157,7 @@ export function surfaceCoverageOf({
       sources: o.sources,
       paramSlots: o.paramSlots,
       authEvidence: o.answers,
-      proofs: declaredNamesOf(o).proofs,
+      proofs: declaredNamesOf(o).proofs.map(shownProofOf),
       liveExemplar: o.liveExemplar,
     })),
     mounts,
