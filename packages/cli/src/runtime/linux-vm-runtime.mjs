@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { ENGINE_VERSION_ARGS, engineAnswer, NO_CLIENT, notStarted } from './docker-answer.mjs'
 import { clientsInstalled, installClients, kovoClientsReady } from './linux.mjs'
 import { programRuns } from './linux-clients.mjs'
-import { engineEnv, run } from './linux-host.mjs'
+import { engineEnv, exists, run } from './linux-host.mjs'
 import * as vm from './linux-vm.mjs'
 import { assertNever } from './linux-vm-qemu.mjs'
 import { updateKovo } from '../install-behind.mjs'
@@ -133,7 +133,9 @@ export function createVmRuntime(ports) {
     async look(host) {
       const found = ready(host)
       const [command, ...args] = found.dockerArgv([...ENGINE_VERSION_ARGS])
-      const answers = async () => engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
+      // Without the socket there is nobody to ask.
+      const answers = async () => (await exists(host, vm.vmPaths(host.homedir).dockerSocket)) &&
+        engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
       if (await answers()) return found
       const canAsk = await programRuns(host, 'kovo_docker', 'docker')
       if (canAsk && (await ports.reconnect(vmCtx(host))) && (await answers())) return found
