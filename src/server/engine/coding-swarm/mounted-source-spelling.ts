@@ -98,7 +98,7 @@ const witnessOf = (a: SurfaceAnswer): string | null =>
 const isLive = (a: SurfaceAnswer): boolean => witnessOf(a) !== null && a.status !== 404
 
 /** Whether one universe answered both on the spelling and, with anything but `404`, on its mounted twin. */
-function isObservedPair(
+export function isObservedPair(
   spelled: readonly SurfaceAnswer[],
   mounted: readonly SurfaceAnswer[],
 ): boolean {
@@ -289,7 +289,7 @@ export function sourceRouteMountsOf(
 }
 
 /** A template and, for an item, its collection: a hidden or missing record answers `404` on a path its collection proves live. */
-const withCollection = (template: string): string[] =>
+export const withCollection = (template: string): string[] =>
   template.endsWith('/:id') || template.endsWith('/*')
     ? [template, template.slice(0, template.lastIndexOf('/')) || '/']
     : [template]

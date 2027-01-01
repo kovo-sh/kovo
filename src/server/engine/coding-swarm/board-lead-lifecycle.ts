@@ -629,14 +629,14 @@ export class BoardLeadLifecycle {
     if (state.kind === 'claimed') this.apply(merged, state)
   }
 
-  /** The kept anomalies on the operation a lead names. */
+  /** The kept anomalies that may be on the operation a lead names: each only keeps the lead open. */
   private anomaliesOn(at: LeadRoute): readonly WireAnomaly[] {
     const named = leadOnEachRoute(at).map(on => this.operationNamedBy(on))
     return this.anomalies.filter(({ servedBy: { origin }, route }) =>
       named.some(
         on =>
           routesMeet(on, { origin, route }) ||
-          this.routes.isOnRoute(on, { origin, operationKey: route }),
+          this.routes.mayBeOnRoute(on, { origin, operationKey: route }),
       ),
     )
   }
