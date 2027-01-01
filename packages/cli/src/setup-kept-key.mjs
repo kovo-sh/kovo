@@ -95,6 +95,17 @@ const endsIn = key => `(ends in …${keyEnding(key)})`
 const savedKeys = ({ steps: { model_key: step } }) =>
   /** @type {string[]} */ (step.status === 'done' ? (step.details.savedKeys ?? []) : [])
 
+/** Where a key in the environment comes from. */
+const ENVIRONMENT = Object.freeze(['env', 'user_env'])
+
+/**
+ * The saved key came from the environment and has too little credit, and the Kovo that saved it kept no mark of it (an older version):
+ * the key that is in the environment now can be that one.
+ * @param {import('./setup-state.mjs').SetupState} state
+ */
+const unmarkedWithoutCredit = state =>
+  creditWarning(state) !== null && ENVIRONMENT.includes(String(state.steps.model_key.details.source)) && savedKeys(state).length === 0
+
 /**
  * The keys that do not count after a `--found-key yes`: it takes back the no to the key of the last question, without one every no.
  * @param {Pick<import('./setup-state.mjs').SetupState, 'passedKeys' | 'askedKey'>} state
@@ -202,7 +213,7 @@ export async function modelKeyStep(ctx, home, state, flags, deps, how) {
   const { details } = taken.outcome
   if (details.source === 'kept') return { ...taken, note: null }
   // A new key in the environment shows that the user has changed it. Else an older one can still be there, and is not taken again.
-  const before = ['env', 'user_env'].includes(details.source) ? [] : savedKeys(state)
+  const before = ENVIRONMENT.includes(details.source) ? [] : savedKeys(state)
   const marks = [...before, ...(taken.mark === undefined ? [] : [taken.mark])]
   const note = details.source === 'saved_before' ? null : untestedNote(recordedPlace(details), placeInUse(state))
   await useOnly(ctx, home, state, details, deps, how.say)
@@ -296,6 +307,12 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
       continue
     }
     if (prepared.kind !== 'prepared') return ends(prepared, at)
+    // Saved already or not, this key does not help a user who wants another one than a key without credit. One with credit does.
+    if (flags['found-key'] !== 'yes' && prepared.credit.kind === 'low' && unmarkedWithoutCredit(state)) {
+      passOver(ctx, home, found.key)
+      say(`The key ${which} has too little credit for a scan, so Kovo does not take it in place of the saved one.`)
+      continue
+    }
     const saved = sink === 'stage' ? null : await deps.saveOpenRouter(ctx, localConnection(ctx, home), { ...prepared, place: at })
     if (saved?.kind === 'blocked' && saved.answered && !isOpenRouter(at)) {
       // Only its test call shows what else is wrong with such a key, and setup would find it again each time.
