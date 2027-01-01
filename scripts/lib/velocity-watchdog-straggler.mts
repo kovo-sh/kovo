@@ -7,8 +7,8 @@
  * Downstream = every node reachable from the running job through `dependsOn` / `leaseWait` (same run; `pending`
  * waiters only: a started node already passed them) or a cross-DAG `afterBranches` entry naming the job's branch as
  * `agents/<stream>` or bare `<stream>` (kovo-dispatch-lease-queue `branchCandidates`, the waiter's own resolution).
- * An `afterBranches` waiter counts while `pending` or `active`: a started node parked in `queueWait` is persisted as
- * `active` (kovo-dispatch-dag-inbox `statusOf`). Transitive: a waiter's waiters are blocked by the same straggler.
+ * An `afterBranches` waiter counts while `pending` or `active`: dispatchers started before dag-job-state.mts persist a
+ * node parked in `queueWait` as `active`. Transitive: a waiter's waiters are blocked by the same straggler.
  * A job with no attested start time is never flagged (no evidence, no finding).
  *
  * `scanCriticalPathStragglers` is the watchdog's reader: live (`!closed`, boot-safe owner alive) runs from

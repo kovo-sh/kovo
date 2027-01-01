@@ -176,8 +176,7 @@ describe('--append enforces the design-jam sign-off origin', () => {
       const nodes = [{ id: 'launch', kind: 'job' as const, dependsOn: [], job: launchJob }]
       run.start({
         nodes,
-        started: new Set(['launch']),
-        results: new Map(),
+        wordOf: id => (id === 'launch' ? 'active' : 'pending'),
         pump: () => {},
         isAborted: () => false,
       })
