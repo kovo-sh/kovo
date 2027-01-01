@@ -32,9 +32,14 @@ import type { ParamKnowledge, ParamFrontier, ProvedParam } from './param-frontie
 import type { ParamName } from '../../protocol/param-name.ts'
 import {
   accessJudgeOf,
+  type AccessOpenFact,
+  accessOpenFactsOf,
+  accessRefusalsOf,
   type AccessSubject,
   accessSubjectOf,
   answeredFamiliesOf,
+  type PersonaAccessStanding,
+  sealCoveredPersonasOf,
   sealsAccess,
 } from './access-settlement.ts'
 import { type ActedBasis, hasActed, isTellingRedirect, rowBasisOf } from './acted-basis.ts'
@@ -152,11 +157,16 @@ export interface OpenOperationRow {
   readonly servedOwners: readonly ServedOwner[]
   /**
    * Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement
-   * of its own on each served id, with the carriers it presented.
+   * of its own on each served id, with the carriers it presented, unless a seal covers it (`sealCoveredPersonasOf`).
    */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
+  /**
+   * Once a verdict settled somebody's access there: each persona with an access question left, one a seal covers included, so
+   * a fact here is no proof owed by itself (left out: no such verdict, or nobody is left).
+   */
+  readonly accessOpen?: readonly AccessOpenFact[]
   /** Whether anything declares its parameters, and how far this run got on the declared ones. */
   readonly params: ParamKnowledge
 }
@@ -204,6 +214,16 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
   }
 }
 
+/** What orders one persona's access beside another's on an operation. */
+interface AccessOrder {
+  /** A persona's host-declared rank; `null` (none declared) orders it against nobody. */
+  readonly rankOf: (persona: string) => number | null
+  /** {@link accessRefusalsOf} of the operation. */
+  readonly refusedPersonas: ReadonlySet<string>
+}
+
+const UNORDERED: AccessOrder = { rankOf: () => null, refusedPersonas: new Set() }
+
 /** What this run drew and judged on one variant of an operation. */
 interface JudgedVariant extends OperationVariant {
   readonly settled: SettledCoverage
@@ -214,11 +234,12 @@ function judgedVariantsOf(
   o: SurfaceOperationRecord | null,
   declaredBy: readonly SurfaceOperationRecord[],
   observedMounts: readonly string[],
+  order: AccessOrder,
 ): JudgedVariant[] {
   const variants = operationVariantsOf(o, declaredBy, (a, at) => hasActed(a, at, observedMounts))
   return variants.map(variant => ({
     ...variant,
-    settled: settledCoverageOf(variant, o, observedMounts),
+    settled: settledCoverageOf(variant, o, observedMounts, order),
   }))
 }
 
@@ -230,7 +251,7 @@ export function testedInputsOf(
   o: SurfaceOperationRecord,
   observedMounts: readonly string[],
 ): readonly ParamName[] {
-  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts).map(v =>
+  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, UNORDERED).map(v =>
     v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
   )
   return first.filter(({ plane, name }) =>
@@ -240,12 +261,14 @@ export function testedInputsOf(
 
 /** What this run's verdicts settled on one operation. */
 interface SettledCoverage {
-  /** Who was answered `2xx` there and has no access-control verdict on every served id sent there, first-seen order. */
+  /** Who was answered `2xx` there and owes an access-control verdict on a served id sent there, first-seen order. */
   readonly unjudgedPersonas: readonly string[]
   /** {@link OpenOperationRow.outstandingProofFamilies}. */
   readonly outstanding: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.untriedProofFamilies}. */
   readonly untried: readonly AskedProofFamily[]
+  /** {@link OpenOperationRow.accessOpen} (`[]`: left out there). */
+  readonly accessOpen: readonly AccessOpenFact[]
   /** Each parameter a settling verdict tested and its oracle, once per family that verdict answers. */
   readonly provedParams: readonly ProvedParam[]
 }
@@ -255,6 +278,7 @@ function settledCoverageOf(
   o: OperationVariant,
   record: SurfaceOperationRecord | null,
   observedMounts: readonly string[],
+  order: AccessOrder,
 ): SettledCoverage {
   const operation = record?.identity.operation ?? null
   const settling = o.proofs.flatMap(proof =>
@@ -272,7 +296,16 @@ function settledCoverageOf(
     claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
     servedIdParamsOfVariant(o.key),
   )
-  const isOwed = (a: SurfaceAnswer): boolean => !isJudged(accessSubjectOf(a))
+  // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
+  // owes the same verdict as an answer of `2xx`.
+  const acted = o.answers.filter(
+    a => isServedAnswer(a) || (operation !== null && hasActed(a, operation, observedMounts)),
+  )
+  const { accessOpen, covered } = accessStandingsOf(o, acted, isJudged, order)
+  const isOwed = (a: SurfaceAnswer): boolean => {
+    const subject = accessSubjectOf(a)
+    return !isJudged(subject) && !covered.has(subject.persona)
+  }
   const isClosedBy = (c: SettledClaim): boolean => {
     switch (c.scope) {
       case 'operation':
@@ -288,10 +321,8 @@ function settledCoverageOf(
     o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(answeredFamiliesOf),
   )
   const unjudgedPersonas = personasDrawing(o.answers, a => isServedAnswer(a) && isOwed(a))
-  // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
-  // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
-    operation !== null && o.answers.some(a => hasActed(a, operation, observedMounts) && isOwed(a))
+    operation !== null && acted.some(a => hasActed(a, operation, observedMounts) && isOwed(a))
   const asked = askedProofFamiliesOf({
     ...{ answers: o.answers, operation, observedMounts },
     sources: record?.sources ?? [],
@@ -300,7 +331,46 @@ function settledCoverageOf(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
-  return { unjudgedPersonas, outstanding, untried, provedParams }
+  return { unjudgedPersonas, outstanding, untried, accessOpen, provedParams }
+}
+
+/**
+ * Whose access is left open on a variant, and whom of them a seal covers, so that they owe no proof. `acted`: its answers the
+ * app acted on. `isJudged`: whether any settling verdict speaks for a subject.
+ */
+function accessStandingsOf(
+  { key, proofs }: OperationVariant,
+  acted: readonly SurfaceAnswer[],
+  isJudged: (subject: AccessSubject) => boolean,
+  { rankOf, refusedPersonas }: AccessOrder,
+): { readonly accessOpen: readonly AccessOpenFact[]; readonly covered: ReadonlySet<string> } {
+  const sealing = proofs.filter(p => p.verdict.kind === 'policy_sealed' && sealsAccess(p))
+  const isSealed = accessJudgeOf(
+    sealing.map(p => ({
+      subject: accessSubjectOf(p),
+      addressed: p.probedInput ?? { kind: 'unattributed' },
+    })),
+    servedIdParamsOfVariant(key),
+  )
+  const settledByPersona = new Map<string, PersonaAccessStanding>()
+  const byPersona = Map.groupBy(acted, a => accessSubjectOf(a).persona)
+  const anonymous = byPersona.get(ANONYMOUS_PERSONA) ?? []
+  byPersona.delete(ANONYMOUS_PERSONA)
+  const actedPersonas = [...byPersona].map(([persona, drawn]) => {
+    const [subject, others] = [accessSubjectOf(drawn[0]!), drawn.flatMap(a => a.attestedOwners)]
+    if (isSealed(subject)) settledByPersona.set(persona, 'policy_sealed')
+    else if (isJudged(subject)) settledByPersona.set(persona, 'judged')
+    const servedForeignCanary = others.some(owner => canonicalPersonaId(owner) !== persona)
+    return { persona, rank: rankOf(drawn[0]!.persona), servedForeignCanary }
+  })
+  const reading = { actedPersonas, settledByPersona, refusedPersonas }
+  const anonymousJudged = anonymous.every(a => isJudged(accessSubjectOf(a)))
+  const facts = { ...reading, anonymousActed: anonymous.length > 0, anonymousJudged }
+  const isAnyJudged = settledByPersona.size > 0 || anonymous.some(a => isJudged(accessSubjectOf(a)))
+  return {
+    accessOpen: isAnyJudged ? accessOpenFactsOf(facts) : [],
+    covered: sealCoveredPersonasOf(reading),
+  }
 }
 
 /** Whether two personas were answered `2xx` on the live target, or on forks of one `S_0`: a fork's answer never pairs with a live one. */
@@ -473,6 +543,7 @@ function openRowOf(
     servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
     untriedProofFamilies: settled.untried,
+    ...(settled.accessOpen.length > 0 ? { accessOpen: settled.accessOpen } : {}),
     params,
   }
 }
@@ -498,14 +569,17 @@ function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boole
 
 /**
  * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
- * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run. `rankOf`: {@link AccessOrder.rankOf}; without
+ * one no seal covers anybody but the persona it was witnessed as.
  */
 export function openOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
   params: ParamFrontier,
   roster: readonly string[],
+  rankOf: AccessOrder['rankOf'] = UNORDERED.rankOf,
 ): readonly OpenOperationRow[] {
+  const refusedOn = accessRefusalsOf(operations)
   const spellingsOf = mountedSpellingsOf(operations, mounts)
   const catchAlls = catchAllProjectionOf(operations)
   const mountsOn = signInMountsOf(mounts)
@@ -533,7 +607,10 @@ export function openOperationsOf(
     for (const { operation: at, record } of named) {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const variants = judgedVariantsOf(record, spelledBy, onOrigin)
+      const variants = judgedVariantsOf(record, spelledBy, onOrigin, {
+        rankOf,
+        refusedPersonas: refusedOn({ origin, operation: at }),
+      })
       for (const variant of variants) {
         const knowledge = params.coverageOn(
           declaredBy,

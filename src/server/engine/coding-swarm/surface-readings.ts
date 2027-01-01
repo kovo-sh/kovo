@@ -37,6 +37,8 @@ interface SurfaceReading {
   readonly siblings: MethodSiblings
   /** Every persona id of the run. */
   readonly personas: readonly string[]
+  /** A persona's host-declared rank (`null`: none declared). */
+  readonly rankOf: (persona: string) => number | null
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
   readonly sourceReads: SourceReadRanges
@@ -98,6 +100,7 @@ export function surfaceTallyOf({
   params,
   siblings,
   personas,
+  rankOf,
   unplaced,
   sourceReads,
   verbsSent,
@@ -108,7 +111,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const open = openWorkRowsOf(operations, mounts, params, personas)
+  const open = openWorkRowsOf(operations, mounts, params, personas, rankOf)
   const unsent = count(o => !wasSent(o))
   return {
     open,
@@ -141,6 +144,7 @@ export function surfaceCoverageOf({
   params,
   siblings,
   personas,
+  rankOf,
   unplaced,
   sourceReads,
 }: SurfaceReading): SurfaceCoverage {
@@ -160,7 +164,7 @@ export function surfaceCoverageOf({
       liveExemplar: o.liveExemplar,
     })),
     mounts,
-    open_operations: openOperationsOf(operations, mounts, params, personas),
+    open_operations: openOperationsOf(operations, mounts, params, personas, rankOf),
     unsent_mutating_ops: unsentMutating,
     unsent_source_reads: unsentSourceReads,
     get_only_paths: getOnlyPaths,

@@ -111,7 +111,7 @@ describe('surface readings', () => {
   test('the tally counts sent, unsent, named and live operations', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = {
-      ...{ snapshot, params, siblings, personas: ['alice'] },
+      ...{ snapshot, params, siblings, personas: ['alice'], rankOf: () => null },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
       sourceReads: new SourceReadRanges(),
     }
@@ -144,7 +144,7 @@ describe('surface readings', () => {
 
   test('the coverage lists every operation, and the open ones once', () => {
     const read = surfaceCoverageOf({
-      ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
+      ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [], rankOf: () => null },
       sourceReads: new SourceReadRanges(),
     })
     assert.deepEqual(

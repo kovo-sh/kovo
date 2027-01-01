@@ -59,9 +59,10 @@ export function openWorkRowsOf(
   mounts: readonly ObservedMountFact[],
   params: ParamFrontier,
   roster: readonly string[],
+  rankOf: (persona: string) => number | null,
 ): readonly OpenWorkRow[] {
   const siblingsOn = pathSiblingsOf(operations, mounts)
-  const named = openOperationsOf(operations, mounts, params, roster).map(row => {
+  const named = openOperationsOf(operations, mounts, params, roster, rankOf).map(row => {
     const at = openOperationOf(row)?.at ?? null
     return { row, at, place: at === null ? null : `${row.origin} ${at.template}` }
   })
@@ -162,6 +163,14 @@ export const siblingReadOwnerCells = (pairs: readonly ProberOwnerPair[]): string
 /** `handler_file_acted=POST /items,GET /tags`: `handlerFileSiblingsActed` as both lists print it (`[]`: none). */
 export const handlerFileActedCells = (acted: readonly CanonicalOperationKey[]): string[] =>
   acted.length === 0 ? [] : [`handler_file_acted=${acted.join(',')}`]
+
+/** `accessOpen=admin:unjudged,anonymous:anonymous_untested`, as both lists print `accessOpen` (`[]`: left out). */
+export const accessOpenCells = ({
+  accessOpen = [],
+}: Pick<OpenOperationRow, 'accessOpen'>): string[] =>
+  accessOpen.length === 0
+    ? []
+    : [`accessOpen=${accessOpen.map(({ persona, reason }) => `${persona}:${reason}`).join(',')}`]
 
 /** The cells that say whose objects were served on the row's path, as both lists print them (`[]`: the host attests none). */
 export function ownerCellsOf(row: OpenWorkRow): string[] {

@@ -222,9 +222,9 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-    'can seal the live effect (`effect_policy_open`) for policy review: ' +
-    'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+    'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+    'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   test('both session heads carry the scoring objective as its own exact line', async t => {
     const { rt } = await realSwarmRuntime(t)

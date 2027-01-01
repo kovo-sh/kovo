@@ -11,13 +11,14 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { carrierNamesOf } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CarrierAnswer } from './anonymous-carrier-split.ts'
-import type { TracedSink } from './board-frontier.ts'
+import { paramCells, type TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import type { UnsentOperationRow } from './method-sibling-frontier.ts'
 import { is2xx } from './catch-all-projection.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
+  accessOpenCells,
   answeredOf,
   handlerFileActedCells,
   isAskedBare,
@@ -58,6 +59,10 @@ const leafShapeOf = (path: string): string =>
 // Every character that could end a line, hide text or close a list, row or fact of the line below.
 // @syntactic-regex: lexer `formatPolicySealedFootholdsLine` — the delimiters of the host's own line, and ECMA-262 `\u` escapes
 const LINE_SYNTAX = /[\p{C}\p{Z}\\;,()[\]]/gu
+
+// Of those, the ones no cell of `kovo-board open` spells by itself.
+// @syntactic-regex: lexer `inputCells` — line, separator and list delimiters of the host's own line
+const LINE_BREAKING = /[\p{C}\p{Z}\\[\]]/gu
 
 /** Target text as one inert run of a host line: each `LINE_SYNTAX` character but `keep` is spelled `\uXXXX`. */
 const inertText = (text: string, keep: string): string =>
@@ -184,15 +189,31 @@ export function probedUnservedOf(rows: RouteLedgerTally['probedUnserved']): Name
 }
 
 /**
+ * `unsentParams=body:q explored_only=query:sort testedBy=query_differential(query:id)`: the declared inputs of a row, as
+ * `kovo-board open` prints them (`[]`: none is declared). The names are the target's own text.
+ */
+const inputCells = ({ params }: OpenWorkRow): string[] =>
+  params.kind === 'undeclared'
+    ? []
+    : paramCells(params).map(cell => cell.replace(LINE_BREAKING, found => inertText(found, '')))
+
+/**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
  * was sent with, and shows all its claim classes still open (a verdict on one hides no other), whose objects the host saw
- * served on its path (the cells `kovo-board open` prints) and its raw coverage ({@link coverageFactsOf}).
+ * served on its path (the cells `kovo-board open` prints), its raw coverage ({@link coverageFactsOf}), whose access is left
+ * open once somebody's was judged, and the declared inputs still untested.
  */
 function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
   const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
   const factsOf = (r: OpenWorkRow): string =>
-    [`(${r.outstandingProofFamilies.join(',')})`, ...ownerCellsOf(r), coverageFactsOf(r)].join(' ')
+    [
+      `(${r.outstandingProofFamilies.join(',')})`,
+      ...ownerCellsOf(r),
+      coverageFactsOf(r),
+      ...accessOpenCells(r),
+      ...inputCells(r),
+    ].join(' ')
   return new Map(opNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
