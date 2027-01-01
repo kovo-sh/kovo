@@ -1,8 +1,8 @@
 /**
  * How far the run got on each request parameter the app declares on an operation ({@link ParamCoverageState}): a spec's
  * `paramSlots`, a GraphQL schema's arguments, the fields of an answered page's forms and the inputs a worker read in
- * source, against the names the run sent and the ones its settling verdicts tested. Raw facts: nothing here ranks or gates work (Harness Law 3). The run's surface
- * ledger holds every side, so this keeps no copy of any.
+ * source, against the names the run sent and the ones its settling verdicts tested. Raw facts: nothing here ranks or
+ * gates work (Harness Law 3). The run's surface ledger holds every side, so this keeps no copy of any.
  *
  * Only declared names ever leave this module. A sent name may be data (a JSON map keyed by e-mail), so it is only ever
  * taken away. Query, body and GraphQL names stay apart: sending a body `sortBy` says nothing of `?sortBy=`.
@@ -167,7 +167,10 @@ export class ParamFrontier {
     this.ledger = ledger
   }
 
-  /** Names a GraphQL schema, a page's form or a worker's source reading declares on an operation (a spec's slots are read off its record). */
+  /**
+   * Names a GraphQL schema, a page's form or a worker's source reading declares on an operation (a spec's slots are read
+   * off its record).
+   */
   declare(
     key: ScopedOperationKey,
     names: readonly ParamName[],

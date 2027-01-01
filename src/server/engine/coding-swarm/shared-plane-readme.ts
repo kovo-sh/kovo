@@ -197,7 +197,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
-      'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it; until then authEvidence and proofs name the action a write sent as undeclaredAction, and open_operations has ' +
+      'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it; ' +
+      'until then authEvidence and proofs name the action a write sent as undeclaredAction, and open_operations has ' +
       'a row per action once the app acted on two or more (the bare path counts as one). A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(open_operations and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
@@ -286,10 +287,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema, form or kovo-board ' +
-      'route row names a parameter there or says there is none, so read the handler for the ones it takes; declared with every list empty: it ' +
-      'takes none beside path ids and credentials; unsent: parameters a spec, GraphQL schema, page form or ' +
-      'kovo-board route row declares there that no 2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
-      'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
+      'route row names a parameter there or says there is none, so read the handler for the ones it takes; ' +
+      'declared with every list empty: it takes none beside path ids and credentials; ' +
+      'unsent: parameters a spec, GraphQL schema, page form or ' +
+      'kovo-board route row declares there that no 2xx / 3xx explore request sent and no settled prove tested ' +
+      '(a 400 / 401 / 403 / 422 leaves them listed), printed by kovo-board open as unsentParams= ' +
+      '(body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
       'exploredOnly (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
       'tested (testedBy=query_differential(body:q) there): the oracles whose input_execution prove settled on it, each for its ' +
       'own sink alone, so another input oracle may still confirm there; input_execution stays outstanding until a prove of it ' +
