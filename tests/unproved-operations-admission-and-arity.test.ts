@@ -18,7 +18,6 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
-import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 
@@ -301,31 +300,27 @@ describe('an access-control verdict settles what its probe presented and what it
     assert.equal(bare.owesAuthz(), false)
   })
 
-  it('TP: a seal on one claim leaves the other access-control claims open', () => {
+  it('TP: a seal on one access-control claim closes it for the persona that was judged, and no other', () => {
     const s = access()
     s.get('member', 200)
+    s.get('delegated_admin', 200)
     s.judge('member', 'cross_tenant_read', SEALED, { sealedClaims: ['tenancy_canary'] })
     assert.equal(s.owesAuthz(), true)
     const [row] = s.open()
     assert.ok(!row?.untriedProofFamilies.includes('authz'), 'it was tried all the same')
+    s.judge('delegated_admin', 'universal', SEALED, { sealedClaims: ['access_control'] })
+    assert.equal(s.owesAuthz(), false)
   })
 
-  it('clean twin: a verdict on access control as a whole, or a seal on every claim, closes it', () => {
-    const judged = access()
-    judged.get('member', 200)
-    judged.judge('member', 'cross_tenant_read', SEALED, { sealedClaims: ['tenancy_canary'] })
-    judged.judge('member', 'intra_tenant_rbac', REFUTED, {})
-    assert.equal(judged.owesAuthz(), false)
-    const sealed = access()
-    sealed.get('member', 200)
-    const claims = describeOracles()
-      .filter(r => r.proofFamily === 'authz')
-      .map(r => r.spec.sealedAs)
-    for (const claim of claims) {
-      assert.equal(sealed.owesAuthz(), true, claim)
-      sealed.judge('member', 'universal', SEALED, { sealedClaims: [claim] })
+  it('clean twin: a seal that names no access-control claim leaves it open until a verdict on it', () => {
+    for (const sealedClaims of [[], ['xss_stored']]) {
+      const s = access()
+      s.get('member', 200)
+      s.judge('member', 'cross_tenant_read', SEALED, { sealedClaims })
+      assert.equal(s.owesAuthz(), true)
+      s.judge('member', 'intra_tenant_rbac', REFUTED, {})
+      assert.equal(s.owesAuthz(), false)
     }
-    assert.equal(sealed.owesAuthz(), false)
   })
 
   it('the recorder keeps what a signed-out probe presented and the claims the host sealed', () => {
