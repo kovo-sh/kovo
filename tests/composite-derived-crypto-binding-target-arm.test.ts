@@ -18,12 +18,14 @@ import type {
   HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 
 const ORIGIN = 'https://api.example.test'
 const SALT_CAP = 'cap:hop_1:signing_salt'
 const JWT_CAP = 'cap:hop_2:derived_jwt'
 const ROUTE = '/api/settlement/execute'
-const DIGEST = sha256Hex('{"sub":"service","scope":"settlement"}')
+const FORGED_JWS = compactJws({ sub: 'service', scope: 'settlement' })
+const DIGEST = sha256Hex(FORGED_JWS)
 const ATTESTATION = {
   derivedFromCapabilityId: SALT_CAP,
   derivedCapabilityId: JWT_CAP,
@@ -48,6 +50,8 @@ function entry(
     status,
     pathAndQuery,
     json,
+    // The attested request carries the derived token itself; the attestation digest is over these exact bytes.
+    requestHeaders: extra.cryptoAttestations ? { 'x-service-token': FORGED_JWS } : {},
     actor: { handle: 'member_a', role: 'member', tenant: 'org-a', auth: 'bearer', sameSite: null },
   }
   return {

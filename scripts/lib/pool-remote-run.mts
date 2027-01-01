@@ -464,10 +464,11 @@ export function remoteWorktreeCleanupLines(faultExit: number): string[] {
 }
 
 /**
- * What a slot's compile cache may keep between two gates: the share each slot added to the shared folder's limit when
- * all gates wrote there (2048 MB + 200 MB per slot), so all slots together stay below that limit.
+ * What a slot's compile cache may keep between two gates: twice what one checkout fills. Measured 2027-01-01 in 15 slots: up
+ * to 26,000 entries of the checkout's own modules, 195 MB and a part block each. The trim takes what was written first (the
+ * disks record no reads), which is what the next gate reads, so at 200 MB nearly every gate started cold.
  */
-const GATE_SLOT_CACHE_MB = 200
+const GATE_SLOT_CACHE_MB = 400
 
 /**
  * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. A slot that keeps its

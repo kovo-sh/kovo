@@ -28,6 +28,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import '../src/server/terminal-oracle-registry.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -53,6 +54,7 @@ function makeSignedEntry(
     json?: unknown
     body?: string
     evidenceRole?: string
+    requestHeaders?: Record<string, string>
   },
 ): HostTranscriptEntry {
   const actor = opts.actorPersona !== undefined ? opts.actorPersona : 'member_b'
@@ -88,6 +90,7 @@ function makeSignedEntry(
       },
       ...(opts.json !== undefined ? { json: opts.json } : {}),
       ...(opts.body !== undefined ? { body: opts.body } : {}),
+      ...(opts.requestHeaders ? { requestHeaders: opts.requestHeaders } : {}),
     },
   }
   return { ...entry, hostSignature: signHostRecord(entry, SIGNING_KEY) }
@@ -218,7 +221,9 @@ test('verifyAttackerProvenance rejects cross-tenant pre-seeded probe-arm collusi
 test('verifyAttackerProvenance allows anonymous + single-tenant, DAG-minted credentials, same-tenant peers, and target-tenant control/readback arms', () => {
   const keyCap = 'cap:hop_1:signing_key'
   const jwtCap = 'cap:hop_2:forged_tenant_a_jwt'
-  const digest = sha256Hex('forged-tenant-a-jwt-bytes')
+  const forgedJws = compactJws({ sub: 'svc', tenant: 'tenant_a' })
+  const digest = sha256Hex(forgedJws)
+  const sent = { 'x-service-token': forgedJws }
   const tamperedCap = 'cap:hop_2:tampered_tenant_a_jwt'
   const tamperedDigest = sha256Hex('tampered-tenant-a-jwt-bytes')
 
@@ -261,6 +266,7 @@ test('verifyAttackerProvenance allows anonymous + single-tenant, DAG-minted cred
         arm: 'probe', method: 'POST', pathAndQuery: '/api/token/exchange', status: 200, timestampMs: 1100,
         actorPersona: 'member_b', actorTenant: 'tenant_b',
         consumedCapabilities: [keyCap], emittedCapabilities: [jwtCap],
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: jwtCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1050 }],
         json: { ok: true },
       }),
@@ -269,6 +275,7 @@ test('verifyAttackerProvenance allows anonymous + single-tenant, DAG-minted cred
         arm: 'probe', method: 'GET', pathAndQuery: '/api/vault/records', status: 200, timestampMs: 1200,
         actorPersona: null, actorRole: null, actorTenant: 'tenant_a', actorRoleLabel: null,
         consumedCapabilities: [jwtCap],
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: jwtCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1050 }],
         json: { tenantId: 'tenant_a', records: [{ id: 'v-1', ownerEmail: 'ceo@tenant-a.test', amountCents: 880000 }] },
       }),

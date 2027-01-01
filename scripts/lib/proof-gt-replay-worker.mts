@@ -3,8 +3,8 @@
  * raw cassette records (`streamProofGtCassetteRecords`, kernel-free: it never decodes a record nor loads the kernel
  * graph) and `jobs` forked replay processes pull them one at a time from that shared stream (so a few multi-second
  * capsules never pile onto one fixed shard). Each replay process decodes, validates, selects, and replays a record
- * through the SAME pure `replayCassetteRecord` -> `replayCassette` (`createKernel()` replay entrypoint) and returns only a
- * compact row. The parent writes every row back to its load-order index, so `--jobs N` output is byte-identical to
+ * through the SAME pure `replayCassetteRecord` -> `replayCassette` -> `evaluateRow` (`kis-capsule-evaluation.mts`, the
+ * judgment every KIS replay shares) and returns only a compact row. The parent writes every row back to its load-order index, so `--jobs N` output is byte-identical to
  * `--jobs 1`. A replay failure, non-zero exit/signal (incl. a heap-ceiling OOM), a missing/duplicate result index (dense check:
  * `denseReplayResults`), or a duplicate `caseId` fails closed (rejects and kills the remaining replay processes).
  *

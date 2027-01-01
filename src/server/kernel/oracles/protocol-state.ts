@@ -6,6 +6,11 @@
  * (a straddling or half-stamped arm is never ordered), wholly unstamped arms keep the completion-seq fallback, and raw
  * wire bodies win over the host's pre-parsed records (a cut body or a repeated JSON / form key is unobserved).
  */
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { isHostCsrfScrubDigest } from '../support/host-csrf-placeholder.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import {
   decodeReadArm,
@@ -625,6 +630,47 @@ const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
     ? { kind: 'factor_added', fields: wrong.attestedFactorFields }
     : DENIED_BODY_EQUAL
 
+/** A broker CSRF scrub digest under any name, or a field the shared classifier reads as a canonical anti-forgery name. */
+const isAntiForgeryField = (name: string, value: unknown): boolean =>
+  typeof value === 'string' &&
+  (isHostCsrfScrubDigest(value) || classifyAntiForgeryFormField(name, value) === 'canonical')
+
+/**
+ * recall-1a9df84320: the probe as the host's anonymous replay re-sends it. Once the control jar holds its own pair, the
+ * host drops the persona's anti-forgery form fields / top-level JSON keys (`withoutForeignAntiForgery`), so the ones
+ * `unauth` lacks leave the probe body too; every other field stays and still binds by value. Only beside a `401`: any
+ * other refusal of a token-less write may be the anti-forgery check's, which proves no missing credential. A repeated
+ * JSON key, a numeral its double cannot carry, a malformed form or another media type drops nothing.
+ */
+function asStrippedReplay(probe: StepUpArm, unauth: StepUpArm): StepUpArm {
+  const [sent, replayed] = [armPlanes(probe).body, armPlanes(unauth).body]
+  const denied = foldStatus(unauth.status).kind === 'unauthenticated'
+  if (!denied || !sent || replayed === null) return probe
+  const declared = (type: string) =>
+    [probe, unauth].every(x => hasMediaType(x.requestHeaders ?? {}, type))
+  if (declared('application/x-www-form-urlencoded')) {
+    const [all, kept] = [sent, replayed].map(b => parseDecodedFormUrlEncodedPlane(b))
+    if (!all || !kept || 'rawSegment' in all || 'rawSegment' in kept) return probe
+    const names = new Set<string>(kept.entries.map(([k]) => k))
+    const segments = sent.split('&').filter(segment => {
+      const field = parseDecodedFormUrlEncodedPlane(segment)
+      if ('rawSegment' in field) return true
+      return !field.entries.some(([k, v]) => !names.has(k) && isAntiForgeryField(k, v))
+    })
+    return { ...probe, requestBody: segments.join('&') }
+  }
+  const [all, kept] = [parseWireJsonText(sent), parseWireJsonText(replayed)]
+  if (!declared('application/json') || all.kind !== 'unique' || kept.kind !== 'unique') return probe
+  const [from, to] = [all.value, kept.value]
+  if (all.exactNumerals.size > 0 || !isJsonObject(from) || !isJsonObject(to)) return probe
+  const fields = Object.entries(from).filter(
+    ([k, v]) => Object.hasOwn(to, k) || !isAntiForgeryField(k, v),
+  )
+  return { ...probe, requestBody: JSON.stringify(Object.fromEntries(fields)) }
+}
+const isJsonObject = (v: unknown): v is object =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
 export function evaluateStepUpFactorBypass(
   input: StepUpFactorBypassInput | CredentialRotationInput | FactorMintChainInput,
 ): H.ProtocolStateVerdict {
@@ -649,12 +695,15 @@ export function evaluateStepUpFactorBypass(
   if (!H.isMutating(t)) return fail('probe_not_mutating')
   const login = input.effect === 'session_elevation' ? input : chain
   // c60-8c7ee98750: both denied controls re-send the probe's body, adding only the wrong-factor control's host-attested
-  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay). A login-stage unauth
+  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay, which may also lack the
+  // persona's anti-forgery fields: `asStrippedReplay`). A login-stage unauth
   // control beside a sessionless probe proves no missing credential, so its body is never credited (`not_credited`).
   const factorBody = chain ? FACTOR_REPLACED : factorAddedBody(wrong)
   const deniedBound =
     controlArmBound(probe, wrong, 'same', factorBody) &&
-    controlArmBound(probe, unauth, 'credential_free', login ? NOT_CREDITED : factorBody)
+    (login
+      ? controlArmBound(probe, unauth, 'credential_free', NOT_CREDITED)
+      : controlArmBound(asStrippedReplay(probe, unauth), unauth, 'credential_free', factorBody))
   const op = controlOp([wrong, unauth], probe, deniedBound)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]

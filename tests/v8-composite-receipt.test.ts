@@ -30,6 +30,7 @@ import type {
   HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 import type { ImpactStep, ProofReceipt, ReceiptTranscript } from '../src/server/proof-receipt.ts'
 import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 
@@ -235,7 +236,8 @@ test('value_binding: passes on sha256(extractedValue) from response JSON -> Auth
 test('derived_crypto_binding: verifies Layer-1 attestation and rejects missing/tampered/out-of-order', () => {
   const saltCap = 'cap:hop_1:signing_salt'
   const mintedJwtCap = 'cap:hop_2:forged_jwt'
-  const payloadDigest = sha256Hex('{"sub":"service","scope":"settlement"}')
+  const serviceJws = compactJws({ sub: 'service', scope: 'settlement' })
+  const payloadDigest = sha256Hex(serviceJws)
 
   const transcript: HostSignedTranscript = {
     entries: [
@@ -248,7 +250,8 @@ test('derived_crypto_binding: verifies Layer-1 attestation and rejects missing/t
         actorPersona: 'member_a',
         emittedCapabilities: [saltCap],
       }),
-      makeEntry('ex-2', makeStep({ id: 'ex-2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/idp/token', json: { token: 'minted' } }), {
+      makeEntry('ex-2', makeStep({ id: 'ex-2', arm: 'probe', method: 'POST', status: 200,
+        pathAndQuery: '/idp/token', requestHeaders: { 'x-assertion': serviceJws }, json: { token: 'minted' } }), {
         timestampMs: 1400,
         actorPersona: null,
         cryptoAttestations: [
@@ -948,15 +951,19 @@ test('combined 5-hop signed DAG exercising all 4 edge bindings + custom terminal
   const cap2 = 'cap:h2:signed_assertion'
   const entityId = 'export-job-901'
   const canary = 'run-canary-5hop-88'
+  const assertion = compactJws({ sub: 'viewer_a', scope: 'export' })
 
   const transcript: HostSignedTranscript = {
     entries: [
       makeEntry('ex-1', makeStep({ id: 'ex-1', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/preview' }), {
         timestampMs: 1000, actorPersona: 'viewer_a', emittedCapabilities: [cap1],
       }),
-      makeEntry('ex-2', makeStep({ id: 'ex-2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/idp/exchange' }), {
+      makeEntry('ex-2', makeStep({ id: 'ex-2', arm: 'probe', method: 'POST', status: 200,
+        pathAndQuery: '/idp/exchange', requestHeaders: { 'x-assertion': assertion } }), {
         timestampMs: 1300, actorPersona: null,
-        cryptoAttestations: [{ derivedFromCapabilityId: cap1, derivedCapabilityId: cap2, alg: 'HS256', artifactDigest: sha256Hex('assertion'), timestampMs: 1200 }],
+        cryptoAttestations: [{
+          derivedFromCapabilityId: cap1, derivedCapabilityId: cap2, alg: 'HS256', artifactDigest: sha256Hex(assertion), timestampMs: 1200,
+        }],
       }),
       makeEntry('ex-3', makeStep({ id: 'ex-3', arm: 'probe', method: 'PATCH', status: 200, pathAndQuery: `/api/jobs/${entityId}` }), {
         timestampMs: 1600, actorPersona: null, consumedCapabilities: [cap2], entityId,

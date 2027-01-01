@@ -1,6 +1,7 @@
 /**
  * `$0 / <2s` Proof-GT kernel replay (SHIFT-LEFT-PROOF-GT-V2): replays every recorded Proof-GT cassette (ground-truth
- * findings + clean-twin decoys, `scripts/lib/proof-gt-cassette.mts`) against THIS worktree's untouched kernel and
+ * findings + clean-twin decoys, `scripts/lib/proof-gt-cassette.mts`) against THIS worktree's untouched kernel, through the
+ * evaluation `check-kis-flips.mts` shares (`scripts/lib/kis-capsule-evaluation.mts`), and
  * reports the provable-at-0-FP ceiling, decoy false positives (`fpP0`), reject-bucket histogram, per-vuln-class pass
  * rate, and the delta against a previous `--json` report. Zero Docker, zero LLM, zero network. Recall seeds enter git
  * only as closed-vocabulary TP scenarios via `scripts/proof-gt-distill.mts` (raw cassette inputs never enter git).

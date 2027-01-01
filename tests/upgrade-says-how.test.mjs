@@ -1,3 +1,4 @@
+// @no-compile-cache: about 100 copies of the CLI, each at a path of its own, left 30,000 entries per run
 /**
  * `kovo upgrade` moves the server to the version of the CLI that runs it. When the server has that version already, it does not
  * say "upgraded": it says which version runs, and names the one command that gets a newer Kovo for the way this one was installed.

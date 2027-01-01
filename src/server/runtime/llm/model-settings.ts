@@ -24,6 +24,7 @@ import {
   commitModelWithProvider,
   openProviderKeyReader,
   planModelProvider,
+  recordProviderKeyCheck,
   recordProviderKeyFailure,
   recordProviderKeyFailureOn,
   recordProviderKeySuccess,
@@ -459,6 +460,9 @@ async function runConnectionTest(storage: Store, prepared: PreparedModelSave, no
       recordProviderKeyFailureOn(storage, plan.provider.id, error.kind, error.message)
     throw error
   }
+  // The same the other way round: a stored key that works is not refused any more.
+  if (plan.kind === 'use')
+    recordProviderKeyCheck(storage, plan.provider.id, plan.provider.credentialId, { kind: 'ok' })
   if (attempt === latestTestAttempt) lastTest = { digest, expires: now() + 5 * 60_000 }
 }
 
@@ -507,11 +511,13 @@ export async function saveModelProfile(
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, options.requireExplicitPricing)
   const { plan, normalizedInput, settings } = prepared
+  // A test that passed cleared the refusals of before it, so one that is noted now is newer than `lastTest`.
+  const refusedSince = plan.kind === 'use' && plan.provider.keyHealth !== 'ok'
 
   if (
     !options.skipConnectionCheck &&
     !sameConnection(existing, prepared) &&
-    (!lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
+    (refusedSince || !lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
   ) {
     try {
       await runConnectionTest(storage, prepared, now)

@@ -82,6 +82,8 @@ import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { forgedSessionBindingOf, forgedSessionDigestOf } from './broker-host-cookie-custody.ts'
 import { vaultAtomBindingOf } from './broker-vault-atom.ts'
 import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
 import {
@@ -673,6 +675,39 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       s.jarSnapshot = null
       s.hopCookieLineage = { binding: lone.binding, eligibleJarEntries: new Map() }
       return lone.binding
+    }
+    if (req.hostForgedSession !== undefined) {
+      const runKey = this.resolveScopeRunKey(req, grant)
+      const { jws } = req.hostForgedSession
+      const jwsDigest = forgedSessionDigestOf(jws)
+      const seenBefore =
+        this.wireAuthCustody.observedBefore(
+          runKey,
+          this.wireAuthCustody.bind(runKey, jws),
+          Number.MAX_SAFE_INTEGER,
+        ) ||
+        this.wireAuthCustody.observedBefore(
+          runKey,
+          this.wireAuthCustody.bind(runKey, `Bearer ${jws}`),
+          Number.MAX_SAFE_INTEGER,
+        )
+      const forged = forgedSessionBindingOf(req, req.hostForgedSession, {
+        ...{ method: hop.activeMethod, includePersona: s.includePersona, grant },
+        jarCookies: jarCookies.length,
+        credentialHeaders: Object.keys(s.outboundHeaders).filter(k =>
+          CREDENTIAL_HEADERS.has(k.toLowerCase()),
+        ),
+        seenNonForgedAuthAtom: seenBefore && !this.wireAuthCustody.isDerivedJws(runKey, jwsDigest),
+        servedEphemeral: this.ephemeralTokenDigestsByRun.get(runKey)?.has(jwsDigest) === true,
+      })
+      if (forged.kind === 'refused')
+        return hop.deny(`Forged session refused: ${forged.why}; no request was sent.`)
+      this.wireAuthCustody.registerDerivedJws(runKey, jws, '__host_forged_session__')
+      s.extraSecrets.push({ placeholder: '[redacted:forged_session]', value: jws })
+      this.setOutboundHeader(s.outboundHeaders, forged.header.name, forged.header.value)
+      s.jarSnapshot = null
+      s.hopCookieLineage = { binding: forged.binding, eligibleJarEntries: new Map() }
+      return forged.binding
     }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {

@@ -399,6 +399,10 @@ describe('W5-5: Root refused writes and whole-target leads', () => {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3528,"child_auditor":564,"child_prover":2174/)
+    // The script compares each measured count with its one pin, SESSION_PROMPT_TOKEN_CEILINGS, and fails on any difference.
+    assert.match(
+      r.stdout,
+      /^PASS session prompt tokens \{"root":\d+,"child_auditor":\d+,"child_prover":\d+\}/,
+    )
   })
 })

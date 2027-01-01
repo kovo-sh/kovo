@@ -578,6 +578,50 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
+  // A `200` error envelope is the write's only refusal, once reported as `missing_same_operation_denied_control`. The
+  // second pin holds one seed per id kind, id echo and denial shape the family was reported on.
+  {
+    name: 'a 200 error envelope refuses the same operation',
+    pins: [
+      {
+        seeds: ['009ac57cb69e9e71'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+graphql_200_errors_envelope',
+          'empty_200_selector_denial+graphql_200_errors_envelope',
+          'graphql_200_errors_envelope+etag_and_noisy_trace_headers',
+          'graphql_200_errors_envelope+masked_sibling_field_disclosure',
+          'graphql_200_errors_envelope+prg_303_cookie_context_switch',
+          'graphql_200_errors_envelope+snake_camel_field_key_drift',
+          'http200_error_envelope_with_trace_id+custom_auth_header_variant',
+          'http200_error_envelope_with_trace_id+empty_200_selector_denial',
+          'http200_error_envelope_with_trace_id+etag_and_noisy_trace_headers',
+          'http200_error_envelope_with_trace_id+http_201_empty_write_ack',
+          'http200_error_envelope_with_trace_id+http_204_no_content_write',
+          'http200_error_envelope_with_trace_id+http_400_body_denial',
+          'http200_error_envelope_with_trace_id+prg_303_cookie_context_switch',
+          'http200_error_envelope_with_trace_id+top_level_json_array_read',
+          'http200_error_envelope_with_trace_id+xml_envelope_body',
+          'live_session_401_denial+graphql_200_errors_envelope',
+        ],
+      },
+      {
+        seeds: [
+          '009ac57cb69e9e71',
+          '05474dae757a4116',
+          '08f0ef9ff2dcae17',
+          '0c4df11e663f9a22',
+          '2e667c1d030f936e',
+          '34b2bf045c514c5f',
+          '6db95e4975efdc94',
+        ],
+        stacks: ['graphql_200_errors_envelope', 'http200_error_envelope_with_trace_id'],
+      },
+      {
+        seeds: ['34b2bf045c514c5f'],
+        stacks: ['graphql_200_errors_envelope+html_ssr_table_wrapper'],
+      },
+    ],
+  },
 ]
 
 export interface Unit {

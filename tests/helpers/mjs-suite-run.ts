@@ -5,7 +5,8 @@
  * as a case named after the file.
  */
 import assert from 'node:assert/strict'
-import { dirname, relative, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linuxOnlyReason, mjsSuitesOfShard } from '../../scripts/lib/mjs-suite-shards.mts'
@@ -25,6 +26,12 @@ const PRELOADS = [
 ].map(file => new URL(file, import.meta.url).href)
 
 /**
+ * A suite with this header line runs without Node's compile cache. Node names an entry after the path of the module, so a suite
+ * that loads copies of the CLI from temp folders writes one per module and copy, which nothing ever reads again.
+ */
+const NO_COMPILE_CACHE = /^\/\/ @no-compile-cache: \S/m
+
+/**
  * `node <file>` from `root`, with {@link PRELOADS}. Not `node --test`, which counts a file without cases as one passing test. Without the parent's
  * test context, which would change what the file reports. It ends with this process, also when that is killed and when the file
  * itself is stuck in a `spawnSync`, where no timer of its own would run.
@@ -35,6 +42,8 @@ export function runMjsSuite(
   root: string = ROOT,
 ): Promise<SpawnAsyncResult> {
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  if (NO_COMPILE_CACHE.test(readFileSync(join(root, file), 'utf8')))
+    env.NODE_DISABLE_COMPILE_CACHE = '1'
   const preloads = PRELOADS.flatMap(url => ['--import', url])
   const args = [...preloads, '--test-reporter=tap', file]
   return spawnTetheredAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })

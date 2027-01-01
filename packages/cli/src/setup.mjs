@@ -10,7 +10,8 @@ import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model
 import { aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
-import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
+import { withCreditWarning } from './model-credit.mjs'
+import { recheckModel } from './model-recheck.mjs'
 import { resolveHome } from './rpc.mjs'
 import {
   advance,
@@ -660,7 +661,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     tellOtherLabs()
     areOthersBack = true
   }
-  state = (await recheckModelCredit(ctx, home, state, deps)).state
+  const rechecked = await recheckModel(ctx, home, state, flags, deps)
+  state = rechecked.state
+  const keyNotKnown = rechecked.warnings.length > 0
   /**
    * A lab that Kovo does not start by itself, and the user does not want back now: setup goes on without it.
    * @type {import('./setup-revival.mjs').StoppedLab | null}
@@ -757,14 +760,18 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     dropPendingKey(home, kept)
     return null
   }
-  if (isPassed(state.steps.model_key) && (keyReceived(home) || (await wantsOtherKey(ctx, home, state, flags, deps)))) {
+  const hasNewKey = rechecked.opensKeyStep || keyReceived(home)
+  if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
     return emitKeySaved(emit, flags, home, state, dataOf(state))
-  if (isPassed(state.steps.model_key)) tellLabWarnings(lostKeyWarnings(await keyStanding(ctx, localConnection(ctx, home), state, deps)))
+  if (isPassed(state.steps.model_key)) {
+    const keys = await keyStanding(ctx, localConnection(ctx, home), state, deps, keyNotKnown)
+    tellLabWarnings([...lostKeyWarnings(keys), ...rechecked.warnings])
+  }
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null

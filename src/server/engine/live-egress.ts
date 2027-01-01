@@ -97,7 +97,10 @@ import {
 import { projectExactScrubbedWireView } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
-import { hostCookieCustodyBrokerFields } from '../boundary/transport/broker-host-cookie-custody.ts'
+import {
+  hostCookieCustodyBrokerFields,
+  hostCustodyFactStamps,
+} from '../boundary/transport/broker-host-cookie-custody.ts'
 import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -606,10 +609,15 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     status: res.status,
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
-    requestHeaders: factRequestHeadersWithRawCookie(
-      factWireRequestHeaders(req, callerHeaders, plane),
-      raw?.requestCookie,
-      req.hostCookieCustody !== undefined,
+    ...hostCustodyFactStamps(
+      req.hostCookieCustody,
+      factRequestHeadersWithRawCookie(
+        factWireRequestHeaders(req, callerHeaders, plane),
+        raw?.requestCookie,
+        req.hostCookieCustody !== undefined,
+      ),
+      // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
+      { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),
     rawRequestBody: sentBody ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
