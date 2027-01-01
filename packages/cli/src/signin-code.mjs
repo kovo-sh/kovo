@@ -18,8 +18,8 @@ const KEY_SECRET_CHARS = 64
 /**
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {{ kind: 'key' } | { kind: 'failed', failure: SignInFailure } | { kind: 'none_waits' } | { kind: 'taken' }} CodeEnd
- *   `key`: OpenRouter gave a key for it; `none_waits`: no sign-in was there to take it, or its link ended first; `taken`: another setup has gone on with what
- *   became of it, and tells it
+ *   `key`: OpenRouter gave a key for it; `none_waits`: no sign-in was there to take it, or its link ended or a newer one took its place
+ *   first; `taken`: another setup has gone on with what became of it, and tells it
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<unknown>, err: (line: string) => void }} CodeCtx
  */
 
@@ -51,7 +51,7 @@ export async function submitSignInCode(ctx, home, code) {
   try {
     for (;;) {
       const state = signInNow(home, ctx.now())
-      if (state?.pid !== open.pid) return { kind: 'taken' }
+      if (state?.pid !== open.pid) return { kind: state?.kind === 'waiting' ? 'none_waits' : 'taken' }
       if (state.kind === 'saved' || state.kind === 'staged') return { kind: 'key' }
       const failure = listenerFailure(state)
       if (failure !== null) return failure.stage === 'link_ended' ? { kind: 'none_waits' } : { kind: 'failed', failure }
