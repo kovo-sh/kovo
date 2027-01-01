@@ -27,6 +27,7 @@ import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { settle } from '../helpers/ui-settle.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
@@ -143,7 +144,7 @@ function withDb<T>(path: string, fn: (db: DatabaseSync) => T): T {
   }
 }
 
-const ORIGINS = ['https://app.acme-cloud.example', 'https://api.acme-cloud.example']
+const ORIGINS = ['https://app.acme-cloud.localhost', 'https://api.acme-cloud.localhost']
 // Worker ids are UUIDs: `readWorkerSessionAction` validates them.
 const LIVE = 'a1a1a1a1-0000-4000-8000-00000000000a'
 const STALE = 'a1a1a1a1-0000-4000-8000-00000000000b'
@@ -254,7 +255,7 @@ function seedRun(dataDir: string, runId: string): Seeded {
       6,
       14,
       JSON.stringify([ORIGINS[0]]),
-      'Baseline capture · app.acme-cloud.example',
+      'Baseline capture · app.acme-cloud.localhost',
       'Capture baseline headers.',
       'Captured baseline.',
       started + 60_000,
@@ -269,7 +270,7 @@ function seedRun(dataDir: string, runId: string): Seeded {
       LIVE_TURNS,
       120,
       JSON.stringify([ORIGINS[1]]),
-      'Cross-tenant invoice differential check · api.acme-cloud.example',
+      'Cross-tenant invoice differential check · api.acme-cloud.localhost',
       'Compare member vs. sibling tenant invoice reads.',
       null,
       sessionBase,
@@ -284,7 +285,7 @@ function seedRun(dataDir: string, runId: string): Seeded {
       4,
       9,
       JSON.stringify([ORIGINS[0]]),
-      'Admin export CSRF boundary check · app.acme-cloud.example',
+      'Admin export CSRF boundary check · app.acme-cloud.localhost',
       'Check CSRF enforcement on the admin export.',
       null,
       started + 120_000,
@@ -429,8 +430,10 @@ describe('Workflow live transcript + worker activity (Playwright)', () => {
       await waitHydrated(page).catch(() => undefined)
       await page.getByLabel('Project name').fill('Live transcript fixture')
       await page.getByLabel('Sites').fill(ORIGINS.join('\n'))
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible' })

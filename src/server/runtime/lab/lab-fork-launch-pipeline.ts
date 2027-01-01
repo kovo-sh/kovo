@@ -253,7 +253,10 @@ async function runLaunchStages(
     launch.sampleRss(own)
     const releaseSensors = await deps.watchForkSensors(runId, containerName, signal)
     const coldRestart = bindForkColdRestart(
-      { docker, containerId, forkId, isolation, proxyDir: binding.proxyDir, port, health },
+      {
+        ...{ docker, containerId, forkId, isolation, siblings: s0.siblings },
+        ...{ proxyDir: binding.proxyDir, port, health },
+      },
       lifetime,
       signal => deps.watchForkSensors(runId, containerId, signal),
       releaseSensors,

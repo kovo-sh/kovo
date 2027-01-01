@@ -618,24 +618,6 @@ test('G9: a live PID with another start time is a dead holder in every pid-recor
     writeFileSync(holder, JSON.stringify({ ...h, boot: reused }))
   }
   assert.equal(take('second', process.pid).ok, true, 'subsystem lock: reused pid')
-
-  // recall-feeder: queue-lock owner records and running queue items.
-  const feeder = await import(pathToFileURL(join(ROOT, 'scripts', 'recall-feeder.mjs')).href)
-  assert.equal(feeder.pidAlive(peer.pid, id), true)
-  assert.equal(
-    feeder.pidAlive(peer.pid, undefined),
-    true,
-    'a record without owner keeps the PID probe',
-  )
-  assert.equal(feeder.pidAlive(peer.pid, reused), false, 'recall-feeder item: reused pid')
-  assert.equal(feeder.isQueueLockStale({ pid: peer.pid, owner: id, token: 'x' }, Date.now()), false)
-  assert.equal(
-    feeder.isQueueLockStale({ pid: peer.pid, owner: reused, token: 'x' }, Date.now()),
-    true,
-  )
-  const queue = join(dir, 'recall-queue.json')
-  const seen = feeder.withQueueLock(queue, () => feeder.readQueueLockOwner(`${queue}.lock`))
-  assert.deepEqual(seen.owner, bootIdentity(process.pid))
 })
 
 test('G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned', t => {

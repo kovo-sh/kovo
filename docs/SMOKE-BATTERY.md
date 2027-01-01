@@ -41,6 +41,9 @@ The former fourth `micro` cell (realism-suite #2/#3/#4 conversion micro-slice) w
 retired together with `benchmarks/realism-suite/` in Benchmarks v2 Phase 2b; its
 FP-trap corpus and zero-vuln trap now live in `tests/fixtures/fp-traps/`.
 
+The trap scan mounts the trap app's source, `tests/fixtures/fp-traps/orders-app/`, because every scan needs source. The model
+reads those files, so notes about the decoys belong in `zero-vuln.ts`, never there.
+
 The lift cell compares its run against
 `<snapshot-root>/baseline/<app>-seed<n>-white-box.json` (override with
 `--floor-scorecard`). Produce that baseline once with the deterministic floor:
