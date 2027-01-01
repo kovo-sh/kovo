@@ -32,6 +32,7 @@ import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
 import { startDispatch } from './lib/coord-backlog-drainer-launch.mts'
 import { finishedStreams } from './lib/coord-backlog-drainer-live-dag.mts'
+import { progressRecorder } from './lib/coord-backlog-drainer-progress.mts'
 import { quietDrops } from './lib/coord-backlog-drainer-timer.mts'
 import {
   backedOffIds,
@@ -44,12 +45,12 @@ import { proofGtBufferStarved } from './lib/value-stream-dbr-cohort.mts'
 import {
   applyPolicyCommand,
   drainerPolicyPath,
-  mergeQueueDepth,
   parseDrainerMode,
   readDrainerPolicy,
   warRoomAdmission,
 } from './lib/coord-backlog-drainer-policy.mts'
 import type { PolicyCommand } from './lib/coord-backlog-drainer-policy.mts'
+import { startsByItself } from './lib/coord-backlog-drainer-route.mts'
 import {
   drainerDrumLane,
   drainerPasses,
@@ -79,12 +80,13 @@ const USAGE =
   '         [--quiet]   (--quiet drops routine no-op events: blocked / held / skipped / backfill-yield)\n' +
   '       node scripts/coord-backlog-drainer.mts (--mode proof-gt-war-room|balanced|paused | --pause | --resume |\n' +
   '         --status) [--json]: set / show the policy in <state>/drainer-policy.json (a change wakes the\n' +
-  '         daemon; every tick rereads it). proof-gt-war-room plans proof-gt rows first, then p0 rows / approved waves,\n' +
-  '         skips every other row, and holds while the merge train has >= maxMergeQueueDepth (<= 2) tickets ahead.\n' +
+  '         daemon; every tick rereads it). proof-gt-war-room plans proof-gt rows first, then p0 rows / approved waves.\n' +
   '         The war room (and any mode whose Proof-GT buffer is 0) first clusters a newer ~/runs/proof-gt-rep12-latest\n' +
   '         .json (else proof-gt-latest.json) into rows (proof-gt-cluster-to-backlog; cursor <state>/drainer-state.json),\n' +
   '         and the war room then plans drum rows (proof-gt / recall / kernel-refactor) first, and\n' +
-  '         backfills c60 / qa / infra rows last while merge depth <= maxMergeQueueDepth and cluster headroom > 40%.\n' +
+  '         backfills every other p1 row last while cluster headroom > 40%.\n' +
+  '  Every open p0 / p1 pull row can start, whatever its track; p2 / p3 rows start only as jobs of an approved wave.\n' +
+  '  Inside a lane, a row that names a failing test on a local branch starts before one that does not.\n' +
   '  Admission follows live pool-scheduler headroom alone; --max-wip (or KOVO_DRAINER_MAX_WIP) is an optional operator\n' +
   '  coding-WIP ceiling (default: none). Coding WIP never counts gate / pre-enqueue / kernel-review leases.\n' +
   '  A --daemon writes <state>/coord-backlog-drainer.pid; SIGUSR1 or touching <state>/drainer-wake.stamp wakes it.\n' +
@@ -94,7 +96,7 @@ const USAGE =
   '  Fleet auto-saturator: lane 0 (recall) plans first, alone: approved waves of a `recall` / `recall-*` room, then\n' +
   '  open track=recall p0/p1 rows; the lanes below then plan against a fleet already reserving lane 0 streams.\n' +
   '  Lane 1 launches approved <state>/wave-ledger.json waves whose dependency waves landed on\n' +
-  '  KOVO_WAVE_LEDGER_MAIN_REF (default origin/main); lane 2 approved backlog tracks; lane 3 offloads slow-test /\n' +
+  '  KOVO_WAVE_LEDGER_MAIN_REF (default origin/main); lane 2 backlog rows; lane 3 offloads slow-test /\n' +
   '  adt-debt / port-optionality to local sol-fast; merge-failure-class rows rank last. Kernel streams run up to\n' +
   '  KOVO_DRAINER_KERNEL_CONCURRENCY (4).\n' +
   '  Self-reload: before every tick a --daemon lock holder compares its own loaded code (this script and\n' +
@@ -249,7 +251,7 @@ function runPolicy(
   process.chdir(REPO_DIR)
   const env = process.env
   const path = drainerPolicyPath(env)
-  const { stateDir, queue } = resolveFleetPaths({ env })
+  const { stateDir } = resolveFleetPaths({ env })
   const read =
     command.kind === 'status'
       ? readDrainerPolicy(path)
@@ -258,13 +260,11 @@ function runPolicy(
   // A live daemon rereads the policy on its next tick: wake it now rather than at its interval.
   if (command.kind !== 'status')
     signalDrainerWake({ stateDir, reason: `drainer-policy ${policy.mode}`, env })
-  const depth = mergeQueueDepth(queue)
-  const event = { status: 'policy', command: command.kind, path, ...read, mergeQueueDepth: depth }
+  const event = { status: 'policy', command: command.kind, path, ...read }
   io.stdout.write(
     json
       ? `${JSON.stringify(event)}\n`
-      : `policy mode=${policy.mode} resumeMode=${policy.resumeMode} maxMergeQueueDepth=` +
-          `${policy.maxMergeQueueDepth} mergeQueueDepth=${depth} (${read.source} ${path})\n`,
+      : `policy mode=${policy.mode} resumeMode=${policy.resumeMode} (${read.source} ${path})\n`,
   )
   return 0
 }
@@ -281,9 +281,12 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   const maxWip = opts.maxWip ?? targets.maxWip
   const { stateDir, backlog, dagRuns, redLock, queue: trainQueue } = resolveFleetPaths({ env })
   const log = (line: string) => io.stderr.write(`[coord-backlog-drainer] ${line}\n`)
-  const emit = (event: object, line: string) =>
-    (opts.quiet && quietDrops(event)) ||
-    io.stdout.write(opts.json ? `${JSON.stringify(event)}\n` : `${line}\n`)
+  const record = progressRecorder(stateDir, () => lock !== null, log)
+  const emit = (event: object, line: string) => {
+    record(event)
+    if (!(opts.quiet && quietDrops(event)))
+      io.stdout.write(opts.json ? `${JSON.stringify(event)}\n` : `${line}\n`)
+  }
   const blocked = (reason: string, detail: object = {}) =>
     emit(
       { status: 'blocked', reason, ...detail },
@@ -504,7 +507,6 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   }
 
   let lastHeld = '[]'
-  let lastSkipped = '[]'
   let lastDrum = ''
   const reportSkips = planSkipReporter(emit)
   const policyPath = drainerPolicyPath(env)
@@ -527,18 +529,13 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         { status: 'reconciled', reconciled, dryRun: lock === null },
         `reconciled merged claims to done: ${reconciled.map(r => `${r.id}@${r.sha.slice(0, 12)}`).join(', ')}`,
       )
-    // Operator policy, reread every tick: paused plans nothing; the war room holds behind a deep merge train.
+    // Operator policy, reread every tick: paused plans nothing.
     const { policy } = readDrainerPolicy(policyPath)
     if (policy.mode === 'paused') return void blocked('policy-paused', { policyPath })
-    if (policy.mode === 'proof-gt-war-room') {
-      const { maxMergeQueueDepth } = policy
-      const depth = mergeQueueDepth(trainQueue)
-      if (depth >= maxMergeQueueDepth)
-        return void blocked('merge-queue-depth', { mergeQueueDepth: depth, maxMergeQueueDepth })
-    }
     // Keep the drum buffer stocked (the war room always, other modes once the Proof-GT buffer is 0): cluster the
     // preferred-cohort replay (rep12, else legacy) when newer than its last synced stamp (idempotent, fail-safe).
-    if (policy.mode === 'proof-gt-war-room' || proofGtBufferStarved(items)) {
+    const buffer = items.filter(item => item.status !== 'open' || startsByItself(item))
+    if (policy.mode === 'proof-gt-war-room' || proofGtBufferStarved(buffer)) {
       const feed = autoFeedProofGt(env, { dryRun: lock === null })
       if (feed.kind === 'failed')
         log(`WARN proof-gt auto-feed failed (${feed.input}): ${feed.detail}`)
@@ -546,6 +543,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         emit({ status: 'proof-gt-autofeed', ...feed }, `proof-gt-autofeed ${JSON.stringify(feed)}`)
       if (feed.kind === 'fed' && feed.added > 0) items = readBacklog(backlog)
     }
+    const startable = items.filter(startsByItself)
     // One fleet probe per tick, shared by the lane headroom, planWave, and the backfill.
     let probed: Promise<readonly ProbedNode[]> | null = null
     const probe = () => (probed ??= probeFleetNodes(env))
@@ -567,30 +565,20 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     // after them against a fleet that already reserves Lane 0's streams (leases, WIP, and headroom).
     const lane0 = new Set([
       ...waveFeed.ready.filter(r => recallWaves.has(r.wave)).map(r => r.stream),
-      ...items
-        .filter(item => item.status === 'open' && item.urgency === 'pull' && isRecallLane0(item))
-        .map(item => item.id),
+      ...startable.filter(isRecallLane0).map(item => item.id),
     ])
-    // War room: drum rows plan first, alone; then p0 rows and approved waves; then gated c60/qa/infra backfill.
+    // War room: drum rows plan first, alone; then p0 rows and approved waves; then the other p1 rows as gated backfill.
     const warRoom =
       policy.mode === 'proof-gt-war-room'
         ? warRoomAdmission(
-            items,
+            startable,
             waveFeed.ready.map(r => r.stream),
           )
         : null
-    if (warRoom !== null && JSON.stringify(warRoom.skipped) !== lastSkipped) {
-      lastSkipped = JSON.stringify(warRoom.skipped)
-      if (warRoom.skipped.length)
-        emit(
-          { status: 'war-room-skipped', skipped: warRoom.skipped },
-          `war-room-skipped ${lastSkipped}`,
-        )
-    }
     // Drum: open rows feeding the active value-stream-drum.json drum plan after war room / recall, before main.
-    const drumLane = drainerDrumLane(items, env)
+    const drumLane = drainerDrumLane(startable, env)
     lastDrum = reportDrumLane(drumLane, lastDrum, emit)
-    // War-room c60 / qa / infra backfill plans last, only into gated spare capacity.
+    // War-room backfill plans last, only into gated spare capacity.
     const passes = [
       ...drainerPasses(warRoom, lane0, drumLane.ids),
       ...(warRoom?.backfill.size
@@ -609,13 +597,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         const nodes = await probe()
         const reserved = passFleet.unleased.map(job => job.demand)
         const inflight = liveInflight({ nodes, snapshot: passFleet.pool, reserved, now })
-        const clusterHeadroom = clusterHeadroomRatio(nodes, inflight)
-        const depth = mergeQueueDepth(trainQueue)
-        const gate = spareCapacityGate({
-          mergeQueueDepth: depth,
-          maxMergeQueueDepth: policy.maxMergeQueueDepth,
-          clusterHeadroom,
-        })
+        const gate = spareCapacityGate(clusterHeadroomRatio(nodes, inflight))
         if (gate.kind === 'yield')
           return void emit(
             { status: 'backfill-yield', ...gate },
@@ -624,7 +606,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       }
       // Each pass keeps its own streams in both feeds: backlog rows and the lane-1 wave jobs (`waveFeed`).
       const plan = await planWave(
-        items.filter(item => keep(item.id)),
+        startable.filter(item => keep(item.id)),
         passFleet,
         { ...config, waveFeed: { ...waveFeed, ready: waveFeed.ready.filter(r => keep(r.stream)) } },
       )
@@ -745,7 +727,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         const message = err instanceof Error ? err.message : String(err)
         exitCode = 1
         io.stderr.write(`coord-backlog-drainer: ${message}\n`)
-        if (opts.json) emit({ status: 'error', message }, message)
+        ;(opts.json ? emit : record)({ status: 'error', message }, message)
       }
       if (!opts.daemon || stopping.signal.aborted) break
       sweep?.maybeSweep()

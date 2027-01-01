@@ -608,7 +608,7 @@ export function pruneStaleMergeNoise(
   return { items: result.length ? next : null, result }
 }
 
-const filesMeet = (a: string, b: string): boolean =>
+export const filesMeet = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
 
 /**

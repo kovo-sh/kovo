@@ -172,11 +172,7 @@ describe("drainer backfill gate counts this tick's unleased starting waves", () 
     const reserved = Array.from({ length: starting }, () => REMOTE_DEMAND)
     const inflight = liveInflight({ nodes, snapshot: empty, reserved, now })
     const clusterHeadroom = clusterHeadroomRatio(nodes, inflight)
-    const decision = spareCapacityGate({
-      mergeQueueDepth: 0,
-      maxMergeQueueDepth: 4,
-      clusterHeadroom,
-    })
+    const decision = spareCapacityGate(clusterHeadroom)
     return { inflight, clusterHeadroom, decision }
   }
 

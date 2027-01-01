@@ -4,7 +4,7 @@
  * `<gate state>/value-stream-drum.json`; the merge train's drum lane already reads it through
  * merge-train-drum.mts `readActiveDrum`, and the drainer reads the very same file through the same reader.
  *
- * Every tick, open `pull` backlog rows on a track feeding the active drum's funnel stage
+ * Every tick, open p0 / p1 `pull` backlog rows on a track feeding the active drum's funnel stage
  * (value-stream-funnel.mts `funnelStageTracks`) plan in their own `drum` pass after the war-room / recall lanes and
  * before the main lane, alongside the operator's drainer-policy.json (war-room admission still applies). No active
  * drum (missing / unreadable / bad-version file, `activeDrum: null`) or a drum id no funnel stage owns plans no drum
@@ -25,7 +25,7 @@ export type DrainerDrum =
 export interface DrainerDrumLane {
   readonly drum: DrainerDrum
   readonly path: string
-  /** Open pull rows on a drum track: the drum pass's backlog streams (empty without an active drum). */
+  /** Startable rows on a drum track: the drum pass's backlog streams (empty without an active drum). */
   readonly ids: ReadonlySet<string>
 }
 
@@ -38,16 +38,12 @@ export function readDrainerDrum(env: NodeJS.ProcessEnv): DrainerDrum {
 }
 
 export function drainerDrumLane(
-  items: readonly Pick<BacklogItem, 'id' | 'track' | 'status' | 'urgency'>[],
+  startable: readonly Pick<BacklogItem, 'id' | 'track'>[],
   env: NodeJS.ProcessEnv,
 ): DrainerDrumLane {
   const drum = readDrainerDrum(env)
   const tracks = new Set(drum.kind === 'active' ? drum.tracks : [])
-  const ids = new Set(
-    items
-      .filter(i => i.status === 'open' && i.urgency === 'pull' && tracks.has(i.track))
-      .map(i => i.id),
-  )
+  const ids = new Set(startable.filter(i => tracks.has(i.track)).map(i => i.id))
   return { drum, path: drumStatePath(env), ids }
 }
 
