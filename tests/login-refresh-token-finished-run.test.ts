@@ -31,7 +31,12 @@ async function renewingRuns(t: TestContext, runs: readonly string[]) {
   })
   const { id } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'alice', roleLabel: 'Member' },
-    ...{ originAllowlist: [APP], authKind: 'login', secret: 'MemberPassword!42', canaryMarkers: [] },
+    ...{
+      originAllowlist: [APP],
+      authKind: 'login',
+      secret: 'MemberPassword!42',
+      canaryMarkers: [],
+    },
     loginConfig: {
       ...{ adapter: 'json', email: 'alice@app-a.example', loginUrl: `${APP}/api/login` },
       ...{ tokenJsonPath: 'access_token', refreshUrl: `${APP}/api/refresh` },
@@ -47,7 +52,10 @@ async function renewingRuns(t: TestContext, runs: readonly string[]) {
         await held.promise
       }
       const n = isLogin ? 1 : 2
-      return Response.json({ access_token: `opaque-access-${n}`, refresh_token: `opaque-refresh-${n}` })
+      return Response.json({
+        access_token: `opaque-access-${n}`,
+        refresh_token: `opaque-refresh-${n}`,
+      })
     },
   })
   t.after(() => {
@@ -93,7 +101,10 @@ test('twin: a run that still goes on gets the token of that answer, and takes it
 })
 
 test('a run that ended while it waited for the renewal of another run owns nothing afterwards', async () => {
-  const key = personaRefreshFlightKey('json', { id: 'p', secretPath: `/vault/${randomUUID()}.json` })
+  const key = personaRefreshFlightKey('json', {
+    id: 'p',
+    secretPath: `/vault/${randomUUID()}.json`,
+  })
   const [first, second] = [`run-${randomUUID()}`, `run-${randomUUID()}`]
   const held = Promise.withResolvers<void>()
   const join = (runId: string, task: () => Promise<void>) =>
@@ -105,7 +116,11 @@ test('a run that ended while it waited for the renewal of another run owns nothi
   held.resolve()
   await Promise.all([one, two])
   await settled()
-  assert.equal(latestPersonaRefreshToken(key, null), 'opaque-refresh-1', 'the first run still owns it')
+  assert.equal(
+    latestPersonaRefreshToken(key, null),
+    'opaque-refresh-1',
+    'the first run still owns it',
+  )
   runAllRunDisposers(first)
   assert.equal(latestPersonaRefreshToken(key, null), null)
 })
