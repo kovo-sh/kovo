@@ -92,14 +92,7 @@ export function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
       /* ignore */
     }
   }
-  try {
-    const project = (
-      deps.storage as { project?: (id: string) => { seeds?: readonly string[] } | undefined }
-    ).project?.(deps.run.projectId)
-    for (const seed of project?.seeds ?? []) add(seed)
-  } catch {
-    /* minimal mock store */
-  }
+  for (const seed of deps.storage.project(deps.run.projectId).seeds) add(seed)
   const approved = new Set(deps.run.approved ?? [])
   const cands = (deps.run.candidates ?? []).filter(c => approved.size === 0 || approved.has(c.id))
   for (const origin of cands.map(c => c.origin).sort()) add(origin)

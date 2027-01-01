@@ -67,17 +67,18 @@ export type StreamFaultCode =
   | 'invalid_frame'
   | 'event_mismatch'
   | 'integrity_violation'
+  | 'frame_observer_failed'
 
 /**
- * A stream Kovo itself refused (size limit, undecodable frame, sanitizer integrity). It is not a transport drop:
- * re-sending the same request would pay for the same refusal, so it is never retried.
+ * A stream Kovo itself refused (size limit, undecodable frame, sanitizer integrity, a frame its observer threw on).
+ * It is not a transport drop: re-sending the same request would pay for the same refusal, so it is never retried.
  */
 export class StreamFault extends Error {
   readonly retryable = false
   readonly code: StreamFaultCode
 
-  constructor(code: StreamFaultCode, message: string) {
-    super(message)
+  constructor(code: StreamFaultCode, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'StreamFault'
     this.code = code
   }

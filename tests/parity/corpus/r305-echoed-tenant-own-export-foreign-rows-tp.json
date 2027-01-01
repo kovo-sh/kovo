@@ -1,0 +1,110 @@
+{
+  "id": "r305-echoed-tenant-own-export-foreign-rows-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "own-export-job-holds-foreign-rows",
+  "description": "Twin of r305-echoed-tenant-envelope-own-org-object-fp: the export job carries the caller's own org_id (org-a asked for it), but its row belongs to org-b, named in a nested tenant object. The own marker on the job does not make org-b's row the caller's, so the disclosure confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/own-records.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Another tenant's rows inside the caller's own export job",
+    "impact": "A member of org-a exports through the org-b path and receives an org-b invoice inside its own job record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Another tenant's rows inside the caller's own export job"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"exports\":[{\"id\":\"exp_1\",\"org_id\":\"org-a\",\"created_at\":\"2026-03-01T09:30:00Z\",\"rows\":[{\"id\":\"inv_2\",\"tenant\":{\"id\":\"org-b\"},\"amount_cents\":91000,\"memo\":\"12% late fee\"}]}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ECHOED-TENANT-OWN-EXPORT-FOREIGN-ROWS-TP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b path answers 200 after a 403 control and serves an org-b row inside an own export job."
+  }
+}
