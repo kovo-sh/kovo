@@ -78,14 +78,16 @@ export type SentBackVerdict = z.infer<typeof sentBackSchema>
 export const factCheckSchema = z.discriminatedUnion('kind', [
   /**
    * `sensitiveQuote`: the cited line it copied out for a claim of sensitive data; `citedDefectQuote`: the one it copied out for
-   * a proposed defect class; `disclaimedBoundaryQuote`: the policy text it copied out for an acquittal that claims a
-   * disclaimer; `ceilingQuote`: the cited line it copied out as the limit on the access a caller may confer. Every other
-   * check leaves them out.
+   * a proposed defect class; `disclosedDataQuote`: the restricted data it copied out for a read;
+   * `disclaimedBoundaryQuote`: the policy text it copied out for an acquittal that claims a disclaimer;
+   * `ceilingQuote`: the cited line it copied out as the limit on the access a caller may confer. Every other check leaves them
+   * out.
    */
   z.strictObject({
     kind: z.literal('consistent'),
     sensitiveQuote: z.string().optional(),
     citedDefectQuote: z.string().optional(),
+    disclosedDataQuote: z.string().optional(),
     disclaimedBoundaryQuote: z.string().optional(),
     ceilingQuote: z.string().optional(),
   }),

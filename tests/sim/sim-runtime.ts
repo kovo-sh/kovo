@@ -14,6 +14,7 @@
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
+import { Worker } from 'node:worker_threads'
 import { type HostRuntime, hostRuntimeOver } from '../../src/server/core/fx/host-runtime.ts'
 import { DeterministicScheduler, InvariantFailure, mulberry32 } from './stateful-sim.ts'
 
@@ -97,6 +98,59 @@ function resourcesBeyond(baseline: ReadonlyMap<string, number>): {
   return beyond
 }
 
+/** Worker threads that are running and hold the process open. A pool unrefs an idle one, so it is not work in flight. */
+const heldThreads = new Set<Worker>()
+const unrefedThreads = new WeakSet<Worker>()
+let threadsWatched = false
+
+/**
+ * Count live worker threads, which `process.getActiveResourcesInfo()` never lists: without this a scan that waits for one
+ * (the code graph parses source in a thread) reads as deadlocked, or virtual time moves past it. Installed once per
+ * process; a thread started before the first scan stays uncounted.
+ */
+function watchThreads(): void {
+  if (threadsWatched) return
+  threadsWatched = true
+  const { ref, unref } = Worker.prototype
+  Worker.prototype.ref = function (this: Worker): void {
+    unrefedThreads.delete(this)
+    Reflect.apply(ref, this, [])
+  }
+  Worker.prototype.unref = function (this: Worker): void {
+    unrefedThreads.add(this)
+    Reflect.apply(unref, this, [])
+  }
+  // Emitted one tick after the constructor: an `unref` right behind it is already recorded.
+  process.on('worker', worker => {
+    heldThreads.add(worker)
+    worker.once('exit', () => heldThreads.delete(worker))
+  })
+}
+
+const threadsInFlight = (): boolean => [...heldThreads].some(w => !unrefedThreads.has(w))
+
+/** Process groups the host's reaper saw alive when it last looked. */
+const dyingGroups = new Set<number>()
+let reaperWatched = false
+
+/**
+ * Count a killed process group as work in flight until it is gone. The reaper (`disposable-handles.ts#groupExited`) asks with
+ * signal 0 and sleeps on a real timer in between: a scan that ends while a child still runs would read as deadlocked.
+ * Installed once per process.
+ */
+function watchReaper(): void {
+  if (reaperWatched) return
+  reaperWatched = true
+  const { kill } = process
+  process.kill = (pid, signal) => {
+    if (pid >= 0 || signal !== 0) return Reflect.apply(kill, process, [pid, signal])
+    dyingGroups.delete(pid) // a group that is gone throws below
+    const alive = Reflect.apply(kill, process, [pid, signal])
+    dyingGroups.add(pid)
+    return alive
+  }
+}
+
 const countByName = (names: readonly string[]): ReadonlyMap<string, number> => {
   const counts = new Map<string, number>()
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -169,7 +223,7 @@ export function createSimRuntime(seed: number): SimRuntime {
       await (busy ? blockingTurn() : eventLoopTurn())
       stats.turns += 1
       const { timers, others } = resourcesBeyond(baseline)
-      busy = others > 0
+      busy = others > 0 || threadsInFlight() || dyingGroups.size > 0
       if (busy) stats.busyTurns += 1
       idleTurns = busy ? 0 : idleTurns + 1
       if (idleTurns === QUIESCENT_TURNS && timers !== attributed.size)
@@ -220,6 +274,8 @@ export function createSimRuntime(seed: number): SimRuntime {
       openProcessStreams()
       baseline = countByName(process.getActiveResourcesInfo())
       installSyncFsPromises()
+      watchThreads()
+      watchReaper()
       openScans += 1
       let result: { readonly value: T } | null = null
       try {

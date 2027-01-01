@@ -59,7 +59,11 @@ import {
   specId,
   type StaticCheckSpec,
 } from './static-check-specs.mts'
-import { STATIC_LANE_CONCURRENCY, staticCheckLanes } from './static-check-lanes.mts'
+import {
+  STATIC_LANE_CONCURRENCY,
+  STATIC_LANE_HEAP_ARG,
+  staticCheckLanes,
+} from './static-check-lanes.mts'
 import { hostParked } from './host-parked.mts'
 import { KERNEL_GUARD_CHECK_IDS, KERNEL_GUARD_SUITES } from './pre-enqueue-guard-suites.mts'
 
@@ -289,9 +293,10 @@ export function startPreEnqueueStaticRatchets(
   }))
   const runnerArgs = ['--specs', join(root, 'specs.tsv'), '--log-dir', logs]
   const timeout = ['--check-timeout-ms', String(CHECK_TIMEOUT_MS)]
+  const laneNode = [process.execPath, STATIC_LANE_HEAP_ARG]
   const steps: Array<{ dir: string; argv: string[] }> = lanes.map(({ k, dir }) => ({
     dir,
-    argv: [process.execPath, RUNNER, ...runnerArgs, '--shard', `${k}/${n}`, ...timeout],
+    argv: [...laneNode, RUNNER, ...runnerArgs, '--shard', `${k}/${n}`, ...timeout],
   }))
   if (request) {
     const paths = request.paths.flatMap(p => ['--path', p])

@@ -20,6 +20,15 @@ export interface StaticCheckShard {
 export const STATIC_LANE_CONCURRENCY = 4
 
 /**
+ * Node argument of every lane process (`gate-static.sh` passes the same one). A lane keeps the parsed trees its checks
+ * share: on 2027-01-01 the lane with the repo invariants needed 4.5-5.5 GB on main, above Node's default heap limit
+ * (about 4.3 GB), and every pre-enqueue check ended without a verdict (SIGABRT). On the command line it also wins over
+ * a smaller heap inherited through NODE_OPTIONS.
+ */
+// kovo-cap: physical:static_lane_heap (raises V8's default heap limit; worker-gate.sh gives tsc the same 8 GB at most)
+export const STATIC_LANE_HEAP_ARG = '--max-old-space-size=8192'
+
+/**
  * Wall time of each check, by check id: the mean of a run alone and a run in one process with every other check (shared
  * parses), on a pool worker, 2026-12-31. A check declared in several parts (`--shard`) is listed with the time of its
  * slowest part, and each of its registry rows weighs that much.
