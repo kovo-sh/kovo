@@ -223,7 +223,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], unsent_source_reads: [{op, origin}], ' +
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}]}], unsent_source_reads: [{op, origin}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], ' +
@@ -244,6 +244,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
+      "siblingReadOwners: who a read on the same path served whose object, by the owner's canary in the body, whatever was " +
+      'proved on that read; it does not say the write reaches that object; siblingWrites in kovo-board open: on a row with ' +
+      'servedOwners, each open write on its path and the statuses it drew; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +

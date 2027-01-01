@@ -72,7 +72,7 @@ function surface() {
                 [
                   `${i.row.method} ${i.row.pathTemplate}`,
                   i.row.personaCoverage,
-                  i.sibling2xxPersonas,
+                  i.row.sibling2xxPersonas,
                 ],
               ]
             : [],
@@ -204,8 +204,8 @@ describe('a write refused for its input', () => {
     s.source('PUT /notes/:id')
     s.hop('GET /notes/7', 'cy', 200)
     s.hop(OP, 'bob', 403)
-    const { row, sibling2xxPersonas } = s.row('PUT /notes/:id')
-    assert.deepEqual([row.personaCoverage, sibling2xxPersonas], ['unserved', ['cy']])
+    const { row } = s.row('PUT /notes/:id')
+    assert.deepEqual([row.personaCoverage, row.sibling2xxPersonas], ['unserved', ['cy']])
   })
 })
 
