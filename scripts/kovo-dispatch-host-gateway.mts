@@ -11,7 +11,7 @@
  * forwarding, no ~/.ssh/rc. Prepend `from="<node-ip>",` to pin the source address too.)
  *
  * Per request: read ONE JSON request from stdin (<= RELAY_ENVELOPE_MAX_BYTES), validate it with the shared
- * allowlist validator, materialize the carried prompt / DAG files under `~/.cache/kovo/node-dispatch/<reqId>/`
+ * allowlist validator, materialize the carried prompt / DAG / attached files under `~/.cache/kovo/node-dispatch/<reqId>/`
  * (dir 0700, files 0600; never /tmp), then spawn `scripts/kovo-dispatch.mjs` on the host with execFile
  * semantics (no shell) and `KOVO_DISPATCH_GATEWAY_ACTIVE=1` + the node's `KOVO_ROOM_ID`. Host pool placement,
  * leases, quota lanes, agy node registry and the merge train are the host dispatcher's own; stdout is the
@@ -57,6 +57,7 @@ import {
 } from './lib/dispatch-from-node.mts'
 import { validateRelayRequest, type RelayRequest } from './lib/dispatch-from-node.mts'
 import { RELAY_OUT_MAX_BYTES, formatGatewayOutLine } from './lib/dispatch-from-node.mts'
+import { isRelayAttachmentName, materializeAttachment } from './lib/dispatch-relay-attachments.mts'
 import type { RelayRepoName } from './lib/dispatch-from-node.mts'
 import { APPEND_FLAG, dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
 import { readDagRunDir } from './lib/dag-run-dir-reap.mts'
@@ -140,14 +141,23 @@ function sweepRequestDirs(root: string, env: Env, say: (l: string) => void): voi
   }
 }
 
-/** Write the carried files into a fresh 0700 request dir (named by this gateway's pid) and return it. */
+/**
+ * Write the carried files into a fresh 0700 request dir (named by this gateway's pid) and return it. A refused
+ * attachment removes the dir again and throws RelayRejectError.
+ */
 function materialize(req: RelayRequest, root: string): { reqId: string; dir: string } {
   const reqId = `${process.pid}-${randomUUID()}`
   const dir = join(root, reqId)
   mkdirSync(dir, { mode: 0o700 })
   chmodSync(dir, 0o700) // independent of the umask
-  for (const f of req.files)
-    writeFileSync(join(dir, f.name), f.content, { mode: 0o600, flag: 'wx' })
+  try {
+    for (const f of req.files)
+      if (isRelayAttachmentName(f.name)) materializeAttachment(f, dir, RelayRejectError)
+      else writeFileSync(join(dir, f.name), f.content, { mode: 0o600, flag: 'wx' })
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true })
+    throw err
+  }
   return { reqId, dir }
 }
 
@@ -214,18 +224,20 @@ async function readRequest(stdin: NodeJS.ReadableStream): Promise<unknown> {
 /** Gateway main: one request in, one host dispatcher run out; resolves to the exit code. */
 export async function runGateway(env: Env = process.env): Promise<number> {
   const say = (l: string) => process.stderr.write(`${l}\n`)
+  const root = nodeDispatchRoot()
   let req: RelayRequest
+  let placed: { reqId: string; dir: string }
   try {
     req = validateRelayRequest(await readRequest(process.stdin))
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    sweepRequestDirs(root, env, say)
+    placed = materialize(req, root)
   } catch (err) {
     if (!(err instanceof RelayRejectError)) throw err
     say(`${PRE} error: ${err.message}`)
     return RELAY_REJECT_EXIT_CODE
   }
-  const root = nodeDispatchRoot()
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  sweepRequestDirs(root, env, say)
-  const { reqId, dir } = materialize(req, root)
+  const { reqId, dir } = placed
   const isAppend = req.argv.includes(APPEND_FLAG)
   say(
     `${PRE} relay req=${reqId} node=${req.origin.node} room=${req.origin.room} max_bytes=${RELAY_ENVELOPE_MAX_BYTES}`,

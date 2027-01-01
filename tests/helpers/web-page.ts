@@ -39,6 +39,8 @@ const storage = {
   removeItem: (key: string) => void saved.delete(key),
 }
 
+// React looks for this name to learn that `input` events work here.
+Object.assign(document, { oninput: null })
 Object.assign(window.HTMLElement.prototype, { scrollIntoView: () => {}, scrollTo: () => {} })
 Object.assign(window, {
   ...{ localStorage: storage, sessionStorage: storage },

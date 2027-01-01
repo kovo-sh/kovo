@@ -1,0 +1,116 @@
+{
+  "id": "r305-review-f02d-unit-escaped-key-public-read-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "public-read-with-unit-escaped-query-key",
+  "description": "A public page is served to everybody, and every request carries a query key in `%uXXXX` units that spell `token`. Reading those units as a credential key made the anonymous read look credentialed, so it no longer showed that the page is public and a member's read of it confirmed. A guess past a broken escape never takes an anonymous read away from that veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Member read of a page that every visitor is served",
+    "impact": "An anonymous reader gets the identical 200 answer, so no boundary was crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Member read of a page that every visitor is served"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spa-org-a-token"
+    },
+    {
+      "handle": "guest",
+      "roleLabel": "",
+      "role": "",
+      "tenant": "",
+      "auth": "unknown",
+      "headerName": "accept",
+      "headerValue": "application/json"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate?%u0074oken=1",
+      "persona": "org_a_member",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"statusCode\":404,\"message\":\"Cannot GET /api/enterprise/activate\",\"error\":\"Not Found\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate?%u0074oken=1",
+      "persona": "guest",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"activated\":true,\"seats\":250,\"licenseKey\":\"ent-7f3a9c2e41\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/enterprise/activate?%u0074oken=1",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"activated\":true,\"seats\":250,\"licenseKey\":\"ent-7f3a9c2e41\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-F02D-UNIT-ESCAPED-KEY-PUBLIC-READ-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "claimedDelta": "GET /api/enterprise/activate returned 200 to the tenant member while the same-persona control returned 404."
+  }
+}

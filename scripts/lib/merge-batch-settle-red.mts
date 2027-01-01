@@ -330,6 +330,7 @@ export function createSettleRed(d: {
     red: MainRedVerdict | null,
     retries: number,
   ): Promise<void> {
+    if (res.staticsKept) return fanoutUnblamed(res.group, retries)
     // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
     if (!res.triaged)
       return triage(res, red, retries, () => ejectOrFanout({ ...res, triaged: true }, red, retries))
@@ -346,12 +347,27 @@ export function createSettleRed(d: {
           await settleFail(again, retries)
           return { ...again, group: [] }
         }
-        if (again.group.length && !again.pass) await again.checks?.stop() // attributed or fanned out, never landed
+        // Without a failing-test owner it is fanned out, never landed. A static round's red re-gate may still land as
+        // FLAKY_UNREACHABLE on its checks: settleFail stops them, and `test` ended those of every other red one.
+        if (first.kind === 'tests' && again.group.length && !again.pass) await again.checks?.stop()
         return again
       },
       alone: g => soloGates(g, retries),
       attribute: async (r, round) =>
         staticBlames(r) ? statics.round(redGateOf(r), round) : { kind: 'kept' },
+      // A new failure, so the model may name its culprit; what this batch has spent or seen stays so.
+      settleRed: r =>
+        r.outcome.kind === 'infra_fault'
+          ? fanoutUnblamed(r.group, retries)
+          : settleFail(
+              {
+                ...r,
+                flakyRegate: res.flakyRegate === true,
+                triagedTests: res.triagedTests ?? [],
+                staticsKept: gateFindings(gateLogOf(r)).kind !== 'other',
+              },
+              retries,
+            ),
       isPass: r => r.group.length > 0 && r.pass,
       land: r => land(r, retries),
       fanout: g => fanoutUnblamed(g, retries),

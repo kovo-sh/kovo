@@ -24,7 +24,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { HARDENED_NODE_FLAGS } from './helpers/kovo-server.ts'
-import { isScanTargetOrigin } from '../src/domain/project-inputs.ts'
+import { isScanTargetOrigin, newProject } from '../src/domain/project-inputs.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -34,6 +34,7 @@ const wire = await load('src/wire.mjs')
 const setupState = await load('src/setup-state.mjs')
 const { isLabOrigin } = await load('src/lab-origin.mjs')
 const { resolveChoice } = await load('src/app-pick.mjs')
+const { registerRunningApp } = await load('src/setup-app.mjs')
 
 const TOKEN = 'a'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
@@ -355,6 +356,39 @@ test('setup takes the URL of an app on this computer, and of no other', async ()
   const refused = await pick(STAGING)
   assert.equal(refused.kind, 'invalid')
   assert.match(refused.reason, /is not on this computer, and Kovo tests no live app/)
+})
+
+test('the server takes the project of every running app that setup takes', async t => {
+  const fake = await fakeKovo(t)
+  const created: unknown[] = []
+  // The validator of the real server function, so a request it refuses fails here too.
+  fake.handlers.createProject = data => {
+    const { seeds, environment } = newProject.parse(data)
+    created.push({ seeds, environment })
+    return { id: PROJECT_ID }
+  }
+  const conn = { url: fake.url, origin: fake.url, token: TOKEN }
+  const origins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:8080',
+    'https://127.0.0.1:8443',
+    'http://[::1]:3000',
+    'http://web.app-a.localhost:3000',
+    'http://app-a-web:3000',
+  ]
+  for (const url of origins) {
+    const choice = await resolveChoice({}, { kind: 'running_url', url })
+    assert.equal(choice.kind, 'resolved', url)
+    assert.deepEqual(
+      await registerRunningApp({ env: {} }, conn, choice.app.origin),
+      { kind: 'registered', projectId: PROJECT_ID },
+      url,
+    )
+  }
+  assert.deepEqual(
+    created,
+    origins.map(origin => ({ seeds: [origin], environment: 'local-lab' })),
+  )
 })
 
 test('a run may scan loopback and lab names, with no environment switch, and nothing else; the CLI has the same rule', () => {

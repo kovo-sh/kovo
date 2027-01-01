@@ -13,11 +13,14 @@
  * A file that is stuck and still waits for cores (it left busy processes behind on a loaded host) meets the caller's
  * outer wall stop.
  *
+ * The text of a stop by this clock also says what the file's threads were doing just then and how much CPU time the file
+ * had used on the clock, so a busy file, a blocked one and one that waits for an event can be told apart.
+ *
  * The clock starts at the first poll, so a file that ends before it costs no `/proc` scan, and a warm process never
  * brings along the waits of the files it ran before.
  */
-import { hostSystem } from './host-counters.mts'
-import { groupPids, threadWaits } from './proc-tree-cpu.mts'
+import { hostSystem, TICKS_PER_SEC } from './host-counters.mts'
+import { groupTicks, lookAtThreads, threadWaits } from './proc-tree-cpu.mts'
 
 /** The limits of one warm file: `stuckMs` on the file's own clock, `wallMs` is the outer stop. */
 export interface FileLimits {
@@ -45,13 +48,39 @@ function waitsUnknown(why: string): null {
   return null
 }
 
-function readWaits(pgid: number, maxAgeMs: number): Map<number, number> | null {
+/** One poll of the file's processes: clock ticks per pid, and ns waited for a core per thread. */
+interface Poll {
+  readonly ticks: ReadonlyMap<number, number>
+  readonly waits: ReadonlyMap<number, number>
+}
+
+function readPoll(pgid: number, maxAgeMs: number, procRoot: string): Poll | null {
   try {
     if (hostSystem() === 'darwin') return waitsUnknown('not known here (macOS keeps none)')
-    return threadWaits(groupPids(pgid, maxAgeMs))
+    const ticks = groupTicks(pgid, maxAgeMs, procRoot)
+    return { ticks, waits: threadWaits(ticks.keys(), procRoot) }
   } catch (err) {
     return waitsUnknown(`unreadable (${(err as Error).message})`)
   }
+}
+
+const sum = (ticks: ReadonlyMap<number, number>): number =>
+  [...ticks.values()].reduce((a, b) => a + b, 0)
+
+/**
+ * A name from `/proc` as one word: a process may call itself anything, and the readers of a gate log take a bare `tsc` or
+ * `lint` in it for a failed check.
+ */
+const commandWord = (name: string): string => `cmd_${name.replace(/\W/g, '_')}`
+
+/** ` [threads: ...]` for the text of a stop, or '' when no thread can be read. */
+function threadsClause(pids: Iterable<number>, cpuTicks: number, procRoot: string): string {
+  const look = lookAtThreads(pids, procRoot)
+  if (look === null) return ''
+  const inD = look.blocked.map(b => `${b.n} ${commandWord(b.command)} at ${b.at}`).join(', ')
+  const rest = inD === '' ? `none in D, ${look.asleep} asleep` : `in D: ${inD}`
+  const cpu = (cpuTicks / TICKS_PER_SEC).toFixed(1)
+  return ` [threads: ${look.runnable} runnable, ${rest}; ${cpu}s CPU]`
 }
 
 /** Ms the threads of `next` waited since `prev`; one that is new, or reuses an ended thread's id, started from zero. */
@@ -66,29 +95,35 @@ function waitedMs(prev: ReadonlyMap<number, number>, next: ReadonlyMap<number, n
 
 /**
  * Watch the file that starts now in process group `pgid`; `onStuck` is called at most once. The returned function stops
- * the watch and says what the clock shows; the time since the last poll counts whole.
+ * the watch and says what the clock shows; the time since the last poll counts whole. `procRoot` is for tests.
  */
 export function watchStuckFile(
   pgid: number,
   stuckMs: number,
   onStuck: (stop: FileStop) => void,
+  procRoot = '/proc',
 ): () => number {
   const pollMs = Math.min(1000, Math.max(20, Math.floor(stuckMs / 8)))
   let polledAt: number | null = null
-  let waits: Map<number, number> | null = null
+  let last: Poll | null = null
+  let cpuTicks = 0
   let clockMs = 0
   const timer = setInterval(() => {
     const now = performance.now()
     const elapsed = now - (polledAt ?? now)
-    const next = readWaits(pgid, pollMs / 2)
-    const waited = waits === null || next === null ? 0 : waitedMs(waits, next)
+    const next = readPoll(pgid, pollMs / 2, procRoot)
+    const waited = last === null || next === null ? 0 : waitedMs(last.waits, next.waits)
+    // A process that left the tree takes its ticks with it: no growth then, never less than before.
+    if (last !== null && next !== null) cpuTicks += Math.max(0, sum(next.ticks) - sum(last.ticks))
     clockMs += elapsed - Math.min(elapsed, waited)
     polledAt = now
-    waits = next ?? waits
+    last = next ?? last
     if (clockMs < stuckMs) return
     clearInterval(timer)
-    const text = `${stuckMs / 1000}s limit that leaves out waits for a core`
-    onStuck(next === null ? wallStop(stuckMs) : { limitMs: stuckMs, text })
+    if (next === null) return onStuck(wallStop(stuckMs))
+    const threads = threadsClause(next.ticks.keys(), cpuTicks, procRoot)
+    const text = `${stuckMs / 1000}s limit that leaves out waits for a core${threads}`
+    onStuck({ limitMs: stuckMs, text })
   }, pollMs)
   return () => {
     clearInterval(timer)

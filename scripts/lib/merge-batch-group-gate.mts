@@ -72,6 +72,8 @@ export interface GroupGate {
   readonly flakyRegate?: boolean
   readonly triaged?: boolean
   readonly triagedTests?: readonly string[]
+  /** Set on a static-only red re-gate whose attribution round named nobody: it splits, the checks never re-run for it. */
+  readonly staticsKept?: boolean
 }
 /** Every member settled before the gate (conflicts / setup fault / NOOP). */
 type NothingGated = { readonly group: readonly never[]; readonly pass: false }
