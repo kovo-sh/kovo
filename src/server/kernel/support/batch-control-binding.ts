@@ -278,6 +278,10 @@ function narrowsToForeign(b: unknown, c: unknown, ids: BatchControlIds): boolean
  * Stated limit (recall-9a7181d326): any direct sibling list, an array or comma-joined, refuses, so a plain projection
  * (`fields=id,title`) does too. The wire cannot tell it from a per-record operation or field mask zipped by index
  * (`ops: ["delete", "read"]`, `fields: ["ssn", "title"]`).
+ *
+ * Stated limit (recall-fbb4a3b576): so does a direct sibling text that merely holds a comma (`reason: "Stale, remove"`,
+ * `amount: "1,000"`). A clean app that splits and zips it sends the same bytes and answers the same statuses, so neither
+ * the spacing nor the number of its parts tells prose from a list. The same batch sent with comma-free text binds.
  */
 function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number | null {
   if (same(b, c)) return 0
