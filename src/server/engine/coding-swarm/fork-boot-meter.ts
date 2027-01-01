@@ -34,7 +34,7 @@ export type ForkCheckoutSettled = {
       readonly forkGrade: CheckedOutForkEntropy['kind']
       /** How long the VM clone took to restore (absent: no VM clone was served under this `forkId`). */
       readonly restoreMs?: number
-    } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom'>)
+    } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom' | 'vitalityMs' | 'readmitMs'>)
   | { readonly outcome: 'refused'; readonly reason: ProveForkRefusal }
   /** It threw; `aborted` when its round or run ended first. */
   | { readonly outcome: 'failed' | 'aborted' }
@@ -152,10 +152,12 @@ export class ForkBootMeter {
           }
           const wait = waited(out.kind === 'forked' ? out.fork.servedFrom : null)
           if (out.kind === 'forked') {
-            const { forkId, servedFrom, entropy } = out.fork
+            const { forkId, servedFrom, entropy, vitalityMs, readmitMs } = out.fork
             this.#latestMs.set(entropy.kind, wait.waitMs)
+            const checks = { vitalityMs, readmitMs }
             const grade = { forkGrade: entropy.kind, ...takeRestoreMs(forkId) }
-            this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom, ...grade })
+            const served = { forkId, servedFrom, ...checks, ...grade }
+            this.#onSettled({ ...wait, outcome: 'delivered', ...served })
           } else this.#onSettled({ ...wait, outcome: 'refused', reason: out.reason })
           return out
         },

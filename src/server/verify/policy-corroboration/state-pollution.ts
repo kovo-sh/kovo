@@ -51,11 +51,11 @@ import {
   evidenceOfTie,
   grantCandidatesOf,
   isGrantOnWire,
-  surelyBefore,
   wordTieReaderOf,
   type GrantCandidate,
 } from './grant-candidates.ts'
 import { withoutUnusedRenewals } from './principal-renewal.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
@@ -66,7 +66,7 @@ import {
 } from './wire-facts.ts'
 
 export { authorityFlipReader } from './authority-flips.ts'
-export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
+export { isGrantOnWire } from './grant-candidates.ts'
 
 /**
  * How far a pollution reaches. `principal_authority`: a grant, share, membership or role changed what a principal may do;

@@ -54,6 +54,7 @@ import {
 import { readsAsIssued } from './issued-capability.ts'
 import { probeMintOf } from './minted-credential.ts'
 import { perFact } from './per-fact-memo.ts'
+import { surelyBefore } from './recorded-window.ts'
 import {
   isGrantKey,
   isHostFlagged,
@@ -82,13 +83,6 @@ import {
   responseLeavesOf,
   probeReachOf,
 } from './wire-facts.ts'
-
-/** `a` provably completed before `b` was sent: host stamps, else the sealed round order (never across scopes). */
-export function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
-  if (typeof a.doneOrder === 'number' && typeof b.sentOrder === 'number')
-    return a.doneOrder < b.sentOrder
-  return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
-}
 
 /** `f` is a share or an effective grant, or the host cannot tell (fail closed). */
 export function isGrantOnWire(f: KisFact): boolean {

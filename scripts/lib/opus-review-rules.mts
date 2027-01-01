@@ -46,7 +46,12 @@ export const TEST_ASSERTION_DILUTION_RULE_TEXT = `R6 scope extension: test-asser
   the test file even when it is outside this shard's file list. Allowlist, only when verified against the diff/code
   (never from an unsupported assertion): the PR explicitly deletes or retires the tested feature/contract itself (verify
   the corresponding production code removal in the diff), or it carries explicit sign-off (a concrete
-  "Review-override: R6 <reason>" commit trailer or documented explicit approval for the contract change).`
+  "Review-override: R6 <reason>" commit trailer or documented explicit approval for the contract change), or the PR
+  changes only tests/** and deletes a passing test that its commit message names with one of these proofs, which you
+  check against the code: the test cannot fail (it still passes after the behavior it names is broken); it checks only
+  its own mock or fixture, never our code; or a named remaining test goes red on the same break, for each deleted
+  assertion. A claimed proof you cannot confirm from the code stays a P0. This case never covers a failing, flaky or
+  skipped test, or a test that guards a confirmation verdict or false positives (clean twins, decoys, parity pins).`
 const FRAMEWORK_HEURISTIC_PREFIXES = ['src/server/discovery/', 'src/server/app/']
 /** Whether `file` lies in the only trees R7 applies to. */
 export const inFrameworkHeuristicScope = (file: string): boolean => {

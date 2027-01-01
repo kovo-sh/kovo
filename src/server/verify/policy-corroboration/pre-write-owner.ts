@@ -19,7 +19,7 @@ import { argumentReadingsOf } from './exact-object-args.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { resultRecordOf, standaloneRecordsOf } from './prober-recipient.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
-import { surelyBefore } from './state-pollution.ts'
+import { surelyBefore } from './recorded-window.ts'
 import {
   isSameArgument,
   calledResourceOf,
