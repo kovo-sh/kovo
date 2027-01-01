@@ -141,6 +141,7 @@ export function rejectFactsWithLeaves(
     case 'policy_effect_sealed':
     case 'math_challenge_gap':
     case 'probe_silence':
+    case 'twin_hydration_unsettled':
     case 'tenancy_topology_gap':
     case 'grant_veto':
     case 'role_slot_gap':

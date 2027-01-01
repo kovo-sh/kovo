@@ -35,6 +35,7 @@ export type {
   StoredRenderGapFacts,
   StoredRenderMissingArm,
   StoredTwinParityDrift,
+  TwinHydrationUnsettledFacts,
   TwinRequestFingerprint,
 } from './prove-reject-facts-differential.ts'
 export type {

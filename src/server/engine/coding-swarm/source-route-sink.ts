@@ -42,7 +42,12 @@ import type { RecordedExchange } from './fact-evidence-basis.ts'
 import { dirOf } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
-import { fileOfAnchor, recordServedSource } from './source-read-ranges.ts'
+import {
+  fileOfAnchor,
+  recordServedSource,
+  unreadOf,
+  type RouteFileUnread,
+} from './source-read-ranges.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { spellingOf } from './surface-spelling.ts'
@@ -305,6 +310,8 @@ export class SourceRouteSink {
   private readonly rows = new Set<string>()
   /** Exact operation shape (`shapeKeyOf`) -> the handler file its first registration named. */
   private readonly handlers = new Map<string, string>()
+  /** Worker id -> the handler files of every route it named, whoever registered the route first. */
+  private readonly filesByWorker = new Map<string, Set<string>>()
   /** Board lead seq -> its verified anchors, in the order they were given (never `[]`). */
   private readonly leadAnchors = new Map<number, readonly SourceAnchorPacket[]>()
   /** Directories of every kept anchor: the registered handlers and the followed leads. */
@@ -320,6 +327,7 @@ export class SourceRouteSink {
     this.state = { kind: 'unbound' }
     this.rows.clear()
     this.handlers.clear()
+    this.filesByWorker.clear()
     this.leadAnchors.clear()
     this.dirs.clear()
   }
@@ -359,6 +367,9 @@ export class SourceRouteSink {
     }
     if (rows.length === 0 && reasons.length === 0) reasons.push('no rows given')
     if (rows.length === 0) return { kind: 'refused', reasons }
+    const files = this.filesByWorker.get(workerId) ?? new Set()
+    for (const r of rows) files.add(handlerFileOf(r))
+    this.filesByWorker.set(workerId, files)
     const fresh = new Map(rows.map(r => [JSON.stringify(r), r]))
     for (const key of fresh.keys()) if (this.rows.has(key)) fresh.delete(key)
     if (fresh.size > 0) {
@@ -400,6 +411,19 @@ export class SourceRouteSink {
     const load = this.loader()
     if (this.state.kind === 'unbound' || typeof load === 'string') return
     recordServedSource(this.state.run.routeLedger.sourceReads, words, text, load)
+  }
+
+  /** Each file `workerId` registered a route in, by path, with the lines no session was served (`[]`: none, or no run). */
+  unreadRouteFiles(workerId: string): readonly RouteFileUnread[] {
+    const load = this.loader()
+    if (this.state.kind === 'unbound' || typeof load === 'string') return []
+    const { sourceReads } = this.state.run.routeLedger
+    return [...(this.filesByWorker.get(workerId) ?? [])].sort().map(path => {
+      const parsed = parseRepoRelativePath(path)
+      return parsed.kind === 'rejected'
+        ? { kind: 'refused', path, reason: parsed.code }
+        : unreadOf(sourceReads, path, load(parsed.path))
+    })
   }
 
   /** The handler file registered for a route's exact operation, else for its bare URL (`null`: none), as a lead's area. */

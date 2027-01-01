@@ -178,7 +178,7 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(hint.includes(`${NOT_YET} (served_only)`), why)
     assert.match(
       hint,
-      /2xx both before and after the mutation, .* must show the exact value the write sent/,
+      /2xx twice before the mutation, .* once after it, .* must show the exact value the write sent/,
     )
     assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), why)
   })
