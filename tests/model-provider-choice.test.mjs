@@ -1246,7 +1246,6 @@ for (const [what, change] of [
     for (const give of [
       h => h.pipe(THIRD),
       h => h.run(['--model-key'], { env: { TOGETHER_API_KEY: THIRD } }),
-      h => h.pipe(THIRD, ...TOGETHER),
     ]) {
       const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
       change(h)

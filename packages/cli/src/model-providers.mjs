@@ -206,7 +206,7 @@ export function askedPlace(flags, state) {
   const known = MODEL_PROVIDERS.find(({ id }) => id === (named ?? before.provider))
   if (known === undefined)
     throw new CliError(`--model-provider takes one of ${MODEL_PROVIDERS.map(({ id }) => id).join(', ')}.`, { exitCode: 8 })
-  if (region === undefined) return before.provider === known.id ? before : { provider: known.id, region: 'any' }
+  if (region === undefined) return { provider: known.id, region: before.provider === known.id ? before.region : 'any' }
   if (region !== 'any' && region !== 'us') throw new CliError('--model-region takes us or any.', { exitCode: 8 })
   if (known.usEndpoint === null) {
     const those = MODEL_PROVIDERS.filter(({ usEndpoint }) => usEndpoint !== null).map(({ id }) => id).join(' or ')
