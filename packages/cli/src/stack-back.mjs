@@ -34,7 +34,7 @@ import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime 
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
-import { assertNever, capital, CliError, isQuestion, readState } from './util.mjs'
+import { assertNever, capital, CliError, isQuestion, readState, StillRunning } from './util.mjs'
 
 /** The server's name in the Compose file; Compose knows its image. */
 const [SERVER] = SERVICES
@@ -111,7 +111,7 @@ export function refusedStart(home, command) {
 
 /**
  * What there is to say of an update whose server is not healthy, for `kovo status`: why it did not start, that it is still at work on
- * the database, or that it is stopped. Null when no update is under way, or nobody can say. It starts no Docker.
+ * the database, or that it is stopped, as far as Docker says. Null when no update is under way. It starts no Docker.
  * @param {object} ctx @param {string} home @param {string} command what goes on with it @returns {Promise<string | null>}
  */
 export async function unfinishedStart(ctx, home, command) {
@@ -121,13 +121,14 @@ export async function unfinishedStart(ctx, home, command) {
   const work = await workSeen(ctx, home)
   switch (work.kind) {
     case 'at_work':
-      return `${what} its new server is still at work on Kovo's database, and ${work.how}. \`${command}\` goes on waiting for it.`
+      return `${what} ${work.how}. \`${command}\` goes on waiting for it.`
     case 'stopped':
       return `${what} its new server is stopped, so nothing changes Kovo's database now. \`${command}\` starts it again.`
     case 'not_at_work':
       return `${what} its new server is not healthy. \`${command}\` goes on with it.`
     case 'unknown':
-      return null
+      // As right after a power cut, while Docker is off.
+      return `${what} \`${command}\` goes on with it.`
     default:
       return assertNever(work, 'work on the database')
   }
@@ -220,15 +221,16 @@ function installEarlier(ctx, config, flags, pin) {
 /**
  * The error of a server that did not become healthy. After an update it says what gets the user back, and only once the server is
  * stopped: what the database is like then, it stays. One that is still changing the database stays on, and no way back is named.
- * @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config @param {{ dir?: string, json?: boolean }} flags
- * @param {string} failure a clause without its period @param {string} inspect where to look for the cause @returns {Promise<CliError>}
+ * @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config @param {'up' | 'upgrade'} command that waited
+ * @param {{ dir?: string, json?: boolean }} flags its own @param {string} failure a clause without its period
+ * @param {string} inspect where to look for the cause @returns {Promise<CliError>}
  */
-export async function unhealthyError(ctx, config, flags, failure, inspect) {
+export async function unhealthyError(ctx, config, command, flags, failure, inspect) {
   const work = await databaseWork(ctx, config)
   if (work.kind === 'at_work') {
-    const text = `The update of Kovo takes longer: its new server is still at work on Kovo's database, and ${work.how}. ` +
+    const text = `The update of Kovo takes longer: ${work.how}. ` +
       'Nothing has failed, and Kovo did not stop it. Run the same command again: it goes on waiting.'
-    return new CliError(text)
+    return new StillRunning(text, sameCommand(ctx, command, flags))
   }
   // Before the labs are looked at, so that the answer names none that is as it was.
   await giveLabsBack(labEngine(ctx, config.home, config), config.home)
@@ -277,9 +279,13 @@ export async function unhealthyError(ctx, config, flags, failure, inspect) {
   const remediation = fixes.map(fix => next(fix.text, fix.command))
   const so = labs.stay.length === 0 ? 'going back needs no more than the version before' : 'the version before can open it as it is'
   const unchanged = `The update did not change Kovo's database, so ${so}.`
-  const held = labs.stay.map(lab => heldText(ctx, lab, back))
+  const held = labs.stay.map(lab => heldText(ctx, config.home, lab, back))
   return new CliError([stopped, unchanged, text, ...held].join(' '), { hint: inspect, remediation })
 }
+
+/** The command that runs now, once more. @param {object} ctx @param {string} command @param {Record<string, any>} flags as typed */
+const sameCommand = (ctx, command, flags) => kovoCommand([command, ...Object.entries(flags).flatMap(([flag, value]) =>
+  (value === undefined || value === false ? [] : [`--${flag}`, ...(value === true ? [] : [String(value)])]))], ctx)
 
 /** @param {object} ctx @param {{ dir?: string }} flags */
 const backCommand = (ctx, flags) => kovoCommand(['upgrade', '--back', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
@@ -333,7 +339,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
     const earlier = fixes.length === 0 ? '' : ` The version before can open the database as it is. ${text}`
     const did = isOpen ? 'only stopped its server' : 'changed nothing'
     const none = `There is no copy of an older database to go back to, so Kovo ${did}.${earlier}`
-    throw new CliError([none, ...labs.stay.map(lab => heldText(ctx, lab, again))].join(' '))
+    throw new CliError([none, ...labs.stay.map(lab => heldText(ctx, home, lab, again))].join(' '))
   }
   await refuseWhileScanning(ctx, config, flags, stopping)
   if (opens) {
@@ -357,7 +363,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
     `then is lost to the older version: scans, findings, accounts, settings and model keys.${files}`
   if (asks) {
     // A server that does not work, or is stopped for the way back already, starts no lab: then they are only named.
-    const named = settle ?? { text: labs.stay.map(lab => heldText(ctx, lab, again)).join(' '), fixes: [] }
+    const named = settle ?? { text: labs.stay.map(lab => heldText(ctx, home, lab, again)).join(' '), fixes: [] }
     const text = named.text === '' ? lost : `${lost} ${named.text}`
     if (!(await saidYes(ctx, flags, emit, overrides, { text, fixes: named.fixes }))) return 0
   }
@@ -416,9 +422,8 @@ function labsToSettle(ctx, home, stay) {
       const command = kovoCommand(['lab', 'boot', '--json'], ctx)
       return { text: `${off} To settle that, run \`${command}\` in the folder of its app.`, fixes: [] }
     }
-    const { kind, reason, fixes } = whyOldOff(ctx, home, repo, false)
-    // That command starts another lab.
-    return { text: `${off} ${reason}`, fixes: kind === 'elsewhere' ? [] : fixes }
+    const { reason, fixes } = settledBy(ctx, home, repo)
+    return { text: `${off} ${reason}`, fixes }
   })
   const first = 'Before you go back, settle what is open about the labs: that needs this version. Then go back again.'
   return { text: [first, ...labs.map(({ text }) => text)].join(' '), fixes: labs.flatMap(({ fixes }) => fixes) }
@@ -443,7 +448,7 @@ async function leaveUntouched(ctx, config, flags, emit, pin) {
   const left = await leaveSandbox(ctx, config, false)
   if (left.kind === 'failed') throw labsNotReady(flags, again, `The labs are not ready for the version before: ${left.reason}.`)
   const { text, fixes } = installEarlier(ctx, config, flags, pin)
-  const labs = left.held.map(lab => heldText(ctx, lab, again))
+  const labs = left.held.map(lab => heldText(ctx, config.home, lab, again))
   const message = ['The update had not changed the server of Kovo or its database yet.', ...labs, text].join(' ')
   if (emit !== null) return emit('ok', message, { kind: 'back', form: null, kept: null }, fixes)
   ctx.out(message)
@@ -473,14 +478,29 @@ async function filesText(ctx, home) {
     'yours starts there with the folder on Windows instead. They are back at their place after the next update.'
 }
 
-/** @param {object} ctx @param {import('./lab-stop.mjs').LabNotLetGo} lab @param {string} again the command of the way back */
-function heldText(ctx, { project, repo, why }, again) {
+/**
+ * What is open about the folder of a lab that stays off, and the commands that settle it: the same before the way back and after it.
+ * @param {object} ctx @param {string} home @param {string} repo
+ */
+function settledBy(ctx, home, repo) {
+  const { kind, reason, fixes } = whyOldOff(ctx, home, repo, false)
+  // That command starts another lab.
+  return { reason, fixes: kind === 'elsewhere' ? [] : fixes }
+}
+
+/**
+ * @param {object} ctx @param {string} home @param {import('./lab-stop.mjs').LabNotLetGo} lab
+ * @param {string} again the command of the way back
+ */
+function heldText(ctx, home, { project, repo, why }, again) {
   const lab = `The lab of ${repo ?? project}`
   if (why.kind === 'failed') {
     const reason = redactText(why.reason).replace(/\.$/, '')
     return `${lab} is not ready for the version before: ${reason}. Its data stays. To make it ready, run \`${again}\`.`
   }
-  const boot = kovoCommand(['lab', 'boot', ...(repo === null ? [] : ['--repo', repo]), '--json'], ctx)
+  const settled = repo === null ? undefined : settledBy(ctx, home, repo).fixes[0]
+  // Without one that settles it, a boot says what is open.
+  const boot = settled?.command ?? kovoCommand(['lab', 'boot', ...(repo === null ? [] : ['--repo', repo]), '--json'], ctx)
   return `${lab} stays off, because Kovo cannot tell that the folder at its path is still the lab's. Its data stays. Start ` +
     `it only with this version, once the user has said whose folder that is: \`${boot}\`` +
     `${repo === null ? ' in the folder of its app' : ''}.`
@@ -533,7 +553,7 @@ async function leaveToEarlier(ctx, config, flags, emit, { form, kept, opens, fil
     ...database,
     ...(opens ? [`${capital(machineHere(ctx))} is off, and set as the version before needs it.`] : []),
     ...(files === '' ? [] : [files.trim()]),
-    ...left.held.map(lab => heldText(ctx, lab, again)),
+    ...left.held.map(lab => heldText(ctx, config.home, lab, again)),
     text,
     kept === null ? 'Do not start this version before that.' : 'This version would update the database again, so do not start it before that.',
   ].join(' ')

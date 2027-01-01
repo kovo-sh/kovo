@@ -216,6 +216,7 @@ test(
     const slow = await kovo('newer', 'upgrade', '--timeout', '4')
     assert.match(slow.data.message, /still at work on Kovo's database, and it is at step 1 of 1/)
     assert.doesNotMatch(JSON.stringify(slow), /--back|version before/)
+    assert.deepEqual([slow.status, slow.exitCode, slow.data.next?.kind], ['ok', 0, 'running'])
     const begun = startedAt()
     const waits = await kovo('newer', 'up', '--timeout', '1')
     assert.match(waits.data.message, /still at work on Kovo's database/)

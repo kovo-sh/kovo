@@ -157,11 +157,16 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   /** `flags.dir` undefined: the Kovo home comes from KOVO_HOME, as the usual one. */
   const upgrade = async (flags = {}, overrides = {}) => {
     let stdout = ''
+    let stderr = ''
     waited = 0
     docker.serverUp = overrides.serverUp ?? false
     const ctx = createContext({
       ...{ homedir, platform, env: { KOVO_HOME: home }, runner },
-      ...{ now: () => Date.now() + waited, sleep: async ms => void (waited += ms) },
+      now: () => Date.now() + waited,
+      sleep: async ms => {
+        waited += ms
+        overrides.onWait?.(waited)
+      },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
         if (!docker.serverUp) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
@@ -171,8 +176,9 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
         throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
       },
       stdout: text => (stdout += text),
-      stderr: () => {},
+      stderr: text => (stderr += text),
     })
+    if (overrides.onDatabaseWork) ctx.onDatabaseWork = overrides.onDatabaseWork
     const argv = prefix => args => [...prefix, ...args]
     ctx.stackRuntime = {
       ...{ kind: 'ready', engine: 'docker', dockerHost: null },
@@ -188,7 +194,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       return { error, stdout, waited }
     }
     const code = await cmdUpgrade(ctx, { dir: home, ...flags }, overrides)
-    return { code, stdout, waited }
+    return { code, stdout, stderr, waited }
   }
   /** The server as an earlier start with Kovo `from` left it. */
   const ran = from =>
@@ -617,11 +623,19 @@ const UPGRADE = 'upgrade'
 /** One start with this command: what it says to do, and the commands it names. */
 async function started(pc, command) {
   if (command === UPGRADE) {
-    const { data, remediation } = await pc.json()
-    return { said: data.message, named: commands({ remediation }) }
+    const { status: how, exitCode, data, remediation } = await pc.json()
+    const named = commands({ remediation })
+    return { said: data.message, named, answer: [how, exitCode, data.next] }
   }
   const { error } = await pc.upgrade({}, { up: true })
-  return { said: error.message, named: commands(error) }
+  // What `kovo up --json` makes of it.
+  const { onboardingCommand } = await pc.load('setup-envelope.mjs')
+  const { createContext } = await pc.load('util.mjs')
+  let stdout = ''
+  const ctx = createContext({ env: {}, stdout: text => (stdout += text) })
+  await onboardingCommand(ctx, { json: true }, UP, () => Promise.reject(error))
+  const { status: how, exitCode, data } = JSON.parse(stdout)
+  return { said: error.message, named: commands(error), answer: [how, exitCode, data.next] }
 }
 const status = pc => pc.upgrade({}, { status: true })
 
@@ -686,11 +700,13 @@ test('a change of the database that takes longer than the wait goes on, and the 
     })
     pc.docker.on = false
     for (const command of [UPGRADE, UP]) {
-      const { said, named } = await started(pc, command)
+      const { said, named, answer } = await started(pc, command)
+      const again = `kovo ${command} --dir ${pc.home} --json`
+      assert.deepEqual(answer, ['ok', 0, { kind: 'running', command: again }])
       assert.match(said, how)
       assert.match(said, /Nothing has failed.* Run the same command again: it goes on waiting\./)
       assert.doesNotMatch(said, /--back|go back|version before/i)
-      assert.deepEqual(named, [])
+      assert.deepEqual(named, [again])
       assert.equal(pc.docker.on, true)
     }
     assert.equal(pc.docker.starts, count, 'the second command waits for the same start')
@@ -714,6 +730,51 @@ test('a change of the database that takes longer than the wait goes on, and the 
   const { named } = await started(late, UPGRADE)
   assert.deepEqual(named, [`kovo upgrade --back --dir ${late.home} --json`])
   assert.deepEqual([late.docker.on, late.docker.looks.at(-1)], [false, false])
+})
+
+test('a call in a terminal, and a job of setup, say what the new server does on its database and wait for its end; a --timeout still ends the call', async t => {
+  const [copies, changes] = wordsOf(t)
+  const work = { sick: true, changes: false, after: Infinity }
+  /** From 200 s on the server changes the database, and at 400 s it is healthy. */
+  const slow = async () => {
+    const pc = await updated(t)
+    Object.assign(pc.docker, { ...work, says: { stdout: '', stderr: copies } })
+    const onWait = waited => {
+      if (waited === 200_000) pc.docker.log.at(-1).says.stderr += changes
+      if (waited === 400_000) pc.docker.serverUp = true
+    }
+    return { pc, onWait }
+  }
+  const one = await slow()
+  const ended = await one.pc.upgrade({}, { onWait: one.onWait })
+  assert.deepEqual([ended.code, ended.waited], [0, 400_000])
+  const lines = ended.stderr.split('\n').filter(line => /still at work on Kovo's/.test(line))
+  assert.equal(lines.length, 2, ended.stderr)
+  assert.match(lines[0], /it saves a copy .* Nothing has failed: Kovo waits until that is over\.$/)
+  assert.match(lines[1], /it is at step 1 of 2 of the change\./)
+
+  const two = await slow()
+  const told = []
+  const onDatabaseWork = how => told.push(how)
+  const job = await two.pc.upgrade({}, { up: true, onWait: two.onWait, onDatabaseWork })
+  assert.deepEqual([job.error, job.waited, told.length], [null, 400_000, 2])
+
+  const three = await slow()
+  await assert.rejects(three.pc.upgrade({ timeout: '5' }), error => {
+    assert.match(error.message, /Nothing has failed/)
+    const [{ command }] = error.remediation
+    assert.deepEqual(
+      [error.status, command],
+      ['ok', `kovo upgrade --dir ${three.pc.home} --timeout 5`],
+    )
+    return true
+  })
+
+  // Over, and not healthy: from there it gets the usual time.
+  const four = await updated(t)
+  Object.assign(four.docker, { ...work, says: { stdout: '', stderr: copies } })
+  const onWait = waited => void (waited === 300_000 && (four.docker.log.at(-1).says.stderr = ''))
+  await assert.rejects(four.upgrade({}, { onWait }), /did not become healthy within 180s/)
 })
 
 test('a server that was killed in the change is at work no more: the database is as before, and the next start changes it', async t => {
