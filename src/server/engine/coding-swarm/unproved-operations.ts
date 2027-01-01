@@ -4,7 +4,7 @@
  * only what its {@link SettledClaim} covers: a rejected header proof leaves access control open, and so does a round as one
  * persona while another one served `2xx` there has had none, or on one of several served ids sent together.
  * Nothing is ranked, clipped or gated (Harness Law 3), and no path is guessed: a source route is listed under its mounted
- * spellings, one row each, only on mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
+ * spellings, one row each, only on mounts the app named or two source routes show (`mountedSpellingsOf`).
  * A row is one `OperationVariantKey` of its operation: requests that sent another undeclared action, or served object ids in
  * other query or body parameters, do another thing or reach other objects, so each is a row settled by its own rounds.
  */

@@ -3,8 +3,8 @@
  * acted on still owe a verdict, where a stored marker was shown, how much of each route file was read, and what no
  * request or anchor reached yet.
  * This is the one place these lists are rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
- * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The two that grow
- * with an app's whole schema are stated by count and by the `route-coverage.json` field that holds every row.
+ * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The one that
+ * grows with an app's whole schema is stated by count and by the `route-coverage.json` field that holds every row.
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -53,7 +53,7 @@ const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = 
   route_files: { kind: 'named' },
   unsent_mutating_ops: { kind: 'named' },
   unvisited_source_dirs: { kind: 'named' },
-  unsent_source_reads: { kind: 'counted', field: 'unsent_source_reads' },
+  unsent_source_reads: { kind: 'named' },
   unplaced_graphql_ops: { kind: 'counted', field: 'unplaced_graphql_operations' },
 }
 
