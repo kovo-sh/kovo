@@ -658,9 +658,10 @@ interface ViewerTour {
   readonly failed: ReadonlySet<NormalizedUrl>
 }
 
-/** `plan` cut to the pages `twins` holds. */
+/** `plan` cut to the pages `twins` holds as served ones: a page that refused the visitor is closed to the public. */
 function twinnedPlanOf(plan: RunRenderPlan, twins: ViewerTour['twins']): RunRenderPlan {
-  const held = (urls: readonly string[]) => urls.filter(url => twins.has(url))
+  const held = (urls: readonly string[]) =>
+    urls.filter(url => isHttp2xx(twins.get(url)?.documentLoad.status ?? 0))
   return {
     ...plan,
     urls: held(plan.urls),
