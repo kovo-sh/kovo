@@ -14,6 +14,7 @@ import type {
   RuntimeCsrfMode,
   RuntimeHostCookieCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   resolveBooleanPairArms,
@@ -27,11 +28,13 @@ import {
   dispatchExchange,
   dispatchPreparedExchange,
   prepareExchange,
+  sendExchange,
 } from './prove-host-dispatch.ts'
 import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
 import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
@@ -191,15 +194,20 @@ function withHandledWireBody(state: RoundState, src: RecordedRoundExchange): Rec
 }
 
 /** Re-send `src` verbatim (same persona, method, headers, wire body, CSRF binding) with each `[from, to]` handle swapped. */
-export function replayExchange(
+export async function sendReplay(
   core: ProveHostCore,
   state: RoundState,
   src: RecordedRoundExchange,
   swaps: readonly HandleSwap[],
-): Promise<RecordedRoundExchange> {
+): ReturnType<typeof sendExchange> {
   const req = replayRequestOf(withHandledWireBody(state, src), swaps)
-  return dispatchExchange(core, state, src.actorPersona, req)
+  return sendExchange(core, state, src.actorPersona, req)
 }
+
+/** {@link sendReplay} as a settlement leg: no answer rejects, and ends the settlement unjudged. */
+export const replayExchange = async (
+  ...args: Parameters<typeof sendReplay>
+): Promise<RecordedRoundExchange> => unwrapOrThrow(await sendReplay(...args), noAnswerError)
 
 /** A host cookie-swap replay: the recorded replayed exchange, or why the host sent nothing. */
 export type ReplayResult =

@@ -54,6 +54,7 @@
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
  */
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   alsoFailedGatesOf,
@@ -66,6 +67,7 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
+import { type ForeignPeerReplayPort, peerReplayFailureText } from './choreography/neg-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
@@ -81,7 +83,7 @@ import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { namesFileOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
 import {
   outsiderGotOwnExport,
   ownExportCounterOf,
@@ -240,16 +242,21 @@ function citeControl(
 /** Runs one host control send; a send failure is the slot's typed miss (surfaced verbatim). */
 async function sendControl(
   slot: ControlSlot,
-  send: () => Promise<RecordedProveExchange>,
+  send: ControlSend,
   miss: ArtifactMiss,
 ): Promise<RecordedProveExchange> {
+  const failed = (error: string) => miss({ kind: 'control_send_failed', slot, error })
+  let sent: Awaited<ReturnType<ControlSend>>
   try {
-    return await send()
+    sent = await send()
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err)
-    return miss({ kind: 'control_send_failed', slot, error })
+    return failed(err instanceof Error ? err.message : String(err))
   }
+  return isErr(sent) ? failed(peerReplayFailureText(sent.error)) : sent.value
 }
+
+/** One control's send: its exchange, or why no control may stand on it. */
+type ControlSend = () => ReturnType<ForeignPeerReplayPort['replayAsPersona']>
 
 /**
  * The row's header plane plus its broker-attested credential atoms (module doc): each header atom under its own name
@@ -291,7 +298,7 @@ async function anonReplay(
   core: ProveHostCore,
   state: RoundState,
   src: RecordedProveExchange,
-): Promise<RecordedProveExchange> {
+): ReturnType<ControlSend> {
   const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(src, [])
   const headers = probeAnonReplayHeaders(core, src).headers
   const count = (name: string) => core.onCounter?.(name)
@@ -304,7 +311,7 @@ async function anonReplay(
         { headers, body },
         count,
       )
-  return dispatchExchange(core, state, ANONYMOUS_PERSONA, {
+  return sendExchange(core, state, ANONYMOUS_PERSONA, {
     ...verbatim,
     headers: plane.headers,
     ...(plane.body === undefined ? {} : { body: plane.body }),
@@ -325,7 +332,7 @@ function outsiderExportSend(
   state: RoundState,
   outsider: string,
   trigger: RecordedProveExchange,
-): (() => Promise<RecordedProveExchange>) | null {
+): ControlSend | null {
   const { method, url, csrf } = replayRequestOf(trigger, [])
   const wire = replayProveWireBody(trigger)
   const callerBytes =
@@ -338,7 +345,7 @@ function outsiderExportSend(
   if (callerBytes) return null
   core.onCounter?.('coding_prove.exported_artifact_read.outsider_export_own_request')
   const request = { method, url, headers: {}, ...(csrf === undefined ? {} : { csrf }) }
-  return () => dispatchExchange(core, state, outsider, { ...request, role: 'control' })
+  return () => sendExchange(core, state, outsider, { ...request, role: 'control' })
 }
 
 /** The export's mint custody from the round's sealed settle series (module doc). */
@@ -446,8 +453,7 @@ async function armControls(
           thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
   const port = foreignPeerReplayPort(core, state)
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
-  const send = (slot: ControlSlot, run: () => Promise<RecordedProveExchange>) =>
-    sendControl(slot, run, miss)
+  const send = (slot: ControlSlot, run: ControlSend) => sendControl(slot, run, miss)
   const anonPlantDenied = await send('anonPlantDenied', anon(claim.plant))
   const hostAnonExport = await send('anonExportDenied', anon(claim.exportTrigger))
   const hostAnonSource = await send('anonSourceDenied', anon(claim.sourceReadBefore))

@@ -61,6 +61,7 @@ import type {
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import type { GuestEntryPage } from '../../core/http/guest-entry-page.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   resolveKernelVulnClass,
@@ -71,7 +72,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { runExploreCustodyOf, type ExploreRoundCustody } from './prove-fork-universe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { noAnswer, type NoAnswer } from './prove-transport-error.ts'
 import {
   BrokerWireAuthCustody,
   type WireBindingHmac,
@@ -452,25 +453,27 @@ export function exchangeCredentialFingerprintOf(
   channel:
     | { readonly kind: 'http'; readonly attested: string | undefined }
     | { readonly kind: 'ws' },
-): string | null {
+): Result<string | null, NoAnswer> {
   const pInfo = personaInfoOf(core, persona)
-  if (!pInfo.authenticated) return null
+  if (!pInfo.authenticated) return ok(null)
   if (channel.kind === 'http' && channel.attested) {
     core.attestedCredentials.set(pInfo.id, channel.attested)
-    return channel.attested
+    return ok(channel.attested)
   }
   const fp =
     channel.kind === 'ws' ? credentialFingerprintOf(core, persona) : pInfo.credentialFingerprint
-  if (fp) return fp
+  if (fp) return ok(fp)
   core.onCounter?.('coding_prove.credential_fingerprint_unattested')
   const why =
     channel.kind === 'ws'
       ? 'a WebSocket upgrade attests no credential of its own: send one user.fetch as this persona first'
       : 'unattested transport or credential-less wire'
-  throw new ProveHttpTransportError(
-    `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
-      `credential fingerprint for its exchange (${why})`,
-    'credential_fingerprint_unattested',
+  return err(
+    noAnswer(
+      `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
+        `credential fingerprint for its exchange (${why})`,
+      'credential_fingerprint_unattested',
+    ),
   )
 }
 

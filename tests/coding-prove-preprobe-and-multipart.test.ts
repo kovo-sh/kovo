@@ -11,6 +11,8 @@
  * and custody decide, never the verb); a same-tenant peer read gets the kernel's `attackerBaseline` parent read before
  * the probe in EVERY round, and the owner-only clean twin still rejects (0 FP).
  */
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -107,7 +109,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     const dispatchOn = (round: ArmRound) => async () => {
       const ex = fakeExchange(`x${++n}`)
       round.exchanges.push(ex)
-      return ex
+      return ok(ex)
     }
     const plan: ArmPlan = {
       intent: { kind: 'tenancy', mode: 'read' },
@@ -138,10 +140,10 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
       arms: [armOf('op')],
       onCounter: name => counters.push(name),
     }
-    await runArmSandwich(round, plan, async () => fakeExchange('stray')) // never recorded on `round`
-    const out = await runArmSandwich(round, plan, async () => fakeExchange('unused'))
+    await runArmSandwich(round, plan, async () => ok(fakeExchange('stray'))) // never recorded on `round`
+    const out = await runArmSandwich(round, plan, async () => ok(fakeExchange('unused')))
     assert.equal(out[0]!.kind, 'failed')
-    assert.equal(out[0]!.kind === 'failed' ? out[0]!.reason : '', 'foreign_round_exchange')
+    assert.deepEqual(out[0]!.kind === 'failed' && out[0]!.cause, { kind: 'foreign_round_exchange' })
     assert.ok(counters.includes('coding_prove.causal_arm.foreign_round_exchange'))
   })
 
@@ -152,11 +154,19 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
       arms: [armOf('op')],
       onCounter: name => counters.push(name),
     }
+    const error = new Error('transport down')
     const out = await runArmSandwich(armRound(), plan, async () => {
-      throw new Error('transport down')
+      throw error
     })
-    assert.equal(out[0]!.kind, 'failed')
+    assert.deepEqual(out, [
+      { kind: 'failed', arm: armOf('op'), cause: { kind: 'send_threw', error } },
+    ])
     assert.ok(counters.includes('coding_prove.causal_arm.attacker_baseline.failed'))
+    counters.length = 0
+    const cause = noAnswer('socket hang up', 'ECONNRESET')
+    const unanswered = await runArmSandwich(armRound(), plan, async () => err(cause))
+    assert.deepEqual(unanswered, [{ kind: 'failed', arm: armOf('op'), cause }])
+    assert.deepEqual(counters, ['coding_prove.causal_arm.attacker_baseline.failed'])
   })
 
   it('a failed send holds no demand: the next pass sends the arm anew, then adopts it', async () => {
@@ -168,16 +178,18 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     }
     let sends = 0
     const flaky = async () => {
-      if ((sends += 1) === 1) throw new Error('transport down')
+      sends += 1
+      if (sends === 1) throw new Error('transport down')
+      if (sends === 2) return err(noAnswer('socket hang up', 'ECONNRESET'))
       const ex = fakeExchange(`x${sends}`)
       round.exchanges.push(ex)
-      return ex
+      return ok(ex)
     }
     const kinds: string[] = []
-    for (let pass = 0; pass < 3; pass += 1)
+    for (let pass = 0; pass < 4; pass += 1)
       kinds.push((await runArmSandwich(round, plan, flaky))[0]!.kind)
-    assert.deepEqual(kinds, ['failed', 'dispatched', 'adopted'])
-    assert.equal(sends, 2)
+    assert.deepEqual(kinds, ['failed', 'failed', 'dispatched', 'adopted'])
+    assert.equal(sends, 3)
   })
 })
 

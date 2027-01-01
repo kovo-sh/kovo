@@ -21,6 +21,7 @@ import {
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
+  noAnswerError,
   proveSendFailureOf,
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
@@ -136,7 +137,7 @@ describe('the outcome a failed send carries', () => {
   const refusalOf = (cause: Error) =>
     new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', ORIGIN, 'down', cause)
   const settled = (cause: Error, channel: 'http' | 'ws') =>
-    settlementTransportRejection(proveSendFailureOf(cause, channel), '/x', undefined)
+    settlementTransportRejection(noAnswerError(proveSendFailureOf(cause, channel)), '/x', undefined)
 
   it('keeps scope and sent state through the seam refusal, on both channels and in settlement', () => {
     const route = new BrokerCircuitOpen(ORIGIN, 'route 5xx', 'sent', 'route', '/x')

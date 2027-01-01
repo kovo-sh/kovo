@@ -24,6 +24,7 @@ import {
   type SandwichArmOutcome,
 } from './control-arm-builders.ts'
 import { type DischargerTactic, sendWithOriginDownResend } from './spine.ts'
+import { err, isErr, isOk, type Result } from '../../../core/fx/result.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
@@ -52,8 +53,8 @@ import {
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
-import { dispatchExchange } from '../prove-host-dispatch.ts'
-import { ProveHttpTransportError, retryAfterNoteOf } from '../prove-transport-error.ts'
+import { sendExchange } from '../prove-host-dispatch.ts'
+import { type ArmSendFailure, retryAfterNoteOf } from '../prove-transport-error.ts'
 
 /** The demands whose answer only ever vetoes (closed). */
 export type RefuterArmCode = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
@@ -105,15 +106,15 @@ async function sendRefuter(
   core: ProveHostCore,
   state: RoundState,
   arm: RefuterArm,
-): Promise<RecordedRoundExchange> {
+): Promise<Result<RecordedRoundExchange, ArmSendFailure>> {
   const answer = await sendWithOriginDownResend(
-    () => dispatchExchange(core, state, arm.persona, armRequestOf(arm)),
-    isUnavailable,
+    () => sendExchange(core, state, arm.persona, armRequestOf(arm)),
+    sent => isOk(sent) && isUnavailable(sent.value),
     () => core.onCounter?.('coding_prove.refuters.origin_down_resend'),
   )
-  const gap = refuterGapOf(arm.code, answer)
-  if (gap === null) return answer
-  throw new ProveHttpTransportError(`${arm.code} was answered HTTP ${answer.status}`, gap)
+  if (isErr(answer)) return answer
+  const gap = refuterGapOf(arm.code, answer.value)
+  return gap === null ? answer : err({ kind: 'unusable_answer', reasonCode: gap })
 }
 
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
@@ -313,10 +314,10 @@ function isVictimScopedCollection(
       exchanges.filter(e => e !== probe && !isOwnerSide(e, probe)).flatMap(e => servedScalarsOf(e)),
     )
     return held.some(s => isWireIdentityValue(s) || !told.has(s))
-  } catch (err) {
+  } catch (cause) {
     // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
-    if (err instanceof NonAuthzLeafDepthExceededError) return true
-    throw err
+    if (cause instanceof NonAuthzLeafDepthExceededError) return true
+    throw cause
   }
 }
 
@@ -387,10 +388,10 @@ function sourceItemPathOf(
   let served: readonly (readonly [unknown, string | number | boolean])[]
   try {
     served = scalarLeaves(owner.responseJson ?? tryParseJson(owner.responseBody))
-  } catch (err) {
+  } catch (cause) {
     // An unwalkable owner body names no unique source: fail closed (no witness, unchanged verdict).
-    if (err instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
-    throw err
+    if (cause instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
+    throw cause
   }
   const ids = new Set(
     served
@@ -488,7 +489,7 @@ export async function completeTenancyCausalArms(
       if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
       return []
     })
-  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const dispatch = (arm: CausalArm) => sendExchange(core, state, arm.persona, armRequestOf(arm))
   const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
   const vetoes = await runEagerRefuters(state, { ...base, arms: refuterArms }, arm =>
@@ -510,15 +511,32 @@ export async function completeTenancyCausalArms(
   return { kind, hint }
 }
 
+type FailedArm<A extends CausalArm> = Extract<SandwichArmOutcome<A>, { kind: 'failed' }>
+
 /** One unsent refuter, by name, route template (a resolved URL may carry a secret) and failure code. */
-function unsentReadOf(o: Extract<SandwichArmOutcome<RefuterArm>, { kind: 'failed' }>): string {
-  const { code, persona, request } = o.arm
-  const cause =
-    o.error instanceof ProveHttpTransportError
-      ? `${o.error.reasonCode}${retryAfterNoteOf(o.error)}`
-      : o.reason
+function unsentReadOf({ arm, cause }: FailedArm<RefuterArm>): string {
+  const { code, persona, request } = arm
   const route = normalizePathTemplate(new URL(request.url).pathname)
-  return `${code} (${request.method ?? 'GET'} ${route} as ${persona}): ${cause}`
+  return `${code} (${request.method ?? 'GET'} ${route} as ${persona}): ${armFailureOf(cause).text}`
+}
+
+/** What a failed arm is counted as, and what its hint says of it. */
+function armFailureOf(cause: FailedArm<CausalArm>['cause']): {
+  readonly counted: 'transport' | 'error'
+  readonly text: string
+} {
+  switch (cause.kind) {
+    case 'no_answer':
+      return { counted: 'transport', text: `${cause.reasonCode}${retryAfterNoteOf(cause)}` }
+    case 'unusable_answer':
+      return { counted: 'transport', text: cause.reasonCode }
+    case 'send_threw':
+      return { counted: 'error', text: 'send_failed' }
+    case 'foreign_round_exchange':
+      return { counted: 'error', text: cause.kind }
+    default:
+      return assertNever(cause, 'SandwichArmOutcome cause')
+  }
 }
 
 const intentOf = (mode: TenancyCanaryMode) =>
@@ -536,7 +554,7 @@ function outcomeSuffixOf(o: SandwichArmOutcome<CausalArm>): string {
     case 'adopted':
       return 'present'
     case 'failed':
-      return o.error instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
+      return `failed.${armFailureOf(o.cause).counted}`
     default:
       return assertNever(o, 'SandwichArmOutcome')
   }

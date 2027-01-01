@@ -14,6 +14,7 @@
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { TARGET_LOAD_POLICY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundQuiesceLeaseOf } from './prove-round-origin-lease.ts'
 import { nextHostTick } from './prove-host-order.ts'
@@ -30,7 +31,7 @@ import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { FetchRedirectMode } from './prove-fetch-init.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
-import { proveSendFailureOf } from './prove-transport-error.ts'
+import { noAnswerError, proveSendFailureOf } from './prove-transport-error.ts'
 
 const KOVO_SYNC_BARRIER_USAGE =
   'await kovo.sync([() => user.fetch(a, init), () => user.fetch(b, init), ...]) (each thunk issues exactly one request)'
@@ -131,7 +132,9 @@ export async function dispatchBurst(
     let failure: PromiseRejectedResult | undefined
     for (const [i, s] of settled.entries()) {
       if (s.status === 'fulfilled')
-        recorded.push(recordPreparedExchange(core, state, prepared[i]!, s.value))
+        recorded.push(
+          unwrapOrThrow(recordPreparedExchange(core, state, prepared[i]!, s.value), noAnswerError),
+        )
       else failure ??= s
     }
     const released = releasesByRound.get(state) ?? []
@@ -139,7 +142,7 @@ export async function dispatchBurst(
     releasesByRound.set(state, released)
     if (failure !== undefined) {
       core.onCounter?.('coding_prove.burst.arm_failed')
-      throw proveSendFailureOf(failure.reason, 'http')
+      throw noAnswerError(proveSendFailureOf(failure.reason, 'http'))
     }
     const unstable = recorded.find(r => r.status >= 500 || r.status === 429)
     if (unstable !== undefined) {

@@ -36,7 +36,6 @@ const LISTED: readonly string[] = [
   'BrowserResponseTruncated',
   'BrowserSessionRefreshBlockedError',
   'BudgetExceededError',
-  'ChainAblationNotSent',
   'ComposeParseError',
   'ContentDecodeError',
   'ContractViolationError',
