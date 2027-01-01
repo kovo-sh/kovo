@@ -15,7 +15,7 @@ import { buildSarifLog } from '../src/server/sarif-export.ts'
 const CLI_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const load = (name: string): Promise<any> => import(pathToFileURL(join(CLI_SRC, name)).href)
 const { exportRunToRepo } = await load('run-export.mjs')
-const { findingDetail, formatFixPrompt, redactCode } = await load('fix-prompt.mjs')
+const { findingDetail, formatFixPrompt, redactCode, redactSnippet } = await load('fix-prompt.mjs')
 
 const ORIGIN = 'http://app.test'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
@@ -205,4 +205,74 @@ test('in code only the shape of a value makes it a secret', () => {
     '{"password": "string", "token": "string"}',
   ])
     assert.equal(redactCode(code), code)
+})
+
+// A password of no known shape, in each way a language writes `name, sign, quoted value`.
+const PASSWORD = 'kovo test:pw'
+const hardCoded = (value: string): string =>
+  [
+    `const dbPassword = '${value}'`,
+    `  apiKey: "${value}",`,
+    `password: '${value}'`,
+    `API_KEY="${value}"`,
+    `const token = \`${value}\``,
+    `{"client_secret": "${value}", 'password' => '${value}', :secret => "${value}"}`,
+    `dbPassword := "${value}"`,
+    `config['password'] = '${value}'`,
+    `"spring.datasource.password": "${value}"`,
+    `const password: string | null = '${value}'`,
+    `if debug: password = "${value}"`,
+    `const secret =\n  '${value}'`,
+    `password = """${value}"""`,
+    `password = b'${value}'`,
+    `# it's here: password = '${value}'`,
+    `send('{"password":"${value}"}')`,
+    `send("{\\"password\\":\\"${value}\\"}")`,
+  ].join('\n')
+
+test('a hard-coded password in a cited line is masked in every file and the fix brief, and a patch keeps it', async t => {
+  const snippet = hardCoded(PASSWORD)
+  const masked = hardCoded('[redacted]')
+  const codeLocations = [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 18, snippet }]
+  const log: any = serverSarif('  owner: await getOwner(req),')
+  const [result] = log.runs[0].results
+  const region = { startLine: 1, snippet: { text: snippet } }
+  result.locations = [{ physicalLocation: { region, contextRegion: region } }]
+  result.fixes[0].artifactChanges[0].replacements[0].insertedContent.text = snippet
+  const read = await exported(t, JSON.stringify(log), { ...finding, codeLocations })
+
+  assert.equal(JSON.parse(read('findings.json')).findings[0].codeLocations[0].snippet, masked)
+  const sarif = JSON.parse(read('findings.sarif'))
+  const { physicalLocation } = sarif.runs[0].results[0].locations[0]
+  assert.equal(physicalLocation.region.snippet.text, masked)
+  assert.equal(physicalLocation.contextRegion.snippet.text, masked)
+  assert.equal(insertedText(sarif), snippet, 'a patch is applied, so it stays as it was verified')
+  // The brief masks by itself too: this detail is one that no one has redacted.
+  const brief: string = formatFixPrompt({ ...finding, codeLocations })
+  assert.ok(brief.includes(`\n\`\`\`\n${masked}\n\`\`\``), brief)
+})
+
+test('a cited line keeps all that is not a quoted literal under the name of a credential', () => {
+  for (const code of [
+    'load({ key: user.id, session: await getSession(req), token=next() })',
+    'function login(password: string, token?: Token) {}',
+    "const password = ''; const secret = \"\"; const token = ``",
+    'const token = 12345',
+    'const authorization = `Bearer ${token}`',
+    'API_KEY="$OTHER_KEY" password: "${DB_PASSWORD}"',
+    'authorization = f"Bearer {token}"',
+    `password: '[redacted]', secret: "<your secret>"`,
+    "if (key === 'Enter' || token == 'x') return",
+    'fetch("/reset?token=" + token + "&next=" + next)',
+    "log('password: ' + reason + ' for ' + name)",
+    "const passwordLabel = 'Your password', api_key_id = 'main'",
+    'session:\n  "user": "anna"',
+  ])
+    assert.equal(redactSnippet(code), code)
+})
+
+test('a literal that the cited lines cut off is masked up to where they end', () => {
+  assert.equal(redactSnippet(`const secret = \`${PASSWORD}\nmore`), 'const secret = `[redacted]')
+  assert.equal(redactSnippet(`password = "${PASSWORD}\nnext()`), 'password = "[redacted]\nnext()')
+  assert.equal(redactSnippet('password = "a\\"b" + c'), 'password = "[redacted]" + c')
 })
