@@ -6,12 +6,17 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { after, describe, it, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { BwrapWorkerBackend, createBwrapEngine } from '../scripts/lib/bwrap-worker-backend.mts'
+import {
+  BwrapWorkerBackend,
+  createBwrapEngine,
+  joinArgv,
+} from '../scripts/lib/bwrap-worker-backend.mts'
+import { withSessionBus } from '../scripts/lib/session-bus-env.mts'
 import {
   PrefixDriftError,
   ScriptEndedError,
@@ -222,6 +227,44 @@ describe('bwrap worker backend', { skip, concurrency: true }, () => {
     await assert.rejects(docker(args.toSpliced(2, 0, '--privileged', 'yes'), never), /--privileged/)
     for (const flag of ['--memory', '--cpus', '--pids-limit', '--network'])
       await assert.rejects(docker(without(flag), never), new RegExp(`created with ${flag}`))
+  })
+})
+
+/**
+ * What an ssh session is to the user manager's cgroups: a caller whose common ancestor with the sandbox's cgroup is not
+ * writable. Here the scope's root is that ancestor. First the caller's own write, then the given command.
+ */
+const FROM_ANOTHER_SCOPE = `
+IFS=: read -r _ _ path < /proc/self/cgroup
+root=/sys/fs/cgroup$path
+mkdir "$root/caller" "$root/sandbox" && echo $$ > "$root/caller/cgroup.procs" || exit 2
+chmod a-w "$root/cgroup.procs"
+(echo 0 > "$root/sandbox/cgroup.procs") 2>&1
+exec "$@"`
+
+describe('bwrap sandbox cgroup', { skip }, () => {
+  it('is joined by a caller that the kernel refuses to move there itself (EACCES)', async () => {
+    const scope = `kovo-join-${randomUUID()}.scope`
+    const join = joinArgv(`/sys/fs/cgroup/${scope}/sandbox`, ['cat', '/proc/self/cgroup'])
+    const XDG_RUNTIME_DIR = process.env.XDG_RUNTIME_DIR || `/run/user/${userInfo().uid}`
+    const { stdout } = await promisify(execFile)(
+      'systemd-run',
+      [
+        ...['--user', '--scope', '--quiet', '--collect', `--unit=${scope}`, '-p', 'Delegate=yes'],
+        ...['--expand-environment=no', '--', '/bin/bash', '-c', FROM_ANOTHER_SCOPE, 'bash', ...join],
+      ],
+      { env: { ...withSessionBus(process.env), XDG_RUNTIME_DIR } },
+    )
+    const [refused, joined] = stdout.trim().split('\n')
+    assert.match(refused ?? '', /Permission denied/)
+    assert.ok(joined?.endsWith(`/${scope}/sandbox`), joined)
+  })
+
+  it('starts nothing when the join fails', async () => {
+    const [command, ...args] = joinArgv(`/sys/fs/cgroup/kovo-${randomUUID()}.scope/sandbox`, [
+      ...['echo', 'ran without limits'],
+    ])
+    await assert.rejects(promisify(execFile)(command, args), { code: 1, stdout: '' })
   })
 })
 
