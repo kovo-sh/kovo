@@ -536,9 +536,12 @@ function pickLane(raw, env) {
   }
 }
 
-/** The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code; output goes to `io`. */
-export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
-  const { stdout, stderr } = io
+/**
+ * The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code. Output goes to `io`, and a SIGTERM / SIGINT
+ * of `io.signalTarget` cancels a remote run.
+ */
+export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr, signalTarget: process }) {
+  const { stdout, stderr, signalTarget } = io
   let opts
   let nodes
   try {
@@ -576,7 +579,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       stdout: opts.json ? stderr : stdout,
       stderr,
       testOnlyShard: opts.testOnlyShard,
-      deps: { signalTarget: process },
+      deps: { signalTarget },
     }).then((r) => {
       // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
       // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.
@@ -615,7 +618,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       sshTimeoutMs: opts.sshTimeoutMs,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      deps: { signalTarget: process }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
+      deps: { signalTarget }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
     })
     if (opts.json) stdout.write(`${JSON.stringify(res)}\n`)
     return res.exitCode
