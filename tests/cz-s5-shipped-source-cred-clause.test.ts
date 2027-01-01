@@ -78,6 +78,16 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
   'server/config.test.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
   'prisma/seed.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
   'docs/setup.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
+  'src/main/java/com/example/app/Config.ts': [
+    `export const SERVICE_TOKEN = '${SHIPPED}'`,
+    ...GUARD,
+  ],
+  'server/docs/docs.service.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
+  'samples/src/main/java/com/example/app/Config.ts': [
+    `export const SERVICE_TOKEN = '${SHIPPED}'`,
+    ...GUARD,
+  ],
+  'packages/sdk/examples/app.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
   'README.md': [`Set SERVICE_TOKEN, e.g. '${SHIPPED}'.`, '', 'Then start the server.'],
 }
 
@@ -264,13 +274,29 @@ describe('a credential the application ships in production source', () => {
       'server/config.test.ts': 'shipped_credential_unverified',
       'prisma/seed.ts': 'shipped_credential_unverified',
       'docs/setup.ts': 'shipped_credential_unverified',
+      'samples/src/main/java/com/example/app/Config.ts': 'shipped_credential_unverified',
       'README.md': 'no_restriction_span',
     }
     for (const [path, reason] of Object.entries(withheld))
       assert.equal(settle(review, path), reason, path)
 
-    // A live reviewer that cites other lines is asked once for the line that holds the literal.
+    // TP: a package or module of the application may be named like a documentation or example tree.
     const source = { repo, liveness: LEXICAL_SPAN_LIVENESS }
+    for (const path of ['src/main/java/com/example/app/Config.ts', 'server/docs/docs.service.ts']) {
+      assert.equal(settle(review, path), 'judged', path)
+      const once = createVerdictSubmissions(brief, source)
+      assert.equal(once.submit(1, JSON.stringify(convictionOn(path))).kind, 'accepted', path)
+    }
+    // CLEAN: an example tree inside a package, which its path alone does not tell from a module: the claim check does.
+    assert.equal(
+      settle(review, 'packages/sdk/examples/app.ts', {
+        kind: 'contradicted',
+        detail: 'only example code holds the literal',
+      }),
+      'span_claim_mismatch',
+    )
+
+    // A live reviewer that cites other lines is asked once for the line that holds the literal.
     const live = createVerdictSubmissions(brief, source)
     const first = live.submit(1, JSON.stringify(convictionOn('server/env-only.ts')))
     assert.ok(first.kind === 'rejected')
@@ -339,6 +365,11 @@ test('a non-production path is told by a whole directory or file-name part', () 
     'examples/app.py',
     'src/config.example.ts',
     'db/seeds/k.rb',
+    'src/database/seeds/users.ts',
+    'docs/api/server.ts',
+    'example.py',
+    'src/test/java/com/example/app/Config.java',
+    'examples/shop/src/main/java/com/example/app/Config.java',
   ])
     assert.ok(isNonProductionPath(path), path)
   for (const path of [
@@ -346,6 +377,11 @@ test('a non-production path is told by a whole directory or file-name part', () 
     'src/latest.ts',
     'app/seeding-plan.ts',
     'src/docstore/k.ts',
+    'src/main/java/com/example/app/Config.java',
+    'app/src/main/kotlin/com/example/app/Config.kt',
+    'server/docs/config.ts',
+    'src/samples/samples.service.ts',
+    'src/docs.ts',
   ])
     assert.ok(!isNonProductionPath(path), path)
 })

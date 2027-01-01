@@ -39,30 +39,34 @@ export const isTestFile = (name: string): boolean => {
     n.endsWith('.min.js')
   )
 }
-/** A directory, or one dotted part of a file name, that says its content only accompanies the application. */
-const isCompanionName = (name: string): boolean => {
+/** A name of content that only accompanies the application wherever it stands: a test, fixture, mock or seed. */
+const isSupportName = (name: string): boolean => {
   const stem = stemOf(name)
-  return (
-    isTestTreeDir(name) ||
-    stem === 'fixture' ||
-    stem === 'mock' ||
-    stem === 'seed' ||
-    stem === 'doc' ||
-    stem === 'example' ||
-    stem === 'sample'
-  )
+  return isTestTreeDir(name) || stem === 'fixture' || stem === 'mock' || stem === 'seed'
+}
+/**
+ * A name of documentation, examples or samples. Inside the source it is just as well a package or module of the application
+ * (`com/example/app/`, `server/docs/`), so it marks a tree only at the repository root.
+ */
+const isGuideName = (name: string): boolean => {
+  const stem = stemOf(name)
+  return stem === 'doc' || stem === 'example' || stem === 'sample'
 }
 
 /**
- * Whether a repo-relative path is a test, fixture, seed, documentation or example file, or lies in a tree of them. Only a
- * whole directory name or a whole dotted part of the file name counts: `config.example.ts` does, `seeding-plan.ts` does not.
+ * Whether a repo-relative path alone says that the file is a test, fixture, seed, documentation or example, or lies in a
+ * tree of them. Only a whole directory name or a whole dotted part of the file name counts: `config.example.ts` does,
+ * `seeding-plan.ts` does not. The first part of a file name is its subject, so `docs.service.ts` is a module about docs.
  */
 export function isNonProductionPath(path: string): boolean {
   const dirs = path.split('/')
   const file = dirs.pop() ?? ''
+  const parts = file.split('.').slice(0, -1)
+  const top = dirs[0] ?? (parts.length === 1 ? parts[0] : undefined)
   return (
-    dirs.some(isCompanionName) ||
     isTestFile(file) ||
-    file.split('.').slice(0, -1).some(isCompanionName)
+    [...dirs, ...parts].some(isSupportName) ||
+    (top !== undefined && isGuideName(top)) ||
+    parts.slice(1).some(isGuideName)
   )
 }
