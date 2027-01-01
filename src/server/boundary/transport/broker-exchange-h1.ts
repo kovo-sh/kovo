@@ -824,7 +824,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
             boundSignal(ctx),
             {
               ...options,
-              reauthAttempted: true,
+              reauthAttempted: refreshed.credential,
               ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
             },
           )

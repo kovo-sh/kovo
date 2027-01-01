@@ -206,6 +206,7 @@ export function harness(t: TestContext, platform = 'linux') {
     }),
     // The server has no other model than the one that setup saves.
     listSavedModels: async (): Promise<Record<string, unknown>[]> => [],
+    listSavedKeys: async (): Promise<Record<string, unknown>[]> => [],
     saveOpenRouter: async (
       _ctx: unknown,
       _conn: unknown,

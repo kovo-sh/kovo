@@ -155,22 +155,35 @@ describe('a group of Docker suites waits for a Mac', () => {
     assert.deepEqual([got.kind, got.waitedSec], ['mac', POLL_MS / 1000])
   })
 
-  test('none given back: the wait ends after MAC_GROUP_WAIT_MS, without a lease', async t => {
+  for (const lane of ['landing', 'pre-queue'] as const)
+    test(`none given back: the wait of a ${lane} ends after its MAC_GROUP_WAIT_MS, without a lease`, async t => {
+      const p = pool(t, [mac('m1')])
+      const held = p.take('m1')
+      const g = p.group(lane)
+      const polls = MAC_GROUP_WAIT_MS[lane] / POLL_MS
+      for (let n = 1; n <= polls; n++) {
+        await g.sleeps(n)
+        g.advance(POLL_MS)
+      }
+      const waitedSec = MAC_GROUP_WAIT_MS[lane] / 1000
+      assert.deepEqual(await g.got, { kind: 'none', why: 'none was given back in time', waitedSec })
+      assert.deepEqual(
+        p.leases().map(l => l.id),
+        [held],
+      )
+      p.nobodyWaits()
+    })
+
+  test('a pre-queue check still waits when a landing would have given up', async t => {
+    assert.ok(MAC_GROUP_WAIT_MS.landing < MAC_GROUP_WAIT_MS['pre-queue'])
     const p = pool(t, [mac('m1')])
     const held = p.take('m1')
-    const g = p.group('landing')
-    const polls = MAC_GROUP_WAIT_MS / POLL_MS
-    for (let n = 1; n <= polls; n++) {
-      await g.sleeps(n)
-      g.advance(POLL_MS)
-    }
-    const waitedSec = MAC_GROUP_WAIT_MS / 1000
-    assert.deepEqual(await g.got, { kind: 'none', why: 'none was given back in time', waitedSec })
-    assert.deepEqual(
-      p.leases().map(l => l.id),
-      [held],
-    )
-    p.nobodyWaits()
+    const g = p.group('pre-queue')
+    await g.sleeps(1)
+    g.advance(MAC_GROUP_WAIT_MS.landing)
+    await g.sleeps(2)
+    p.giveBack(held)
+    assert.equal((await g.got).kind, 'mac')
   })
 
   test('a stop ends the wait at once, and a stop during a look leases nothing', async t => {

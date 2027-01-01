@@ -58,7 +58,8 @@ import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import {
-  declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, modelKeyStep, wantsOtherKey,
+  declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, keyStanding, lostKeyWarnings, modelKeyStep,
+  wantsOtherKey,
 } from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
@@ -471,7 +472,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
   let workerWarnings = []
-  /** The next answer that is printed carries `warnings` of the lab, booted or restored. */
+  /** The next answer that is printed carries `warnings`, of the lab, booted or restored, or of a key. */
   const tellLabWarnings = warnings => {
     if (warnings.length === 0) return
     addNews(say => (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more]))
@@ -763,6 +764,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
     return emitKeySaved(emit, flags, home, state, dataOf(state))
+  if (isPassed(state.steps.model_key)) tellLabWarnings(lostKeyWarnings(await keyStanding(ctx, localConnection(ctx, home), state, deps)))
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null

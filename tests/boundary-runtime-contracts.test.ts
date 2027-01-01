@@ -180,7 +180,8 @@ describe('boundary.browser.withheld_write_never_evidenced', () => {
 })
 
 describe('boundary.auth.fork_login_bounce_unhealed', () => {
-  const key = { runId: 'run-1', s0Epoch: 's0-a', personaHandle: 'alice' }
+  const key = { runId: 'run-1', s0Epoch: 's0-a', personaHandle: 'alice', forkId: 'fork-1' }
+  const lost = { kind: 'lost', reason: 'signed_out_differential' } as const
 
   it('trips, without throwing, on a bounce no fork login healed; the error is masked', () => {
     const scope = strict()
@@ -195,10 +196,12 @@ describe('boundary.auth.fork_login_bounce_unhealed', () => {
 
   it('latches per run, `S_0` and persona, never for a hop that tests its own credential', () => {
     const latches = new ForkLoginLatches()
-    assert.equal(latches.latch(key), true)
-    assert.equal(latches.latch(key), false)
-    assert.equal(latches.latch({ ...key, s0Epoch: null }), false)
+    assert.deepEqual(latches.settleCarry(key, lost), { prior: null, status: lost })
+    assert.equal(latches.settleCarry(key, lost), null)
+    latches.settleCarry({ ...key, s0Epoch: null }, lost)
+    assert.equal(latches.requiresLogin({ ...key, s0Epoch: null }, {}), false)
     assert.equal(latches.requiresLogin(key, {}), true)
+    assert.equal(latches.requiresLogin({ ...key, forkId: 'fork-2' }, {}), true)
     for (const probe of [
       { authMutation: { kind: 'alg_none' } },
       { disableAutoReauth: true },

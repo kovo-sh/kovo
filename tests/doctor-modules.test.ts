@@ -109,3 +109,53 @@ test('a buildx that does not run fails with the first line it said and the fix o
   const works = ok('github.com/docker/buildx v0.30.1 abc\n')
   assert.equal(checks.buildxCheck(works, 'linux', '2.29.1').status, 'PASS')
 })
+
+test('a lost key has a row with the command for the reader, and none when nothing is wrong or the server does not say', async t => {
+  const { initialSetupState, saveSetupState } = await import(
+    '../packages/cli/src/setup-state.mjs' as string
+  )
+  const { encodePayload, serverFnId } = await import('../packages/cli/src/wire.mjs' as string)
+  const user = homeOf(t)
+  const home = join(user, '.kovo')
+  const state = initialSetupState(0)
+  const at = new Date(0).toISOString()
+  for (const step of ['preflight', 'runtime', 'start', 'model_key'])
+    state.steps[step] = { status: 'done', at, details: { profileId: 'm' } }
+  saveSetupState(home, state)
+  /** The rows when the server says `keyHealth` of the one key; null: it does not answer that question. */
+  const rows = (keyHealth: object | null, flags = {}) => {
+    const request = async (url: string) => {
+      const isKeys = url.includes(serverFnId('listProviders'))
+      if (isKeys && keyHealth === null) return { status: 404, headers: {}, text: 'no' }
+      const result = [
+        isKeys
+          ? { id: 'p', name: 'OpenRouter', keyHealth }
+          : { id: 'm', providerId: 'p', enabled: true },
+      ]
+      return { status: 200, headers: {}, text: JSON.stringify(encodePayload({ result }).t) }
+    }
+    const env = { KOVO_TOKEN: 'b'.repeat(64) }
+    const ctx = { env, homedir: user, platform: 'linux', now: () => 0, err: () => {}, request }
+    return checks.lostKeyCheck(ctx, home, flags, { ok: true })
+  }
+  for (const [keyHealth, said] of [
+    [
+      { state: 'unreadable', error: 'The saved API key is gone.' },
+      'OpenRouter: The saved API key is gone.',
+    ],
+    [
+      { state: 'rejected', error: 'HTTP 401', at: 1 },
+      "OpenRouter refused Kovo's last call to the AI model: HTTP 401.",
+    ],
+  ] as const) {
+    const [forAgent] = await rows(keyHealth, { json: true })
+    assert.deepEqual([forAgent.status, forAgent.required, forAgent.detail], ['FAIL', true, said])
+    assert.equal(forAgent.remediation[0].command, 'kovo setup --json')
+    assert.match(forAgent.hint, /kovo setup --key-prompt`\.$/)
+    const [forPerson] = await rows(keyHealth)
+    assert.match(forPerson.remediation[0].command, /kovo setup --key-prompt$/)
+    assert.match(forPerson.hint, /^Type a new key in a terminal: .*`kovo setup`\.$/)
+  }
+  for (const nothing of [{ state: 'ok' }, { state: 'no_credit', error: 'No money.', at: 1 }, null])
+    assert.deepEqual(await rows(nothing), [])
+})
