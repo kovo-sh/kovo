@@ -541,7 +541,9 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isJwtWireCarrier(v.carrier) &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
-        (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))
+        // An absent write baseline is read as recorded: the kernel, never this gate, refuses it (`baseline_uncited`).
+        ((isEffect(v.effect) && (v.baseline === undefined || isStr(v.baseline))) ||
+          isPrivateLeafReadEffect(v.effect))
       )
     case 'missing_authentication':
       return isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation)
@@ -636,6 +638,7 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
       return [
         ...effectMints(c.effect),
         ...(c.forgery.kind === 'host_forged' ? host(c.forgery.token) : []),
+        ...(c.effect.kind === 'baseline_canary_leaf_read' ? host(c.effect.canary) : []),
       ]
     case 'sensitive_disclosure':
       return secretMints(c.disclosure)

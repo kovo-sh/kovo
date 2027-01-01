@@ -54,7 +54,12 @@ import {
   requestCarries,
   type CausalAdapterEvaluation,
 } from './non-authz-causal-adapter.ts'
-import { carrierLine, jwtForgeryGate, type WireJwtForgery } from './jwt-forgery-gate.ts'
+import {
+  carrierLine,
+  jwtForgeryGate,
+  unbaselinedForgeryMiss,
+  type WireJwtForgery,
+} from './jwt-forgery-gate.ts'
 import {
   losslessBody,
   sealedBody,
@@ -83,6 +88,8 @@ export type { JwtWireCarrier as WireJwtCarrier } from '../../support/jwt-wire-ca
 export interface JwtOauthBypassEvidence {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: CustodyArm
+  /** CC0405-D3: the genuine credential's served request every round is judged against (a read effect names the same arm). */
+  readonly baseline: CustodyArm
   readonly carrier: JwtWireCarrier
   readonly forgery: WireJwtForgery
   readonly control: NegControl<'authn'>
@@ -93,8 +100,9 @@ export interface JwtOauthBypassEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
-export function adaptJwtOauthBypass(
-  e: JwtOauthBypassEvidence,
+/** The evaluator's own discharge of a forged round, before the forgery gate: never a confirmation by itself. */
+function dischargeForgedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
   const fam = 'jwt_oauth_bypass'
@@ -111,7 +119,7 @@ export function adaptJwtOauthBypass(
   const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery.token)
   if (carried !== null)
     return adapterMiss('causal_boundary_uncontrolled', fam, carried, 'isolate_credential_atom')
-  const r = evaluateCausalProof(
+  return evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.probe },
       control: e.control,
@@ -122,8 +130,38 @@ export function adaptJwtOauthBypass(
     p,
     slot,
   )
-  // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
+}
+
+/**
+ * CC0405-D3: a recorded write request that cites no genuine baseline (the live type has no such form) never confirms: an
+ * evaluator miss keeps its own reason, and a discharged round is refused by `unbaselinedForgeryMiss`.
+ */
+export function refuseUnbaselinedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
+  p: FactEvidenceProjection,
+): Extract<CausalAdapterEvaluation, { readonly ok: false }> {
+  const r = dischargeForgedJwt(e, p)
   if (!r.ok) return r
+  if (e.forgery.kind !== 'host_forged')
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      'jwt_oauth_bypass',
+      'jwt_not_host_forged',
+      'host_forge_credential',
+    )
+  const { probe, carrier, forgery, control } = e
+  const anon = control.kind === 'anon_denied' ? control.ctrl : null
+  return unbaselinedForgeryMiss(p, { probe, carrier, forgery, anon, withheld: null, canary: null })
+}
+
+export function adaptJwtOauthBypass(
+  e: JwtOauthBypassEvidence,
+  p: FactEvidenceProjection,
+): CausalAdapterEvaluation {
+  const fam = 'jwt_oauth_bypass'
+  const r = dischargeForgedJwt(e, p)
+  // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
+  if (!r.ok || e.forgery.kind !== 'host_forged') return r
   const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
   const gateAs = (forgery: typeof e.forgery) =>
     jwtForgeryGate(p, {
@@ -131,8 +169,9 @@ export function adaptJwtOauthBypass(
       carrier: e.carrier,
       forgery,
       anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
-      baseline: leaf?.baseline ?? null,
+      baseline: leaf?.baseline ?? e.baseline,
       withheld: leaf?.withheld ?? null,
+      canary: leaf?.canary ?? null,
     })
   const gate = gateAs(e.forgery)
   if (gate !== null) return gate
@@ -143,7 +182,7 @@ export function adaptJwtOauthBypass(
     e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
   if (unsecured !== null) return unsecured
   // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
-  // only a private-leaf read cites that baseline: a write probe's `alg_none` has no attested baseline, so it fails closed.
+  // only a private-leaf read's baseline is the probe's own request: a write probe's `alg_none` fails closed.
   if (leaf === null)
     return adapterMiss(
       'causal_boundary_uncontrolled',

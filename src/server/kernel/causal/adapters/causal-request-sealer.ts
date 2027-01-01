@@ -43,6 +43,7 @@ import {
   adaptJwtOauthBypass,
   adaptMixedOpRace,
   adaptTemporalRevocation,
+  refuseUnbaselinedJwt,
   mapRevocationScope,
   type RevocationScope,
   type WireJwtCarrier,
@@ -296,14 +297,17 @@ interface CitedReadReplay {
   readonly replay: ArmId
   readonly otherWrites: readonly string[]
 }
-export interface JwtOauthBypassCausalRequest extends LedgerCited {
+/** CC0405-D3: every forged round cites its genuine baseline once: a read inside its effect, a write beside it. */
+export type JwtOauthBypassCausalRequest = LedgerCited & {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: ArmId
   readonly carrier: WireJwtCarrier
   readonly forgery: WireJwtForgery
   readonly control: CitedNegControl<'authn'>
-  readonly effect: CitedEffect | CitedPrivateLeafRead
-}
+} & (
+    | { readonly effect: CitedPrivateLeafRead | CitedCanaryLeafRead }
+    | { readonly effect: CitedEffect; readonly baseline: ArmId }
+  )
 /** 2B-Pre-2k2: the forged `probe`'s read of the host-issued `baseline`'s private leaf, no `withheld` arm served, cited. */
 interface CitedPrivateLeafRead {
   readonly kind: 'baseline_private_leaf_read'
@@ -311,6 +315,11 @@ interface CitedPrivateLeafRead {
   readonly probe: ArmId
   readonly withheld: readonly ArmId[]
   readonly otherWrites: readonly string[]
+}
+/** CC0405-D3: the same read, witnessed by the baseline persona's registered host `canary` (an HTML page, or a guest view). */
+interface CitedCanaryLeafRead extends Omit<CitedPrivateLeafRead, 'kind'> {
+  readonly kind: 'baseline_canary_leaf_read'
+  readonly canary: string
 }
 export interface MixedOpRaceCausalRequest extends LedgerCited {
   readonly family: 'mixed_op_race'
@@ -632,9 +641,11 @@ function settleSealed(
         forgery: req.forgery,
         control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
-          req.effect.kind === 'baseline_private_leaf_read'
+          req.effect.kind === 'baseline_private_leaf_read' ||
+          req.effect.kind === 'baseline_canary_leaf_read'
             ? {
-                ...req.effect,
+                kind: 'baseline_private_leaf_read' as const,
+                canary: req.effect.kind === 'baseline_canary_leaf_read' ? req.effect.canary : null,
                 baseline: c.arm(req.effect.baseline),
                 probe: c.arm(req.effect.probe),
                 withheld: req.effect.withheld.map(id => c.arm(id)),
@@ -647,7 +658,13 @@ function settleSealed(
       const f = req.forgery
       const roles = f.kind === 'host_forged' ? [...named, f.invalidControl] : named
       const floor = ledgerWriteFloor(p, ledger, new Set(roles))
-      return tag(adaptJwtOauthBypass({ ...e, effect: floorEffect(e.effect, floor) }, p))
+      const floored = { ...e, effect: floorEffect(e.effect, floor) }
+      // CC0405-D3: a write's baseline is resolved unnamed (a served baseline write still poisons the quiet window).
+      const read = floored.effect.kind === 'baseline_private_leaf_read' ? floored.effect : null
+      const cited: unknown = read === null && 'baseline' in req ? req.baseline : undefined
+      const baseline = read?.baseline ?? (typeof cited === 'string' ? cite.arm(cited) : null)
+      if (baseline !== null) return tag(adaptJwtOauthBypass({ ...floored, baseline }, p))
+      return tag(refuseUnbaselinedJwt(floored, p))
     }
     case 'mixed_op_race': {
       const [first, second, ...rest] = req.racers

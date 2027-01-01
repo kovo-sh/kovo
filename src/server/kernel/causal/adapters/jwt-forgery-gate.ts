@@ -16,11 +16,16 @@
  *    accepted probe: an encoded `Location` leak, a relative sub-resource `login`, or a cross-origin non-OAuth sink
  *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot, carries no
  *    credential header, and its denial is a wire `401` / `403`.
+ * CC0405-D3: every round cites a genuine baseline ({@link baselineGenuine}), and the credential-free control may be a
+ * served guest view only when it withholds the registered canary the effect witnesses (`guestWithheld`).
+ * No cookie rides beside the forged token: a server may fall back to any cookie once a
+ * well-formed token fails verification, and a malformed-token control never shows that it does not.
  */
 import type { ProtocolStateSealExchange } from '../../evidence-view/types.ts'
 import { sha256Hex } from '../../support/oob-custody-trigger.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/request-credentials.ts'
 import {
+  foldSealedOutcome,
   foldStatus,
   outcomeIsAuthDenial,
   slotRequestOf,
@@ -39,6 +44,7 @@ import {
 } from '../../support/jwt-wire-carrier.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { probeCredentialCustodyOf } from '../credential-custody.ts'
+import { guestWithheld } from '../neg-control.ts'
 import {
   adapterMiss,
   assertNever,
@@ -105,6 +111,28 @@ function tokenInCarrier(c: HeaderJwtCarrier, value: string): string | null {
     default:
       return assertNever(c)
   }
+}
+
+/**
+ * CC0405-D3: the round's baseline is a genuine credential's served request on the probe's origin: the broker attached a
+ * persona's credential, or the server minted the one it carries. Any whole `2xx` serves (a bodiless write has no payload);
+ * a partial one (`207`, data beside errors) does not.
+ */
+export function baselineGenuine(
+  p: FactEvidenceProjection,
+  baseline: CustodyArm,
+  probe: CustodyArm,
+): boolean {
+  const custody = probeCredentialCustodyOf(p, baseline).kind
+  const served = foldSealedOutcome(p.view, baseline.ref)
+  return (
+    p.owns(baseline) &&
+    baseline.fact.exchangeId !== probe.fact.exchangeId &&
+    baseline.fact.origin === probe.fact.origin &&
+    (custody === 'host_issued' || custody === 'server_minted') &&
+    served.kind === 'ok' &&
+    served.payload !== 'partial'
+  )
 }
 
 /** The baseline's reading of one credential header in the carrier's position: no token, an ambiguous one, or one token. */
@@ -204,7 +232,10 @@ export type ForgedJws =
 
 const BASELINE_UNCITED = 'alg_none_baseline_uncited'
 
-/** The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. */
+/**
+ * The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. `baseline` is a read's
+ * own (`null`: a write, whose baseline is another request and says nothing about the probed route's token scheme).
+ */
 function forgedJwsOf(
   p: FactEvidenceProjection,
   token: string,
@@ -344,26 +375,61 @@ function slotInvalidControlGap(
   return sameRequest ? null : 'invalid_control_unbound'
 }
 
-/** The forged probe, its carrier and (a private-leaf read) the baseline plus the arms withheld from its leaf. */
+/** The forged probe, its carrier, its genuine baseline and (a private-leaf read) the arms withheld from its leaf. */
 export interface JwtForgeryGateInput {
   readonly probe: CustodyArm
   readonly carrier: JwtWireCarrier
   readonly forgery: HostForgery
   /** The credential-free `anon_denied` control the evaluator discharged (`null`: another authn control kind). */
   readonly anon: CustodyArm | null
-  readonly baseline: CustodyArm | null
+  readonly baseline: CustodyArm
+  /** The private-leaf read's withheld arms (`null`: a write, whose baseline is another request). */
   readonly withheld: readonly CustodyArm[] | null
+  /** CC0405-D3: the registered canary that read witnesses (`null`: none, so the anonymous control must be denied). */
+  readonly canary: string | null
 }
+
+const fam = 'jwt_oauth_bypass'
+const miss = (reason: string): CausalAdapterFail =>
+  adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
+const uncited = (reason: string): CausalAdapterFail =>
+  adapterMiss('causal_boundary_uncontrolled', fam, reason, 'cite_projected_arms')
 
 /** First forgery-custody gap of a discharged `jwt_oauth_bypass` spec, or `null` (the forgery is witnessed). */
 export function jwtForgeryGate(
   p: FactEvidenceProjection,
   g: JwtForgeryGateInput,
 ): CausalAdapterFail | null {
-  const fam = 'jwt_oauth_bypass'
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, g.withheld === null ? null : g.baseline)
+  const gap = forgeryControlGap(p, g, forged)
+  if (gap !== null) return gap
+  if (!baselineGenuine(p, g.baseline, g.probe)) return miss('baseline_not_genuine')
+  // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
+  return typeof forged === 'string' ? uncited(forged) : null
+}
+
+/**
+ * CC0405-D3: why a discharged write that cites no baseline is refused, always: any other custody gap keeps its own reason,
+ * an unsecured token the narrower one (`alg: none` may be the app's own scheme), else the baseline itself is missing.
+ */
+export function unbaselinedForgeryMiss(
+  p: FactEvidenceProjection,
+  g: Omit<JwtForgeryGateInput, 'baseline'>,
+): CausalAdapterFail {
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, null)
+  return (
+    forgeryControlGap(p, g, forged) ??
+    uncited(typeof forged === 'string' ? forged : 'baseline_uncited')
+  )
+}
+
+/** The gaps no baseline decides: served-token custody, the token's own shape, and both denied controls. */
+function forgeryControlGap(
+  p: FactEvidenceProjection,
+  g: Omit<JwtForgeryGateInput, 'baseline'>,
+  forged: ForgedJws | string,
+): CausalAdapterFail | null {
   const { probe, forgery, carrier } = g
-  const miss = (reason: string) =>
-    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
   // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
   const c: JwtTokenCustody | undefined = forgery.custody
   if (
@@ -378,10 +444,11 @@ export function jwtForgeryGate(
     return miss('probe_token_target_served')
   const labelGap = recordedLabelGap(forgery)
   if (labelGap !== null) return miss(labelGap)
-  const forged = forgedJwsOf(p, forgery.token, carrier, g.baseline)
   // An uncited baseline is refused last, so every other custody gap keeps its own reason.
   if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
-  if (g.anon === null || !deniedStatusOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
+  const { anon } = g
+  if (anon === null || !(deniedStatusOnWire(p, anon) || guestWithheld(p, anon, probe, g.canary)))
+    return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
   if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
@@ -400,9 +467,5 @@ export function jwtForgeryGate(
     return miss('invalid_control_not_withheld')
   // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
   const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
-  if (!denied) return miss('invalid_control_not_auth_denied')
-  // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
-  return typeof forged === 'string'
-    ? adapterMiss('causal_boundary_uncontrolled', fam, forged, 'cite_projected_arms')
-    : null
+  return denied ? null : miss('invalid_control_not_auth_denied')
 }
