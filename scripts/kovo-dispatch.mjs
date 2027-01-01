@@ -373,6 +373,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
     const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
     live.UsageError = KovoDispatchUsageError
+    live.kernelFlags = { allowKernel: opts.allowKernel, kernelReview: opts.kernelReview }
     const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
     host.openLiveRun = (p) => {
       const run = openDagRun({ ...live, baseRef: p.baseSha, signoffs })

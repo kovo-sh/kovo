@@ -126,6 +126,7 @@ export const USAGE = `Usage:
       before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>]
+      [--kernel-review|--allow-kernel] (default: the live run's)
       | --dag <extra.json>) [--no-auto-chain] [--dry-run]   (every job check a launch runs: validateDispatchJobs)
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [${ALLOW_DEEP_DAG_FLAG} <reason>] [--repo <dir>] [--any-room]   (latest = newest live run of
       this repo + room; the live DAG plus appended nodes passes the same DAG_PARALLELISM_VIOLATION gate)
