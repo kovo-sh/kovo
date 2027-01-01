@@ -12,6 +12,7 @@ import { brotliCompressSync, deflateSync } from 'node:zlib'
 import { projectResponseBodyCustody } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { archiveMemberBytes } from '../src/server/core/http/archive-member-bytes.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
+import { decodedBodyTextsOf } from '../src/server/verify/coding-prove/prove-explore-decoded-body.ts'
 import { zipOf } from './fixtures/archive-fixtures.ts'
 
 const SECRET = 'caller-named-secret-value-4e8a21'
@@ -95,7 +96,10 @@ describe('binary custody of compressed containers the member scan cannot open', 
     for (const body of [deflateSync(CLEAN), pdfWithFlateStream(CLEAN), brotliCompressSync(CLEAN)]) {
       const scan = scanOf(body)
       assert.ok(scan.kind === 'members')
-      assert.deepEqual(scan.views.map(v => Buffer.from(v)), [CLEAN])
+      assert.deepEqual(
+        scan.views.map(v => Buffer.from(v)),
+        [CLEAN],
+      )
       assert.equal(custodyOf(body).outcome, 'preserved')
     }
   })
@@ -116,7 +120,7 @@ describe('binary custody of compressed containers the member scan cannot open', 
       assert.equal(archiveMemberBytes(body, 16).kind, 'unscannable', 'over budget')
   })
 
-  test('a secret is found behind an escaped filter name, in a second stream and in a nested container', () => {
+  test('TP twin: a secret is found behind an escaped filter name, in a second stream and in a nested container', () => {
     const z = deflateSync(SECRET_TEXT)
     const zip = zipOf([{ name: 'a.csv', data: SECRET_TEXT, deflate: true }])
     for (const body of [
@@ -129,6 +133,16 @@ describe('binary custody of compressed containers the member scan cannot open', 
       const scan = scanOf(body)
       assert.ok(scan.kind === 'members')
       assert.ok(scan.views.some(v => Buffer.from(v).includes(SECRET)))
+      assert.equal(custodyOf(body).outcome, 'secret_scrubbed')
+      const custody = { bodyBase64: body.toString('base64'), truncated: false }
+      const texts = decodedBodyTextsOf(
+        { responseBody: body.toString('utf8'), binaryCustody: custody },
+        () => {},
+      )
+      assert.ok(
+        texts.some(t => t.text.includes(SECRET)),
+        'the explore canary scan reads it too',
+      )
     }
   })
 

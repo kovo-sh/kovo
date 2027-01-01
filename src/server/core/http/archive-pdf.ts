@@ -21,15 +21,23 @@ export type PdfStreams =
 
 /** Readers accept the header anywhere in the first 1024 bytes (ISO 32000-1 Annex H). */
 const PDF_HEADER_WINDOW_BYTES = 1024
-const FLATE: ReadonlySet<string> = new Set(['FlateDecode', 'Fl'])
-const IMAGE_CODECS: ReadonlySet<string> = new Set([
-  'DCTDecode',
-  'DCT',
-  'JPXDecode',
-  'JBIG2Decode',
-  'CCITTFaxDecode',
-  'CCF',
-])
+/** The stream filters of ISO 32000-1 Table 6, by what this reader can say about their bytes. */
+function filterKind(name: string): 'flate' | 'image' | 'unreadable' {
+  switch (name) {
+    case 'FlateDecode':
+    case 'Fl':
+      return 'flate'
+    case 'DCTDecode':
+    case 'DCT':
+    case 'JPXDecode':
+    case 'JBIG2Decode':
+    case 'CCITTFaxDecode':
+    case 'CCF':
+      return 'image'
+    default:
+      return 'unreadable'
+  }
+}
 const LF = 0x0a
 const CR = 0x0d
 const SPACES = '\0\t\n\f\r '
@@ -109,14 +117,13 @@ export function pdfStreams(b: Buffer, limit: number): PdfStreams {
       continue
     }
     const head = b.toString('latin1', from, at)
-    const filters = filtersOf(head.slice(head.lastIndexOf('obj') + 1))
-    if (filters === null) return { ok: false }
-    if (!filters.every(f => FLATE.has(f) || IMAGE_CODECS.has(f))) return { ok: false }
+    const filters = filtersOf(head.slice(head.lastIndexOf('obj') + 1))?.map(filterKind)
+    if (filters === undefined || filters.includes('unreadable')) return { ok: false }
     const close = b.indexOf('endstream', start)
     const end = close === -1 ? b.length : close
     from = end
     if (filters.length === 0) plain.push(b.subarray(start, dataEnd(b, start, end)))
-    else if (FLATE.has(filters[0]!)) {
+    else if (filters[0] === 'flate') {
       // Deflate data ends itself, so an `endstream` among its bytes never cuts it.
       const z = zlibInflate(b, start, b.length, remaining)
       if (!z.ok) return { ok: false }

@@ -98,18 +98,23 @@ function zlibMembers(b: Buffer, w: Walk): readonly Member[] | null {
   return b[0] === ZLIB_CMF || z.reason === 'over_limit' ? unscannable() : null
 }
 
+/** What `info: true` returns (the Node types still say `Buffer`); the engine counts the input bytes it read. */
+interface InfoResult {
+  readonly buffer: Uint8Array
+  readonly engine: { readonly bytesWritten: number }
+}
+const isInfoResult = (r: object): r is InfoResult => 'engine' in r && 'buffer' in r
+
 /** A brotli stream; only one that decodes to its end and holds bytes counts, since the format has no magic. */
 function brotliMembers(b: Buffer, w: Walk): readonly Member[] | null {
-  let decoded: { readonly buffer: Buffer; readonly engine: { readonly bytesWritten: number } }
+  let decoded: object
   try {
-    decoded = brotliDecompressSync(b, {
-      maxOutputLength: Math.max(1, w.remaining),
-      info: true,
-    }) as unknown as typeof decoded
+    decoded = brotliDecompressSync(b, { maxOutputLength: Math.max(1, w.remaining), info: true })
   } catch (e) {
     // Any other decoder error says the bytes are no brotli stream.
     return (e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ? unscannable() : null
   }
+  if (!isInfoResult(decoded)) throw new TypeError('brotli decode returned no engine')
   if (decoded.buffer.length === 0) return null
   return streamMembers(b, decoded.buffer, decoded.engine.bytesWritten, w)
 }
