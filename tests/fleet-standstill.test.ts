@@ -130,7 +130,7 @@ test(
     }
     const own = readDrainerProgress(f.dir)!
     assert.equal(own.lastStartedAt, null)
-    assert.match(own.hold!.reason, /^paused\b/)
+    assert.match(own.hold!.reason, /^policy-paused\b/)
     // Only the clock is moved: the record is the daemon's own, and the daemon lives on.
     f.json('coord-backlog-drainer-progress.json', { ...own, lastStartedAt: hoursAgo(2) })
 
@@ -142,7 +142,7 @@ test(
     assert.equal(second.status, 10, second.stderr)
     assert.match(
       second.stdout,
-      /<pino-msg to="coordinator" kind="task">\nGet the ticket worker starting work again\n.*1 p0\/p1 ticket\(s\) could start \(first: `wait-p1`\) and 2 machine\(s\) are free .*since \S+ \(120 min\)\. Its last reason, at \S+: paused[^\n]*\.\n<\/pino-msg>/,
+      /<pino-msg to="coordinator" kind="task">\nGet the ticket worker starting work again\n.*1 p0\/p1 ticket\(s\) could start \(first: `wait-p1`\) and 2 machine\(s\) are free .*since \S+ \(120 min\)\. Its last reason, at \S+: policy-paused[^\n]*\.\n<\/pino-msg>/,
     )
     assert.equal(second.stdout.match(/<pino-msg/g)?.length, 1)
     const repeat = await f.check()
