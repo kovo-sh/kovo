@@ -10,9 +10,9 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
-  controlGapEffectOf,
   selectionClassOf,
 } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { anonymousWriteEffectOf } from '../src/server/verify/policy-corroboration/anonymous-write-effect.ts'
 import {
@@ -69,7 +69,7 @@ const OK = json({ ok: true })
 const GONE: Partial<KisFact> = { status: 404, ...json({ error: 'not_found' }) }
 const probeOf = (s: KernelInputSnapshotV1): KisFact =>
   s.facts.find(f => f.exchangeId === s.claims.probe)!
-const effectOf = (s: KernelInputSnapshotV1): string => controlGapEffectOf(s, probeOf(s)).kind
+const effectOf = (s: KernelInputSnapshotV1): string => admissibleKindOf(s, probeOf(s))
 
 describe('1. a control gap reads the shared witnesses', () => {
   function bracketed(o: BracketScenario): KernelInputSnapshotV1 {

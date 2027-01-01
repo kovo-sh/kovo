@@ -8,6 +8,7 @@ import {
   type ContestedGain,
 } from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { issuedHandleReachOf } from './issued-handle-reach.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
 import { flipPollution, type PollutionFact, type RunAuthority } from './state-pollution.ts'
@@ -33,13 +34,20 @@ export function withCredentialTakeover(
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 
+/** What the probe's answer issued and a later request reached data with: a credential, else a request handle. */
+const issuedReachOf = (
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): MintedCredentialReachWitness | null =>
+  mintedReachEffectOf(snapshot, probe) ?? issuedHandleReachOf(snapshot, probe)
+
 /** The issued credential's reach, for the one kind of claim it can bear on: access control over state. */
 export const mintedReachClaimOf = (
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   { scope, plane }: ClaimAxes,
 ): MintedCredentialReachWitness | null =>
-  scope === 'access_control' && plane === 'state' ? mintedReachEffectOf(snapshot, probe) : null
+  scope === 'access_control' && plane === 'state' ? issuedReachOf(snapshot, probe) : null
 
 /**
  * A request whose answer issued a credential that a later request reached another principal's data with. It says more than
@@ -72,7 +80,7 @@ const isOutranked = (
   gain.change === 'read_withdrawn' &&
   (settled.kind === 'obtained' ||
     credentialTakeoverEffectOf(snapshot, probe) !== null ||
-    mintedReachEffectOf(snapshot, probe) !== null)
+    issuedReachOf(snapshot, probe) !== null)
 
 /**
  * A withdrawal or an opened write is not credited beside a read of the actor's own that a write before the probe may have
