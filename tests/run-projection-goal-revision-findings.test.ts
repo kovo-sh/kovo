@@ -14,19 +14,11 @@ import type { Detail } from '../src/components/run/model.ts'
 import { newProject, newRun, runCommand } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const DEPS = {
-  rankScopeAssets,
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
   tables,
   and,
   desc,

@@ -3,9 +3,7 @@
  * 1. `mapOriginsWithConcurrency` fans Phase-0 per-origin work across DISTINCT origins in bounded lanes
  *    (default 6, `KOVO_PHASE0_ORIGIN_CONCURRENCY` clamped 1..12), starting in priority order and
  *    returning results in input order.
- * 2. The Phase-0 subdomain pass reuses a fresh identical scope-review pass instead of re-querying
- *    CT/DNS, and refuses reuse whenever it could hide a host a fresh pass would surface.
- * 3. Egress HTTP/1.1 dial honors `timeoutMs` during TCP connect (a blackholed SYN used to hang >80s).
+ * 2. Egress HTTP/1.1 dial honors `timeoutMs` during TCP connect (a blackholed SYN used to hang >80s).
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -14,7 +12,6 @@ import {
   mapOriginsWithConcurrency,
   resolvePhase0OriginConcurrency,
 } from '../src/server/discovery/providers/phase0-concurrency.ts'
-import { discoverSubdomainsForOrigins, type SubdomainDnsResolver } from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { egressFetch } from '../src/server/boundary/egress/gateway.ts'
 import { resolveTargetLoadPolicy } from '../src/server/target-load-policy.ts'
 import { withEnv as withScopedEnv } from './helpers/with-env.ts'
@@ -95,100 +92,6 @@ test('origin/browser lane resolvers clamp env and agree with the target-load pol
     const env = raw === undefined ? {} : { KOVO_PHASE0_ORIGIN_CONCURRENCY: raw }
     assert.equal(resolveTargetLoadPolicy({ env }).lanes.phase0OriginConcurrency, resolvePhase0OriginConcurrency(raw))
   }
-})
-
-interface CountingDeps {
-  fetchImpl: typeof fetch
-  dnsResolver: SubdomainDnsResolver
-  counts: { fetch: number; dns: number }
-}
-
-/** Hermetic passive sources: crt.sh reports live `api`/`admin`, the other CT sources answer cleanly (empty). */
-function countingDeps(apex: string): CountingDeps {
-  const counts = { fetch: 0, dns: 0 }
-  const live = new Set([`api.${apex}`, `admin.${apex}`])
-  const fetchImpl = (async (input: string | URL | Request) => {
-    counts.fetch += 1
-    const url = String(input instanceof Request ? input.url : input)
-    const body = url.includes('hackertarget')
-      ? ''
-      : url.includes('crt.sh')
-        ? JSON.stringify([{ name_value: [...live].join('\n') }])
-        : '[]'
-    return new Response(body, { status: 200, headers: { 'content-type': url.includes('hackertarget') ? 'text/plain' : 'application/json' } })
-  }) as typeof fetch
-  const dnsResolver: SubdomainDnsResolver = async host => {
-    counts.dns += 1
-    return live.has(host) ? { cnames: [], addresses: ['93.184.216.34'] } : { cnames: [], addresses: [] }
-  }
-  return { fetchImpl, dnsResolver, counts }
-}
-
-test('Phase-0 subdomain pass reuses the fresh scope-review pass for the same seeds (no second CT/DNS pass)', async t => {
-  withEnv(t, 'KOVO_SUBDOMAIN_REUSE_TTL_MS', undefined)
-  const apex = 'kovo-reuse-a.com'
-  const deps = countingDeps(apex)
-  const opts = { fetchImpl: deps.fetchImpl, dnsResolver: deps.dnsResolver, retryDelayMs: 0, wildcardProbeLabel: 'kovo-nx-fixed' }
-
-  // Pass 1 — scope review (`discovery.subdomains_discovered`) from the project seed.
-  const first = await discoverSubdomainsForOrigins([`https://${apex}`], opts)
-  assert.deepEqual(first.warnings, [])
-  assert.deepEqual(first.discovered.map(d => d.hostname).sort(), [`admin.${apex}`, `api.${apex}`])
-  assert.equal(first.reusedApexes, undefined)
-  const after1 = { ...deps.counts }
-  assert.ok(after1.fetch > 0 && after1.dns > 0)
-
-  // Pass 2 — Phase 0 with the approved origins (seed + an approved discovered host).
-  const second = await discoverSubdomainsForOrigins([`https://${apex}`, `https://api.${apex}`], opts)
-  assert.deepEqual(deps.counts, after1, 'no CT fetch or DNS lookup on the duplicate pass')
-  assert.deepEqual(second.reusedApexes, [apex])
-  assert.deepEqual(second.queriedApexes, [apex])
-  assert.deepEqual(second.discovered.map(d => d.hostname), [`admin.${apex}`], 'approved hosts are excluded exactly like a fresh pass')
-  assert.equal(second.discovered[0]!.parentOrigin, `https://${apex}`)
-  assert.equal(second.discovered[0]!.origin, `https://admin.${apex}`)
-})
-
-test('subdomain reuse is refused when it could hide hosts or deps/config differ', async t => {
-  withEnv(t, 'KOVO_SUBDOMAIN_REUSE_TTL_MS', undefined)
-  const apex = 'kovo-reuse-b.com'
-  const deps = countingDeps(apex)
-  const opts = { fetchImpl: deps.fetchImpl, dnsResolver: deps.dnsResolver, retryDelayMs: 0, wildcardProbeLabel: 'kovo-nx-fixed' }
-  // Pass 1 excluded `admin` as a seed; a later pass that no longer excludes it must re-discover it.
-  await discoverSubdomainsForOrigins([`https://${apex}`, `https://admin.${apex}`], opts)
-  const before = deps.counts.fetch
-  const fresh = await discoverSubdomainsForOrigins([`https://${apex}`], opts)
-  assert.ok(deps.counts.fetch > before, 'a dropped seed host forces a fresh pass')
-  assert.equal(fresh.reusedApexes, undefined)
-  assert.deepEqual(fresh.discovered.map(d => d.hostname).sort(), [`admin.${apex}`, `api.${apex}`])
-
-  // Different injected resolver identity => fresh pass.
-  const other = countingDeps(apex)
-  const viaOther = await discoverSubdomainsForOrigins([`https://${apex}`], { ...opts, dnsResolver: other.dnsResolver })
-  assert.equal(viaOther.reusedApexes, undefined)
-  assert.ok(other.counts.dns > 0)
-
-  // Different maxCandidates => fresh pass; TTL 0 disables reuse entirely.
-  const capped = await discoverSubdomainsForOrigins([`https://${apex}`], { ...opts, dnsResolver: other.dnsResolver, maxCandidates: 1 })
-  assert.equal(capped.reusedApexes, undefined)
-  withEnv(t, 'KOVO_SUBDOMAIN_REUSE_TTL_MS', '0')
-  const fetchBefore = deps.counts.fetch
-  const disabled = await discoverSubdomainsForOrigins([`https://${apex}`], opts)
-  assert.equal(disabled.reusedApexes, undefined)
-  assert.ok(deps.counts.fetch > fetchBefore)
-})
-
-test('subdomain reuse never caches an apex whose pass hit a source error', async t => {
-  withEnv(t, 'KOVO_SUBDOMAIN_REUSE_TTL_MS', undefined)
-  const apex = 'kovo-reuse-c.com'
-  const deps = countingDeps(apex)
-  const failingFetch = (async () => new Response('busy', { status: 503 })) as typeof fetch
-  const opts = { fetchImpl: failingFetch, dnsResolver: deps.dnsResolver, retryDelayMs: 0, wildcardProbeLabel: 'kovo-nx-fixed' }
-  const first = await discoverSubdomainsForOrigins([`https://${apex}`], opts)
-  assert.ok(first.warnings.length > 0)
-  const dnsBefore = deps.counts.dns
-  const second = await discoverSubdomainsForOrigins([`https://${apex}`], opts)
-  assert.equal(second.reusedApexes, undefined)
-  assert.ok(deps.counts.dns > dnsBefore, 'errored apex is re-queried')
 })
 
 /**

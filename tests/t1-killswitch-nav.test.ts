@@ -9,25 +9,14 @@ import { DbContext } from '../src/server/storage/db-context.ts'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createKovoLocalServer } from '../scripts/serve.ts'
-import { isSubdomainDiscoveryPendingFromEvents } from '../src/server/app/rpc/run-projection.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
-import {
-  createRunWithAsyncDiscovery,
-  launchSubdomainDiscoveryInBackground,
-  SUBDOMAIN_DISCOVERY_TIMEOUT_MS,
-} from '../src/server/app/rpc/runs.ts'
+import { createRunInReview } from '../src/server/app/rpc/runs.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, globalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { PersonaAuthManager, personaPoolKey, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { Store, store } from '../src/server/store.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
-import type { RunDiscoverySubdomainsResult } from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { listenOnFreePort, spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -353,155 +342,52 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
 // 3. Instant Navigation + Optimistic Scope Review (`actions.ts` & `consent.tsx`)
 // ---------------------------------------------------------------------------
 
-test('Instant Navigation: createRun returns in < 200ms while slow async discovery completes in background with 30s timeout', async t => {
-  assert.equal(SUBDOMAIN_DISCOVERY_TIMEOUT_MS, 30_000)
-
+test('Instant Navigation: a new run is in scope review as soon as it is created, with no background work', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-t1-instant-nav-'))
   const storage = new Store(dir)
   t.after(() => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-
   const project = storage.createProject({
     requestId: randomUUID(),
-    name: 'Instant Nav Public App',
+    name: 'Instant Nav App',
     seeds: ['https://instant-nav.example'],
     environment: 'public',
     includeSubdomains: true,
   })
 
-  let discoverStarted = false
-  let discoverFinished = false
-  let observedTimeoutMs = 0
-  let releaseDiscover!: () => void
-  const discoverGate = new Promise<void>(resolveGate => { releaseDiscover = resolveGate })
-  const gateAbort = new AbortController()
-  t.after(() => {
-    gateAbort.abort()
-    releaseDiscover()
-  })
-
-  const slowDiscover = async (
-    db: Store,
-    runId: string,
-    opts?: { timeoutMs?: number },
-  ): Promise<RunDiscoverySubdomainsResult> => {
-    discoverStarted = true
-    observedTimeoutMs = opts?.timeoutMs ?? 0
-    await Promise.race([
-      discoverGate,
-      delay(2_000, undefined, { signal: gateAbort.signal }).catch(() => {}),
-    ])
-    const current = db.run(runId)
-    db.suggestCandidateHost(current, 'https://api.instant-nav.example', 'subdomain_discovery', false, {
-      zone: 'instant-nav.example',
-      recordTypes: ['A'],
-      externalAliases: [],
-    })
-    db.event(runId, 'discovery.subdomains_discovered', 'Found 1 live subdomain.', {
-      discoveredCount: 1,
-      addedCount: 1,
-      thirdPartyCount: 0,
-      addedOrigins: ['https://api.instant-nav.example'],
-      thirdPartyOrigins: [],
-    })
-    discoverFinished = true
-    return {
-      skipped: false,
-      discovery: {
-        discovered: [],
-        queriedApexes: ['instant-nav.example'],
-        skippedOrigins: [],
-        warnings: [],
-        wildcardApexes: [],
-      },
-      addedOrigins: ['https://api.instant-nav.example'],
-      thirdPartyOrigins: [],
-      totalCandidates: 2,
-    }
-  }
-
   const t0 = performance.now()
-  const { created, discoveryPromise } = createRunWithAsyncDiscovery(
-    storage,
-    {
-      requestId: randomUUID(),
-      projectId: project.id,
-      goal: 'Assess instant-nav.example and live subdomains',
-      sourceMode: 'public',
-      capabilityTier: 1,
-      approvalPolicy: 'auto_review',
-      approvedPersonaIds: [],
-      budgetUsd: 10,
-      budgetRequests: 0,
-      maxRpsPerOrigin: 4,
-      workerConcurrency: 2,
-      workerMaxTurns: 20,
-      multiTrialEnabled: true,
-    },
-    { discover: slowDiscover },
-  )
-  const elapsedMs = performance.now() - t0
-
-  // 1. Returned IMMEDIATELY without waiting for the 2000ms background discovery!
-  checkPerfBudget({ file: import.meta.filename, name: 'instant-navigation-createrun-returns-in-200ms', ms: elapsedMs, budgetMs: 1_500 })
-  assert.equal(discoverFinished, false, 'discovery must still be running in background when createRun returns')
-
-  // 2. Run is ALREADY in phase === 'review' and discovery.subdomains_started is recorded!
-  const runBeforeBg = storage.run(created.id)
-  assert.equal(runBeforeBg.phase, 'review')
-  assert.equal(runBeforeBg.status, 'waiting')
-  const eventsBeforeBg = storage.eventsAfter(created.id, 0)
-  assert.ok(eventsBeforeBg.some(e => e.kind === 'discovery.subdomains_started'))
-  assert.equal(eventsBeforeBg.some(e => e.kind === 'discovery.subdomains_discovered'), false)
-  assert.equal(isSubdomainDiscoveryPendingFromEvents(eventsBeforeBg), true)
-
-  // 3. Release and wait for background discovery to finish -> candidates live-populated & pending flag clears
-  assert.ok(discoveryPromise)
-  gateAbort.abort()
-  releaseDiscover()
-  await discoveryPromise
-  assert.equal(discoverStarted, true)
-  assert.equal(discoverFinished, true)
-  assert.equal(observedTimeoutMs, 30_000)
-
-  const runAfterBg = storage.run(created.id)
-  assert.ok(runAfterBg.candidates.some(c => c.origin === 'https://api.instant-nav.example'))
-  const eventsAfterBg = storage.eventsAfter(created.id, 0)
-  assert.equal(eventsAfterBg.filter(e => e.kind === 'discovery.subdomains_discovered').length, 1)
-  assert.equal(isSubdomainDiscoveryPendingFromEvents(eventsAfterBg), false)
-
-  // 4. Error in background discovery STILL emits discovery.subdomains_discovered so spinner clears
-  const errRun = storage.createRun({
+  const created = createRunInReview(storage, {
     requestId: randomUUID(),
     projectId: project.id,
-    goal: 'Check error fallback event pairing',
+    goal: 'Assess instant-nav.example',
     sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     approvedPersonaIds: [],
-    budgetUsd: 5,
+    budgetUsd: 10,
     budgetRequests: 0,
-    maxRpsPerOrigin: 3,
+    maxRpsPerOrigin: 4,
     workerConcurrency: 2,
     workerMaxTurns: 20,
+    multiTrialEnabled: true,
   })
-  await launchSubdomainDiscoveryInBackground(
-    storage,
-    errRun.id,
-    async () => { throw new Error('Simulated CT outage') },
-    30_000,
-  )
-  const errEvents = storage.eventsAfter(errRun.id, 0)
-  assert.ok(errEvents.some(e => e.kind === 'discovery.subdomains_started'))
-  assert.ok(errEvents.some(e => e.kind === 'discovery.subdomains_discovered'))
-  assert.equal(isSubdomainDiscoveryPendingFromEvents(errEvents), false)
+  const elapsedMs = performance.now() - t0
+  checkPerfBudget({ file: import.meta.filename, name: 'instant-navigation-createrun-returns-in-200ms', ms: elapsedMs, budgetMs: 1_500 })
+
+  const run = storage.run(created.id)
+  assert.equal(run.phase, 'review')
+  assert.equal(run.status, 'waiting')
+  // Only the project's own host: nothing looks for more.
+  assert.deepEqual(run.candidates.map(c => c.origin), ['https://instant-nav.example'])
+  const kinds = storage.eventsAfter(created.id, 0).map(e => e.kind)
+  assert.ok(kinds.includes('discovery.consented'))
+  assert.equal(kinds.some(kind => kind.startsWith('discovery.subdomains')), false)
 })
 
-test('Scope Review consent.tsx: pre-selects live subdomains, keeps default-editable & live discovery banner', () => {
+test('Scope Review consent.tsx: pre-selects the lab\'s named hosts and opens editable', () => {
   const consentSrc = readConsentSources()
-  assert.match(consentSrc, /Discovering subdomains \(CT logs \+ DNS\)/, 'consent.tsx must render live discovery banner')
   assert.match(consentSrc, /useState\(!discovery\)/, 'ConsentView must default to editable state on phase === review')
   assert.match(consentSrc, /High-signal/, 'consent.tsx must include High-signal quick-select')
   assert.match(consentSrc, /All first-party/, 'consent.tsx must include All first-party quick-select')
@@ -553,71 +439,36 @@ test('Scope Review consent.tsx: pre-selects live subdomains, keeps default-edita
     serverRecommendedIds: readonly string[],
   ) => string[]
 
-  type IsDiscoveryActiveFn = (
-    phase: string,
-    initialPending: boolean | undefined,
-    events: readonly { id: number; kind: string }[],
-  ) => boolean
-
   const defaultScopeAssetIds = loadExported<DefaultScopeFn>('defaultScopeAssetIds')
-  const isSubdomainDiscoveryActive = loadExported<IsDiscoveryActiveFn>('isSubdomainDiscoveryActive')
 
-  // 1. Live banner state transitions (snapshot -> SSE started -> SSE discovered -> phase change)
-  assert.equal(isSubdomainDiscoveryActive('review', true, []), true)
-  assert.equal(isSubdomainDiscoveryActive('review', false, []), false)
-  assert.equal(isSubdomainDiscoveryActive('review', true, [{ id: 10, kind: 'discovery.subdomains_discovered' }]), false)
-  assert.equal(isSubdomainDiscoveryActive('review', false, [{ id: 10, kind: 'discovery.subdomains_started' }]), true)
-  assert.equal(
-    isSubdomainDiscoveryActive('review', false, [
-      { id: 10, kind: 'discovery.subdomains_started' },
-      { id: 11, kind: 'discovery.subdomains_discovered' },
-    ]),
-    false,
-  )
-  assert.equal(isSubdomainDiscoveryActive('investigation', true, []), false)
-
-  // 2. Subdomain pre-selection: subdomain_discovery & phase0_ct_discovery MUST NOT be excluded by !a.dnsSource,
-  // while bulk DNS zone imports & third-party CNAMEs stay unchecked, and every eligible host is
-  // pre-selected (no count cap).
   const manyCandidates = [
-    { id: 'seed', origin: 'https://acme.example', source: 'Project seed', thirdParty: false, dnsSource: null },
-    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS import', thirdParty: false, dnsSource: { zone: 'acme.example' } },
-    { id: 'third-party', origin: 'https://docs.acme.example', source: 'subdomain_discovery', thirdParty: true, dnsSource: { externalAliases: ['hosting.gitbook.io'] } },
+    { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false, dnsSource: null },
+    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS export · A', thirdParty: false, dnsSource: { zone: 'acme.example' } },
+    { id: 'discovered', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example' } },
+    { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true, dnsSource: null },
     ...Array.from({ length: 30 }, (_, i) => ({
-      id: `noisy-${i}`,
-      origin: `https://pr-${100 + i}.acme.example`,
-      source: 'subdomain_discovery',
+      id: `svc-${i}`,
+      origin: `http://svc-${i}.app-a.localhost:3000`,
+      source: 'kovo lab address',
       thirdParty: false,
-      dnsSource: { zone: 'acme.example', recordTypes: ['A'], externalAliases: [] },
+      dnsSource: null,
     })),
-    { id: 'api', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example', recordTypes: ['A'], externalAliases: [] } },
-    { id: 'auth', origin: 'https://auth.acme.example', source: 'phase0_ct_discovery', thirdParty: false, dnsSource: { zone: 'acme.example', recordTypes: ['A'], externalAliases: [] } },
-    { id: 'billing', origin: 'https://billing.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example', recordTypes: ['A'], externalAliases: [] } },
+    { id: 'api', origin: 'http://api.app-a.localhost:3000', source: 'kovo lab address', thirdParty: false, dnsSource: null },
   ]
 
   // Ranking is server-authoritative (`computeServerScopeRanking`); the client only filters the
   // server ids to live candidates (or honors run.approved once a scope revision exists).
-  const rankingDeps = { rankScopeAssets, autoAdmitAnchorForOrigin, matchesAutoAdmitAnchor }
   const pendingRun = { scopeRevision: 0, approved: [], candidates: manyCandidates }
-  const rankFor = (includeSubdomainOrigins: readonly string[]): string[] =>
-    computeServerScopeRanking(
-      pendingRun,
-      { seeds: ['https://acme.example'], defaultScope: [] },
-      includeSubdomainOrigins,
-      rankingDeps,
-    ).recommendedScopeAssetIds
-  const picked = defaultScopeAssetIds(pendingRun, rankFor(['https://acme.example']))
-  assert.equal(picked.length, 34, 'every first-party discovered host is pre-selected')
+  const picked = defaultScopeAssetIds(
+    pendingRun,
+    computeServerScopeRanking(pendingRun, { seeds: ['http://web.app-a.localhost:3000'], defaultScope: [] }).recommendedScopeAssetIds,
+  )
+  assert.equal(picked.length, 32, 'every named first-party host is pre-selected, with no count cap')
   assert.ok(picked.includes('seed'), 'seed must be pre-selected')
-  assert.ok(picked.includes('api'), 'high-value subdomain_discovery host must be pre-selected')
-  assert.ok(picked.includes('auth'), 'high-value phase0_ct_discovery host must be pre-selected')
-  assert.ok(picked.includes('billing'), 'high-value billing subdomain must be pre-selected')
-  assert.equal(picked.includes('bulk-dns'), false, 'bulk DNS zone import must stay unchecked by default')
-  assert.equal(picked.includes('third-party'), false, 'third-party CNAME must stay unchecked by default')
-
-  // When parent seed has includeSubdomains: false (includeSubdomainOrigins: []), discovered subdomains stay unchecked
-  const strictPicked = defaultScopeAssetIds(pendingRun, rankFor([]))
-  assert.deepEqual(strictPicked, ['seed'])
+  assert.ok(picked.includes('api'), 'a lab address must be pre-selected')
+  assert.equal(picked.includes('bulk-dns'), false, 'a host from an old DNS import stays unchecked')
+  assert.equal(picked.includes('discovered'), false, 'a host from the retired subdomain discovery stays unchecked')
+  assert.equal(picked.includes('third-party'), false, 'a third-party host must stay unchecked by default')
 
   // Once a scope revision exists the client honors run.approved verbatim, ignoring server ids.
   assert.deepEqual(

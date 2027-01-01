@@ -198,23 +198,6 @@ export function isSchemefulSameSite(
 }
 
 /**
- * ICANN-only registrable domain (ignoring PSL PRIVATE section rules).
- * Useful for identifying the underlying vendor/platform apex of a CNAME target even
- * when the vendor itself is listed in the PSL PRIVATE section (e.g. `hosting.gitbook.io`
- * -> `gitbook.io`, `shops.myshopify.com` -> `myshopify.com`, `d111.cloudfront.net` ->
- * `cloudfront.net`, while `api.acme.co.uk` -> `acme.co.uk`).
- */
-export function icannRegistrableDomain(hostname: string): string | null {
-  const host = normalizeHostname(hostname)
-  if (!host || isIpLiteralHost(host)) return null
-  const labels = host.split('.').filter(Boolean)
-  if (labels.length < 2) return null
-  const suffixCount = matchPublicSuffix(labels, ICANN_RULES).labelCount
-  if (labels.length <= suffixCount) return null
-  return labels.slice(-(suffixCount + 1)).join('.')
-}
-
-/**
  * Canonical PSL-backed registrable apex for either a bare hostname or a full URL/origin
  * (e.g. `https://api.acme.co.uk:8443/v1` -> `acme.co.uk`, `deep.staging.acme.com.au` ->
  * `acme.com.au`, `co.uk` -> `null`, `vercel.app` -> `null`, `127.0.0.1` -> `null`). A lab's secure name has none: its

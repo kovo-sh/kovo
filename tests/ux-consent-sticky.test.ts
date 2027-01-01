@@ -323,13 +323,9 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
       assert.ok(runMatch?.[1], `Expected run URL, got ${page.url()}`)
       runId = runMatch[1]
 
-      // 3. Seed 27 realistic candidate hosts directly into the waiting review run & set 3 default seeds
+      // 3. Seed 27 realistic candidate hosts directly into the waiting review run & save the 24 first-party ones as scope
       const candidates = build27Candidates()
-      const defaultScope = [
-        'https://acme-saas.example',
-        'https://api.acme-saas.example',
-        'https://auth.acme-saas.example',
-      ]
+      const defaultScope = candidates.filter(c => !c.thirdParty).map(c => c.origin)
       withSqlite(kovo.dataDir, db => {
         db.prepare('UPDATE projects SET default_scope = ? WHERE id = ?').run(JSON.stringify(defaultScope), projectId)
         db.prepare(
