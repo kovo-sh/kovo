@@ -143,46 +143,58 @@ function attestedTurn(step: ImpactStep, custody: Readonly<HostWireAuthCustody>):
 const turnOf = ({ step, wireAuthCustody }: RecordedStep): CookieTurn =>
   wireAuthCustody === null ? recordedTurn(step) : attestedTurn(step, wireAuthCustody)
 
+/** One read of the list, and the values its client may send next for each cookie it sent or was given. */
+interface ListRead {
+  readonly read: RecordedStep
+  /** `null`: its cookies have no single reading, so only the same recorded text continues it. */
+  readonly jar: Map<string, ReadonlySet<string | undefined>> | null
+}
+
+const heldIn = (jar: NonNullable<ListRead['jar']>, name: string): ReadonlySet<string | undefined> =>
+  jar.get(name) ?? new Set([undefined])
+
+function listRead(read: RecordedStep): ListRead {
+  const { sent, left } = turnOf(read)
+  if (sent === null || left === null) return { read, jar: null }
+  const jar = new Map(
+    [...sent].map(([name, value]) => [name, new Set<string | undefined>([value])]),
+  )
+  for (const [name, value] of left) jar.set(name, new Set([...heldIn(jar, name), value]))
+  return { read, jar }
+}
+
+/** The answer to `delivery` left its cookies in the jar of `read`, each one it was sent with as that jar held it. */
+function carryOver({ read, jar }: ListRead, delivery: RecordedStep): void {
+  const { sent, left } = turnOf(delivery)
+  if (jar === null || sent === null || left === null) return
+  if (read.wireAuthCustody === null || !stepSpanBefore(read.step, delivery.step)) return
+  for (const [name, value] of left) {
+    const held = heldIn(jar, name)
+    if (held.has(sent.get(name))) jar.set(name, new Set([...held, value]))
+  }
+}
+
 /**
- * The readback sent the cookies of the baseline, or those that the baseline's answer and then `carriers` left in the
- * client's jar: a server that rolls a session on each answer serves the same client. `carriers` are the other requests of
- * the proof itself, in host order; each passes on only a cookie it sent as the jar held it. A value from the answer to
- * any other request may have switched the list (`POST /switch-org`), and a value nobody was seen to issue may name
- * another one, so both differ.
+ * `next` sent every cookie as the jar of `read` held it: what `read` sent, or what its answer and then the probe's left.
+ * A server that rolls a session on each answer serves the same client. A value from the answer to any other request may
+ * have switched the list (`POST /switch-org`), and a value nobody was seen to issue may name another one, so both differ.
  * `recall-80bb45d2d7`: the recorded text shows each cookie as the same `[redacted]` and leaves out one the jar added, so
  * two hops the broker attested compare by its HMACs. A `Cookie` line recorded on one of them only was written by the
  * caller: it asked for another list, whoever issued the value. A pair attested on one side only, or a redacted cookie
  * without that record, never matches.
  */
-function sameJar(
-  baseline: RecordedStep,
-  readback: RecordedStep,
-  carriers: readonly RecordedStep[],
-): boolean {
-  const isAttested = baseline.wireAuthCustody !== null
-  if (isAttested !== (readback.wireAuthCustody !== null)) return false
-  const [x = [], y = []] = [baseline, readback].map(({ step }) => cookieLinesOf(step))
+function sameJar({ read, jar }: ListRead, next: RecordedStep): boolean {
+  const isAttested = read.wireAuthCustody !== null
+  if (isAttested !== (next.wireAuthCustody !== null)) return false
+  const [x, y] = [cookieLinesOf(read.step), cookieLinesOf(next.step)]
   if (isAttested && x.length > 0 !== y.length > 0) return false
   const text = JSON.stringify(x)
   if (!isAttested && text === JSON.stringify(y) && !text.toLowerCase().includes('[redacted'))
     return true
-  const { sent, left } = turnOf(baseline)
-  const after = turnOf(readback).sent
-  if (sent === null || left === null || after === null) return false
-  const jar = new Map<string, Set<string | undefined>>()
-  const heldOf = (name: string) => jar.get(name) ?? new Set([sent.get(name)])
-  const keep = (name: string, value: string | undefined) =>
-    jar.set(name, new Set([...heldOf(name), value]))
-  for (const [name, value] of left) keep(name, value)
-  for (const carrier of carriers) {
-    if ((carrier.wireAuthCustody !== null) !== isAttested) continue
-    const turn = turnOf(carrier)
-    if (turn.sent === null || turn.left === null) continue
-    for (const [name, value] of turn.left)
-      if (heldOf(name).has(turn.sent.get(name))) keep(name, value)
-  }
-  return [...new Set([...sent.keys(), ...after.keys()])].every(name =>
-    heldOf(name).has(after.get(name)),
+  const { sent } = turnOf(next)
+  if (jar === null || sent === null) return false
+  return [...new Set([...jar.keys(), ...sent.keys()])].every(name =>
+    heldIn(jar, name).has(sent.get(name)),
   )
 }
 
@@ -291,21 +303,32 @@ export function webhookReadbackBound(
       sentOf(step) !== null &&
       sentOf(step) === sentOf(probe))
   /**
-   * `readback` asked for the list of `baseline` ({@link sameHeaders}, {@link sameJar}). In between, the same client may
-   * poll the list and send the probe, and each answer may roll the cookie it sends next. Only a hop the broker attested
-   * shows which cookies a delivery sent, so without that record the polls alone carry one over.
+   * `readback` asked for the list of `baseline` ({@link sameHeaders}, {@link sameJar}), directly or through the same read
+   * sent again in between: each poll must itself continue an earlier read, whole, so one that also sent a cookie of its
+   * own carries nothing over. The probe's answer may roll a cookie too; only a hop the broker attested shows which
+   * cookies a delivery sent.
    */
   const readSameList = (baseline: RecordedStep, readback: RecordedStep, sent: string): boolean => {
-    const carriers = steps
+    const reads = [listRead(baseline)]
+    const continues = (next: RecordedStep): boolean =>
+      reads.some(
+        r =>
+          stepSpanBefore(r.read.step, next.step) &&
+          sameHeaders(r.read.step, next.step) &&
+          sameJar(r, next),
+      )
+    const between = steps
       .filter(
-        ({ step, wireAuthCustody }) =>
-          stepSpanBefore(baseline.step, step) &&
-          stepSpanBefore(step, readback.step) &&
-          ((mayRepeat(step, readback.step, sent) && sameHeaders(baseline.step, step)) ||
-            (wireAuthCustody !== null && isProbeDelivery(step))),
+        ({ step }) => stepSpanBefore(baseline.step, step) && stepSpanBefore(step, readback.step),
       )
       .toSorted((a, b) => (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0))
-    return sameHeaders(baseline.step, readback.step) && sameJar(baseline, readback, carriers)
+    for (const next of between) {
+      if (next.wireAuthCustody !== null && isProbeDelivery(next.step))
+        for (const r of reads) carryOver(r, next)
+      else if (mayRepeat(next.step, readback.step, sent) && continues(next))
+        reads.push(listRead(next))
+    }
+    return continues(readback)
   }
   /**
    * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a

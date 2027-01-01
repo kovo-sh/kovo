@@ -178,6 +178,30 @@ describe('the baseline of a webhook readback reads the list of the readback', ()
     rejects('another target', through({ ...roll('poll', 'org=b', 'org=a', []), ...page }))
   })
 
+  test('FP: a poll that is not the same request, cookie for cookie, carries nothing over', () => {
+    // The session a switched or mixed request was given may belong to another organisation.
+    const plain = (id: string, sent: string, rows: unknown[]) =>
+      read(id, { ...TENANT_A, cookie: sent }, rows)
+    const through = (before: ImpactStep, poll: ImpactStep, after: string): void => {
+      const last = plain('after', after, STORED)
+      rejects(`${poll.id}, after the probe`, judge([CONTROL, before, PROBE, poll, last]))
+      rejects(`${poll.id}, before the probe`, judge([CONTROL, before, poll, PROBE, last]))
+    }
+    const own = plain('before', 'sid=s1', [])
+    through(own, roll('a cookie of its own', 'sid=s1; switch=a', 'sid=s2', []), 'sid=s2')
+    const both = plain('before', 'org=b; sid=s1', [])
+    through(both, roll('a cookie left out', 'sid=s1', 'sid=s2', []), 'org=b; sid=s2')
+    const moved = roll('before', 'org=b; sid=s1', 'org=a', [])
+    through(moved, roll('two generations', 'org=a; sid=s1', 'sid=s2', []), 'org=b; sid=s2')
+  })
+
+  test('TP twin: a poll with the same cookies continues a baseline whose answer has two readings', () => {
+    const before = roll('before', 'sid=s1', 't=1,u=2', [])
+    const poll = roll('poll', 'sid=s1', 'sid=s2', [])
+    const after = read('after', { ...TENANT_A, cookie: 'sid=s2' }, STORED)
+    confirms('rolled by the poll', judge([CONTROL, before, PROBE, poll, after]))
+  })
+
   test("FP: a cookie the baseline's answer did not leave in the jar names another list", () => {
     rejects('never issued', rolled('org=b', 'sid=s2', 'org=a; sid=s2'))
     rejects('another value', rolled('sid=s1', 'sid=s2', 'sid=s3'))
