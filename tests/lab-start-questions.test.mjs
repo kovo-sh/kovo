@@ -33,7 +33,7 @@ import { dropEndedStarts } from '../packages/cli/src/lab-held-files.mjs'
 import {
   isDockerStartNoted,
   markStoppedByDown,
-  markStoppedByUser,
+  recordStart,
   yesTo,
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
@@ -590,8 +590,7 @@ for (const [what, [change, says]] of Object.entries(PLACES)) {
   test(`kovo up does not bring back a lab without a start record ${what}, and says one thing about it`, async t => {
     const pc = await labComputer(t, SYSTEMS.macOS.make)
     pc.world.setup = { spawnJob: () => async () => assert.fail('no restore begins') }
-    // Else it would come back: it ran before.
-    markStoppedByUser(pc.home, pc.shopProject)
+    recordStart(pc.home, pc.shopProject, pc.shop, LAB_COMPOSE_FILE)
     pc.labs.shutdown()
     markStoppedByDown(pc.home, pc.deskProject, pc.desk)
     change(t, pc)
