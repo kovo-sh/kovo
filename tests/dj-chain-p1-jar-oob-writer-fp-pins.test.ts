@@ -132,27 +132,49 @@ describe('the writer of a carrier sent on a minted-token jar (production host, l
     assert.ok(confirmed > 0, why)
   })
 
-  const rejects: readonly (readonly [string, string, Round])[] = [
-    ['trap 1: an admin minted the token', 'oob_internal_writer_privileged', { minter: 'root' }],
-    ["trap 2: a member posted an admin's login", UNATTESTED, { minter: 'mel', mint: LOGIN }],
+  // `replay`: the hint asks for the anonymous replay. `silent`: a replay would not name this writer.
+  const rejects: readonly (readonly [string, string, 'replay' | 'silent', Round])[] = [
+    [
+      'trap 1: an admin minted the token',
+      'oob_internal_writer_privileged',
+      'silent',
+      { minter: 'root' },
+    ],
+    [
+      "trap 2: a member posted an admin's login",
+      UNATTESTED,
+      'replay',
+      { minter: 'mel', mint: LOGIN },
+    ],
     [
       'trap 3: a cookie rides beside the token',
       UNATTESTED,
+      'silent',
       { minter: 'mel', beforeCarriers: "await jar.fetch('/visit')" },
     ],
-    ['no anonymous replay was recorded', UNATTESTED, { minter: 'mel', anonymousReplay: false }],
+    [
+      'no anonymous replay was recorded',
+      UNATTESTED,
+      'replay',
+      { minter: 'mel', anonymousReplay: false },
+    ],
     [
       'the anonymous replay got a 403, which may be about a missing anti-forgery cookie',
       UNATTESTED,
+      'replay',
       { minter: 'mel', anonymousMint: 403 },
     ],
   ]
-  for (const [name, reason, round] of rejects)
+  for (const [name, reason, guidance, round] of rejects)
     it(`FP: ${name}`, async t => {
       const { out, why, confirmed } = await prove(t, round)
       assert.equal(out.confirmed, false, why)
       assert.equal(out.reasonCode, reason, why)
       assert.equal(confirmed, 0)
+      const asked =
+        /send the identical mint request once as kovo\.user\('anonymous'\)\. Only a 401 counts\./
+      if (guidance === 'replay') assert.match(out.hint ?? '', asked)
+      else assert.doesNotMatch(out.hint ?? '', asked)
     })
 })
 

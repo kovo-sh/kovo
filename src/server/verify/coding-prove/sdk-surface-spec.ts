@@ -363,6 +363,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
     'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
   ),
   sync: member(
     'KovoSync',
