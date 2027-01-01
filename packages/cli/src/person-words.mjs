@@ -18,6 +18,7 @@ export const PERSON_WORDS = Object.freeze([
   ['The user runs this in their own terminal and types both of their own Clerk development keys',
     'Type both of your own Clerk development keys'],
   ['The user runs this in their own terminal', 'Run this in a terminal'],
+  ['Or the user (not the agent) types a new key in their own terminal', 'Type a new key in a terminal'],
   ['so the user must run it in their own terminal. Agents: relay the line below to the user in full and wait for them; never run it ' +
     'yourself, ask for the key in chat, or pipe a pasted key. The line: ', 'so run it in a terminal: '],
   ['so the user runs this in their own terminal (agents: relay it, never ask for the key in chat): ', 'so run this in a terminal: '],

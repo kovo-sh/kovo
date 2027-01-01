@@ -659,6 +659,30 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   assert.match(text.stdout, /all required checks passed/)
 })
 
+test('kovo doctor fails for a lost key when no other model works, and warns when one does', async t => {
+  const home = join(tempDir(t), 'stack')
+  stack.materializeStack(home)
+  rpc.writeSession(home, { url: 'http://127.0.0.1:8000', token: TOKEN })
+  const keys = [{ state: 'unreadable', error: 'The saved API key is gone.' }, { state: 'ok' }]
+  for (const [health, code, status] of [[keys.slice(0, 1), 1, 'FAIL'], [keys, 0, 'WARN']] as const) {
+    const answers: Record<string, unknown> = {
+      checkScanWorker: { kind: 'started' },
+      listModels: health.map((_, i) => ({ id: `m${i}`, providerId: `p${i}`, enabled: true })),
+      listProviders: health.map((keyHealth, i) => ({ id: `p${i}`, name: `Provider ${i}`, keyHealth })),
+    }
+    const request = async (url: string) => {
+      const name = Object.keys(answers).find(known => url.includes(wire.serverFnId(known)))
+      if (name === undefined) return healthy()
+      return { status: 200, headers: {}, text: JSON.stringify(wire.encodePayload({ result: answers[name] }).t) }
+    }
+    const out = await cli(['doctor', '--dir', home, '--json'], { runner: doctorDocker().runner, request, nodeVersion: '24.1.0' })
+    assert.equal(out.code, code, out.stdout)
+    const row = JSON.parse(out.stdout).data.checks.find(({ id }: { id: string }) => id === 'model-key')
+    assert.deepEqual([row.status, row.detail], [status, 'Provider 0: The saved API key is gone.'])
+    assert.match(row.hint, /in the dashboard/, 'no setup on record: `kovo setup` is not about this Kovo')
+  }
+})
+
 test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old Node, no daemon, or missing seccomp', async t => {
   const home = join(tempDir(t), 'stack')
   stack.materializeStack(home)

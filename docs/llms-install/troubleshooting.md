@@ -407,6 +407,9 @@ instead. A host that stays blocked even then has a private address, or is a vend
   runs); `saved`; `skipped` (the user adds it later); `earlier_install` (the kept data of an earlier install has one,
   which setup looks for once Kovo runs); `refused` (the last key did not get into Kovo: `data.message` says why, and
   `data.modelKey.stage` where); `unknown` (setup's own state cannot be read).
+- A key that Kovo's server has lost (after a power cut) or that the provider refused: `kovo status --json` says so with
+  `data.next.step` `model_key`, `kovo doctor` has a row for it, and `kovo setup --json` asks for a new one by itself. While
+  another model still works, setup stays complete and a `model_key_lost` warning names the key and what to run.
 - A key can come at any time, also before Kovo runs, around a Windows restart, or while another setup is at work. Until
   Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
   is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.
