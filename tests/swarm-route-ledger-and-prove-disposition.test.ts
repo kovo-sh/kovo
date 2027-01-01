@@ -372,11 +372,14 @@ describe('(c1) proveDispositionOf splits a sealed open policy from an unsealed o
     const tally = new ProveRejectTally()
     for (const outcome of [policyOpen, refused, sealed]) tally.settle(input, outcome)
     const { policySealed, kernelOpen, notApplicable } = tally.facts().split
-    assert.deepEqual({ policySealed, kernelOpen, notApplicable }, {
-      policySealed: 1,
-      kernelOpen: 1,
-      notApplicable: 1,
-    })
+    assert.deepEqual(
+      { policySealed, kernelOpen, notApplicable },
+      {
+        policySealed: 1,
+        kernelOpen: 1,
+        notApplicable: 1,
+      },
+    )
   })
 })
 

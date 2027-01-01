@@ -45,8 +45,8 @@ import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /**
- * `policy_sealed`: the host attests the round's live effect sealed for the policy review (`proofSettlementStateOf`), so its
- * claim awaits no further prove; an `effect_policy_open` round without that seal stays `kernel_open`.
+ * `policy_sealed`: the host attests the round's live effect sealed for the policy review (`proofSettlementStateOf`), which
+ * decides its claim; an `effect_policy_open` round without that seal stays `kernel_open`.
  */
 export type ProveDispositionKind =
   | 'confirmed'

@@ -32,7 +32,9 @@ const rejected = (reasonCode: string, fact: object | null): ProofScriptOutcome =
     oracle: op.oracle,
     round: 1,
     reasonCode,
-    ...(fact === null ? {} : { rejectionFacts: { witness: { kind: 'typed_fact', fact } } }),
+    ...(fact === null
+      ? {}
+      : { rejectionFacts: { witness: { kind: 'typed_fact', fact }, contractGaps: [] } }),
   }) as unknown as ProofScriptOutcome
 
 const SEALED = { kind: 'policy_effect_sealed', effect: 'delta' }
@@ -134,7 +136,7 @@ describe('a sealed round is a policy_sealed disposition, not a kernel_open gap',
     for (const fact of [
       SEALED,
       roleGap(true),
-      { kind: 'unlisted_hop_reject', wireEffectSealed: true },
+      { kind: 'unlisted_hop_reject', hops: [], wireEffectSealed: true },
     ]) {
       const r = readersOf(rejected('effect_policy_open', fact))
       assert.equal(r.disposition.kind, 'policy_sealed', fact.kind)
