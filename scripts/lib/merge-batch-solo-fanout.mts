@@ -194,11 +194,13 @@ export interface BlameEjectionIo<M, R> {
   readonly isPass: (result: R) => boolean
   /** Members the re-gate actually gated (conflict / NOOP drops excluded). */
   readonly gated: (result: R) => readonly M[]
-  /** Attribute a red re-gate of round `round` (>= 2); `kept` when it is not static-only or names no culprit. */
+  /** Attribute a red re-gate of round `round` (>= 2); `kept` (-> `settleRed`) when it is not static-only or names no culprit. */
   readonly attribute: (
     red: R,
     round: number,
   ) => Promise<StaticEjection<M> | { readonly kind: 'kept' }>
+  /** Settle a red re-gate no round attributes as the new failure it is: the path of any failed group. */
+  readonly settleRed: (red: R) => Promise<void>
   /** The failed-ticket path for a proven owner: red with it, green without it, on the failing files only it reaches. */
   readonly blame: (owner: M, tests: readonly string[], note: string) => void
   /** Land the green re-gate. */
@@ -276,7 +278,8 @@ function culpritsOf<M>(e: StaticEjection<M>): readonly M[] {
  * is attributed and ejected the same way. Every round removes >= 1 member, so the rounds end without a cap.
  *  - Green: the rest lands. First-round line owners settle as proven (red with them, green without them). Any other
  *    culprit has no such proof (a later round was red without it too, a check re-run is no gate): it gates alone.
- *  - Red and unattributed: only the members still gated take the solo fan-out; the culprits found so far gate alone.
+ *  - Red and unattributed: that result settles like any failed group's (`settleRed`), once; the culprits found so far
+ *    gate alone after it.
  */
 async function ejectInRounds<M, R>(
   first: StaticEjection<M>,
@@ -301,7 +304,7 @@ async function ejectInRounds<M, R>(
     gated = io.gated(again)
     const next = gated.length ? await io.attribute(again, round + 1) : { kind: 'kept' as const }
     if (next.kind === 'kept') {
-      if (gated.length) await io.fanout(gated)
+      if (gated.length) await io.settleRed(again)
       return io.alone([...culprits])
     }
     found = next
