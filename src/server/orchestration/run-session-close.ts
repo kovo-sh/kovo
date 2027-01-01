@@ -751,7 +751,8 @@ function settleRunStatus(
       )
       return { kind: 'superseded', status: fresh.status }
     }
-    storage.setStatus(storage.run(runId), status)
+    if (status === 'complete') storage.finishRun(runId)
+    else storage.setStatus(fresh, status)
     writeReport(() => storage.writeReport(storage.run(runId), partialReport, extras))
     return { kind: 'settled', status }
   })

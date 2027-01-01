@@ -137,7 +137,7 @@ async function proveAndPersist(t: TestContext, receiver: Receiver) {
         v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: { event: () => {}, recordProofAttempt: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,

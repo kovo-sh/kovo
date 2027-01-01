@@ -83,9 +83,14 @@ const SUPPRESSED = {
 /** What the fake server's latest report says of its routes (`undefined`: a server that saves no report body). */
 type ReportBody = { coverageSummary?: { surface?: unknown } } | undefined
 
-function runPayload(status = 'complete', body: ReportBody = undefined) {
+/** What the server says of checks that could not be finished (`null`: an older server, which says nothing). */
+type Unfinished = { account: unknown; note: string | null } | null
+
+function runPayload(status: string, body: ReportBody, unfinished: Unfinished) {
   return {
+    ...(unfinished === null ? {} : { unfinishedNote: unfinished.note }),
     run: {
+      ...(unfinished === null ? {} : { unfinishedChecks: unfinished.account }),
       id: RUN_ID,
       projectId: PROJECT_ID,
       goal: 'g',
@@ -156,7 +161,12 @@ const SARIF = JSON.stringify({
   ],
 })
 
-async function fakeKovo(t: T, status = 'complete', body: ReportBody = undefined) {
+async function fakeKovo(
+  t: T,
+  status = 'complete',
+  body: ReportBody = undefined,
+  unfinished: Unfinished = null,
+) {
   const byId = new Map(
     Object.keys(wire.SERVER_FN_MODULES).map((name: string) => [wire.serverFnId(name), name]),
   )
@@ -169,7 +179,7 @@ async function fakeKovo(t: T, status = 'complete', body: ReportBody = undefined)
     }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
-    runData: () => runPayload(status, body),
+    runData: () => runPayload(status, body, unfinished),
     exportSarifAction: (data: { runId: string; reportId?: string }) => {
       assert.deepEqual(data, { runId: RUN_ID, reportId: REPORT_ID })
       return { filename: 'kovo.sarif', content: SARIF }
@@ -401,6 +411,31 @@ test('an older server, an old report or counts that do not add up read as not re
     assert.match(report, /^Routes: this report does not record which routes Kovo found\.$/m)
     assert.doesNotMatch(report, /Kovo found \d|Found but not requested/)
     assert.doesNotMatch(message + human, /route\(s\)/)
+  }
+})
+
+test('run.json and the report say which checks a complete run could not finish', async t => {
+  const some = { kind: 'some', checks: 117, originOutage: 38, throttled: 0, envFailure: 0 }
+  const note = '38 of 117 checks could not be finished because the target stopped answering.'
+  const notRecorded = { kind: 'not_recorded' }
+  const olderServer = 'This Kovo server did not say whether all checks could be finished.'
+  for (const [status, sent, account, line] of [
+    ['complete', { account: some, note }, some, note],
+    ['complete', { account: { kind: 'none' }, note: null }, { kind: 'none' }, null],
+    ['complete', null, notRecorded, olderServer],
+    ['stopped', { account: notRecorded, note: null }, null, null],
+  ] as const) {
+    const { repo, home } = fixture(t)
+    const url = await fakeKovo(t, status, undefined, sent)
+    const at = ['--repo', repo, '--dir', home, '--url', url, '--token', TOKEN]
+    const r = await cli(['runs', 'export', RUN_ID, ...at, '--json'], repo)
+    assert.equal(r.code, 0, r.stderr)
+    const read = (name: string) => readFileSync(join(repo, '.kovo', 'runs', RUN_ID, name), 'utf8')
+    assert.deepEqual(JSON.parse(read('run.json')).unfinishedChecks, account)
+    const said = read('report.md')
+      .split('\n')
+      .filter(text => text.includes('finished'))
+    assert.deepEqual(said, line === null ? [] : [line])
   }
 })
 

@@ -5,7 +5,12 @@ import {
   type LegacyResumableNonTerminalRunStatusAlias,
   type LegacyTerminalRunStatusAlias,
 } from '../run-status.ts'
-import { type AnyOf, events, ignore, machine, oneOf, states, words } from '../interlock/machine.ts'
+import {
+  NOT_RECORDED,
+  readUnfinishedChecks,
+  type UnfinishedChecks,
+} from '../../shared/unfinished-checks.ts'
+import { type AnyOf, events, type Field, ignore, machine, oneOf, states, words } from '../interlock/machine.ts'
 
 export const Phase = words({
   consent: 'Consent',
@@ -17,6 +22,8 @@ export const Phase = words({
   complete: 'Complete',
 })
 const phase = oneOf(Phase)
+/** What the run lost: nobody can end a run as complete without saying it. */
+const unfinished: Field<UnfinishedChecks> = { read: readUnfinishedChecks }
 
 export const Run = states({
   Waiting: { phase },
@@ -25,7 +32,7 @@ export const Run = states({
   OverBudget: { phase },
   Stopped: { phase },
   Failed: { phase },
-  Complete: {},
+  Complete: { unfinished },
 })
 export type Run = AnyOf<typeof Run>
 
@@ -41,7 +48,7 @@ export const On = events({
   Resume: {},
   Stop: {},
   Fail: {},
-  Finish: {},
+  Finish: { unfinished },
 })
 export type On = AnyOf<typeof On>
 
@@ -59,7 +66,7 @@ const resume = (s: In) =>
 const ends = {
   Stop: (s: In) => Run.Stopped(s),
   Fail: (s: In) => Run.Failed(s),
-  Finish: () => Run.Complete(),
+  Finish: (_: In, e: { readonly unfinished: UnfinishedChecks }) => Run.Complete(e),
 } as const
 const over = {
   restarted: ignore,
@@ -130,7 +137,7 @@ export const run = machine<typeof Run, typeof On, No>(Run, On, {
   Complete: over,
 })
 
-// The two columns of the run row
+// The three columns of the run row
 export const statusOf = (s: Run): Status => {
   switch (s.kind) {
     case 'Waiting':
@@ -152,7 +159,9 @@ export const statusOf = (s: Run): Status => {
   }
 }
 export const saveRun = (s: Run) =>
-  [statusOf(s), s.kind === 'Complete' ? 'complete' : s.phase] as const
+  s.kind === 'Complete'
+    ? ([statusOf(s), 'complete', JSON.stringify(s.unfinished)] as const)
+    : ([statusOf(s), s.phase, JSON.stringify(NOT_RECORDED)] as const)
 /** An older row may hold a word of `LEGACY_*` (`shared/run-status.ts`). It stays as it is until something happens to its run. */
 const kindOf = (
   status: Status | LegacyTerminalRunStatusAlias | LegacyResumableNonTerminalRunStatusAlias,
@@ -185,10 +194,11 @@ const kindOf = (
 export const loadRun = (row: Readonly<Record<string, unknown>>): unknown => ({
   kind: kindOf(row['status'] as Status),
   phase: row['phase'],
+  unfinished: JSON.parse(String(row['unfinished_checks'])),
   status: row['status'], // only for the message about a status we do not know
 })
-/** For the callers that still name a status. */
-export const eventFor = (status: Status): On => {
+/** For the callers that still name a status. The end of a complete run says more than its status: `finishRun`. */
+export const eventFor = (status: Exclude<Status, 'complete'>): On => {
   switch (status) {
     case 'waiting':
     case 'running':
@@ -201,8 +211,6 @@ export const eventFor = (status: Status): On => {
       return On.Stop()
     case 'failed':
       return On.Fail()
-    case 'complete':
-      return On.Finish()
     default:
       return assertNever(status, 'Unhandled RunStatus')
   }

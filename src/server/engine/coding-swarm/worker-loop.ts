@@ -93,6 +93,7 @@ import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { unreadRouteFileLine } from './source-read-ranges.ts'
 import { WorkerShellHealth } from './shell-health.ts'
+import type { AttemptDisposition } from '../../core/coverage/prove-outcome-classifier.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
 import { CallObserver, watchLeads, type BoardedClaim } from './worker-call-facts.ts'
@@ -126,6 +127,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly hopTap: RouteHopTap
   /** Where the engine binds the credit of an agent's fork-checkout waits. */
   readonly forkWaits: ForkWaitPort
+  /** Adds a proof attempt that ended to the stored count of the run. */
+  readonly recordProofAttempt: (disposition: AttemptDisposition) => void
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles?(prefix?: string): Promise<readonly string[]>

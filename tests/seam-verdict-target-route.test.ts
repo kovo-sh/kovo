@@ -113,6 +113,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
         },
         storage: {
           event: () => {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {

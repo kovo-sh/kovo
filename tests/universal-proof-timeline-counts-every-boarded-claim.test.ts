@@ -136,7 +136,7 @@ function seamKernel(t: TestContext, runId: string, origin: string) {
         v9ForkUniverse: unavailable('no_lab_fork'),
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: () => {},
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: { event: () => {}, recordProofAttempt: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,

@@ -9,7 +9,8 @@
 //                   live and judged; `level` tells them apart (null: Kovo stands for neither), `levels` counts each level
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
 //   run.json        id, app, start/end, budget, spend, status, what of the app the lab leaves out (`notCovered`), and which addresses
-//                   of the project the scan covers (`addresses`, null: not recorded)
+//                   of the project the scan covers (`addresses`, null: not recorded), and how many checks a complete run could
+//                   not finish, by cause (`unfinishedChecks`, null: the run is not complete)
 //
 // Full evidence (raw exchanges, transcripts) stays in the server. What the files say of the app:
 //   cited source    is named by file and lines, and never quoted: a cited line can hold a password
@@ -124,6 +125,18 @@ function copyLines(copies, gaps) {
     default:
       throw new Error(`Unexpected lab copies: ${JSON.stringify(copies)}`)
   }
+}
+
+/**
+ * What the run says of checks it could not finish. Only a complete run has an account of them, and an older server sends none:
+ * that is "not recorded", never "nothing was lost". @param {any} runData
+ * @returns {{ account: object | null, lines: string[] }} `account`: as the server stores it (`src/shared/unfinished-checks.ts`)
+ */
+function unfinishedChecks({ run, unfinishedNote }) {
+  if (run.status !== 'complete') return { account: null, lines: [] }
+  if (run.unfinishedChecks === undefined)
+    return { account: { kind: 'not_recorded' }, lines: ['This Kovo server did not say whether all checks could be finished.'] }
+  return { account: run.unfinishedChecks, lines: typeof unfinishedNote === 'string' ? [unfinishedNote] : [] }
 }
 
 /** Repo-relative directory holding one subdirectory per exported run. */
@@ -257,6 +270,7 @@ function buildFiles(input, repo) {
   const copies = labCopiesOf(data)
   const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
   const coverage = scanCoverage(input.home, data)
+  const unfinished = unfinishedChecks(data)
   const runInfo = redactDeep({
     schema: EXPORT_SCHEMA,
     id: run.id,
@@ -272,6 +286,7 @@ function buildFiles(input, repo) {
     judgingUsd: run.judgingUsd ?? null,
     dashboardUrl: input.dashboardUrl,
     notCovered: gaps.kind === 'listed' ? gaps.services : null,
+    unfinishedChecks: unfinished.account,
     addresses: coverage.kind === 'recorded' ? { covers: coverage.covers, notCovered: coverage.notCovered } : null,
   })
   const verified = findings.filter(f => f.reportable)
@@ -285,6 +300,7 @@ function buildFiles(input, repo) {
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
+        unfinished: unfinished.lines,
         copies: copyLines(copies, gaps).map(line => `${line}${standstillText(data.labStandstill)}`),
         reproductions: input.reproductions,
         live,
@@ -416,10 +432,10 @@ function emptyLines(verified, live, runUrl) {
 
 /**
  * @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
- * @param {{ copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead,
+ * @param {{ unfinished: string[], copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead,
  *   live: import('./live-verified.mjs').LiveVerifiedRead }} given
  */
-function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions, live }) {
+function reportMarkdown(runInfo, findings, surface, gaps, { unfinished, copies, reproductions, live }) {
   const { addresses } = runInfo
   const reportable = findings.filter(f => f.reportable)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -437,6 +453,7 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
     ...(addresses === null ? [] : [`- **Addresses covered:** ${addresses.covers.join(', ')}`]),
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
+    ...unfinished.flatMap(line => [line, '']),
     ...routeLines(surface),
     ...copies.flatMap(line => ['', line]),
     '',

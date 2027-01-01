@@ -102,6 +102,7 @@ async function harness(t: TestContext, mode: 'public_read' | 'signed_out_hole') 
         },
         storage: {
           event: () => {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {

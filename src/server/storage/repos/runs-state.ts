@@ -5,8 +5,10 @@
  */
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
+import type { LossCause } from '../../../shared/unfinished-checks.ts'
 import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { ok, type Result } from '../../core/fx/result.ts'
+import type { AttemptDisposition } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { own } from '../../interlock/owner.ts'
@@ -39,6 +41,19 @@ export type RunDeletePrecondition = (live: {
 
 /** Everything of a worker but its state. */
 export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
+
+/** Which ends of a proof attempt are a loss: it never got a fair try, and its script is not why. */
+const LOSS_OF: Readonly<Record<AttemptDisposition, LossCause | null>> = {
+  origin_outage: 'originOutage',
+  throttled: 'throttled',
+  env_failure: 'envFailure',
+  preflight_misuse: null,
+  runtime_misuse: null,
+  causal_ambiguity: null,
+  setup_rejected: null,
+  canary_missing: null,
+  settled: null,
+}
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
@@ -363,8 +378,21 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  /** Everything of a run but its state: `status` and `phase` change through `send` only. */
-  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase'>) {
+  /** Adds one proof attempt that ended to the run's count. A run of an older version is not counted: its start is unknown. */
+  recordProofAttempt(runId: string, disposition: AttemptDisposition): void {
+    const lost = LOSS_OF[disposition]
+    const column = tables.runs.proofAttempts
+    const plus = (name: string, by: number) => sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + ${by}`
+    const counts = sql.join([plus('checks', 1), ...(lost === null ? [] : [plus(lost, 1)])], sql`, `)
+    this.session.db
+      .update(tables.runs)
+      .set({ proofAttempts: sql`json_set(${column}, ${counts})` })
+      .where(and(eq(tables.runs.id, runId), sql`json_extract(${column}, '$.kind') = 'counted'`))
+      .run()
+  }
+
+  /** Everything of a run but its state: `status`, `phase` and what it lost change through `send` only. */
+  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase' | 'unfinishedChecks'>) {
     this.assertTenantRun(runId)
     const updated = this.session.db
       .update(tables.runs)

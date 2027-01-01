@@ -127,8 +127,10 @@ export class RunRoundLedger {
     // The kernel settled this round: failed host bookkeeping is counted, never a lost (retried) verdict.
     const projections = new RoundProjections('prove', this.d.counter)
     const hops = outcome.timeline ?? []
+    const ended = attemptDispositionOf(outcome)
+    projections.run('proof_attempts', undefined, () => srt.recordProofAttempt(ended))
     projections.run('attempt_disposition', undefined, () => {
-      this.d.counter(`coding_prove.attempt_disposition.${attemptDispositionOf(outcome)}`)
+      this.d.counter(`coding_prove.attempt_disposition.${ended}`)
       const circuit = circuitOutcomeOfProve(outcome)
       if (circuit !== null)
         this.d.counter(`coding_prove.broker_circuit_open.${circuit.scope}.${circuit.sentState}`)
