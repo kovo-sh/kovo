@@ -20,11 +20,15 @@ import {
   newRun,
   runCommand,
 } from '../src/domain.ts'
-import { StateChangeApprovalLedger, authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import {
-  deriveOperatorPrefixPattern
-} from '../src/server/approval-pattern.ts'
-import { RequestAdmissionEngine, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+  StateChangeApprovalLedger,
+  authorizeStateChange,
+} from '../src/server/boundary/transport/approval-judge.ts'
+import { deriveOperatorPrefixPattern } from '../src/server/approval-pattern.ts'
+import {
+  RequestAdmissionEngine,
+  tier3ApprovalRequired,
+} from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 
@@ -35,7 +39,11 @@ function makeStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-approval-scopes-'))
   const store = new Store(join(dir, 'kovo.db'))
   t.after(() => {
-    try { store.close() } catch { /* already closed */ }
+    try {
+      store.close()
+    } catch {
+      /* already closed */
+    }
     rmSync(dir, { recursive: true, force: true })
   })
   return store
@@ -48,31 +56,37 @@ function setupTier3Run(store: Store, origins: string[] = [ORIGIN, OTHER_ORIGIN])
     environment: 'public',
     seeds: origins,
   })
-  const created = store.createRun(newRun.parse({
-    requestId: randomUUID(),
-    projectId: project.id,
-    goal: 'Verify explicit scoped approval actions, deduped queue, and lease safety invariants',
-    sourceMode: 'public',
-    capabilityTier: 3,
-    approvalPolicy: 'auto_review',
-  }))
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: created.id,
-    action: 'discover',
-    consent: true,
-  }))
+  const created = store.createRun(
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Verify explicit scoped approval actions, deduped queue, and lease safety invariants',
+      sourceMode: 'public',
+      capabilityTier: 3,
+      approvalPolicy: 'auto_review',
+    }),
+  )
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId: created.id,
+      action: 'discover',
+      consent: true,
+    }),
+  )
   const discovered = store.run(created.id)
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: discovered.id,
-    action: 'scope',
-    assetIds: discovered.candidates.map(c => c.id),
-    expectedScopeRevision: discovered.scopeRevision,
-    consent: true,
-    capabilityTier: 3,
-    approvalPolicy: 'auto_review',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId: discovered.id,
+      action: 'scope',
+      assetIds: discovered.candidates.map(c => c.id),
+      expectedScopeRevision: discovered.scopeRevision,
+      consent: true,
+      capabilityTier: 3,
+      approvalPolicy: 'auto_review',
+    }),
+  )
   placeRun(store, discovered.id, { phase: 'investigation', status: 'running' })
   const approvedRun = store.run(discovered.id)
   const worker = store.makeWorker(
@@ -91,16 +105,41 @@ function setupTier3Run(store: Store, origins: string[] = [ORIGIN, OTHER_ORIGIN])
 // ---------------------------------------------------------------------------
 
 test('deriveOperatorPrefixPattern & deriveApprovalPrefixPattern derive concrete >=2-segment prefixes and reject single-segment, bare /**, and worker globs', () => {
-  assert.equal(deriveOperatorPrefixPattern('/_actions/courses/redeemReferralAwardAction'), '/_actions/courses/**')
-  assert.equal(deriveApprovalPrefixPattern('/_actions/courses/redeemReferralAwardAction'), '/_actions/courses/**')
+  assert.equal(
+    deriveOperatorPrefixPattern('/_actions/courses/redeemReferralAwardAction'),
+    '/_actions/courses/**',
+  )
+  assert.equal(
+    deriveApprovalPrefixPattern('/_actions/courses/redeemReferralAwardAction'),
+    '/_actions/courses/**',
+  )
   assert.equal(deriveOperatorPrefixPattern('/api/v1/users/123'), '/api/v1/**')
   assert.equal(deriveApprovalPrefixPattern('/api/v1/users/123'), '/api/v1/**')
   assert.equal(deriveOperatorPrefixPattern('/api/orders/123'), '/api/orders/**')
 
   // Bare root, single-segment prefixes (/api/**, /_actions/**), ID-leading paths, high-risk prefix bases, and worker globs MUST return null
-  for (const bad of ['/', '/login', '/_actions/redeemReferralAwardAction', '/api/emails?page=2', '/123/items', '/api/123/items', '/api/**', '/**', '/api/*/users', '/api/item*all']) {
-    assert.equal(deriveOperatorPrefixPattern(bad), null, `deriveOperatorPrefixPattern(${bad}) must be null`)
-    assert.equal(deriveApprovalPrefixPattern(bad), null, `deriveApprovalPrefixPattern(${bad}) must be null`)
+  for (const bad of [
+    '/',
+    '/login',
+    '/_actions/redeemReferralAwardAction',
+    '/api/emails?page=2',
+    '/123/items',
+    '/api/123/items',
+    '/api/**',
+    '/**',
+    '/api/*/users',
+    '/api/item*all',
+  ]) {
+    assert.equal(
+      deriveOperatorPrefixPattern(bad),
+      null,
+      `deriveOperatorPrefixPattern(${bad}) must be null`,
+    )
+    assert.equal(
+      deriveApprovalPrefixPattern(bad),
+      null,
+      `deriveApprovalPrefixPattern(${bad}) must be null`,
+    )
   }
 
   assert.equal(isPrefixApprovalPattern('/_actions/courses/**'), true)
@@ -124,26 +163,90 @@ test('high-risk path classification, default primary scope, and dedupe keys enfo
     '/api/emails/send',
     '/api/**',
   ]) {
-    assert.equal(isHighRiskOrExternalMutationPath(risky), true, `${risky} must be flagged high-risk/external`)
+    assert.equal(
+      isHighRiskOrExternalMutationPath(risky),
+      true,
+      `${risky} must be flagged high-risk/external`,
+    )
   }
 
   assert.equal(defaultPrimaryApprovalScope({ method: 'POST', riskLevel: 'medium' }), 'route')
   assert.equal(defaultPrimaryApprovalScope({ method: 'POST', riskLevel: 'high' }), 'once')
   assert.equal(defaultPrimaryApprovalScope({ method: 'DELETE', riskLevel: 'low' }), 'once')
 
-  assert.equal(eligibleApprovalPrefixPattern({ method: 'POST', pathAndQuery: '/_actions/courses/redeemReferralAwardAction', riskLevel: 'medium' }), '/_actions/courses/**')
-  assert.equal(eligibleApprovalPrefixPattern({ method: 'POST', pathAndQuery: '/_actions/redeemReferralAwardAction', riskLevel: 'medium' }), null)
-  assert.equal(eligibleApprovalPrefixPattern({ method: 'DELETE', pathAndQuery: '/api/items/42', riskLevel: 'medium' }), null)
-  assert.equal(eligibleApprovalPrefixPattern({ method: 'POST', pathAndQuery: '/_actions/courses/redeem', riskLevel: 'high' }), null)
+  assert.equal(
+    eligibleApprovalPrefixPattern({
+      method: 'POST',
+      pathAndQuery: '/_actions/courses/redeemReferralAwardAction',
+      riskLevel: 'medium',
+    }),
+    '/_actions/courses/**',
+  )
+  assert.equal(
+    eligibleApprovalPrefixPattern({
+      method: 'POST',
+      pathAndQuery: '/_actions/redeemReferralAwardAction',
+      riskLevel: 'medium',
+    }),
+    null,
+  )
+  assert.equal(
+    eligibleApprovalPrefixPattern({
+      method: 'DELETE',
+      pathAndQuery: '/api/items/42',
+      riskLevel: 'medium',
+    }),
+    null,
+  )
+  assert.equal(
+    eligibleApprovalPrefixPattern({
+      method: 'POST',
+      pathAndQuery: '/_actions/courses/redeem',
+      riskLevel: 'high',
+    }),
+    null,
+  )
 
-  assert.equal(isHostNonDestructiveEligibleCard({ method: 'POST', pathAndQuery: '/_actions/redeemReferralAwardAction', riskLevel: 'medium' }), true)
-  assert.equal(isHostNonDestructiveEligibleCard({ method: 'DELETE', pathAndQuery: '/api/items/42', riskLevel: 'low' }), false)
-  assert.equal(isHostNonDestructiveEligibleCard({ method: 'POST', pathAndQuery: '/api/items/42', riskLevel: 'high' }), false)
-  assert.equal(isHostNonDestructiveEligibleCard({ method: 'POST', pathAndQuery: '/api/billing/charge', riskLevel: 'low' }), false)
+  assert.equal(
+    isHostNonDestructiveEligibleCard({
+      method: 'POST',
+      pathAndQuery: '/_actions/redeemReferralAwardAction',
+      riskLevel: 'medium',
+    }),
+    true,
+  )
+  assert.equal(
+    isHostNonDestructiveEligibleCard({
+      method: 'DELETE',
+      pathAndQuery: '/api/items/42',
+      riskLevel: 'low',
+    }),
+    false,
+  )
+  assert.equal(
+    isHostNonDestructiveEligibleCard({
+      method: 'POST',
+      pathAndQuery: '/api/items/42',
+      riskLevel: 'high',
+    }),
+    false,
+  )
+  assert.equal(
+    isHostNonDestructiveEligibleCard({
+      method: 'POST',
+      pathAndQuery: '/api/billing/charge',
+      riskLevel: 'low',
+    }),
+    false,
+  )
 
   assert.equal(
     approvalRouteDedupeKey({ origin: ORIGIN, method: 'POST', pathAndQuery: '/api/orders/123?a=1' }),
-    approvalRouteDedupeKey({ origin: ORIGIN, method: 'post', pathAndQuery: '/api/orders/456/?b=2' }),
+    approvalRouteDedupeKey({
+      origin: ORIGIN,
+      method: 'post',
+      pathAndQuery: '/api/orders/456/?b=2',
+    }),
   )
 })
 
@@ -172,20 +275,37 @@ test('scope=once approves ONLY the exact card, mints NO lease and NO pattern, an
     riskLevel: 'medium',
   })
 
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: card1.id,
-    decision: 'approved',
-    scope: 'once',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'decide_approval',
+      approvalId: card1.id,
+      decision: 'approved',
+      scope: 'once',
+    }),
+  )
 
   assert.equal(store.getApprovalRequest(runId, card1.id).status, 'approved')
-  assert.equal(store.getApprovalRequest(runId, card2.id).status, 'pending', 'once must NOT bulk-approve duplicate cards')
-  assert.equal(store.listApprovalLeases(runId, 'active').length, 0, 'once must NOT grant a durable lease')
-  assert.equal(store.run(runId).approvedEndpointPatterns.length, 0, 'once must NOT add approvedEndpointPatterns')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/redeemReferralAwardAction'), false)
+  assert.equal(
+    store.getApprovalRequest(runId, card2.id).status,
+    'pending',
+    'once must NOT bulk-approve duplicate cards',
+  )
+  assert.equal(
+    store.listApprovalLeases(runId, 'active').length,
+    0,
+    'once must NOT grant a durable lease',
+  )
+  assert.equal(
+    store.run(runId).approvedEndpointPatterns.length,
+    0,
+    'once must NOT add approvedEndpointPatterns',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/redeemReferralAwardAction'),
+    false,
+  )
 
   // Verify the 60s one-shot exact-fingerprint ledger authorizes exactly one call and rejects a second.
   const ledger = new StateChangeApprovalLedger()
@@ -244,22 +364,38 @@ test('scope=route creates route lease + approved pattern + bulk-approves matchin
     riskLevel: 'low',
   })
 
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: dup1.id,
-    decision: 'approved',
-    scope: 'route',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'decide_approval',
+      approvalId: dup1.id,
+      decision: 'approved',
+      scope: 'route',
+    }),
+  )
 
   assert.equal(store.getApprovalRequest(runId, dup1.id).status, 'approved')
-  assert.equal(store.getApprovalRequest(runId, dup2.id).status, 'approved', 'route scope must bulk-approve matching pending cards')
-  assert.equal(store.getApprovalRequest(runId, otherAction.id).status, 'pending', 'route scope must leave sibling routes pending')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/redeemReferralAwardAction'), true)
+  assert.equal(
+    store.getApprovalRequest(runId, dup2.id).status,
+    'approved',
+    'route scope must bulk-approve matching pending cards',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, otherAction.id).status,
+    'pending',
+    'route scope must leave sibling routes pending',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/redeemReferralAwardAction'),
+    true,
+  )
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/submitQuiz'), false)
   assert.equal(store.run(runId).approvedEndpointPatterns.length, 1)
-  assert.equal(store.run(runId).approvedEndpointPatterns[0]!.pathPattern, '/_actions/redeemreferralawardaction')
+  assert.equal(
+    store.run(runId).approvedEndpointPatterns[0]!.pathPattern,
+    '/_actions/redeemreferralawardaction',
+  )
 
   // Denying with scope=route denies matching duplicate pending cards on that route cleanly.
   const deny1 = store.createApprovalRequest(store.run(runId), worker, {
@@ -278,14 +414,16 @@ test('scope=route creates route lease + approved pattern + bulk-approves matchin
     requestPreview: '{"qty":2}',
     riskLevel: 'medium',
   })
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: deny1.id,
-    decision: 'denied',
-    scope: 'route',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'decide_approval',
+      approvalId: deny1.id,
+      decision: 'denied',
+      scope: 'route',
+    }),
+  )
   assert.equal(store.getApprovalRequest(runId, deny1.id).status, 'denied')
   assert.equal(store.getApprovalRequest(runId, deny2.id).status, 'denied')
   assert.equal(store.getApprovalRequest(runId, otherAction.id).status, 'pending')
@@ -328,19 +466,33 @@ test('scope=prefix uses operator_explicit >=2-segment prefix, bulk-approves non-
     riskLevel: 'low',
   })
 
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: action1.id,
-    decision: 'approved',
-    scope: 'prefix',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'decide_approval',
+      approvalId: action1.id,
+      decision: 'approved',
+      scope: 'prefix',
+    }),
+  )
 
   assert.equal(store.getApprovalRequest(runId, action1.id).status, 'approved')
-  assert.equal(store.getApprovalRequest(runId, action2.id).status, 'approved', 'prefix bulk-approves non-high cards under /_actions/courses/**')
-  assert.equal(store.getApprovalRequest(runId, highRiskAction.id).status, 'pending', 'prefix MUST keep high-risk cards pending')
-  assert.equal(store.getApprovalRequest(runId, outsidePrefix.id).status, 'pending', 'prefix MUST NOT resolve paths outside prefix')
+  assert.equal(
+    store.getApprovalRequest(runId, action2.id).status,
+    'approved',
+    'prefix bulk-approves non-high cards under /_actions/courses/**',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, highRiskAction.id).status,
+    'pending',
+    'prefix MUST keep high-risk cards pending',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, outsidePrefix.id).status,
+    'pending',
+    'prefix MUST NOT resolve paths outside prefix',
+  )
 
   const leases = store.listApprovalLeases(runId, 'active')
   assert.equal(leases.length, 1)
@@ -348,9 +500,16 @@ test('scope=prefix uses operator_explicit >=2-segment prefix, bulk-approves non-
   assert.equal(store.run(runId).approvedEndpointPatterns[0]?.pathPattern, '/_actions/courses/**')
   assert.equal(store.run(runId).approvedEndpointPatterns[0]?.source, 'operator_explicit')
 
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/courses/anotherAction'), true)
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/courses/anotherAction'),
+    true,
+  )
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/_actions/courses/nested/deep'), true)
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'DELETE', '/_actions/courses/anotherAction'), false, 'prefix lease is method-bound')
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'DELETE', '/_actions/courses/anotherAction'),
+    false,
+    'prefix lease is method-bound',
+  )
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/items'), false)
 
   // R3-H-9 / R4-H-1: worker-glob cards, bare /**, single-segment paths, DELETE, and high-risk cards MUST reject scope=prefix
@@ -362,14 +521,20 @@ test('scope=prefix uses operator_explicit >=2-segment prefix, bulk-approves non-
     requestPreview: '{}',
     riskLevel: 'low',
   })
-  assert.throws(() => store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: globCard.id,
-    decision: 'approved',
-    scope: 'prefix',
-  })), /high-risk|glob/i)
+  assert.throws(
+    () =>
+      store.command(
+        runCommand.parse({
+          requestId: randomUUID(),
+          runId,
+          action: 'decide_approval',
+          approvalId: globCard.id,
+          decision: 'approved',
+          scope: 'prefix',
+        }),
+      ),
+    /high-risk|glob/i,
+  )
 
   const rootSegCard = store.createApprovalRequest(store.run(runId), worker, {
     origin: ORIGIN,
@@ -379,14 +544,20 @@ test('scope=prefix uses operator_explicit >=2-segment prefix, bulk-approves non-
     requestPreview: '{}',
     riskLevel: 'low',
   })
-  assert.throws(() => store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: rootSegCard.id,
-    decision: 'approved',
-    scope: 'prefix',
-  })), /two concrete fixed prefix segments|bare \/\*\*/i)
+  assert.throws(
+    () =>
+      store.command(
+        runCommand.parse({
+          requestId: randomUUID(),
+          runId,
+          action: 'decide_approval',
+          approvalId: rootSegCard.id,
+          decision: 'approved',
+          scope: 'prefix',
+        }),
+      ),
+    /two concrete fixed prefix segments|bare \/\*\*/i,
+  )
 
   const deleteCard = store.createApprovalRequest(store.run(runId), worker, {
     origin: ORIGIN,
@@ -396,23 +567,33 @@ test('scope=prefix uses operator_explicit >=2-segment prefix, bulk-approves non-
     requestPreview: '',
     riskLevel: 'medium',
   })
-  assert.throws(() => store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: deleteCard.id,
-    decision: 'approved',
-    scope: 'prefix',
-  })), /DELETE/i)
+  assert.throws(
+    () =>
+      store.command(
+        runCommand.parse({
+          requestId: randomUUID(),
+          runId,
+          action: 'decide_approval',
+          approvalId: deleteCard.id,
+          decision: 'approved',
+          scope: 'prefix',
+        }),
+      ),
+    /DELETE/i,
+  )
 
   // Direct bare /** grant attempt must also throw.
-  assert.throws(() => store.runsRepo.grantApprovalLease(store.run(runId), {
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/**',
-    source: 'operator_explicit',
-    leaseScope: 'prefix',
-  }), /Bare \/\*\*/i)
+  assert.throws(
+    () =>
+      store.runsRepo.grantApprovalLease(store.run(runId), {
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/**',
+        source: 'operator_explicit',
+        leaseScope: 'prefix',
+      }),
+    /Bare \/\*\*/i,
+  )
 })
 
 test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/high-risk/external/other-origin, obeys R3-H-1 admission, and revokes cleanly', t => {
@@ -470,33 +651,59 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
 
   // Granting host_nondestructive from DELETE, high-risk, or billing card MUST be refused
   for (const forbidden of [deleteCard, highRiskCard, billingCard]) {
-    assert.throws(() => store.command(runCommand.parse({
-      requestId: randomUUID(),
-      runId,
-      action: 'decide_approval',
-      approvalId: forbidden.id,
-      decision: 'approved',
-      scope: 'host_nondestructive',
-    })))
+    assert.throws(() =>
+      store.command(
+        runCommand.parse({
+          requestId: randomUUID(),
+          runId,
+          action: 'decide_approval',
+          approvalId: forbidden.id,
+          decision: 'approved',
+          scope: 'host_nondestructive',
+        }),
+      ),
+    )
   }
 
   // Grant host_nondestructive from benign POST card
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'decide_approval',
-    approvalId: postCard.id,
-    decision: 'approved',
-    scope: 'host_nondestructive',
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'decide_approval',
+      approvalId: postCard.id,
+      decision: 'approved',
+      scope: 'host_nondestructive',
+    }),
+  )
 
   // Bulk-approval checks
   assert.equal(store.getApprovalRequest(runId, postCard.id).status, 'approved')
-  assert.equal(store.getApprovalRequest(runId, patchCard.id).status, 'approved', 'host lease bulk-approves low/medium non-destructive cards on same origin')
-  assert.equal(store.getApprovalRequest(runId, deleteCard.id).status, 'pending', 'host lease NEVER approves DELETE')
-  assert.equal(store.getApprovalRequest(runId, highRiskCard.id).status, 'pending', 'host lease NEVER approves high-risk cards')
-  assert.equal(store.getApprovalRequest(runId, billingCard.id).status, 'pending', 'host lease NEVER approves billing/external-mutation routes')
-  assert.equal(store.getApprovalRequest(runId, otherOriginCard.id).status, 'pending', 'host lease NEVER crosses origins')
+  assert.equal(
+    store.getApprovalRequest(runId, patchCard.id).status,
+    'approved',
+    'host lease bulk-approves low/medium non-destructive cards on same origin',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, deleteCard.id).status,
+    'pending',
+    'host lease NEVER approves DELETE',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, highRiskCard.id).status,
+    'pending',
+    'host lease NEVER approves high-risk cards',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, billingCard.id).status,
+    'pending',
+    'host lease NEVER approves billing/external-mutation routes',
+  )
+  assert.equal(
+    store.getApprovalRequest(runId, otherOriginCard.id).status,
+    'pending',
+    'host lease NEVER crosses origins',
+  )
 
   // Lease row & pattern isolation checks
   const detail = store.runDetail(runId)
@@ -505,19 +712,51 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
   assert.equal(isHostNonDestructiveLease(hostLease), true)
   assert.equal(hostLease.method, HOST_NONDESTRUCTIVE_LEASE_METHOD)
   assert.equal(hostLease.routePattern, HOST_NONDESTRUCTIVE_LEASE_PATTERN)
-  assert.equal(detail.approvedEndpointPatterns.length, 0, 'host lease must NOT inject bare /** into approvedEndpointPatterns')
+  assert.equal(
+    detail.approvedEndpointPatterns.length,
+    0,
+    'host lease must NOT inject bare /** into approvedEndpointPatterns',
+  )
 
   // leaseAuthorizes checks
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/items'), true)
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PUT', '/api/items/42'), true)
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PATCH', '/api/profile'), true)
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'DELETE', '/api/items/42'), false, 'host lease MUST refuse DELETE')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/billing/charge'), false, 'host lease MUST refuse billing')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/users/delete'), false, 'host lease MUST refuse delete path')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/admin/roles'), false, 'host lease MUST refuse admin path')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/webhooks/send'), false, 'host lease MUST refuse webhooks')
-  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/uploads/avatar'), false, 'host lease MUST refuse uploads')
-  assert.equal(store.leaseAuthorizes(runId, OTHER_ORIGIN, 'POST', '/api/items'), false, 'host lease MUST NOT cover other origin')
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'DELETE', '/api/items/42'),
+    false,
+    'host lease MUST refuse DELETE',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/billing/charge'),
+    false,
+    'host lease MUST refuse billing',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/users/delete'),
+    false,
+    'host lease MUST refuse delete path',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/admin/roles'),
+    false,
+    'host lease MUST refuse admin path',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/webhooks/send'),
+    false,
+    'host lease MUST refuse webhooks',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/uploads/avatar'),
+    false,
+    'host lease MUST refuse uploads',
+  )
+  assert.equal(
+    store.leaseAuthorizes(runId, OTHER_ORIGIN, 'POST', '/api/items'),
+    false,
+    'host lease MUST NOT cover other origin',
+  )
 
   // R3-H-1 / R2-H-1 RequestAdmissionEngine invariants: host lease NEVER bypasses method override,
   // compressed body, >64 KiB body, multipart upload, race burst, or a non-lab run!
@@ -532,84 +771,107 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
   }
 
   // Benign POST on approved host IS allowed by host lease
-  const benignDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"name":"ok"}',
-  }, grant)
+  const benignDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name":"ok"}',
+    },
+    grant,
+  )
   assert.equal(benignDecision.allowed, true)
   assert.equal(benignDecision.reasonCode, 'allowed_approval_lease')
 
   // Method override -> escalated (approval_required), never bypassed by host lease
-  const overrideDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json', 'X-HTTP-Method-Override': 'DELETE' },
-    body: '{"name":"override"}',
-  }, grant)
+  const overrideDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json', 'X-HTTP-Method-Override': 'DELETE' },
+      body: '{"name":"override"}',
+    },
+    grant,
+  )
   assert.equal(overrideDecision.allowed, false)
 
   // Compressed body -> never bypassed by host lease
-  const compressedDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
-    body: 'compressed-bytes',
-  }, grant)
+  const compressedDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+      body: 'compressed-bytes',
+    },
+    grant,
+  )
   assert.equal(compressedDecision.allowed, false)
 
   // Oversized >64 KiB body -> never bypassed by host lease
-  const oversizedDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json' },
-    body: 'a'.repeat(70_000),
-  }, grant)
+  const oversizedDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'a'.repeat(70_000),
+    },
+    grant,
+  )
   assert.equal(oversizedDecision.allowed, false)
 
   // Multipart upload -> never bypassed by host lease
-  const multipartDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'multipart/form-data; boundary=abc' },
-    body: '--abc\r\nContent-Disposition: form-data; name="file"\r\n\r\nhi\r\n--abc--',
-  }, grant)
+  const multipartDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'multipart/form-data; boundary=abc' },
+      body: '--abc\r\nContent-Disposition: form-data; name="file"\r\n\r\nhi\r\n--abc--',
+    },
+    grant,
+  )
   assert.equal(multipartDecision.allowed, false)
 
   // Race burst -> never bypassed by host lease
-  const raceDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"race":1}',
-    isRaceBurst: true,
-  }, grant)
+  const raceDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"race":1}',
+      isRaceBurst: true,
+    },
+    grant,
+  )
   assert.equal(raceDecision.allowed, false)
 
   // A stored non-lab run -> read-only even with the host lease
-  const nonLabDecision = engine.admit({
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"name":"ok"}',
-  }, { ...grant, scopePolicy: store.scopePolicy(runId) })
+  const nonLabDecision = engine.admit(
+    {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name":"ok"}',
+    },
+    { ...grant, scopePolicy: store.scopePolicy(runId) },
+  )
   assert.equal(nonLabDecision.reasonCode, 'readonly_environment')
 
   // 1-click revoke immediately ends host lease authorization
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'revoke_approval_lease',
-    leaseId: hostLease.id,
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId,
+      action: 'revoke_approval_lease',
+      leaseId: hostLease.id,
+    }),
+  )
   assert.equal(store.runDetail(runId).approvalLeases.length, 0)
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/items'), false)
   assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PUT', '/api/items/42'), false)

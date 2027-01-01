@@ -16,7 +16,9 @@ interface Props {
 
 export function formatLabEnv(env: Record<string, string> | undefined): string {
   if (!env) return ''
-  return Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n')
+  return Object.entries(env)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n')
 }
 
 /** Splits KEY=VALUE lines (or a JSON object); key/value rules are enforced by `labConfigSchema`. */
@@ -48,7 +50,9 @@ export function ProjectLabTab({ data }: Props) {
   const labAllowed = project.environment === 'local-lab' && localLabEnvEnabled
 
   const [labEnabled, setLabEnabled] = useState(() => Boolean(project.labConfig?.enabled))
-  const [labComposeFile, setLabComposeFile] = useState(() => project.labConfig?.dockerComposeFile ?? '')
+  const [labComposeFile, setLabComposeFile] = useState(
+    () => project.labConfig?.dockerComposeFile ?? '',
+  )
   const [labServicesJson, setLabServicesJson] = useState(() =>
     project.labConfig?.services?.length ? JSON.stringify(project.labConfig.services) : '',
   )
@@ -59,7 +63,9 @@ export function ProjectLabTab({ data }: Props) {
     project.labConfig?.internalPort ? String(project.labConfig.internalPort) : '8080',
   )
   const [labRepo, setLabRepo] = useState(() => project.labConfig?.repo ?? '')
-  const [labStartCommand, setLabStartCommand] = useState(() => project.labConfig?.startCommand ?? '')
+  const [labStartCommand, setLabStartCommand] = useState(
+    () => project.labConfig?.startCommand ?? '',
+  )
   const [labDockerfile, setLabDockerfile] = useState(() => project.labConfig?.dockerfile ?? '')
   const [labImage, setLabImage] = useState(() => project.labConfig?.image ?? '')
   const [labEnvText, setLabEnvText] = useState(() => formatLabEnv(project.labConfig?.env))
@@ -95,7 +101,8 @@ export function ProjectLabTab({ data }: Props) {
           event.preventDefault()
           setLabNotice('')
           const optional = (value: string) => value.trim() || undefined
-          const optionalNumber = (value: string) => (value.trim() ? Number(value.trim()) : undefined)
+          const optionalNumber = (value: string) =>
+            value.trim() ? Number(value.trim()) : undefined
           let candidate: Record<string, unknown>
           try {
             const servicesTrimmed = labServicesJson.trim()
@@ -132,15 +139,25 @@ export function ProjectLabTab({ data }: Props) {
           const parsed = labConfigSchema.safeParse(candidate)
           if (!parsed.success) {
             const issue = parsed.error.issues[0]
-            const message = issue ? `${issue.path.join('.') || 'labConfig'}: ${issue.message}` : 'Invalid lab configuration.'
+            const message = issue
+              ? `${issue.path.join('.') || 'labConfig'}: ${issue.message}`
+              : 'Invalid lab configuration.'
             void labAction.submit(async () => {
               throw new Error(message)
             })
             return
           }
-          void labAction.submit(() => updateProjectLabConfigAction({
-            data: { requestId: crypto.randomUUID(), projectId: project.id, labConfig: parsed.data },
-          }), () => setLabNotice('Lab runner settings saved.'))
+          void labAction.submit(
+            () =>
+              updateProjectLabConfigAction({
+                data: {
+                  requestId: crypto.randomUUID(),
+                  projectId: project.id,
+                  labConfig: parsed.data,
+                },
+              }),
+            () => setLabNotice('Lab runner settings saved.'),
+          )
         }}
       >
         <CardHeader className="items-center py-2.5">
@@ -156,9 +173,7 @@ export function ProjectLabTab({ data }: Props) {
         <CardBody className="grid gap-3 py-3.5">
           <p className="m-0 text-[12px] text-fg-subtle">
             Isolated local Docker target stack.
-            {!labAllowed && (
-              <span> The lab runner is not enabled on this server.</span>
-            )}
+            {!labAllowed && <span> The lab runner is not enabled on this server.</span>}
           </p>
           {labNotice && (
             <p
@@ -201,7 +216,8 @@ export function ProjectLabTab({ data }: Props) {
                 aria-describedby="lab-seed-recipe-note"
               />
               <span id="lab-seed-recipe-note" className="font-normal text-fg-subtle">
-                Starting the lab does not create test accounts. Run <code>kovo seed apply</code> with this recipe to create them.
+                Starting the lab does not create test accounts. Run <code>kovo seed apply</code>{' '}
+                with this recipe to create them.
               </span>
             </label>
           </div>
@@ -310,7 +326,8 @@ export function ProjectLabTab({ data }: Props) {
                 </label>
               </div>
               <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                Environment variables (KEY=VALUE or JSON; stored values show as ******** and are kept)
+                Environment variables (KEY=VALUE or JSON; stored values show as ******** and are
+                kept)
                 <Textarea
                   className="w-full font-mono text-[12px]"
                   name="env"
@@ -373,16 +390,20 @@ export function ProjectLabTab({ data }: Props) {
             disabled={!labAllowed || labAction.pending || !project.labConfig}
             onClick={() => {
               setLabNotice('')
-              void labAction.submit(() => updateProjectLabConfigAction({
-                data: {
-                  requestId: crypto.randomUUID(),
-                  projectId: project.id,
-                  labConfig: null,
+              void labAction.submit(
+                () =>
+                  updateProjectLabConfigAction({
+                    data: {
+                      requestId: crypto.randomUUID(),
+                      projectId: project.id,
+                      labConfig: null,
+                    },
+                  }),
+                () => {
+                  resetLabFields()
+                  setLabNotice('Lab configuration cleared.')
                 },
-              }), () => {
-                resetLabFields()
-                setLabNotice('Lab configuration cleared.')
-              })
+              )
             }}
           >
             Reset / Clear lab config
