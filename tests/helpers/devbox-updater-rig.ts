@@ -30,8 +30,8 @@ export const HOST = 'viewer.tailnet.example'
 export const WORKER = 'builder-1'
 
 /**
- * A viewer in one file. `MODE`: `ok`; `500` fails to list runs; `bad_run` fails to open one; `other_pages` has pages of another commit; `down` works on the updater's
- * socket but not as the service.
+ * A viewer in one file. `MODE`: `ok`; `500` fails to list runs; `bad_run` fails to open one; `other_pages` has pages of
+ * another commit; `down` works on the updater's socket but not as the service.
  */
 export const server = (mode: string) => `
 import { readFileSync } from 'node:fs'
