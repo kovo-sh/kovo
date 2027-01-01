@@ -84,7 +84,7 @@ const fractionalColumnsOf = (t: DbTableSchema): string[] =>
     .sort(byText)
 
 /** The engine fills the whole primary key itself, and no component of it is a reference to another row's key. */
-function pkEngineFilledOf(t: DbTableSchema): boolean {
+export function pkEngineFilledOf(t: DbTableSchema): boolean {
   const referencing = new Set(t.foreignKeys.flatMap(f => f.columns.map(c => c.column)))
   return (
     t.primaryKey.length > 0 &&

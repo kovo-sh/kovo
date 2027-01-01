@@ -1,7 +1,13 @@
 /** Which WireTap document a recorded navigation loaded, compared between a probe and its clean-twin candidates. */
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
-type LoadedNavigation = Pick<BrowserAttestationRecord, 'documentLoad'>
+/** A navigation by the document it loaded, all a comparison reads of it. */
+export interface LoadedNavigation {
+  readonly documentLoad?: Pick<
+    NonNullable<BrowserAttestationRecord['documentLoad']>,
+    'finalUrl'
+  > | null
+}
 
 export const withoutFragment = (href: string): string => {
   const u = new URL(href)

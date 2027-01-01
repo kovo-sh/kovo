@@ -35,6 +35,7 @@ export type RootFooterKey =
   | 'anchored_dirs'
   | 'route_ledger'
   | 'unsent_operations'
+  | 'probed_unserved_ops'
   | 'live_routes'
   | 'verbs_sent'
   | 'declared_spec_ops'
@@ -81,6 +82,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'source directories a verified file:line names (kovo-board route, lead --at) / all with live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
+  probed_unserved_ops: 'operations sent to that the app never acted on',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
@@ -90,7 +92,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'left to try (none: nothing): untried or unsettled 2xx writes, unsent writes, unproved reads and redirects (access control); ' +
     'unsent_source_reads named in source; all open proofs beside access control; unplaced GraphQL fields and open leads',
   route_coverage:
-    'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
+    'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|probed_unserved|acted, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
     'and unsent_allowed_methods row, each unanchored_sibling_files path and route_files row (jq it)',
 }
@@ -114,7 +116,7 @@ export type RootOpenWorkKey =
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
-    'served-id parameters sent (its open claim classes)',
+    'served-id parameters sent (its open claim classes); untested=anonymous: never asked signed out',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
   route_files:

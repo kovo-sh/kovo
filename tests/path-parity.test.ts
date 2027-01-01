@@ -1602,7 +1602,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     store.close()
     rmSync(workDir, { recursive: true, force: true })
   })
-  const origin = 'http://parity-modern-saas.test:8080'
+  const origin = 'http://parity-modern-saas:8080'
   const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin], environment: 'local-lab' })
   const created = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'modernSaas parity corpus', capabilityTier: 2 }),

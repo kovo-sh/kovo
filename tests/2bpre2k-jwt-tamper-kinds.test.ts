@@ -158,6 +158,7 @@ function jwt(
   const e: JwtOauthBypassEvidence = {
     family: 'jwt_oauth_bypass',
     probe: arms[2]!,
+    baseline: arms[1]!,
     carrier: { kind: 'authorization_bearer' },
     forgery,
     control: { kind: 'anon_denied', ctrl: arms[0]! },
@@ -260,6 +261,7 @@ for (const kind of KINDS) {
         ledger: ledgerOf(rows(forgery.token)),
         premises: [],
         probe: 'ex-3',
+        baseline: 'ex-2',
         carrier: { kind: 'authorization_bearer' },
         forgery: { ...forgery, invalidControl: 'ex-7' },
         control: { kind: 'anon_denied', ctrl: 'ex-1' },

@@ -19,6 +19,7 @@ import { probeNonceReflectionOf } from './prove-browser-exec-reason-facts.ts'
 import { markupTraceOf } from './prove-markup-trace.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { attestedBare } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import type { BrowserAttestationRecord, RoundState } from './prove-round-state.ts'
@@ -34,7 +35,8 @@ export interface RunRenderPlan {
   /**
    * The traced, round and run pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits.
    * The credential-free visitor also gets the round pages read on a login the host may still void (`voidSessionGaps`),
-   * and the traced ones beside them: whether one is public shows only on the visitor's own render.
+   * and the traced ones beside them: whether one is public shows only on the visitor's own render. A round page any user
+   * loaded without a credential on the wire (an app that signs in by a request header) is the visitor's own load too.
    */
   readonly twinUrls: readonly string[]
   /**
@@ -245,6 +247,10 @@ export function runRenderTargetsOf(input: {
   const read = reads.map(urlOf)
   const isVisitor = canonicalPersonaId(viewer) === ANONYMOUS_PERSONA
   const voidable = reads.filter(e => isVisitor && e.sessionLogin !== undefined).map(urlOf)
+  const bare = reads.flatMap(e => {
+    const fact = isVisitor ? log?.getExchange(e.exchangeId) : undefined
+    return fact && isHtmlPage(fact) && attestedBare(fact.wireAuthCustody) ? [urlOf(e)] : []
+  })
   const { named, guessed } = createdUrlsOf(write)
   const loaded = facts.filter(f => loadedBy(f, viewer) && isHtmlPage(f)).map(urlOf)
   const open = (urls: readonly string[]) => [...new Set(urls)].filter(u => !ended.has(u))
@@ -255,6 +261,7 @@ export function runRenderTargetsOf(input: {
   const ofRound = new Set([...read, ...named, ...guessed])
   const ownLoads = new Set([
     ...loaded,
+    ...bare,
     ...round.filter(e => e.actorPersona === viewer && isGet(e) && isHttp2xx(e.status)).map(urlOf),
     ...(voidable.length > 0 ? [...traced, ...voidable] : []),
   ])

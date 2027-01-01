@@ -35,7 +35,7 @@ export const sentRoutes = (
 }[] =>
   ledger
     .coverage()
-    .operations.filter(o => o.state === 'sent')
+    .operations.filter(o => o.state !== 'unsent')
     .map(({ op, authEvidence }) => ({
       op,
       sightings: authEvidence.map(({ persona, status, locationTemplate }) => ({

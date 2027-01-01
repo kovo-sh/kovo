@@ -212,7 +212,7 @@ function rootOf(routes: RouteCoverageFacts) {
 
 const FACTS: RouteCoverageFacts = {
   ...EMPTY_COVERAGE,
-  operations: [surfaceRow('GET /api/docs/:id', { state: 'sent', liveExemplar: '/api/docs/7' })],
+  operations: [surfaceRow('GET /api/docs/:id', { state: 'acted', liveExemplar: '/api/docs/7' })],
   anchoredDirs: ['lib/', 'src/admin/'],
   unvisitedDirs: [],
 }

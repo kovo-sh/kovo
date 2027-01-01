@@ -166,7 +166,7 @@ describe('coverage is per method', () => {
     h.route(`GET,POST,DELETE /items/:id --at ${AT}`)
     h.hop('GET', '/items/7', 200)
     assert.deepEqual(h.states(), [
-      'GET /items/:id sent',
+      'GET /items/:id acted',
       'POST /items/:id unsent',
       'DELETE /items/:id unsent',
     ])

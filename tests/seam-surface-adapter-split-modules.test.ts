@@ -150,7 +150,7 @@ describe('surface readings', () => {
     assert.deepEqual(
       read.operations.map(o => [o.op, o.state]),
       [
-        ['GET /api/docs/:id', 'sent'],
+        ['GET /api/docs/:id', 'acted'],
         ['POST /api/docs', 'unsent'],
       ],
     )

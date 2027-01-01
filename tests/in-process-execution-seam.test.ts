@@ -265,7 +265,7 @@ describe('the fork universe of an in-process cell', () => {
   it('a lab target attests nothing: loopback, declared local-lab, or with a mounted sentinel', async () => {
     const labs: Target[] = [
       { target: origin, environment: 'local-lab' },
-      { target: REMOTE, environment: 'local-lab' },
+      { target: 'http://app-a-web:3000', environment: 'local-lab' },
       { target: REMOTE, environment: 'public', fsSentinel: mounted },
     ]
     for (const lab of labs)

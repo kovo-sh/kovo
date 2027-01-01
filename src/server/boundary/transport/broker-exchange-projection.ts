@@ -57,6 +57,7 @@ import {
 } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
 import { VAULT_SECRET_CARRIED_EVENT, vaultSecretAbsentFrom } from './broker-redeemed-admission.ts'
+import { targetCopyOf } from './broker-redeemed-tokens.ts'
 import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { forkHopSessionOf } from './broker-fork-session.ts'
@@ -336,6 +337,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       : s
     const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
     const wireAuth = { ...projected, vaultSecretAbsent }
+    const answer = {
+      ...{ method: hops.method, status: response.status, mediaType: obs.mediaType, body: rawBody },
+      isCredentialFree: vaultSecretAbsent && projected.wireCredentialAtoms.length === 0,
+    }
+    this.appShippedValues.observe(runKey, targetCopyOf(req), answer, grant.personas?.values() ?? [])
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
       outboundHeaders,

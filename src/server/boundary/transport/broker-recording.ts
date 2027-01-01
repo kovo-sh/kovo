@@ -64,6 +64,7 @@ import {
 import { runScopeKey } from './broker-jar-scope.ts'
 import type { WebsocketTransport } from './broker-ws.ts'
 import { BrokerWireAuthCustody } from './wire-auth-atoms.ts'
+import { AppShippedValues } from './app-shipped-values.ts'
 import { RedeemedTokenAllowlist } from './broker-redeemed-tokens.ts'
 import {
   RetiredCredentialDigests,
@@ -155,6 +156,8 @@ export abstract class BrokerRecordingBase {
   protected readonly wireAuthCustody = new BrokerWireAuthCustody()
   /** `(run, round, origin)` allowlist of captured non-vault token digests an anonymous caller may redeem. */
   protected readonly redeemedTokens = new RedeemedTokenAllowlist()
+  /** Declared persona header values the app ships to everyone in its own scripts (`disposeRun`). */
+  protected readonly appShippedValues = new AppShippedValues()
   /** Digests of jar credential values that left the run's redaction table (redeemed-token exclusion, `disposeRun`). */
   protected readonly retiredCredentials = new RetiredCredentialDigests()
   /** C100 M2: each run's ONE sealed wire-event log, shared by HTTP exchanges and WS conversations (`disposeRun`). */
@@ -450,6 +453,7 @@ export abstract class BrokerRecordingBase {
     const key = normalizeRunKey(runId)
     this.purgeSessionJars({ kind: 'run', runId: runScopeKey(key) }, this.options.storage)
     this.retiredCredentials.disposeRun(key)
+    this.appShippedValues.disposeRun(key)
     this.latestScopeRevisionByRun.delete(key)
     this.personaSessionOwnersByRun.delete(key)
     this.personaScopeMismatchesByRun.delete(key)

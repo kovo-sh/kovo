@@ -37,10 +37,9 @@ import {
 } from './causal/producer-kit.ts'
 import { hostMsLedger } from './prove-causal-blind-exec-producer.ts'
 import { type BrowserArmReceiptOf, NO_BROWSER_RECEIPT } from './prove-diff.ts'
-import { roundFactExchanges } from './prove-fact-exchange-views.ts'
+import { hostVisitFactExchange, roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { projectKernelExchange } from './prove-prior-run-grants.ts'
 import {
   type CleanTwinFiredGapFacts,
   type ProbeSilenceFacts,
@@ -334,7 +333,7 @@ export function hostBrowserExecCausalPort(core: ProveHostCore): BrowserExecCausa
         ...round,
         ...loads.flatMap(id => {
           const f = factLog.getExchange(id)
-          return f === undefined ? [] : [projectKernelExchange(f).raw]
+          return f === undefined ? [] : [hostVisitFactExchange(f)]
         }),
       ].flatMap(r => {
         const seq = factLog.getExchange(r.exchangeId)?.seq

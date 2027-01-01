@@ -186,6 +186,8 @@ export type DimensionBoundedEffect =
       readonly baseline: CustodyArm
       readonly probe: CustodyArm
       readonly withheld: readonly CustodyArm[]
+      /** CC0405-D3: the baseline persona's registered host canary the leaf is (`null`: any private JSON leaf). */
+      readonly canary: string | null
       readonly otherWrites: readonly string[]
     }
 /**

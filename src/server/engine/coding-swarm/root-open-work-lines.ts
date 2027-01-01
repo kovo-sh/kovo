@@ -6,6 +6,7 @@
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The two that grow
  * with an app's whole schema are stated by count and by the `route-coverage.json` field that holds every row.
  */
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
@@ -19,6 +20,7 @@ import {
   opNamesOf,
   openActedOf,
   openActedWritesOf,
+  type OpenOperationRow,
 } from './unproved-operations.ts'
 
 /** One proof whose live effect is sealed for policy review: a base a second step may build on, never a confirmation. */
@@ -114,16 +116,23 @@ export const unsentNamesOf = (
 
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
+/** ` untested=anonymous` while no signed-out request was answered on the row (`''`: one was, whatever it drew). */
+const untestedAnonymousOf = ({ answeringPersonas }: OpenOperationRow): string =>
+  Object.keys(answeringPersonas).some(p => canonicalPersonaId(p) === ANONYMOUS_PERSONA)
+    ? ''
+    : ` untested=${ANONYMOUS_PERSONA}`
+
 /**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
- * was sent with, and shows all its claim classes still open: a verdict on one hides no other.
+ * was sent with, and shows all its claim classes still open (a verdict on one hides no other) and whether anyone signed
+ * out has asked for it.
  */
 function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
   const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
-  return new Map(
-    opNamesOf(rows).map((name, i) => [name, `(${rows[i]!.outstandingProofFamilies.join(',')})`]),
-  )
+  const factsOf = (r: OpenOperationRow): string =>
+    `(${r.outstandingProofFamilies.join(',')})${untestedAnonymousOf(r)}`
+  return new Map(opNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
 /** `PATCH /api/me(ada)->GET /team(bob)`: each write whose marker a later read showed, whatever is proved on either. */

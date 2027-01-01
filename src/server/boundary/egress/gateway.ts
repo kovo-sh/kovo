@@ -142,6 +142,11 @@ export interface EgressPolicy {
    * resolve to public addresses, so a rebinding name can never reach localhost/LAN ports. IP literals are unaffected.
    */
   allowLocalLabOrigin?: (origin: CanonicalOrigin) => boolean
+  /**
+   * `true` for a scan target of a local lab: one public address among its answers refuses the dial. Every caller that
+   * dials such a target sets it; the LLM provider, repository clones, a real sign-in provider and page parts are none.
+   */
+  labTargetOrigin?: (origin: CanonicalOrigin) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -337,6 +342,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
       ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
       allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
+      ...(state.labTargetOrigin ? { labTargetOrigin: state.labTargetOrigin } : {}),
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.rejectUnauthorized !== undefined ? { rejectUnauthorized: state.rejectUnauthorized } : {}),

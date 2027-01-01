@@ -187,7 +187,7 @@ function rootOf(routes: RouteCoverageFacts) {
 const OPEN: RouteCoverageFacts = {
   ...EMPTY_COVERAGE,
   operations: [
-    surfaceRow('GET /api/delta/:id', { state: 'sent', liveExemplar: '/api/delta/7' }),
+    surfaceRow('GET /api/delta/:id', { state: 'acted', liveExemplar: '/api/delta/7' }),
     surfaceRow('POST /api/gamma', { sources: ['declared_spec'] }),
   ],
   anchoredDirs: ['src/admin/'],

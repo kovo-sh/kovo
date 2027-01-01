@@ -3,7 +3,7 @@
  * `tests/broker-body-truncation-union-guard.test.ts` (the capture / replay fail-closed behaviour stays a runtime test
  * there): remediation + replay broker consumers narrow a brokered capture (`BrokerExchangeResult`, the host-only
  * `onRawResponse` capture) via `readCompleteBrokerBody` / `bodyTruncatedMark` / a `.bodyTruncated` check before
- * reading its `.body` as whole (zero exceptions). The scanner shapes are pinned in `tests/static-invariants-runner.test.ts`.
+ * reading its `.body` as whole (zero exceptions). The scanner shapes are pinned in `tests/check-repo-invariants.test.ts`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
