@@ -132,7 +132,9 @@ describe('a new lead wakes a parked Root', () => {
       f.endsWith('.ts'),
     )
     assert.ok(files.includes('root-wake-state.ts'))
-    const hits = files.filter(f => readFileSync(new URL(f, dir), 'utf8').includes('activeForkParents'))
+    const hits = files.filter(f =>
+      readFileSync(new URL(f, dir), 'utf8').includes('activeForkParents'),
+    )
     assert.deepEqual(hits, [])
   })
 })
@@ -162,7 +164,10 @@ describe('what the sessions read', () => {
 
   it('the Root prefers a fork of an auditor that read the area, and is not told it sleeps through its leads', () => {
     const { root } = SESSION_STATIC_HEAD
-    assert.match(root, /already read the target area, prefer a prover forked from it .* as lead, or name it in fork_from\./)
+    assert.match(
+      root,
+      /already read the target area, prefer a prover forked from it .* as lead, or name it in fork_from\./,
+    )
     assert.match(root, /you are woken on each new one while a prover slot is free/)
     assert.doesNotMatch(root, /not woken/)
   })
