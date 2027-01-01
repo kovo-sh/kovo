@@ -101,7 +101,8 @@
     "storage": {
       "rank": 3,
       "globs": [
-        "src/server/storage/**"
+        "src/server/storage/**",
+        "src/server/interlock/**"
       ],
       "dbWriter": true,
       "description": "SQLite schema, stores, relays, retention."

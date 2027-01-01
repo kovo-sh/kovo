@@ -130,6 +130,6 @@ export async function repairState(ctx, home, flags = {}) {
     throw error
   }
   const images = image === null ? '' : `, and the image ${image.value} (from ${image.from})`
-  return `${damage} Kovo put it aside as ${aside} and goes on with the project name \`${project.value}\` (from ${project.from}), the port `
-    + `${port.value} (from ${port.from})${images}.`
+  return `${look.file} was damaged (${look.why}). Kovo put it aside as ${aside} and went on with the `
+    + `project name \`${project.value}\` (from ${project.from}), the port ${port.value} (from ${port.from})${images}.`
 }

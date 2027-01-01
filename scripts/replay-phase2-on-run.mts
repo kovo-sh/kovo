@@ -33,6 +33,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import {
   getOrCreatePrincipalCustodyStore,
@@ -173,15 +174,30 @@ function cloneDatabase(db: string, dir: string): void {
     throw new ReplayInputError(`${db} changed while it was copied: replay a run that has ended`)
 }
 
-function selectRun(storage: Store, runId: string | null, db: string): Run {
-  const row = storage.client
-    .prepare(
-      'SELECT id FROM runs WHERE ?1 IS NULL OR id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1',
-    )
-    .get(runId)
-  if (row === undefined)
-    throw new ReplayInputError(runId === null ? `${db} holds no run` : `no run ${runId} in ${db}`)
-  return storage.run(String(row['id']))
+/**
+ * Puts the chosen run of the copied file back to where its Phase 2 started, and returns its id. This is done before a store
+ * opens the copy: a run that has ended never runs again, and an open store refuses to write otherwise.
+ */
+function reopenRunInCopy(dir: string, runId: string | null, db: string): string {
+  const copy = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  try {
+    const row = copy
+      .prepare(
+        'SELECT id FROM runs WHERE ?1 IS NULL OR id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1',
+      )
+      .get(runId)
+    if (row === undefined)
+      throw new ReplayInputError(runId === null ? `${db} holds no run` : `no run ${runId} in ${db}`)
+    const id = String(row['id'])
+    copy
+      .prepare(
+        "UPDATE runs SET status = 'running', phase = 'investigation', spent_usd = 0, spent_requests = 0 WHERE id = ?",
+      )
+      .run(id)
+    return id
+  } finally {
+    copy.close()
+  }
 }
 
 /** The run's sealed bodies and persona credentials, beside the cloned store as production expects them. */
@@ -205,17 +221,10 @@ function cloneRunFiles(storage: Store, run: Run, sourceDir: string): void {
   }
 }
 
-/** Put the cloned run back to where its Phase 2 started. */
-function reopenRun(storage: Store, runId: string): Run {
+/** Remove the verdicts of the recorded Phase 2: they would exclude their own operations. */
+function dropRecordedVerdicts(storage: Store, runId: string): void {
   for (const table of ['policy_corroborated_assessments', 'source_evidenced_findings'])
     storage.client.prepare(`DELETE FROM ${table} WHERE run_id = ?`).run(runId)
-  storage.updateRun(runId, {
-    status: 'running',
-    phase: 'investigation',
-    spentUsd: 0,
-    spentRequests: 0,
-  })
-  return storage.run(runId)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -496,13 +505,14 @@ export async function runPhase2Replay(
     if (options.keepTmp) process.stderr.write(`replay-phase2: kept ${dir}\n`)
   })
   cloneDatabase(db, dir)
+  const runId = reopenRunInCopy(dir, options.runId, db)
   // No crash recovery: it would settle the recorded run's rows and reap containers it names.
   const storage = new Store(dir, { autoRecover: false })
   cleanup.defer(() => void storage.close()) // a clone: what it could not save goes with it
-  const recorded = selectRun(storage, options.runId, db)
-  const repoDir = repoDirOf(options.repo, sourceDir, recorded.projectId)
-  cloneRunFiles(storage, recorded, sourceDir)
-  const run = reopenRun(storage, recorded.id)
+  const run = storage.run(runId)
+  const repoDir = repoDirOf(options.repo, sourceDir, run.projectId)
+  cloneRunFiles(storage, run, sourceDir)
+  dropRecordedVerdicts(storage, run.id)
   cleanup.defer(async () => void (await disposeRunScope(run.id)))
 
   let binder = DRY_RUN_BINDER

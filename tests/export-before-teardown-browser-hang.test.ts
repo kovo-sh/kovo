@@ -79,7 +79,7 @@ test('a hung browser.close() costs no file: exported first, killed at the deadli
 })
 
 test('what the teardown still changes reaches the files: a late ending, and the seed restore', async t => {
-  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH])
+  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
   const finalRun = settle(fixture, 'stopped')
   store.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })

@@ -38,6 +38,7 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
 const OPERATION = 'GET /api/orders/:id'
@@ -125,7 +126,7 @@ test('the live run argues no board post, whichever actors it names, and stores n
     ['commit', '-qm', 'fixture'],
   ])
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,

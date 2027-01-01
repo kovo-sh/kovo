@@ -61,6 +61,7 @@ import {
   type KisArmHolder,
 } from './kis-capsule-arms.ts'
 import { causalCapsuleCanaries } from './kis-causal-canaries.ts'
+import { withSealedProberIdentity } from './kis-causal-prober-identity.ts'
 import {
   causalCapsuleClaimsOf,
   causalKisVerdictOf,
@@ -369,7 +370,10 @@ export function captureCausalProofSnapshot(
       reason: v.reason,
     },
     // systemic-7f3a7c1298: every ledger arm records its identity explicitly (a live arm with none: `fact_log_unbound`).
-    causal: { ...request, ledger: request.ledger.map(capturedLedgerArm) } as KisCausalProofInput,
+    causal: {
+      ...withSealedProberIdentity(request),
+      ledger: request.ledger.map(capturedLedgerArm),
+    } as KisCausalProofInput,
     // Read by the lead selector alone, never by the kernel or a replay.
     ...(meta.nonceReflection === undefined ? {} : { nonceReflection: meta.nonceReflection }),
   }

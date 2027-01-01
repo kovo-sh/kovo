@@ -6,6 +6,7 @@ import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-t
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -40,6 +41,7 @@ import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './review-lead-premise-f
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
 
@@ -158,7 +160,7 @@ export async function closeScan(
     /** The reviewer's outer edges; without a backend a session streams no review. */
     edges: Pick<Parameters<typeof composeRun>[0], 'backend' | 'profiles'> = { profiles: [] },
   ) => {
-    storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+    placeRun(storage, runId, { status: 'running', phase: 'investigation' })
     return composeRun(
       {
         storage,
@@ -185,6 +187,7 @@ export async function closeScan(
     argue: Argue = async () => ({ kind: 'no_verdict', detail: 'scripted abstain' }),
     /** The default checks no source-only conviction, so none is ever stored. */
     spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS,
+    asReviewEnds: (review: Promise<void> | null) => Promise<void> | null = review => review,
   ) => {
     const argued: string[] = []
     const cursor = storage.eventsAfter(runId, 0).length
@@ -197,25 +200,27 @@ export async function closeScan(
       () => undefined,
       null,
       (s, leads, parent, released) =>
-        startPostLoopReview(
-          s,
-          leads,
-          (rs, plan, intake, wall) =>
-            startTier2JudgedPass(rs, plan, intake, wall, () => ({
-              kind: 'bound',
-              model: 'scripted',
-              port: {
-                spanClaims,
-                argue: (brief, signal) => {
-                  argued.push(brief.leadId)
-                  return argue(brief, signal)
+        asReviewEnds(
+          startPostLoopReview(
+            s,
+            leads,
+            (rs, plan, intake, wall) =>
+              startTier2JudgedPass(rs, plan, intake, wall, () => ({
+                kind: 'bound',
+                model: 'scripted',
+                port: {
+                  spanClaims,
+                  argue: (brief, signal) => {
+                    argued.push(brief.leadId)
+                    return argue(brief, signal)
+                  },
                 },
-              },
-              close: async () => undefined,
-              spendUsd: () => 0,
-            })),
-          parent,
-          released,
+                close: async () => undefined,
+                spendUsd: () => 0,
+              })),
+            parent,
+            released,
+          ),
         ),
     )
     const events = storage.eventsAfter(runId, 0).slice(cursor)
@@ -264,8 +269,29 @@ export async function closeScan(
     )
     return ids
   }
+  /**
+   * The operator pauses the run. A review that settles just then is kept, but its session no longer owns the run and does
+   * not end it: this is how a run comes to have a second review after its resume.
+   */
+  const pause = (): void => {
+    storage.command({ requestId: randomUUID(), runId, action: 'pause' })
+  }
+  /** The operator pauses the run as `review` ends. A close that opens no review leaves no moment for it. */
+  const pauseAfter = (review: Promise<void> | null): Promise<void> => {
+    assert.ok(review !== null, 'this close opens no review')
+    return review.finally(pause)
+  }
+  /** Closes `session` as `close` does, but the run ends paused, so a resume can review it again. */
+  const closePaused = async (session: ReturnType<typeof open>, argue?: Argue) => {
+    const closed = await close(session, 'complete', argue, undefined, pauseAfter)
+    assert.equal(storage.run(runId).status, 'paused')
+    return closed
+  }
   const leads = () => storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
   const abstained = () =>
     storage.eventsAfter(runId, 0).filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
-  return { storage, runId, compose, open, close, seal, record, leads, abstained }
+  return {
+    ...{ storage, runId, compose, open, close, closePaused, pause, pauseAfter },
+    ...{ seal, record, leads, abstained },
+  }
 }

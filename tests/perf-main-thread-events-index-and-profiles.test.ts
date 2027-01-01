@@ -26,6 +26,7 @@ import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const INDEX = 'events_run_kind_id'
@@ -145,7 +146,7 @@ test('a database of form 17 gains the index in the numbered step, with its event
 function wakeFixture(t: TestContext, storage: Store) {
   const runId = createRun(storage)
   mountSourceRepo(storage.directory, storage.run(runId).projectId)
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   let given: readonly ResolvedModelProfile[] | null = null
   class RecordingExecution extends Execution {
     override startThreatModel(...[, profiles]: Parameters<Execution['startThreatModel']>): void {
@@ -186,7 +187,7 @@ test('wakes without a change reuse the profiles; each change of the settings is 
   )
   const reads = statementsOf(storage, () => {
     // An event of this store is a write too, but not one of the settings.
-    storage.updateRun(createRun(storage), { status: 'paused' })
+    placeRun(storage, createRun(storage), { status: 'paused' })
     assert.deepEqual(wake(), initial)
     assert.deepEqual(wake(), initial)
   })

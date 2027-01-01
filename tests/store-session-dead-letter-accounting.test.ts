@@ -12,6 +12,7 @@ import test from 'node:test'
 import { runCommand } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 type RawClient = {
   exec: (sql: string) => void
@@ -58,7 +59,7 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
       consent: true,
     }),
   )
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
   const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'worker-dl', 'Work')
 

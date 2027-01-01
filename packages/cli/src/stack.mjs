@@ -168,7 +168,7 @@ async function startServer(ctx, flags) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
   }
   // A stack with a name of its own has nothing of the user's under it.
-  const note = renamed ?? up.leftAlone ?? null
+  const leftAlone = renamed === null ? up.leftAlone ?? null : null
   const server = await recordServerPin(ctx, config, flags)
   const warning = nearestImageWarning(config.pin)
   if (warning) log(`[kovo] ${warning}`)
@@ -176,11 +176,14 @@ async function startServer(ctx, flags) {
   const summary = {
     dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
     warnings: [
-      ...(note === null ? [] : [{ code: renamed === null ? 'docker_left_alone' : 'docker_name_taken', message: note }]),
+      ...(renamed === null ? [] : [{ code: 'docker_name_taken', message: renamed }]),
+      ...(leftAlone === null ? [] : [{ code: 'docker_left_alone', message: leftAlone }]),
       ...(warning === null ? [] : [{ code: 'server_image_nearest', message: warning }]),
     ],
   }
-  if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
+  // `note`: done once, so no later start says it; `leftAlone`: each start looks for that.
+  const said = { note: renamed, leftAlone }
+  if (flags.wait === false) return { config, ...said, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
   const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused, followWork(ctx, config, flags))
   if (health.degraded) {
@@ -201,7 +204,7 @@ async function startServer(ctx, flags) {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     summary.warnings.push({ code: 'chromium_sandbox_unchecked', message: `Chromium sandbox ${sandbox.detail}` })
   }
-  return { config, note, summary: { ...summary, healthy: true } }
+  return { config, ...said, summary: { ...summary, healthy: true } }
 }
 
 /**

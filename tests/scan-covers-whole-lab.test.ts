@@ -21,6 +21,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const load = (name: string): Promise<any> => import(`../packages/cli/src/${name}` as string)
 const { runCli } = await load('cli.mjs')
@@ -207,7 +208,7 @@ test('the answer and the report name what a scan leaves out, each with its reaso
   const said = target.notCovered.map(({ origin, reason }) => `${origin} (${reason})`)
   assert.ok(started.data.message.includes(`Not covered by this scan: ${said.join(', ')}.`))
 
-  w.db.updateRun(started.runId, { status: 'complete', phase: 'complete' })
+  placeRun(w.db, started.runId, { status: 'complete', phase: 'complete' })
   const ended = await w.cli(lab.repo, 'wait', started.runId)
   assert.deepEqual(ended.data.target, target)
   assert.ok(ended.data.message.includes(`Not covered by this scan: ${said.join(', ')}.`))

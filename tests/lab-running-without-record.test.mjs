@@ -673,7 +673,7 @@ test('what a start job has to say of the start itself is in the next answer too,
       ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: 0, kind: 'finished' },
       ...{
         task: { kind: 'start' },
-        result: { kind: 'ready', origin: 'http://127.0.0.1:8000', note },
+        result: { kind: 'ready', origin: 'http://127.0.0.1:8000', note, past: note },
       },
     })
     if (!healthy) {

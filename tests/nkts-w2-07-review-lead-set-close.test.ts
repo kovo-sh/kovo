@@ -22,7 +22,7 @@ import { closeScan, onPath, provenPublic, REVOKE, stripped } from './helpers/clo
 type Scan = Awaited<ReturnType<typeof closeScan>>
 
 /** Closes the run for real; returns its skips, its failed close steps and the plan its review was handed, if any. */
-async function closed(s: Scan) {
+async function closed(s: Scan, asReviewEnds: Scan['pauseAfter'] | null = null) {
   const cursor = s.storage.eventsAfter(s.runId, 0).length
   const plans: Tier2JudgedPlan[] = []
   await closeRunSession(
@@ -33,14 +33,16 @@ async function closed(s: Scan) {
     },
     () => undefined,
     null,
-    (session, reviewed, parent, released) =>
-      startPostLoopReview(
+    (session, reviewed, parent, released) => {
+      const review = startPostLoopReview(
         session,
         reviewed,
         async (_s, plan) => void plans.push(plan),
         parent,
         released,
-      ),
+      )
+      return asReviewEnds === null ? review : asReviewEnds(review)
+    },
   )
   const detailsOf = (kind: string) =>
     s.storage
@@ -176,7 +178,7 @@ test('clean twin: a run that admits no lead still skips as no_open_leads', async
 test('clean twin: a dismissed lead leaves none open; an admitted one is reviewed', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  const reviewed = await closed(s)
+  const reviewed = await closed(s, s.pauseAfter)
   assert.deepEqual(reviewed.plans, [{ leadSet: 'reconciled', leads: 1, boardLeads: 0 }])
   assert.deepEqual(reviewed.skipped, [])
 

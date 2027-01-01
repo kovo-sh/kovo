@@ -14,6 +14,7 @@ import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 interface RecordedEvent {
   runId: string | null
@@ -48,7 +49,7 @@ function setup(t: TestContext) {
       sourceMode: 'public',
       capabilityTier: 1,
     } as Parameters<Store['createRun']>[0])
-    store.updateRun(id, { phase: 'threat_model', status: 'running' })
+    placeRun(store, id, { phase: 'threat_model', status: 'running' })
     return id
   }
   const runA = makeRun('A')

@@ -14,7 +14,7 @@ import { vendorCatalog } from './lab-vendor-catalog.mjs'
  * @typedef {import('./lab-boot-diagnostics.mjs').ContainerStops} ContainerStops
  * @typedef {{ service: string, data: 'restored' | 'older' | 'new' } | { service: string, data: 'lost', why: string }} DataRow as the
  *   layer reports it (`keep/keeper.mjs`)
- * @typedef {{ code: 'lab_stand_in_data_lost', message: string }} DataLostWarning
+ * @typedef {import('./lab-news.mjs').Happened<'lab_stand_in_data_lost'>} DataLostWarning
  */
 
 /** The layer's variable for the folder (`STATE_DIR_ENV` there) and the report in it. */
@@ -92,16 +92,17 @@ export async function lostStandInData(engine, { project, probes, after }) {
       // Nothing an app reads back is stored there.
       if (spec === undefined || spec.dataPages === null) continue
       const why = row?.data === 'lost' ? WHY.get(row.why) : undefined
-      const lost = row?.data === 'older'
-        ? 'stand-in could not save the last changes before it stopped, and started with what it had saved before them: what the ' +
-          'app stored there last may be'
-        : `stand-in started empty${why === undefined ? '' : ` (${why})`}: what the app stored there is`
+      const [lost, is, was] = row?.data === 'older'
+        ? ['stand-in could not save the last changes before it stopped, and started with what it had saved before them: what the ' +
+          'app stored there last', 'may be', 'may have been']
+        : [`stand-in started empty${why === undefined ? '' : ` (${why})`}: what the app stored there`, 'is', 'was']
       out.push({
         code: 'lab_stand_in_data_lost',
         message:
-          `Kovo's ${spec.label} ${lost} gone, and the app's own database may still name it. Pages that may fail: ` +
+          `Kovo's ${spec.label} ${lost} ${is} gone, and the app's own database may still name it. Pages that may fail: ` +
           `${spec.dataPages}. To start clean, run ` +
           '`kovo lab down --json`, then `kovo lab boot --json`.',
+        past: `Kovo's ${spec.label} ${lost} ${was} gone. The app's own database could still name it then (${spec.dataPages}).`,
       })
     }
   }

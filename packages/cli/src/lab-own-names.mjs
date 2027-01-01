@@ -39,7 +39,7 @@ import { KONG, ref, SUPABASE_NAME } from './lab-supabase-names.mjs'
  * @typedef {{ service: string, setting: string, shown: string, write: string, where: string, of: 'other_folder' | 'this_lab' }}
  *   ForeignAddress `shown`: the address without a user name or password; `write`: what to put there; `where`: the file and line,
  *   '' when the text is in none as it is; `of`: whose it is, `this_lab` for one from while it had `secureAddress`
- * @typedef {{ code: 'kovo_variable_not_used', message: string }} OwnNameWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'kovo_variable_not_used'>} OwnNameWarning
  */
 
 const APP_URL = 'KOVO_APP_URL'

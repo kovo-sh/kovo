@@ -23,6 +23,7 @@ import {
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import type { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -111,7 +112,7 @@ describe(
     for (const locked of [false, true])
       test(`a session over ${locked ? 'an unreadable folder never opens, and says why' : 'a readable folder reads it'}`, async t => {
         const { storage, runId, reposDir } = await approvedRun(t)
-        storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+        placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
         const deps = {
           ...{
             storage,

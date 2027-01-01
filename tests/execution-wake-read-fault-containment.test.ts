@@ -15,6 +15,7 @@ import { RunAbortError } from '../src/server/run-context.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 interface WakeInternals {
   capabilityVaults: Map<string, unknown>
@@ -46,7 +47,7 @@ function setup(t: TestContext) {
     sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
 
   // Keep the sweep scoped to the tracked-run loop: no retest dispatch, no runnable-run driving.

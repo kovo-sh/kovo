@@ -305,7 +305,7 @@ function driveRunnableRun(
       'run.kill_switch_pause',
       () => {
         if (run.status === 'running') {
-          ctx.storage.updateRun(run.id, { status: 'paused' })
+          ctx.storage.setStatus(run, 'paused')
           ctx.safeEvent(
             run.id,
             'run.kill_switch_paused',

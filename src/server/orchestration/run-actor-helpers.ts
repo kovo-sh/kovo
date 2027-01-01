@@ -67,7 +67,7 @@ export function pauseRunsForKillSwitch(
       const tenant = resolveRunTenantId(storage, run)
       if (tenant.ok && state.tenantId !== null && tenant.tenantId !== state.tenantId) continue
       try {
-        storage.updateRun(run.id, { status: 'paused' })
+        storage.setStatus(run, 'paused')
         safeEvent(
           run.id,
           'run.kill_switch_paused',

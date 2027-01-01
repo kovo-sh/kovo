@@ -41,8 +41,9 @@
 # default 0.75, or a >= 5s host test-slot wait), each re-runs once at concurrency=1; all pass ->
 # CONTENTION_FLAKE_CLEARED + a `contention_flake` row in the same flake ledger,
 # any retry failing or timing out again stays a hard FAIL. Same opt-out. An overloaded host (dual-horizon CPU
-# load per core > OVERLOAD_LOAD_PER_CORE) never re-runs them here: CONTENDED_RETRY_CROSS_HOST, the files stay FAIL
-# and a sharded gate re-runs them on another node (scripts/lib/sharded-gate-cross-host-retry.mts). Every file that stays
+# load per core > OVERLOAD_LOAD_PER_CORE) that is a shard of a split gate never re-runs a timed-out file, by this retry,
+# the flake retry or the warm fallback: CONTENDED_RETRY_CROSS_HOST, the files stay FAIL and the gate re-runs them on
+# another node (scripts/lib/sharded-gate-cross-host-retry.mts). Every file that stays
 # FAIL prints one GATE_FILE_FAIL_CAUSE line (timeout | failure, lib/flake-ledger-sink.mts), typed over all of its runs. A file killed
 # as stuck (lib/fast-test-stuck-watch.mts) or at the outer wall cap is a TEST_TIMEOUT FAIL even when a case failed first (classifyFileRun).
 #
@@ -1073,14 +1074,15 @@ const testChildJobsEnv = file => flakeMod?.testChildJobsEnv(testWeight(file)) ??
 // `host` (lib/flake-ledger-sink.mts FlakeRowHost via run-fast-tests.mjs sampleFlakeRowHost): this host, its load1 when
 // the child finished, and the child's slot wait / host-wide slots held / slot total at spawn -- the block every
 // flake-ledger row of this file carries. A checkout without the helper writes no flake rows, so `host` is null there.
+const childHostOf = slot =>
+  flakeMod ? flakeMod.sampleFlakeRowHost(slot ?? { slotWaitMs: 0, slotsHeld: 0, slotsTotal: 0 }) : null
 async function runTestChild(cmd, env, maxOutputBytes, stuckMs, weight) {
   const slot = testSlots ? await testSlots.acquire(weight) : null
   try {
     const out = spawnMod
       ? await spawnMod.spawnTestChild(cmd.file, cmd.args, { env, timeoutMs: cmd.timeoutMs, maxOutputBytes, stuckMs })
       : await runPlainChild(cmd, env, maxOutputBytes)
-    const host = flakeMod ? flakeMod.sampleFlakeRowHost(slot ?? { slotWaitMs: 0, slotsHeld: 0, slotsTotal: 0 }) : null
-    return { ...out, host }
+    return { ...out, host: childHostOf(slot) }
   } finally {
     slot?.release()
   }
@@ -1637,7 +1639,19 @@ async function runWarmUnit(unit, slot) {
   }
   let v = warmMod.warmVerdict(warm)
   // The warm run's failing cases, for a flake row's cause: a lost runner process or a file error names no case.
-  let failures = [{ failureType: warm.kind === 'worker_lost' && warm.reason === 'timeout' ? 'timeout' : 'processError' }]
+  const handOffWarm = r => {
+    Object.assign(r, { mode: 'warm', overlapped: slot.overlapped, host: childHostOf(lease) })
+    noteAffectedFailure(r)
+    return { results: [r], requeue: [] }
+  }
+  const warmTimedOut = warm.kind === 'worker_lost' && warm.reason === 'timeout'
+  let failures = [{ failureType: warmTimedOut ? 'timeout' : 'processError' }]
+  if (warmTimedOut && handedOff({ unlistedFailures: failures })) {
+    const stuck = { limitMs: FILE_STUCK_MS, text: `file limit of its warm run: ${warm.detail}` }
+    return handOffWarm(evaluateFileExecution(file, {
+      parsed: parseTapOutput('', repoRoot), tapText: '', err: null, ms: warm.wallMs, cpuMs: null, timedOut: true, stuck, stderrSnippet: '',
+    }))
+  }
   if (v.kind === 'attributed') {
     const r = judgeWarm(file, v)
     if (warmPasses(r)) {
@@ -1646,6 +1660,7 @@ async function runWarmUnit(unit, slot) {
       r.overlapped = slot.overlapped
       return { results: [r], requeue: [] }
     }
+    if (!r.ok && handedOff(r)) return handOffWarm(r)
     v = { kind: 'warm_failed', why: r.reason || 'missing quarantined case' }
     failures = r.unlistedFailures
   }
@@ -1673,6 +1688,12 @@ async function runPoolUnit(unit, slot) {
   noteAffectedFailure(r)
   return { results: [r], requeue: [] }
 }
+const hostLoad = () => ({
+  host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
+  slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env),
+})
+// A file that timed out on an overloaded shard of a split gate gets no second run here: another node's run decides it.
+const handedOff = r => contendedMod !== null && contendedMod.overloadedHandOff(r, hostLoad(), process.env)
 const flakeRetryEnabled = flakeMod ? !flakeMod.flakeRetryDisabled({ env: process.env }) : false
 // Contended-timeout retry over the failures the overlap retry left (see lib/contended-timeout-retry.mts). Every
 // considered result is remembered (one retry per file, ever); cleared files are swapped in after the pool drains.
@@ -1694,8 +1715,7 @@ async function retryContendedTimeouts(failed) {
   const out = await contendedMod.retryContendedTimeouts(failed, {
     enabled: flakeRetryEnabled,
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
-    load: { host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
-      slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
+    load: hostLoad(),
     rerun: rerunAs('contended_timeout_retry'),
     nowMs: () => Date.now(),
     nowIso: () => new Date().toISOString(),
@@ -1774,7 +1794,7 @@ try {
       ? { kind: 'settle', after: jsonOut ? 'delivered' : 'in-flight', settle: async failed => {
           const retry = flakeMod
             ? await flakeMod.runIsolatedFlakeRetries(failed, {
-                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: rerunAs('overlap_flake_retry'),
+                concurrency: effectiveJobs, enabled: flakeRetryEnabled, handedOff, rerun: rerunAs('overlap_flake_retry'),
               })
             : { concurrency: effectiveJobs, skipped: 'helper_missing', candidates: 0, flaky: [], failedAgain: [] }
           streamRetries.push({ failed, retry })
@@ -1803,6 +1823,7 @@ const finalRetry = flakeMod
   ? await flakeMod.runIsolatedFlakeRetries(results.filter(r => !streamRetried.has(r)), {
       concurrency: effectiveJobs,
       enabled: flakeRetryEnabled,
+      handedOff,
       rerun: rerunAs('overlap_flake_retry'),
     })
   : {
@@ -2071,7 +2092,7 @@ if (jsonOut) {
   if (slowPassLines.length > 0) console.log(slowPassLines.join('\n'))
   if (warmFileCount > 0) {
     const ranWarm = results.filter(r => r.mode === 'warm').length
-    console.log(`Warm pool: ${ranWarm} file(s) passed warm, ${results.length - ranWarm} ran isolated`)
+    console.log(`Warm pool: ${ranWarm} file(s) ran warm, ${results.length - ranWarm} ran isolated`)
   }
   const unitCacheHits = results.filter(r => r.mode === 'unit-cache-hit').length
   if (unitCacheHits > 0) console.log(`Gate unit cache: ${unitCacheHits} file(s) skipped on an enforced hit (GATE_UNIT outcome=hit)`)
