@@ -344,7 +344,7 @@ describe('2. a late Tier 1 confirmation is the one verdict', () => {
   test('an advisory an earlier close recorded no longer stands', async t => {
     const s = await closeScan(t)
     s.seal(stripped())
-    await s.close(s.open(), 'complete', async () => CONVICTS)
+    await s.closePaused(s.open(), async () => CONVICTS)
     assert.deepEqual(
       rows(s).map(r => r.standing.kind),
       ['standing'],

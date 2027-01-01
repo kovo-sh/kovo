@@ -71,11 +71,13 @@ export const close = (
     disposeClones = () => undefined,
     wallMs,
     runStatus = 'complete',
+    asReviewEnds = review => review,
   }: {
     session?: Session
     disposeClones?: () => void
     wallMs?: number
     runStatus?: RunStatus
+    asReviewEnds?: (review: Promise<void> | null) => Promise<void> | null
   } = {},
 ) =>
   closeRunSession(
@@ -87,21 +89,23 @@ export const close = (
     disposeClones,
     null,
     (own, reviewed, parent, released) =>
-      startPostLoopReview(
-        own,
-        reviewed,
-        (rs, plan, intake, wall) =>
-          startTier2JudgedPass(
-            rs,
-            plan,
-            intake,
-            wallMs === undefined
-              ? wall
-              : openReviewWall({ signal: parent, runtime: liveHostRuntime }, wallMs),
-            binder,
-          ),
-        parent,
-        released,
+      asReviewEnds(
+        startPostLoopReview(
+          own,
+          reviewed,
+          (rs, plan, intake, wall) =>
+            startTier2JudgedPass(
+              rs,
+              plan,
+              intake,
+              wallMs === undefined
+                ? wall
+                : openReviewWall({ signal: parent, runtime: liveHostRuntime }, wallMs),
+              binder,
+            ),
+          parent,
+          released,
+        ),
       ),
   )
 

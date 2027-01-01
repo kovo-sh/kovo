@@ -176,6 +176,7 @@ describe('G2: what a later session or an aborted one leaves behind', () => {
         }
         while (s.abstained().length === 0 && !signal.aborted)
           await new Promise(resolve => setImmediate(resolve))
+        s.pause()
         operator.abort()
         return CONVICTION
       },
