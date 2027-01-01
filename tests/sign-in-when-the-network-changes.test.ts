@@ -8,15 +8,23 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import type { AuthBrowserContext } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { attachSignInCdpGate } from '../src/server/boundary/auth/sign-in-cdp-gate.ts'
 import type { SignInAnswer } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
 import { SignInNetwork } from '../src/server/boundary/auth/sign-in-network-change.ts'
+import {
+  readSignInRequest,
+  type SignInRequest,
+} from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ownNetworkGap, signInWhileNetworkChanges } from './helpers/changing-network.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import {
+  cdpSessionStandIn,
+  pageStandIn,
+  standInEvents,
+} from './helpers/sign-in-browser-stand-in.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = ownNetworkGap() ?? (await chromiumGap())
@@ -145,16 +153,14 @@ async function openings(
   let opened = 0
   await network.whileItHolds(
     async () => {
-      let fail: (request: unknown) => void = () => undefined
-      network.attach(
-        {
-          on: (_event: string, listener: typeof fail) => void (fail = listener),
-        } as unknown as AuthBrowserContext,
-        () => undefined,
-      )
+      const { on, tell } = standInEvents()
+      network.attach({ on }, () => undefined)
       const errorText = reasons[opened++]
       if (errorText !== undefined)
-        fail({ failure: () => ({ errorText }), resourceType: () => resourceType })
+        tell('requestfailed', {
+          failure: () => ({ errorText }),
+          resourceType: () => resourceType,
+        })
     },
     () => undefined,
   )
@@ -191,14 +197,13 @@ test('what one browser lost says nothing of the next one, however late it is tol
     () => [],
   )
   const open = () => {
-    let fail: (request: unknown) => void = () => undefined
-    network.attach(
-      {
-        on: (_event: string, listener: typeof fail) => void (fail = listener),
-      } as unknown as AuthBrowserContext,
-      () => undefined,
-    )
-    return () => fail({ failure: () => ({ errorText: CHANGED }), resourceType: () => 'fetch' })
+    const { on, tell } = standInEvents()
+    network.attach({ on }, () => undefined)
+    return () =>
+      tell('requestfailed', {
+        failure: () => ({ errorText: CHANGED }),
+        resourceType: () => 'fetch',
+      })
   }
   const first = open()
   first()
@@ -238,41 +243,47 @@ async function readsCookies(
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const listeners = new Map<string, (value: unknown) => void>()
   const answers = Promise.withResolvers<void>()
-  const session = {
-    on: (event: string, listener: (value: unknown) => void) => void listeners.set(event, listener),
-    send: async (method: string) => {
+  const session = cdpSessionStandIn({
+    on: (event, listener) => void listeners.set(event, listener),
+    send: async method => {
       if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: 'main' } }
       if (method !== 'Network.getCookies') return {}
       await answers.promise
       return { cookies: [] }
     },
-    detach: async () => undefined,
-  }
+  })
   const read = Promise.withResolvers<SignInAnswer>()
+  class Told extends SignInCustodyGate {
+    override onBeforeResponse(request: SignInRequest, answer: SignInAnswer) {
+      read.resolve(answer)
+      return super.onBeforeResponse(request, answer)
+    }
+  }
+  const writes = new Told({ allowLocalLab: true })
+  const declaredHeaders = { operator: asRawCallerHeaders({}), lab: [] }
+  // The page went to an identity provider: from then on the gate asks of each answer of the app whether it set a cookie.
+  const toProvider = await readSignInRequest({
+    ...{ id: 'hop-0', method: 'GET', url: new URL('https://idp.example.test/authorize') },
+    ...{ target: 'page_navigation', destination: 'idp', headers: asRawCallerHeaders({}) },
+    ...{ body: { kind: 'none' }, sentBy: 'app_page', declaredHeaders },
+  })
+  assert.equal((await writes.onBeforeRequest(toProvider)).kind, 'continue')
   const gate = await attachSignInCdpGate(
     {
       browser: () => ({ newBrowserCDPSession: async () => session }),
       newCDPSession: async () => session,
-      cookies: async () => [{ name: 'sid', value: 'held-1' }],
-    } as unknown as AuthBrowserContext,
+      cookies: async () => [{ name: 'sid', value: 'held-1', domain: 'app-a' }],
+    },
     {
-      writes: {
-        onBeforeRequest: async () => ({ kind: 'continue' }),
-        inspects: () => 'cookies',
-        onAnswerHead: () => undefined,
-        onBeforeResponse: (_request: unknown, answer: SignInAnswer) => {
-          read.resolve(answer)
-          return { kind: 'continue' }
-        },
-      } as unknown as SignInCustodyGate,
+      writes,
       ...{ timeoutMs: 60_000, destinationOf: () => 'exact', refusesHop: async () => null },
-      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+      declaredHeaders,
       ...{ observeRefusedWrite: () => undefined, onRefusedWrite: () => undefined },
       ...{ listedHosts: new ListedHostGate(new Set(), 60_000), hidden: () => [] },
     },
   )
   assert.ok(gate.kind === 'attached')
-  await gate.attachPage({} as never)
+  await gate.attachPage(pageStandIn({ on: () => undefined }))
   const hop = {
     ...{ requestId: 'hop-1', networkId: 'load-1', frameId: 'main', resourceType: 'Fetch' },
     request: { url: `${APP}/api/session`, method: 'GET', headers: {} },

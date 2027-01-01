@@ -9,7 +9,6 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readLabRunRecord } from '../src/server/lab-runner.ts'
 import {
   ATTACH_RUN,
   attachedStack,
@@ -23,6 +22,7 @@ import {
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 type Stack = Awaited<ReturnType<typeof attachedStack>>
 

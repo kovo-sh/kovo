@@ -13,6 +13,7 @@ import type { RecallAlarm } from './coord-backlog-drainer-capacity.mts'
 
 export type Anomaly =
   | RecallAlarm['kind']
+  | 'DISPATCH_STANDSTILL'
   | 'DRAINER_DEAD'
   | 'DAG_BLOCKED'
   | 'UNENQUEUED_CLEAN_BRANCHES'
@@ -21,6 +22,7 @@ export type AlertRoom = '@coordinator' | '@foundry-warm-farm-ops'
 /** The room that acts on each anomaly (CANARY_STALE is a Foundry re-score, never a coordinator dispatch). */
 export const ANOMALY_OWNER: Readonly<Record<Anomaly, AlertRoom>> = {
   RECALL_MERGE_STALL: '@coordinator',
+  DISPATCH_STANDSTILL: '@coordinator',
   DRAINER_DEAD: '@coordinator',
   DAG_BLOCKED: '@coordinator',
   UNENQUEUED_CLEAN_BRANCHES: '@coordinator',

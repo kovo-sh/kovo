@@ -60,6 +60,8 @@ export abstract class StoreSessionCore {
   private flushScheduled = false
   private _flushing = false
   private flushError: unknown = null
+  /** Dropped exchanges whose dead-letter accounting failed too (a full disk refuses both). */
+  private unaccountedExchanges = 0
   private static readonly maxPendingExchanges = 128
   private static readonly maxPoisonItemAttempts = 2
   private static readonly maxDeadLetterExchanges = 256
@@ -306,6 +308,7 @@ export abstract class StoreSessionCore {
               try {
                 this.recordDeadLetter(item, itemError)
               } catch (accountingError) {
+                this.unaccountedExchanges += 1
                 firstError ??= accountingError
               }
             }
@@ -317,6 +320,10 @@ export abstract class StoreSessionCore {
     } finally {
       this._flushing = false
     }
+  }
+
+  unsavedExchanges(): number {
+    return this.pendingExchanges.length + this.unaccountedExchanges
   }
 
   /**

@@ -14,6 +14,8 @@ type CommitBy = 'typed_value' | 'host_navigation' | 'idp_handoff'
 export type RequestRole =
   | { readonly kind: 'commit'; readonly by: CommitBy }
   | { readonly kind: 'uncommitted' }
+  /** Only names the account, before anything that may have signed in (`sign-in-account-opening.ts`). */
+  | { readonly kind: 'opening' }
   /** A token of the app's own sign-in service, handed over after the first hand-off; it belongs to no step. */
   | { readonly kind: 'later_hand_off' }
   /** Tells the app who signed in there, without a token. */

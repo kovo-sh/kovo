@@ -10,7 +10,7 @@
  * Every conversation opens with three messages: `messages[0]` the role's system prompt, `messages[1]` the shared head
  * (`worker-prelude.ts`: byte-identical for every child of the run) and `messages[2]` this worker's own assignment.
  *
- * A prover forked from an auditor (`worker-context-fork.ts`) opens on that auditor's frozen messages instead, plus the one
+ * A prover forked from another worker (`worker-context-fork.ts`) opens on that worker's frozen messages instead, plus the one
  * handoff message; its own transcript starts at the handoff. A rollover leaves the inherited history behind: the fresh
  * conversation opens on the prover's own system prompt like any other.
  *
@@ -35,6 +35,7 @@ import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
 import { redact } from '../../redact.ts'
 import * as role from './root-session.ts'
 import type { WorkerScratch } from './run-artifacts.ts'
+import { assertNever } from './seam-contracts.ts'
 import { observedSurfaceLines, publishObservedSurface } from './shared-plane-surface.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
@@ -42,8 +43,10 @@ import { renderSwarmBoardEvent, type SwarmBoardEvent } from './swarm-board.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
 import {
   endsOnAnsweredBatch,
-  type AuditorContextSnapshot,
+  publisherOf,
   type ForkedContext,
+  type ForkParentKind,
+  type WorkerContextSnapshot,
 } from './worker-context-fork.ts'
 import type { SwarmLlmMessage, SwarmLlmRequest, SwarmLlmResponse } from './swarm-llm-types.ts'
 import {
@@ -185,7 +188,7 @@ export class WorkerSession {
   /** Recipe cards of the CURRENT conversation: a reset starts a fresh set (the old recipes left context). */
   private cards = new KovoRunRecipeCards(this.rejectRepeats)
 
-  /** The auditor conversation it opened on (`null`: its own opening). */
+  /** The conversation of another worker it opened on (`null`: its own opening). */
   private readonly fork: ForkedContext | null
   /** {@link forkedProverRules}, rendered once: they are run-constant. */
   private proverRules: string | null = null
@@ -237,15 +240,20 @@ export class WorkerSession {
   }
 
   /**
-   * An auditor's conversation is handed to the provers that will fork it (a no-op for any other session). A history whose
-   * last tool batch is not wholly answered is never published: the one before it stands.
+   * A sub-worker's conversation is handed to the provers that will fork it (a no-op for the Root). A history whose last tool
+   * batch is not wholly answered is never published: the one before it stands.
    */
   publishContext(): void {
     const { o } = this.d
-    const context = role.workerContextOf(o.role)
-    if (context.kind !== 'publishes' || !endsOnAnsweredBatch(this.messages)) return
-    this.proverRules ??= forkedProverRules(o.rt)
-    const snapshot: AuditorContextSnapshot = {
+    const publisher = publisherOf(role.workerContextOf(o.role))
+    if (publisher === null || !endsOnAnsweredBatch(this.messages)) return
+    publisher.publish(Object.freeze(this.contextSnapshot(publisher.parentKind)))
+    this.d.counter('context.published')
+  }
+
+  private contextSnapshot(parentKind: ForkParentKind): WorkerContextSnapshot {
+    const { o } = this.d
+    const base = {
       workerId: o.workerId,
       conversationId: this.conversationId(),
       messages: Object.freeze([...this.messages]),
@@ -253,10 +261,16 @@ export class WorkerSession {
       boardHead: o.board.head,
       lastUsageTokens: this.estimatedTokens(),
       contextWindow: o.contextWindow,
-      proverRules: this.proverRules,
     }
-    context.publish(Object.freeze(snapshot))
-    this.d.counter('context.published')
+    switch (parentKind) {
+      case 'auditor':
+        this.proverRules ??= forkedProverRules(o.rt)
+        return { ...base, parentKind, proverRules: this.proverRules }
+      case 'prover':
+        return { ...base, parentKind }
+      default:
+        return assertNever(parentKind, 'ForkParentKind')
+    }
   }
 
   /** Fold one served turn: its provider-reported `inputTokens + outputTokens` re-bases the overflow estimate. */
@@ -353,7 +367,7 @@ export class WorkerSession {
       closing,
     })
     // Own events (notes, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
-    // A fork leaves its auditor's conversation behind, so the leads it was opened on are listed with them.
+    // A fork leaves its parent's conversation behind, so the leads it was opened on are listed with them.
     const parentId = this.fork?.snapshot.workerId
     const isLead = (e: SwarmBoardEvent) => e.kind === 'note' && e.audience === 'lead'
     const own = board

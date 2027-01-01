@@ -200,6 +200,7 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
     confirmedFindingFingerprint({
       ...{ origin: ORIGIN, cwe: 'CWE-639', endpoint, method: 'POST', opId },
       mutation: { kind: 'whole_operation' },
+      dispatch: '',
     })
   const formerKey = (opId: string): string =>
     createHash('sha256').update(`${ORIGIN}|/:id#${opId}|POST||CWE-639`).digest('hex')

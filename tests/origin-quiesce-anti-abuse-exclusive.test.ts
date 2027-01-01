@@ -14,7 +14,6 @@ import {
   type OriginQuiesceBarrier,
   type OriginQuiesceHop,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   armQuietWindowAtRoundOpen,
   oracleReadsQuiesceWindow,
@@ -26,7 +25,7 @@ import {
   yieldRoundSubspanHold,
 } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -59,23 +58,12 @@ const passiveRead = (
     mode: 'PASSIVE_READ',
   })
 
-/** The round-open quiet-window seam of a prove host core bound to `barrier` (only the fields round open reads). */
+/** The round-open quiet-window seam of a prove host core bound to `barrier`. */
 function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
-  const roundLeases = new Map<
-    string,
-    Map<string, { pending: Promise<string>; settled: string | null }>
-  >()
-  const core = {
+  const core = testProveHostCore({
     originQuiesce: barrierQuiescePort(barrier, 'prover'),
     targetOrigin: ORIGIN,
-    allowedOrigins: new Set([ORIGIN]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    roundLeases,
-    roundQuietWindows: new Map(),
-    roundIsolation: new Map(),
-    fsSentinelHolds: new Map(),
-    onCounter: () => undefined,
-  } as unknown as ProveHostCore
+  })
   const state = {
     explore: false,
     session,
@@ -83,7 +71,7 @@ function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
     signal: new AbortController().signal,
     caller: { kind: 'run_session' as const },
   }
-  const heldToken = () => roundLeases.get(state.session)?.get(ORIGIN)?.settled ?? null
+  const heldToken = () => core.roundLeases.get(state.session)?.get(ORIGIN)?.settled ?? null
   return { core, state, heldToken }
 }
 

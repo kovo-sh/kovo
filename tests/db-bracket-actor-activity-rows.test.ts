@@ -4,7 +4,8 @@
  * (`bindLabDbSnapshotPort` -> `signRoundDbFact`) and the kernel is untouched; the wire timeline is synthetic.
  *   - TP twins: an entry that only restates one standing at the first read leaves the frame still: the read confirms;
  *   - clean twins: a grant born mid-bracket, and any born row that may say more than a standing one, moves the frame.
- * Known gap, pinned below: the first entry of its kind reads exactly as a role would, so it still moves the frame.
+ * Known gaps, pinned below: the first entry of its kind, or one like an entry since followed by another kind, reads
+ * exactly as a role granted or granted again would, so it still moves the frame.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -109,6 +110,18 @@ async function bracket(seed: string, during: string): Promise<BracketScenario> {
   }
 }
 
+const DRAWN_TEXT = 'TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))'
+/** An append-only table of the actor's entitlement whose latest row wins: one row a day, in order, unless `at` says. */
+const history = (
+  key: string,
+  states: readonly string[],
+  at: (i: number) => string = i => `2026-01-0${i + 1} 00:00:00`,
+): string => `
+  CREATE TABLE grants (id ${key}, user_id INTEGER REFERENCES users(id), state TEXT,
+    at DATETIME DEFAULT CURRENT_TIMESTAMP);
+  ${states.map((s, i) => `INSERT INTO grants (user_id, state, at) VALUES (77, '${s}', '${at(i)}');`).join('\n')}`
+const REGRANT = `INSERT INTO grants (user_id, state) VALUES (77, 'grant');`
+
 describe('a log entry of the actor born inside the probe', () => {
   it('TP: nothing born, the cross-tenant read confirms', async () => {
     assertConfirmed(await bracket(STANDING, 'SELECT 1;'))
@@ -117,6 +130,17 @@ describe('a log entry of the actor born inside the probe', () => {
   it('TP: one more entry like a standing one: the read still confirms', async () => {
     assertConfirmed(await bracket(STANDING, BORN))
     assertConfirmed(await bracket(STANDING, BORN + BORN))
+  })
+
+  it("TP: one more entry like the actor's latest, after other kinds and beside another user's: confirms", async () => {
+    const mixed = `INSERT INTO entries VALUES (1, 77, 'record.read', NULL, '2026-01-01 00:00:00'),
+      (2, 77, 'login', NULL, '2026-01-02 00:00:00'), (3, 77, 'record.read', NULL, '2026-01-03 00:00:00'),
+      (4, 3, 'login', NULL, '2026-01-04 00:00:00');`
+    assertConfirmed(await bracket(mixed, BORN))
+  })
+
+  it('TP: a log keyed by no number, ordered by its instants alone: confirms', async () => {
+    assertConfirmed(await bracket(history(DRAWN_TEXT, ['revoke', 'grant']), REGRANT))
   })
 })
 
@@ -158,7 +182,28 @@ const MOVED: Readonly<Record<string, readonly [seed: string, during: string]>> =
     STANDING,
     `${BORN} DELETE FROM entries WHERE id = 1;`,
   ],
+  'a revoked grant given again': [history('INTEGER PRIMARY KEY', ['grant', 'revoke']), REGRANT],
+  'a grant given, revoked, given and revoked, then given again': [
+    history('INTEGER PRIMARY KEY', ['grant', 'revoke', 'grant', 'revoke']),
+    REGRANT,
+  ],
+  'a revoked grant given again, keyed by no number': [
+    history(DRAWN_TEXT, ['grant', 'revoke']),
+    REGRANT,
+  ],
+  'a grant and its revocation in the same second, given again': [
+    history(DRAWN_TEXT, ['revoke', 'grant'], () => '2026-01-01 00:00:00'),
+    REGRANT,
+  ],
+  'a revocation later by its instant but not by its key, given again': [
+    history('INTEGER PRIMARY KEY', ['revoke', 'grant'], i => `2026-01-0${2 - i} 00:00:00`),
+    REGRANT,
+  ],
   'known gap: the first entry of its kind': ['', BORN],
+  'known gap: an entry like one since followed by another kind': [
+    `${STANDING} INSERT INTO entries VALUES (2, 77, 'login', NULL, '2026-01-02 00:00:00');`,
+    BORN,
+  ],
 }
 
 describe('a row of the actor born inside the probe that may be a grant', () => {

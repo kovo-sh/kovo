@@ -31,6 +31,11 @@ import {
   type KisJarTakeoverPlane,
 } from './kis-takeover-db-codecs.ts'
 import {
+  decodeKisUnfetchedListing,
+  withUnfetchedListing,
+  type KisUnfetchedListingPlane,
+} from './kis-unfetched-listing-codec.ts'
+import {
   withZeroMutationPosts,
   zeroMutationPostListOf,
   type KisZeroMutationPostPlane,
@@ -153,7 +158,10 @@ export interface RejectedRoundGap extends HostGapRound {
   readonly openClaims: readonly string[]
   /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
   readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
-  readonly custody: CapsuleCustody & KisJarTakeoverPlane & KisZeroMutationPostPlane
+  readonly custody: CapsuleCustody &
+    KisJarTakeoverPlane &
+    KisZeroMutationPostPlane &
+    KisUnfetchedListingPlane
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]
 }
@@ -183,14 +191,17 @@ function sealWithPlanes(
   meta: KisReadbackCaptureMeta,
 ): KisHostGapSnapshotV1 {
   const sealed = sealRound(custody, round, meta, capturedCustodyOf(meta))
-  return withZeroMutationPosts(withJarTakeovers(sealed, meta), meta)
+  return withUnfetchedListing(withZeroMutationPosts(withJarTakeovers(sealed, meta), meta), meta)
 }
 
 function sealRound(
   custody: NonCodecCustody,
   round: HostGapRound,
   meta: Pick<KisReadbackCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
-  plane: Pick<KisSnapshotEnvelope, 'runGrantCustody' | 'jarTakeovers' | 'zeroMutationPostReads'>,
+  plane: Pick<
+    KisSnapshotEnvelope,
+    'runGrantCustody' | 'jarTakeovers' | 'zeroMutationPostReads' | 'unfetchedListing'
+  >,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
   return {
@@ -242,6 +253,8 @@ export function parseHostGapCapsule(
   if (takeovers.kind === 'malformed') return null
   const postReads = zeroMutationPostListOf(v.zeroMutationPostReads)
   if (postReads.kind === 'malformed') return null
+  const unfetched = decodeKisUnfetchedListing({ claims, unfetchedListing: v.unfetchedListing })
+  if (unfetched.kind === 'malformed') return null
   const gap = sealRound(
     custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
@@ -250,6 +263,7 @@ export function parseHostGapCapsule(
       ...(held.kind === 'recorded' ? { runGrantCustody: held.plane } : {}),
       ...(takeovers.kind === 'recorded' ? { jarTakeovers: takeovers.facts } : {}),
       ...(postReads.kind === 'recorded' ? { zeroMutationPostReads: postReads.reads } : {}),
+      ...(unfetched.kind === 'recorded' ? { unfetchedListing: unfetched.listing } : {}),
     },
   )
   return isDeepStrictEqual(gap, v) ? gap : null

@@ -148,7 +148,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     dirs.push(scratchDir)
     const counters = new Map<string, number>()
     const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const scratch = new WorkerScratch(scratchDir, undefined)
     const s = new WorkerSession({
       o: {

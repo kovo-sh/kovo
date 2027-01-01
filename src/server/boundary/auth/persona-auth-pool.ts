@@ -6,7 +6,8 @@
  *   detached caller never cancels the renewal (only its run does), so a rotated credential always reaches the entry;
  * - a caller that saw an older generation is told "already fresh" and retries immediately; a rejection of the current
  *   generation inside the pacing window is `paced`, never a success;
- * - every committed renewal is announced once to the run's rotation observers (custody + session jars);
+ * - every login that replaces another (sign-in, resume, scope edit, renewal) is announced once to the run's rotation
+ *   observers (custody + session jars);
  * - a clone logout/rotation is local to that clone and never cascades 401s to siblings;
  * - `rotate()` bumps the shared generation after an out-of-band rotation (logout probe,
  *   token swap) so sibling workers retry with the fresh credential instead of re-authenticating.
@@ -61,6 +62,11 @@ const DEFAULT_SESSION_POOL_POLICY: ResolvedSessionPoolPolicy = {
   now: () => Date.now(),
 }
 
+/** A session this close to its end is renewed before it is used. */
+const EXPIRY_SKEW_MS = 5_000
+
+const SIGN_IN = { kind: 'sign_in' } as const
+
 export function normalizePoolRunId(runId?: string | null): string | undefined {
   if (typeof runId !== 'string') return undefined
   const trimmed = runId.trim()
@@ -103,7 +109,7 @@ interface PersonaSessionPoolEntry {
   requestAsks: AbortController
   /** What the last renewal was started for. */
   renewingFor: RefreshTrigger['kind'] | null
-  /** Announces a committed renewal to the run's observers. */
+  /** Announces a new login to the run's observers. */
   announce: (rotation: PersonaPoolRotation) => void
   /** Lets the run's observers ask about the current login before the clock replaces it. */
   beforePeriodic: (signal: AbortSignal) => Promise<void>
@@ -320,7 +326,7 @@ export class PersonaSessionPool {
     return this.entries.get(entrySlot(handle, normalizePoolRunId(runId)))
   }
 
-  /** Observe every upstream renewal committed to `runId`'s entries, synchronously; returns the unsubscribe. */
+  /** Observe every sign-in and upstream renewal committed to `runId`'s entries, synchronously; returns the unsubscribe. */
   observeRotations(
     runId: string | undefined,
     observer: (rotation: PersonaPoolRotation) => void,
@@ -351,40 +357,42 @@ export class PersonaSessionPool {
   register(handle: string, registration: PersonaSessionRegistration, runId?: string): void {
     const effectiveRunId = normalizePoolRunId(runId ?? registration.runId)
     const slot = entrySlot(handle, effectiveRunId)
-    const existing = this.entries.get(slot)
-    if (existing) {
-      // A registration replaces the identity wholesale: the prior identity's renewer, tenant scope, and error
-      // listener never survive into the new session (a stale renewer would mint the old identity on the next 401).
-      existing.session = registration.session
-      existing.allowlist = [...registration.allowlist]
-      if (registration.refresh) existing.refresh = registration.refresh
-      else delete existing.refresh
-      if (registration.tenantId !== undefined) existing.tenantId = registration.tenantId
-      else delete existing.tenantId
-      if (registration.onRefreshError) existing.onRefreshError = registration.onRefreshError
-      else delete existing.onRefreshError
-      existing.generation += 1
-      existing.consecutiveFailures = 0
-      existing.nextRetryAt = 0
-      existing.throttledUntil = 0
-      existing.circuitOpenUntil = 0
-      return
-    }
-    this.entries.set(slot, {
-      key: personaPoolKey(handle, effectiveRunId),
-      ...(effectiveRunId ? { runId: effectiveRunId } : {}),
-      ...(registration.tenantId !== undefined ? { tenantId: registration.tenantId } : {}),
+    // A registration replaces the identity wholesale: the prior identity's renewer, tenant scope, and error
+    // listener never survive into the new session (a stale renewer would mint the old identity on the next 401).
+    const entry = this.entries.get(slot) ?? this.emptyEntry(handle, effectiveRunId, registration)
+    this.entries.set(slot, entry)
+    entry.allowlist = [...registration.allowlist]
+    if (registration.refresh) entry.refresh = registration.refresh
+    else delete entry.refresh
+    if (registration.tenantId !== undefined) entry.tenantId = registration.tenantId
+    else delete entry.tenantId
+    if (registration.onRefreshError) entry.onRefreshError = registration.onRefreshError
+    else delete entry.onRefreshError
+    // A stored session already past its end signed nobody in: the renewal that follows announces itself.
+    const isOver = isSessionExpired(registration.session, this.policy.now(), EXPIRY_SKEW_MS)
+    PersonaSessionPool.replaceLogin(entry, registration.session, isOver ? null : SIGN_IN)
+  }
+
+  /** An entry no login was put in yet. */
+  private emptyEntry(
+    handle: string,
+    runId: string | undefined,
+    { session }: PersonaSessionRegistration,
+  ): PersonaSessionPoolEntry {
+    return {
+      key: personaPoolKey(handle, runId),
+      ...(runId ? { runId } : {}),
       handle,
-      session: registration.session,
-      allowlist: [...registration.allowlist],
+      session,
+      allowlist: [],
       renewing: null,
       requestAsks: new AbortController(),
       renewingFor: null,
       announce: rotation => {
-        for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
+        for (const observer of this.observers.get(runId ?? '') ?? []) observer(rotation)
       },
       beforePeriodic: async signal => {
-        for (const hook of [...(this.periodicHooks.get(effectiveRunId ?? '') ?? [])])
+        for (const hook of [...(this.periodicHooks.get(runId ?? '') ?? [])])
           try {
             await hook({ handle, signal })
           } catch (err) {
@@ -393,9 +401,7 @@ export class PersonaSessionPool {
             reportCustodyFailure('refresh_listener')(err)
           }
       },
-      generation: 1,
-      ...(registration.refresh ? { refresh: registration.refresh } : {}),
-      ...(registration.onRefreshError ? { onRefreshError: registration.onRefreshError } : {}),
+      generation: 0,
       refreshCount: 0,
       lastRefreshedAt: 0,
       consecutiveFailures: 0,
@@ -408,7 +414,28 @@ export class PersonaSessionPool {
       policy: this.policy,
       clones: new Set(),
       retired: false,
-    })
+    }
+  }
+
+  /**
+   * The ONE place a login is replaced: the next generation begins, every back-off of the old one ends, and the run's
+   * observers hear of it. `trigger` is `null` when nobody is to hear: the session is over already, or the caller
+   * adopted the credential itself and heals its own state ({@link rotate}).
+   */
+  private static replaceLogin(
+    entry: PersonaSessionPoolEntry,
+    session: MintedPersonaSession,
+    trigger: PersonaPoolRotation['trigger'] | null,
+  ): void {
+    entry.session = session
+    entry.generation += 1
+    entry.consecutiveFailures = 0
+    entry.nextRetryAt = 0
+    entry.throttledUntil = 0
+    entry.circuitOpenUntil = 0
+    if (trigger === null) return
+    const generation = credentialGeneration(entry.generation)
+    entry.announce({ handle: entry.handle, generation, session, trigger })
   }
 
   unregister(handle: string, runId?: string): void {
@@ -461,7 +488,7 @@ export class PersonaSessionPool {
     return (this.resolveEntry(handle, runId)?.throttledUntil ?? 0) > this.policy.now()
   }
 
-  isExpired(handle: string, runId?: string, skewMs = 5_000): boolean {
+  isExpired(handle: string, runId?: string, skewMs = EXPIRY_SKEW_MS): boolean {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return true
     return isSessionExpired(entry.session, this.policy.now(), skewMs)
@@ -477,12 +504,7 @@ export class PersonaSessionPool {
   rotate(handle: string, session: MintedPersonaSession, runId?: string): number | null {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return null
-    entry.session = session
-    entry.generation += 1
-    entry.consecutiveFailures = 0
-    entry.nextRetryAt = 0
-    entry.throttledUntil = 0
-    entry.circuitOpenUntil = 0
+    PersonaSessionPool.replaceLogin(entry, session, null)
     return entry.generation
   }
 
@@ -614,31 +636,22 @@ export class PersonaSessionPool {
     // result (or failure) belongs to a dead generation and must neither overwrite the newer credential nor charge it.
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
+    let next: MintedPersonaSession
     try {
       if (trigger.kind === 'forced_remint' && trigger.reason === 'periodic_cadence') {
         await entry.beforePeriodic(entry.requestAsks.signal)
         const replaced = superseded()
         if (replaced) return replaced
       }
-      const next = await refresh(trigger, entry.requestAsks.signal)
+      const minted = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
       if (stale) return stale
-      if (next === 'unchanged') return 'unchanged'
-      if (!next) {
+      if (minted === 'unchanged') return 'unchanged'
+      if (!minted) {
         PersonaSessionPool.recordRefreshFailure(entry)
         return 'failed'
       }
-      // The streak survives a refresh that replaced a never-successful refreshed generation.
-      const priorRefreshDead = entry.unauthorizedSinceRefresh === entry.generation
-      entry.session = next
-      entry.generation += 1
-      entry.refreshedGeneration = entry.generation
-      entry.refreshCount += 1
-      entry.lastRefreshedAt = policy.now()
-      if (!priorRefreshDead) entry.consecutiveFailures = 0
-      entry.nextRetryAt = 0
-      entry.throttledUntil = 0
-      entry.circuitOpenUntil = 0
+      next = minted
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err
       if (isPersonaRefreshCancellation(err)) return 'aborted' // cancellation: no backoff, no warning
@@ -651,9 +664,14 @@ export class PersonaSessionPool {
       }
       return stale ?? 'failed'
     }
-    const { handle, session } = entry
-    const generation = credentialGeneration(entry.generation)
-    entry.announce({ handle, generation, session, trigger })
+    // The streak survives a refresh that replaced a never-successful refreshed generation.
+    const priorRefreshDead = entry.unauthorizedSinceRefresh === entry.generation
+    const streak = priorRefreshDead ? entry.consecutiveFailures : 0
+    entry.refreshCount += 1
+    entry.lastRefreshedAt = policy.now()
+    entry.refreshedGeneration = entry.generation + 1
+    PersonaSessionPool.replaceLogin(entry, next, trigger)
+    entry.consecutiveFailures = streak
     return 'refreshed'
   }
 }

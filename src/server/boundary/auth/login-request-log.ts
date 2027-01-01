@@ -29,7 +29,12 @@ export class LoginRequestLog {
   }
 
   /** `deps` with every credential request and sign-in browser listened to; what they do and return is unchanged. */
-  observing(deps: PersonaAuthStrategyDeps): PersonaAuthStrategyDeps {
+  observing<
+    Deps extends Pick<
+      PersonaAuthStrategyDeps,
+      'credentialFetch' | 'launchBrowser' | 'launchBrowserSession'
+    >,
+  >(deps: Deps): Deps {
     const launchSession =
       deps.launchBrowserSession ?? (opts => launchPlaywrightChromium<AuthBrowserDriver>(opts))
     return {

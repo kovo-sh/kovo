@@ -500,7 +500,7 @@ export interface PlaywrightPage {
 }
 
 export interface PlaywrightContext {
-  addInitScript(script: string | (() => void)): Promise<void>
+  addInitScript(script: string | (() => void)): Promise<unknown>
   addCookies?(
     cookies: Array<{
       name: string
@@ -513,7 +513,7 @@ export interface PlaywrightContext {
       expires?: number
     }>,
   ): Promise<void>
-  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>
+  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<unknown>
   routeWebSocket?(
     url: string,
     handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void,
@@ -543,7 +543,7 @@ export interface ScopedBrowserOptions {
 export interface PlaywrightWebSocketRoute {
   url(): string
   close(options?: { code?: number; reason?: string }): Promise<void> | void
-  connectToServer?(): Promise<void> | void
+  connectToServer?(): unknown
 }
 
 export interface HostExecutionAttestor {
@@ -553,7 +553,7 @@ export interface HostExecutionAttestor {
    * Install the host CDP binding (+ main-world shim) on a page via its own CDP session. The receipt is `failed` when
    * the page exposes no CDP channel or the install is rejected: no caller may drop it.
    */
-  attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment>
+  attachToPage(page: object): Promise<RuntimeBrowserBindingAttachment>
   /**
    * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
    * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.

@@ -27,7 +27,6 @@ import {
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
 } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type {
   RoundExecutionResult,
   RoundState,
@@ -35,7 +34,11 @@ import type {
 import { bindOwnerCanary } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type T = Pick<TestContext, 'after'>
@@ -369,7 +372,7 @@ describe('vetoConfirmedTenancy custody classes (pure)', () => {
     actorPersona: 'org_c',
     actorTenant: 'tenant-c',
   }
-  const core = { onCounter: () => {} } as unknown as ProveHostCore
+  const core = testProveHostCore()
   const claim = {
     result: { confirmed: true } as RoundExecutionResult,
     probe: bProbe,

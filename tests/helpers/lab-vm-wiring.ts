@@ -33,7 +33,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { startSeedLabExt } from '../../src/server/app/cli/seed-lab-ext.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
-import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../../src/server/lab-runner.ts'
+import { ContainerSupervisor, LabRunner } from '../../src/server/lab-runner.ts'
 import {
   labForkDbSnapshots,
   runForkUniverseBinding,
@@ -49,6 +49,7 @@ import { createSeamScanRuntime } from './seam-scan-runtime.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { REQUIRE_KVM, VM_HOME, provisionedCloningHost, published } from './vm-host-artifacts.ts'
+import { readLabRunRecord } from './lab-run-record.ts'
 
 const exec = promisify(execFile)
 const HOME = homedir()

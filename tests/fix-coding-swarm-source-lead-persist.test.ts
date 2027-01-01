@@ -271,7 +271,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       [ORIGIN],
       [],
     )
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const emitter = new SourceLeadEmitter({
       rt: { kernel } as unknown as MinimalSwarmRuntime,
       board,
@@ -420,7 +420,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
     )
     const emitter = new SourceLeadEmitter({
       rt: { kernel } as unknown as MinimalSwarmRuntime,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'subworker', duty: 'prover', brief: 'read config' },

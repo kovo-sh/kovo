@@ -146,7 +146,7 @@ const MAX_BUFFER_BYTES = 64 << 20
 export const neonReviewer =
   (root: string, env: NodeJS.ProcessEnv, say: (line: string) => void): AskReviewer =>
   ({ reviewId, prompt, commits }) => {
-    const reviewer = selectKernelReviewer(null, () => agyRecords(env))
+    const reviewer = selectKernelReviewer(null, () => agyRecords(env), 'neon')
     if (reviewer.kind !== 'neon')
       return { kind: 'no_answer', why: `Gemini Neon High cannot run (${reviewer.reason})` }
     const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-review-'))

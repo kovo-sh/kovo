@@ -29,7 +29,10 @@ import {
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
 import type { Run, Store, StorePart } from '../store.ts'
-import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../core/ports/llm-spend.ts'
+import {
+  MAIN_PART_ENDED_EARLY_EVENT,
+  MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+} from '../core/ports/llm-spend.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   createHostFactLog,
@@ -98,11 +101,11 @@ import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
-import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import { runEndOf } from './coding-swarm/run-end.ts'
 import { sessionTargetLogs } from './coding-swarm/seam-logs-port.ts'
 import {
   assertNever,
@@ -126,7 +129,6 @@ export {
   effectiveV9DurationMs,
   executeV9BrokerWebSocket,
   projectV9Principals,
-  resolveV9RepoDir,
   toBrokerRequest,
 }
 export type {
@@ -368,11 +370,10 @@ export function buildV9LiveSeam(
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
-    if (result?.usdBudgetReached && metrics.terminationReason === 'completed')
-      metrics.terminationReason = 'budget_exhausted'
+    const end = result === null ? null : runEndOf(result.stopReason)
     const failedError = failure?.error,
       turns = result?.turnsExecuted ?? 0,
-      reason = metrics.terminationReason
+      reason = end?.reason ?? metrics.terminationReason // a failed engine has no result: the host's own reading
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
     // A provider outage before any verdict, or a dead worker sandbox (never started, died mid-run, zero / near-zero
     // shell success), settles `failed` whatever ran before it: never a GREEN partial-progress completion.
@@ -394,6 +395,8 @@ export function buildV9LiveSeam(
         ),
         { spentUsd, reservedUsd, budgetUsd },
       )
+    if (end !== null && end.message !== null)
+      onEvent(MAIN_PART_ENDED_EARLY_EVENT, end.message, { reason })
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     session.labSensors.admit(factLog) // W0-C: the run's signed lab sensor envelope (telemetry only)
@@ -405,7 +408,7 @@ export function buildV9LiveSeam(
         { dropped },
       )
     const outcome = !failedError
-      ? `Kovo Swarm completed (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
+      ? `Kovo Swarm ${end?.message ? 'ended early' : 'completed'} (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
       : markComplete
         ? `Kovo Swarm finished with partial progress (${confirmed} confirmed, ${probes} probe(s)): ${failedError.slice(0, 180)}`
         : failedError
@@ -547,10 +550,10 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
-      mountedRepos: phase0MountedRepos(
-        projectReposDir(host.storage.directory, run.projectId),
-        undefined,
-      ),
+      mountedRepos:
+        v9RepoDir === null
+          ? []
+          : phase0MountedRepos(projectReposDir(host.storage.directory, run.projectId), undefined),
     },
     principals,
     signal: host.signal,

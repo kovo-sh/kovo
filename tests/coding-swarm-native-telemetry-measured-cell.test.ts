@@ -172,7 +172,7 @@ describe('raw Law-3 live worker facts', () => {
         elapsedSec: () => 1,
       },
     }
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const ledger = createSwarmRunLedger()
     const controller = new AbortController()
     const swarmCounter = (n: string, d = 1) => count(`coding_swarm.${n}`, d)

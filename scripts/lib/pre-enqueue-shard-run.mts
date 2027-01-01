@@ -53,7 +53,7 @@ import { countChecks, logCheckFloorLoads, shardPickCapacity } from './pool-shard
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
-import { refusalPasses } from './pre-enqueue-mac-wait.mts'
+import { type MacPick, refusalPasses } from './pre-enqueue-mac-wait.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
 import type { ShardLine } from './pre-enqueue-shard-line.mts'
 import type { MachineWake } from './tests-only-wake.mts'
@@ -163,24 +163,35 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[], wait: Jo
   })
 }
 
+/** A machine one holder has to itself: hold its lease with `holdShardLease`. */
+export interface AlonePick {
+  readonly node: string
+  readonly leaseId: string
+}
+
 /**
- * A tests-only machine without any lease, for one holder alone (mac-docker-group.mts), in the fleet lane `priority`; null:
- * none is free now. Hold it with `holdShardLease`.
+ * One look for a tests-only machine without any lease, for one holder alone (mac-docker-wait.mts), in the fleet lane
+ * `priority`. `busy`: none is free now; `none`: none of `nodes` will be soon (`refusalPasses`), or `stop` aborted, after
+ * which nothing is leased. Call it in a `withCriticalWaitScope`; `wait` is the caller's wait, kept across its looks.
  */
 export async function pickAlone(
   lib: PreEnqueuePoolLibs,
   nodes: PoolRow[],
   priority: TicketPriority,
-): Promise<{ readonly node: string; readonly leaseId: string } | null> {
+  wait: JobWait,
+  stop: AbortSignal,
+): Promise<MacPick<AlonePick>> {
   const { nodes: probed } = await lib.probePool({ nodes })
-  return withCriticalWaitScope(lib, async () => {
-    const pick = { minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, leasePid: process.pid, wait: null }
-    const { decision, lease } = lib.pickWithLeases(
-      probed.filter(n => n.online === true),
-      { job: JOB, ...pick, priority, alone: true },
-    )
-    return lease ? { node: String((decision as { node?: unknown }).node), leaseId: lease.id } : null
+  if (stop.aborted) return 'none'
+  const open = lib
+    .roleAdmittedNodes(probed, JOB, {})
+    .filter(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
+  if (open.length === 0) return 'none'
+  const { decision, lease } = lib.pickWithLeases(open, {
+    ...{ job: JOB, minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, leasePid: process.pid },
+    ...{ wait, priority, alone: true },
   })
+  return lease ? { node: String((decision as { node?: unknown }).node), leaseId: lease.id } : 'busy'
 }
 
 /**

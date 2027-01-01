@@ -16,7 +16,7 @@ import { describeSignInFailure } from '../src/server/boundary/auth/sign-in-failu
 import { createLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import { OWN_ANSWER_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import { withCause } from './helpers/sign-in-cause.ts'
 
 const cli = await import(
@@ -48,6 +48,7 @@ async function signInPost(t: TestContext, origin: string): Promise<CapturedExcha
   const proxy = await createLoopbackProxy({
     targetDial: CANONICAL_TARGET_DIAL,
     admitForward: admitAnyForward,
+    labTargetOrigin: noLabTarget,
     allowLocalLab: true,
     allowHttp: true,
     allowedOrigins: [origin],

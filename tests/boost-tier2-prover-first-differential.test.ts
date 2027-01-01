@@ -69,7 +69,7 @@ test('Step B asks for two ordered baselines and one repeat for every mutation re
 })
 
 test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; only messages[2] differs', () => {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   board.postLead('w9', 'src/items', 'check skipped', { kind: 'model_authored' })
   const { lead: posted } = board.leads.openRows()[0]!
   const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {

@@ -148,6 +148,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly mintedCredential: CaseMintedCredential
   /** Present only where the effect under review is a read that a credential issued by the probe opened. */
   readonly mintedReach?: CaseMintedReach
+  /** Route template of the parent collection the host chose not to read as the actor; absent: it skipped none. */
+  readonly unfetchedListing?: string
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
@@ -779,6 +781,9 @@ function caseDocOf(
     credentialSignIn: credentialSignInOf(),
     mintedCredential: mintedCredentialOf(),
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
+    ...(reviewed.unfetchedListing === null
+      ? {}
+      : { unfetchedListing: redact(reviewed.unfetchedListing, secrets) }),
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
     ...omittedCatalogOf(omittedExchangesOf()),

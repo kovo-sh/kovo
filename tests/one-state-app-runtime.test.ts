@@ -3,10 +3,12 @@
  * unusual order, and startup recovery that overlaps another recovery or the shutdown.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { newRun } from '../src/domain.ts'
 import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import type { AppRuntimeOptions } from '../src/server/app-runtime.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -36,6 +38,19 @@ function isOpen(relay: OobRelay): boolean {
     assert.match(String(error), /closed/i)
     return false
   }
+}
+
+function addRunningRun(store: Store): void {
+  const { id: projectId } = store.createProject({
+    requestId: randomUUID(),
+    name: 'Crashed scan',
+    seeds: ['https://app-a.example'],
+    environment: 'public',
+  })
+  const { id } = store.createRun(
+    newRun.parse({ requestId: randomUUID(), projectId, goal: 'Crashed scan', capabilityTier: 1 }),
+  )
+  store.updateRun(id, { status: 'running' })
 }
 
 /** A lab recovery that ends when the test says so. */
@@ -306,18 +321,38 @@ test('recovery calls share one pass, and a forced one replaces it for later call
   assert.equal(calls.length, 2)
 })
 
-test('a failed recovery is handed to later callers until one is forced', async t => {
+test('a failed lab clean-up is named in the report, which later callers get until a recovery is forced', async t => {
   const { runtime } = setup(t)
   const { calls, labRunner } = heldLab()
   const first = runtime.startupRecover({ labRunner })
-  calls[0]!.reject(new Error('lab is down'))
-  await assert.rejects(first, /lab is down/)
-  await assert.rejects(runtime.startupRecover({ labRunner }), /lab is down/)
+  const down = new Error('lab is down')
+  calls[0]!.reject(down)
+  const failed = { ok: false, error: { kind: 'lab_reap_failed', cause: down } }
+  assert.deepEqual((await first).labResults, failed)
+  assert.deepEqual((await runtime.startupRecover({ labRunner })).labResults, failed)
   assert.equal(calls.length, 1)
   const forced = runtime.startupRecover({ labRunner, force: true })
   calls[1]!.resolve([])
+  assert.deepEqual((await forced).labResults, { ok: true, value: [] })
   assert.equal((await forced).alreadyRecovered, false)
   assert.equal((await runtime.startupRecover({ labRunner })).alreadyRecovered, true)
+})
+
+test('a store that cannot be recovered rejects, reaches no lab, and is tried again by the next caller', async t => {
+  const { runtime } = setup(t, { autoRecoverStore: false })
+  const { calls, labRunner } = heldLab()
+  const { client } = runtime.store
+  addRunningRun(runtime.store)
+  client.exec(
+    "CREATE TRIGGER full BEFORE UPDATE OF status ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+  )
+  await assert.rejects(runtime.startupRecover({ labRunner }), /disk is full/)
+  assert.equal(calls.length, 0)
+  client.exec('DROP TRIGGER full')
+  const second = runtime.startupRecover({ labRunner })
+  calls[0]!.resolve([])
+  const report = await second
+  assert.deepEqual([report.storeReport.pausedRuns, report.alreadyRecovered], [1, false])
 })
 
 test('dispose() does not wait for a recovery, which still ends for its callers', async t => {

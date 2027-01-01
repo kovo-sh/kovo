@@ -484,10 +484,10 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   assert.equal(before.runs.find(r => r.id === target.runId)?.confirmedCount, 1)
 
   const res = store.deleteRun(target.runId)
-  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId })
+  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId, leftOnDisk: [] })
 
   // Idempotent on second delete
-  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId })
+  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId, leftOnDisk: [] })
 
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
@@ -578,8 +578,8 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
   writeFileSync(join(repoDirB, 'index.ts'), 'export const beta = true\n')
 
   const res = store.deleteProject(projectA.id)
-  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2 })
-  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0 })
+  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2, leftOnDisk: [] })
+  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0, leftOnDisk: [] })
 
   // Project A database rows are gone
   for (const [table, col] of [
@@ -686,7 +686,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id })
+  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id, leftOnDisk: [] })
   assert.ok(wakeCount >= 1)
   assert.deepEqual(labStoppedFor, [run.id])
 
@@ -706,6 +706,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1 })
+  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1, leftOnDisk: [] })
   assert.deepEqual(labStoppedFor, [run2.id])
 }))

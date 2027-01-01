@@ -60,10 +60,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import {
-  RECORD_COVERAGE_CONTRACT,
-  coverageStatusRank,
-} from '../src/server/coverage-category.ts'
+import { RECORD_COVERAGE_CONTRACT, coverageStatusRank } from '../src/server/coverage-category.ts'
 import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
@@ -102,9 +99,7 @@ import {
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import {
-  CODING_SWARM_TOOLS,
-} from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -432,7 +427,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '0a33cf6c24b2bfddbe697530c05f74679977cade36bdb1f3b4d5b6c9926c0a98',
+    root: '1d3462df4d7362c21fe4aa3abbe17a7689f77551fc1892d270d272f26cbac7bb',
     child_prover: '44f820f26ee853d57f4a183295dd368b79a92ae3b345fb7fc67a0caf3247e8b2',
   }
   const split = (prompt: string) => {

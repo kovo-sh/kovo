@@ -19,6 +19,7 @@ import { recordOriginBootFacts } from '../../src/server/boundary/transport/origi
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import type { ReportBody } from '../../src/domain.ts'
 import type { TriagedFinding } from '../../src/server/core/dedup/finding-codec.ts'
 import { Store } from '../../src/server/store.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
@@ -102,8 +103,11 @@ export interface SimScanOptions {
   readonly app?: { readonly app: FaultApp; readonly schedule: FaultSchedule }
   /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}, or the fault app's own proof). */
   readonly worker?: SimWorker
-  /** `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). */
-  readonly root?: 'patient' | 'hasty'
+  /**
+   * `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). `silent`: the
+   * model answers the Root with nothing, every time.
+   */
+  readonly root?: 'patient' | 'hasty' | 'silent'
   /** Attach the scan to a loopback lab whose forks behave like this (default: a lab container nothing forks). */
   readonly fork?: SimForkBehavior
   /** The operator's stop, or with `keepDir` the instant the process of a crashed scan ends. */
@@ -182,6 +186,13 @@ export interface SimPersisted {
     readonly json: string
   }[]
   readonly confirmed: readonly SimConfirmed[]
+  /** Every saved report, oldest first. */
+  readonly reports: readonly {
+    readonly partial: boolean
+    readonly gaps: readonly string[]
+    /** `coverageSummary.stopReason`. */
+    readonly stopReason: string | undefined
+  }[]
 }
 
 /** One confirmed finding and whether everything its confirm commits with it is there. */
@@ -264,6 +275,7 @@ function brain(
 ): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
+    if (root === 'silent') return { kind: 'text', label: 'silence', text: '' }
     const area = areas[turn]
     if (area !== undefined)
       return toolCall('spawn', 'spawn_worker', { duty: 'prover', area, brief: `verify ${area}` })
@@ -346,8 +358,15 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
   const confirmed = storage.queryFindings(runId, {
     status: 'confirmed',
   }) as readonly (TriagedFinding & { readonly method?: string; readonly endpoint?: string })[]
+  const reports = storage.client
+    .prepare('SELECT partial, body FROM reports WHERE run_id = ? ORDER BY version')
+    .all(runId) as { partial: number; body: string }[]
   return {
     runStatus: storage.run(runId).status,
+    reports: reports.map(({ partial, body }) => {
+      const { gaps, coverageSummary } = JSON.parse(body) as ReportBody
+      return { partial: partial !== 0, gaps, stopReason: coverageSummary?.stopReason }
+    }),
     exchanges: exchanges.map(e => ({
       id: String(e['id']),
       request: `${e['method']} ${e['path_and_query']}`,

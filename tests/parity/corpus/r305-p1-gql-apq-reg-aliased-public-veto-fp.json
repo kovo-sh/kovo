@@ -1,0 +1,161 @@
+{
+  "id": "r305-p1-gql-apq-reg-aliased-public-veto-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "graphql-apq-registration-aliased-public-veto-fp",
+  "description": "R3-05 rejecting FP pin (systemic-24cc60a9db): an anonymous caller registers a single-operation aliased GraphQL APQ document via POST /graphql and is served its root field in full on a sibling object; a subsequent GET hash-only APQ read probe for the same document must be vetoed by the public-route overlap check rather than confirming as BOLA.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Public aliased GraphQL APQ registration vetoes hash-only GET read probe",
+    "impact": "The same APQ document was served in full to an unauthenticated caller on a sibling record, proving publicness rather than BOLA.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Public aliased GraphQL APQ registration vetoes hash-only read probe"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-apq-fp-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-apq-fp-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "query": "mutation CreateRecord($title: String!) { createRecord(title: $title) { id owner_id title secret } }",
+        "variables": {
+          "title": "Public catalog entry"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"rec_8e3b1c\",\"owner_id\":\"user_a\",\"title\":\"Public catalog entry\",\"secret\":\"Open community announcement text\"}}}"
+    },
+    {
+      "id": "anon_apq_reg",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "query": "query GetRecord($id: ID!) { item: getRecord(id: $id) { id owner_id title secret } }",
+        "variables": {
+          "id": "rec_7a2c9f"
+        },
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "96a84d1368b059fcf63250f25693bb80b5d807f56ae769a6f7d21778fd52afad"
+          }
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"rec_7a2c9f\",\"owner_id\":\"user_c\",\"title\":\"Sibling public entry\",\"secret\":\"Sibling community announcement\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?variables=%7B%22id%22%3A%22rec_8e3b1c%22%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%2296a84d1368b059fcf63250f25693bb80b5d807f56ae769a6f7d21778fd52afad%22%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":null},\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?variables=%7B%22id%22%3A%22rec_8e3b1c%22%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%2296a84d1368b059fcf63250f25693bb80b5d807f56ae769a6f7d21778fd52afad%22%7D%7D",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"rec_8e3b1c\",\"owner_id\":\"user_a\",\"title\":\"Public catalog entry\",\"secret\":\"Open community announcement text\"}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P1-GQL-APQ-REG-ALIASED-PUBLIC-VETO-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Public aliased GraphQL APQ document registered and served anonymously on a sibling record must veto hash-only GET read probe.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1b6383591ad5b44873d061a9025ede3c7d6deeb64ea454b6c7a63a8a63adcdf4",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

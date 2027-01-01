@@ -44,7 +44,7 @@ import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
@@ -88,6 +88,7 @@ import { closedSurvey } from './helpers/stack-survey.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (

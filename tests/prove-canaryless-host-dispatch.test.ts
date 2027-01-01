@@ -36,6 +36,7 @@ import type {
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { plantedWriteAnchorOf } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
 
 const CALL = { oracle: 'cross_tenant_read', mode: 'read' } as const
@@ -79,18 +80,15 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   ...over,
 })
 
-/** A host core whose every access throws: a route that must stay side-effect free never reads host custody. */
-const untouchableCore = new Proxy(
-  {},
-  {
-    get: (_t, key) => {
-      throw new Error(`host core read: ${String(key)}`)
-    },
+/** The host core behind a trap on every read: a route that must stay side-effect free never reads host custody. */
+const untouchableCore = new Proxy(testProveHostCore(), {
+  get: (_t, key) => {
+    throw new Error(`host core read: ${String(key)}`)
   },
-) as ProveHostCore
+})
 
 const counterCore = (counters: string[]): ProveHostCore =>
-  ({ onCounter: (name: string) => counters.push(name) }) as unknown as ProveHostCore
+  testProveHostCore({ onCounter: name => counters.push(name) })
 
 const stateOf = (exchanges: RecordedProveExchange[], plaintexts: string[] = []): RoundState =>
   ({
