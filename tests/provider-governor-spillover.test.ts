@@ -39,6 +39,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { granted } from './helpers/unlimited-spend.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -487,13 +488,13 @@ test('(d) openProfileStream reports the wait behind a one-permit governor to its
         streamOptions: {},
       },
     )
-  const first = await open()
+  const first = granted(await open())
   const pending = open()
   await flush()
   assert.equal(governor.snapshot().queued, 1)
   clock.t += 1_234
   first.release()
-  const second = await pending
+  const second = granted(await pending)
   const waited = { permitWaitMs: 1_234, governorLimit: 1, governorQueued: 0 }
   assert.deepEqual(grants, [{ ...waited, permitWaitMs: 0 }, waited])
   assert.deepEqual(second.attempt.permit, waited)

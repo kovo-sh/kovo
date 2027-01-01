@@ -38,6 +38,8 @@ import {
   type Scan,
 } from './helpers/post-loop-close.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { granted } from './helpers/unlimited-spend.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const backend = backendOf(() => '')
 const pricesOf = (judge: ResolvedModelProfile) => {
@@ -123,9 +125,9 @@ describe('the budget ends in the main part', () => {
     /** The largest call the main part may still make, to a tenth of a cent. */
     const mostForMain = async (): Promise<number> => {
       for (let usd = leftOf(storage, runId); usd > 0; usd -= 0.001) {
-        const hold = await main.reserve(costing(usd), never).catch(() => null)
-        if (hold === null) continue
-        hold.release()
+        const hold = await main.reserve(costing(usd), never)
+        if (isErr(hold)) continue
+        hold.value.release()
         return usd
       }
       return 0
@@ -296,7 +298,7 @@ describe('a whole scan', () => {
       const bytes = judgingRequestBytes(brief)
       largest = Math.max(largest, bytes)
       const meter = runSpendMeter(s.storage, s.runId, { part: 'judging', turnsPerCall: 1 })
-      const hold = await meter.reserve(costing(needUsd(bytes)), never)
+      const hold = granted(await meter.reserve(costing(needUsd(bytes)), never))
       hold.sent()
       hold.settle({ kind: 'known', usd: COST_USD, tokens: 1, outputTokens: 0 })
       judged.push(s.leads().find(l => l.id === brief.leadId)!.method)

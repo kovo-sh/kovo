@@ -13,7 +13,8 @@ import { normalizeContext } from '@earendil-works/pi-ai'
 import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import { BudgetExceededError, classifyProviderFailure, LlmCallOverBudgetError, ProviderFailureError } from '../runtime/llm/provider.ts'
+import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
+import { modelCallErrorOf } from '../runtime/llm/provider-core-errors.ts'
 import { createTelemetryEmitter, type LlmPermitGrant, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import { buildProviderModel, openProfileStream, type OpenProfileStream, pricesRoseSince } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
@@ -46,9 +47,9 @@ import {
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
-import { isErr } from '../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../core/fx/result.ts'
 import { tryStore } from '../core/fx/try-store.ts'
-import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
+import type { LlmCallOverBudget, LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import {
   createServedCallOrigins, TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, toV9PiMessages, turnWireOrigin, type ServedCallOrigins,
@@ -132,7 +133,7 @@ async function runCandidateAttempt(
   hasBackup: boolean,
   prefill: CandidatePrefill,
   tally: LlmTurnTally, spend: LlmSpendMeter, callOrigins: ServedCallOrigins, lastPermitWaitMs: Map<string, number>,
-): Promise<CandidateAttemptOutcome> {
+): Promise<Result<CandidateAttemptOutcome, LlmCallOverBudget>> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
   const timeouts = resolveV9TurnTimeouts(candidate, remainingMs, deps.turnTimeouts, {
@@ -245,7 +246,7 @@ async function runCandidateAttempt(
     tally.bump(LLM_REPLAY_PARTS_PRESERVED_COUNTER, replay.partsPreserved)
     tally.bump(LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, replay.argsWireCoerced)
     const activeTools = option7ActiveTools(req.toolNames, deps.tools)
-    opened = await openProfileStream(candidate, V9_SCENARIO, options, deps.providerSeams ?? noProviderTestSeams, {
+    const opening = await openProfileStream(candidate, V9_SCENARIO, options, deps.providerSeams ?? noProviderTestSeams, {
       method: 'stream',
       transcript: normalizeContext({ systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }),
       streamOptions: {
@@ -254,6 +255,8 @@ async function runCandidateAttempt(
         ...(activeTools.length > 0 ? toolChoiceOptionOf(candidate.protocol, req.toolChoice ?? 'auto') : {}),
       },
     })
+    if (isErr(opening)) return opening // only this call does not fit: a smaller call of the run may still go
+    opened = opening.value
     for await (const { type } of opened.stream) {
       if (type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true
     }
@@ -264,20 +267,20 @@ async function runCandidateAttempt(
     if (failed && (deps.signal.aborted || deps.horizon.remainingMs() <= 0)) {
       const expired = deps.horizon.remainingMs() <= 0
       if (deps.metrics.terminationReason === 'completed') deps.metrics.terminationReason = expired ? 'timed_out' : 'aborted'
-      return { ok: false, terminated: true, elapsedMs }
+      return ok({ ok: false, terminated: true, elapsedMs })
     }
     if (result.stopReason === 'aborted') {
-      if (req.signal?.aborted) return { ok: false, terminated: true, elapsedMs } // stage-scoped cap: never a provider failure, never a run stop
-      if (attempt.preempted) return preemptedOutcome(elapsedMs)
-      return {
+      if (req.signal?.aborted) return ok({ ok: false, terminated: true, elapsedMs }) // stage-scoped cap: never a provider failure, never a run stop
+      if (attempt.preempted) return ok(preemptedOutcome(elapsedMs))
+      return ok({
         ok: false, terminated: false, failureKind: 'stall_timeout', failureMessage: 'The v9 model turn timed out.',
         retryable: true, hard: false, elapsedMs,
-      }
+      })
     }
-    if (opened.attempt.overBudget) throw opened.attempt.overBudget
+    if (opened.attempt.overBudget) return err(opened.attempt.overBudget)
     if (result.stopReason === 'error') {
       const hasPriceRisen = await pricesRoseSince(candidate, opened.attempt, options, deps.providerSeams ?? noProviderTestSeams)
-      return { ...failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs), hasPriceRisen }
+      return ok({ ...failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs), hasPriceRisen })
     }
     settleServedAttempt(opened, candidate.id, options)
     const servedWire = turnWireOrigin(model)
@@ -287,21 +290,22 @@ async function runCandidateAttempt(
     callOrigins.record(sessionKey, actions, servedWire) // replays verbatim on this wire, portable elsewhere
     // The provider's real stop reason rides the actions: a `length`-truncated reply is continued, never a clean finish.
     const served = attachTurnStopReason(usage ? attachTurnUsage(actions, usage) : actions, turnStopReasonOf(result.stopReason))
-    return { ok: true, terminated: false, actions: served, elapsedMs }
-  } catch (err) {
+    return ok({ ok: true, terminated: false, actions: served, elapsedMs })
+  } catch (error) {
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
-    // Only this call does not fit: the turn is refused, and a smaller call of the run may still go.
-    if (err instanceof LlmCallOverBudgetError) throw err
-    if (err instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return { ok: false, terminated: true, elapsedMs } }
+    if (error instanceof BudgetExceededError) {
+      deps.metrics.terminationReason = 'budget_exhausted'
+      return ok({ ok: false, terminated: true, elapsedMs })
+    }
     // `assertRunLimit` already latched why: the run refused this send, the provider never failed it.
-    if (err instanceof RunLimitError) return { ok: false, terminated: true, elapsedMs }
+    if (error instanceof RunLimitError) return ok({ ok: false, terminated: true, elapsedMs })
     if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
       deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
-      return { ok: false, terminated: true, elapsedMs }
+      return ok({ ok: false, terminated: true, elapsedMs })
     }
-    if (req.signal?.aborted) return { ok: false, terminated: true, elapsedMs }
-    if (attempt.preempted) return preemptedOutcome(elapsedMs)
-    return failedOutcome(err, elapsedMs)
+    if (req.signal?.aborted) return ok({ ok: false, terminated: true, elapsedMs })
+    if (attempt.preempted) return ok(preemptedOutcome(elapsedMs))
+    return ok(failedOutcome(error, elapsedMs))
   } finally {
     opened?.release() // before any retry backoff or failover hop
     attempt.maxEventLoopDelayMs = opened?.attempt.loopDelay.maxMs() ?? null
@@ -489,10 +493,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
             rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
           }
-          const send = (): Promise<CandidateAttemptOutcome> => runCandidateAttempt(
+          const send = async (): Promise<CandidateAttemptOutcome> => unwrapOrThrow(await runCandidateAttempt(
             deps, candidate, sendReq, sessionKey, parentSessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally,
             spend, callOrigins, lastPermitWaitMs,
-          )
+          ), modelCallErrorOf)
           outcome = await send()
           if (outcome.hasPriceRisen) {
             attempt.permitAtMs = null // a request of its own: it queues, and its guard arms, anew

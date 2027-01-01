@@ -18,6 +18,7 @@ import { isZdrModeEnabled } from '../src/server/redact.ts'
 import { readOpenRouterHostChoices } from '../src/server/runtime/llm/openrouter-host-choices.ts'
 import { openProfileStream } from '../src/server/runtime/llm/provider-core-stream.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { granted } from './helpers/unlimited-spend.ts'
 
 /** The last one is no known word: a mistyped privacy switch must not be off without a word. */
 const ON = ['1', 'true', 'TRUE', 'yes', 'on', 'On', ' true ', 'enabled']
@@ -34,7 +35,7 @@ async function modelCall(offline: string | undefined): Promise<{ sent: number; e
       headers: { 'content-type': 'application/json' },
     })
   }
-  const { stream, release } = await openProfileStream(
+  const opened = await openProfileStream(
     {
       endpoint: 'https://openrouter.ai/api/v1',
       protocol: 'responses',
@@ -50,6 +51,7 @@ async function modelCall(offline: string | undefined): Promise<{ sent: number; e
       streamOptions: {},
     },
   )
+  const { stream, release } = granted(opened)
   let error = ''
   for await (const event of stream) {
     if (event.type === 'error') error = event.error.errorMessage ?? ''

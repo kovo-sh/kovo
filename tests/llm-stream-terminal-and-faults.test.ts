@@ -19,8 +19,7 @@ import {
 import { sanitizeProviderStream } from '../src/server/runtime/llm/provider-stream.ts'
 import {
   decodeSseDeltas,
-  StreamFault,
-  type StreamFaultCode,
+  type StreamFault,
 } from '../src/server/runtime/llm/provider-stream-inbound.ts'
 import { SseUsageAccumulator } from '../src/server/runtime/llm/provider-stream-usage.ts'
 import { disposeRunTokenTelemetry } from '../src/server/runtime/llm/token-telemetry.ts'
@@ -224,17 +223,21 @@ describe('terminal frame closes the stream', () => {
 })
 
 describe('local stream faults are typed and never retried', () => {
-  const faults: readonly [StreamFaultCode, 'responses' | 'messages', string][] = [
+  const faults: readonly [StreamFault['kind'], 'responses' | 'messages', string][] = [
     ['invalid_frame', 'responses', 'data: {"type":\n\n'],
     ['event_mismatch', 'messages', 'event: message_start\n' + frame({ type: 'message_stop' })],
     ['response_limit', 'responses', ': ' + 'x'.repeat(2_048) + '\n\n'],
   ]
   for (const [code, protocol, wire] of faults) {
-    test(`${code} rejects with a non-retryable StreamFault`, async () => {
-      const out = sanitizeProviderStream(bodyOf(wire), key, protocol, { responseLimit: 1_024 })
+    test(`${code} is named, and rejects as no failure of the provider`, async () => {
+      const told: StreamFault[] = []
+      const out = sanitizeProviderStream(bodyOf(wire), key, protocol, {
+        responseLimit: 1_024,
+        onFault: fault => told.push(fault),
+      })
       await assert.rejects(new Response(out).text(), error => {
-        assert.ok(error instanceof StreamFault)
-        assert.deepEqual([error.code, error.retryable], [code, false])
+        assert.ok(error instanceof Error)
+        assert.deepEqual(told, [{ kind: code, message: error.message }])
         assert.equal(classifyProviderFailure(error), null, 'never a transient provider failure')
         return true
       })
@@ -293,14 +296,16 @@ describe('local stream faults are typed and never retried', () => {
 
   test('a frame observer that throws rejects the stream with its cause', async () => {
     const bug = new Error('observer bug')
+    const told: StreamFault['kind'][] = []
     const out = sanitizeProviderStream(bodyOf(sse(completedTurn)), key, 'responses', {
+      onFault: ({ kind }) => told.push(kind),
       onFrame: () => {
         throw bug
       },
     })
     await assert.rejects(new Response(out).text(), error => {
-      assert.ok(error instanceof StreamFault)
-      assert.deepEqual([error.code, error.cause], ['frame_observer_failed', bug])
+      assert.ok(error instanceof Error)
+      assert.deepEqual([told, error.cause], [['frame_observer_failed'], bug])
       assert.equal(classifyProviderFailure(error), null)
       return true
     })
@@ -316,6 +321,7 @@ describe('local stream faults are typed and never retried', () => {
     }, 'run-cut-frame')
     assert.equal(result.stopReason, 'error')
     assert.deepEqual([lastFailure?.()?.kind, lastFailure?.()?.retryable], ['stream_drop', true])
+    assert.equal(lastFailure?.()?.errorCauseCode, 'invalid_frame')
   })
 })
 

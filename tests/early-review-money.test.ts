@@ -23,6 +23,7 @@ import { ACQUITS, closeScan, onPath, REVOKE, stripped } from './helpers/close-sc
 import { committedFinding } from './helpers/committed-finding.ts'
 import { backendOf, CONVICTS, scripted } from './helpers/post-loop-close.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { granted } from './helpers/unlimited-spend.ts'
 
 const DONE = {
   ...({ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1 } as const),
@@ -108,7 +109,7 @@ describe('a reviewer that could not be started', () => {
     const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 })
     const ask: LlmCallAsk = { purpose: 'worker', inputUsd, outputTokens: 0, usdPerOutputToken: 0 }
     const end = await meter.reserve(ask, AbortSignal.timeout(500)).then(
-      hold => (hold.release(), 'served'),
+      reserved => (granted(reserved).release(), 'served'),
       (error: unknown) => (error instanceof Error ? error.name : 'unknown'),
     )
     assert.equal(end, 'served')
