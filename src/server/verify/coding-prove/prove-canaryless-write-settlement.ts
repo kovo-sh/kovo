@@ -132,8 +132,11 @@ export async function settleCanarylessCausalWrite(
   const unrefused = attempts.filter(e => !isWireRefusedWrite(e))
   const setups = unrefused.length > 0 ? unrefused : attempts
   let dbMiss: RoundExecutionResult | null = null
-  const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement =>
-    ({ kind: 'settled', result: unarmedWrite(core, state, probe, pathTemplate, reason), dbMiss })
+  const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement => ({
+    kind: 'settled',
+    result: unarmedWrite(core, state, probe, pathTemplate, reason),
+    dbMiss,
+  })
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
   // fault), and so is an owner `victimCanary` whose setup the app neither served nor
   // answered with a Post-Redirect-Get bounce (the legacy `setup_rejected_non2xx`).

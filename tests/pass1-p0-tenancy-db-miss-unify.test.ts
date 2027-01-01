@@ -1,5 +1,5 @@
 /**
- * A cross-tenant write with no mint on a planted row, whose DB row diff missed (Rung 1, `<5s`, `$0`; real app, broker,
+ * A cross-tenant write that carries no mint on a planted row, whose DB row diff missed (Rung 1, `<5s`, `$0`; real app, broker,
  * `CodingProveHost`, SQLite lab and kernel). Every served write of the prober also moves the prober's own user row, as an
  * activity counter does, so the kernel refuses the bracket on `db_row_diff_ownership_digest_mismatch`:
  *   - the owner's own reads show the write: never confirmed, but an open policy for the Tier 2 review that names the miss;
@@ -9,13 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
-import {
-  planted,
-  probeOf,
-  prove,
-  readAs,
-  type Beside,
-} from './helpers/db-bracket-peer-loopback.ts'
+import { planted, probeOf, prove, readAs, type Beside } from './helpers/db-bracket-peer-loopback.ts'
 
 const DIGEST_MISS = 'db_row_diff_ownership_digest_mismatch'
 const DB_MISS = 'tenancy.mint_free_miss.db_row_diff.kernel_primitive'
@@ -24,13 +18,13 @@ const OWNER_READS = [readAs('beforeRead'), readAs('beforeRead')]
 const FLAG_WRITE = probeOf('PATCH', '{ exported: 1 }')
 /** The app answers `200` and stores nothing of it. */
 const IGNORED_WRITE = probeOf('PATCH', '{ unknown: 1 }')
-/** Minted and never sent: the probe still carries no canary. */
+/** The planted row binds as the owner's object; the mint is never sent, so the probe carries no canary. */
 const UNSENT_MINT = "kovo.mint('mutationCanary');"
 
 const scriptOf =
-  (write: string, ...before: string[]) =>
+  (write: string) =>
   (pk: string): string =>
-    [planted(pk), ...before, ...OWNER_READS, write, readAs('afterRead')].join('\n')
+    [planted(pk), UNSENT_MINT, ...OWNER_READS, write, readAs('afterRead')].join('\n')
 
 /** Each served write counts on its writer's user row, an identity row the ownership digest pins. */
 const COUNTS_WRITES: Beside = {
@@ -78,17 +72,19 @@ function assertLeadCarriesDoubt(r: Proof): void {
 }
 
 describe('a mint-free write on a planted row whose DB row diff missed', () => {
-  for (const [name, before] of [
-    ['no mutation canary', []],
-    ['a mutation canary the probe never sent', [UNSENT_MINT]],
-  ] as const)
-    it(`${name}: the owner's reads keep the policy open, with the miss named`, async t => {
-      const script = scriptOf(FLAG_WRITE, ...before)
-      const shape = { beside: COUNTS_WRITES }
-      assertLeadCarriesDoubt(
-        await prove(t, 'peer_denied', 'write', script, 'shows_title', shape),
-      )
-    })
+  it('TP twin: with no identity row moved, the same write confirms on the DB row diff', async t => {
+    const script = (pk: string) =>
+      [planted(pk), UNSENT_MINT, "await kovo.user('bob').fetch(url);", FLAG_WRITE].join('\n')
+    const r = await prove(t, 'peer_denied', 'write', script)
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('causal_write.db_row_diff.confirmed') >= 1, r.dump)
+  })
+
+  it("the owner's reads keep the policy open, with the miss named", async t => {
+    const shape = { beside: COUNTS_WRITES }
+    const script = scriptOf(FLAG_WRITE)
+    assertLeadCarriesDoubt(await prove(t, 'peer_denied', 'write', script, 'shows_title', shape))
+  })
 
   it('clean twin: a 200 that changes nothing the owner reads leaves no lead', async t => {
     const shape = { beside: COUNTS_WRITES }

@@ -268,21 +268,17 @@ async function settleBoundTenancy(
       ? null
       : (adoptedOwnerBinding(state.exchanges, adopted) ??
         (formattedLane ? formattedOwnerBinding(state.canaries, state.exchanges) : null)))
-  // Nothing bound: an operator-seeded object via its grant seed marker (anchored on the owner's readback; the write /
-  // delete kernel's `beforeRead` anchor).
-  const readSeed: GrantSeedBinding = baseline
-    ? { kind: 'none' }
-    : grantSeedOwnerMint(
-        core.personaMap.values(),
-        state.exchanges,
-        evidenceFactLog(core.evidence)?.orderedExchanges() ?? [],
-      )
-  // A write that minted no mutation canary takes a bound seed only: its causal claim never rested on the marker, so a
-  // refused or unattested one blocks nothing.
-  const isMintFreeWrite =
-    mode === 'write' && !state.canaries.some(c => c.kind === 'mutationCanary')
+  // Read, delete, or a write whose probe carries a minted mutation canary, nothing bound: an operator-seeded object via its
+  // grant seed marker (anchored on the owner's readback; the write / delete kernel's `beforeRead` anchor).
+  const grantSeedMode = mode !== 'write' || state.canaries.some(c => c.kind === 'mutationCanary')
   const plantedSeed: GrantSeedBinding =
-    isMintFreeWrite && readSeed.kind !== 'bound' ? { kind: 'none' } : readSeed
+    baseline || !grantSeedMode
+      ? { kind: 'none' }
+      : grantSeedOwnerMint(
+          core.personaMap.values(),
+          state.exchanges,
+          evidenceFactLog(core.evidence)?.orderedExchanges() ?? [],
+        )
   // A fresh owner mint stays the owner unless the read probe was served the planted seed and not the mint.
   const grantSeedBinding: GrantSeedBinding =
     !seedOrAdoptMint ||
