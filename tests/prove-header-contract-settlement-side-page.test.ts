@@ -7,13 +7,13 @@ import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   pairScriptPageArms,
   roundLiveEntry,
 } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { openRedirectScriptPageRound } from '../src/server/verify/coding-prove/prove-header-contract-settlement.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const CANARY = 'https://canary-r1.example.test'
 const ORIGIN = 'http://app-a.test'
@@ -55,7 +55,7 @@ async function roundOf(paths: readonly (string | null)[]): Promise<RoundState> {
 
 const UNBOUND_CUSTODY = () => ({ kind: 'unprojected', reason: 'fact_log_unbound' }) as const
 
-const core = { onCounter: () => undefined } as unknown as ProveHostCore
+const core = testProveHostCore()
 
 test('variant + control only: pairing proceeds past the isolation check', async () => {
   const out = pairScriptPageArms(
