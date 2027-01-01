@@ -40,6 +40,7 @@ import { writeFileAtomic } from './atomic-write.mts'
 import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './kovo-dispatch-timeout-rescue.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { readStateRecord } from './state-record-read.mts'
 import { SESSION_TESTS_DIR } from './worker-inbox.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -90,6 +91,13 @@ function readRequest(v: unknown): SessionTestsRequest | null {
   if (typeof o?.id !== 'string' || !ID_RE.test(o.id) || !isStrings(o.files)) return null
   if (!SHA_RE.test(String(o.sha)) || !SHA_RE.test(String(o.base))) return null
   return { id: o.id, sha: String(o.sha), base: String(o.base), files: o.files }
+}
+
+/** A request file: the request and the pid of its session process. */
+function readAsked(v: unknown): { request: SessionTestsRequest; pid: number } | null {
+  const request = readRequest(v)
+  const pid = (v as { readonly pid?: unknown } | null)?.pid
+  return request && typeof pid === 'number' ? { request, pid } : null
 }
 
 const MARKER = '[kovo-dispatch] SESSION_TESTS b64='
@@ -176,14 +184,15 @@ export function openSessionTests(i: {
     for (const name of names) {
       const id = name.slice(0, -REQUEST.length)
       const path = join(dir, name)
-      if (open.has(id) || !existsSync(path)) continue
-      const v = JSON.parse(readFileSync(path, 'utf8')) as { readonly pid?: unknown }
-      const request = readRequest(v)
-      if (request?.id !== id || typeof v.pid !== 'number') {
+      if (open.has(id)) continue
+      const read = readStateRecord(path, readAsked)
+      if (read.kind === 'absent') continue // withdrawn meanwhile
+      if (read.kind === 'unreadable' || read.value.request.id !== id) {
         rmSync(path, { force: true })
         continue
       }
-      open.set(id, v.pid)
+      const { request, pid } = read.value
+      open.set(id, pid)
       const { stream, node } = i
       i.announce(noticeLine({ state: 'asked', stream, node, worktree, request }))
     }
@@ -408,7 +417,8 @@ export async function runSessionTests(
   const red = settled.flatMap(([f, s]) => (s.at === 'ran-here' && !s.ok ? [{ f, s }] : []))
   for (const { f, s } of red) out(`\n== FAILED ${f}\n${s.output.trimEnd()}`)
   const there = new Map<string, number>()
-  for (const [, s] of settled) if (s.at === 'proven') there.set(s.node, (there.get(s.node) ?? 0) + 1)
+  for (const [, s] of settled)
+    if (s.at === 'proven') there.set(s.node, (there.get(s.node) ?? 0) + 1)
   const where = [
     `${settled.filter(([, s]) => s.at === 'ran-here').length} here`,
     ...[...there].map(([node, n]) => `${n} on ${node}`),

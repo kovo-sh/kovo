@@ -120,7 +120,9 @@ export function serveSessionTests(o: {
   /** Requests -> what ends their run. */
   const runs = new Map<string, () => void>()
   const fault = (stream: string, err: unknown) =>
-    o.say(`[kovo-dispatch] SESSION_TESTS_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`)
+    o.say(
+      `[kovo-dispatch] SESSION_TESTS_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`,
+    )
 
   const start = (n: Extract<SessionTestsNotice, { state: 'asked' }>, logPath: string) => {
     const { request, worktree, stream } = n

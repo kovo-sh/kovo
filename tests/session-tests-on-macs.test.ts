@@ -70,7 +70,7 @@ function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
   if (apart) rig.git('clone', '-q', '--no-local', rig.local, wt)
   else rig.git('worktree', 'add', '-q', '-b', 'agents/session-a', wt)
   ensureInfoExcludes(wt)
-  const env = { ...rig.env, KOVO_FAST_TEST_JOBS: '1' }
+  const env: NodeJS.ProcessEnv = { ...rig.env, KOVO_FAST_TEST_JOBS: '1' }
   const logs = join(rig.dir, 'logs')
   mkdirSync(logs)
   writeFileSync(rig.runsLog, '')
@@ -293,7 +293,10 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
 
   for (const [name, tail] of [
     ['is cut', '{"kind":"proven","files":["tests/f1.te\n{"kind":"end"}\n'],
-    ['names a file nobody asked for', '{"kind":"proven","files":["tests/f1.test.ts","tests/x.ts"]}\n'],
+    [
+      'names a file nobody asked for',
+      '{"kind":"proven","files":["tests/f1.test.ts","tests/x.ts"]}\n',
+    ],
     ['ends early', '{"kind":"end"}\n'],
   ] as const)
     test(`an answer that ${name} proves nothing`, async t => {
@@ -413,7 +416,11 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
 })
 
 /** One real dispatch of an implement job whose session runs its tests; `go` once `ready`. */
-async function dispatchJob(t: TestContext, rig: ReturnType<typeof rigOf>, ready: (log: string) => boolean) {
+async function dispatchJob(
+  t: TestContext,
+  rig: ReturnType<typeof rigOf>,
+  ready: (log: string) => boolean,
+) {
   const real = script('kovo-dispatch.mjs')
   rig.change({
     'scripts/worker-gate.sh': '',
