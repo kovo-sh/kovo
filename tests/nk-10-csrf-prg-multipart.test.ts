@@ -122,8 +122,8 @@ describe('byte-transport multipart bodies', () => {
       ],
     }
     const view = requestBodyViewOf(ex(1, { body }) as never)
-    assert.equal(view.kind, 'form')
-    assert.deepEqual(view.kind === 'form' && view.pairs, [
+    assert.ok(view.kind === 'decoded' && view.body.format === 'form')
+    assert.deepEqual(view.body.pairs, [
       ['tag', 'a'],
       ['tag', 'b'],
     ])
@@ -153,7 +153,7 @@ describe('byte-transport multipart bodies', () => {
     for (const body of opaque) {
       // A declared form type never makes the digest transcript of a byte body a readable form.
       const hop = { body, type: 'bodyBase64' in body ? FORM : undefined } as Hop
-      assert.deepEqual(requestBodyViewOf(ex(1, hop) as never), { kind: 'opaque' })
+      assert.deepEqual(requestBodyViewOf(ex(1, hop) as never), { kind: 'opaque_binary' })
       assert.equal(requestJsonOf(ex(1, hop) as never), undefined)
       assert.equal(stateOf(control, omitted, hop), 'valid')
     }

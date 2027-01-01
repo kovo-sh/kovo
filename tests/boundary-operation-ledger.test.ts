@@ -4,7 +4,6 @@ import { describe, test } from 'node:test'
 import { decodeOperationIntent, OperationLedger, operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { OperationIntent } from '../src/server/boundary/ledger/operation-ledger.ts'
 import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -344,7 +343,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
       close: async () => undefined,
     }
     const { broker, calls } = wireBroker()
-    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
     const grant = { canRead: (o: string) => o === APP || o === API, audit: () => undefined, allowLocalLab: false, tier: 1 } as unknown as Grant
     const runId = `run-${randomUUID()}`

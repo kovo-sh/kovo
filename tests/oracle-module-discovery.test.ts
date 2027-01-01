@@ -81,6 +81,9 @@ const ROUTE_ROW_DEPS = [
   '../../protocol',
   '../../core',
   '../../kernel/support',
+  // The wire body codec the kernel's JWS reader (the forged-token claim) parses JSON with, and its one leaf beside it.
+  '../../kernel/wire-body-dispatch.ts',
+  '../../kernel/wire-event-leaves.ts',
   // `assertNever` of the sealed facts' closed unions, and its one runtime import.
   '../../../shared/run-status.ts',
   '../../../step-status.ts',

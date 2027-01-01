@@ -11,7 +11,8 @@ declare const S0_ATTESTED: unique symbol
 export type StandingUnforkableReason =
   /**
    * ONLY the static run-open binding of a remote / declared host-process run (never a runtime `template_retargeting`), or
-   * an installed lab whose gate gave the run no copy at its start: the run goes on as it would without a gate.
+   * an installed lab whose gate gave the run no copy at its start, or gives it none any more: the run goes on as it would
+   * without a gate. No other target that served a fork is ever attested so.
    */
   | 'run_has_no_lab'
   | 'engine_unforkable'

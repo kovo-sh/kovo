@@ -46,7 +46,7 @@ import {
   decodeCdpHeaderLines,
   type CdpWitnessSession,
 } from './browser-witness-wire-ledger.ts'
-import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
+import type { PlaywrightLivePage } from './launch.ts'
 import { BrowserWsCloseLedger, type WsCloseEnd } from './browser-ws-witness.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type {
@@ -590,7 +590,7 @@ function socketConsumer(ws: CrossSiteWsRecorder): CdpWitnessConsumer {
 
 /** Open `page`'s witness bus and record its wire. Call after the page exists and before it navigates. */
 export async function attachCrossSiteWireRecorder(
-  context: PlaywrightBrowserContext,
+  context: { newCDPSession(page: PlaywrightLivePage): Promise<HostCdpSession> },
   page: PlaywrightLivePage,
   browserContextId: string,
   sessionKey: Buffer,

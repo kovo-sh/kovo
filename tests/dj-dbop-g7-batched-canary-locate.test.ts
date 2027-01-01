@@ -261,6 +261,7 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
+      streamScope: () => Promise.reject(new Error('unused')),
       digestScope: () => Promise.reject(new Error('unused')),
       drainSessions: () => Promise.reject(new Error('unused')),
       locateAddressedRows: () => Promise.reject(new Error('unused')),

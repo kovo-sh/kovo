@@ -31,7 +31,11 @@ export type RenderPlanWrite =
 export interface RunRenderPlan {
   /** Traced landings, round reads, the write's created document and parent collection, then the viewer's other pages. */
   readonly urls: readonly string[]
-  /** The traced, round and run pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits. */
+  /**
+   * The traced, round and run pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits.
+   * The credential-free visitor also gets the round pages read on a login the host may still void (`voidSessionGaps`),
+   * and the traced ones beside them: whether one is public shows only on the visitor's own render.
+   */
   readonly twinUrls: readonly string[]
   /**
    * The `twinUrls` whose twin may also stand in for another record of the same page template: the traced and round ones.
@@ -237,7 +241,10 @@ export function runRenderTargetsOf(input: {
   const facts = log?.orderedExchanges() ?? []
   const ended = sessionEndUrlsOf(facts, round, viewer)
   const traced = log === undefined ? [] : tracedUrlsOf(log, operationKeyOf(write))
-  const read = round.filter(e => isGet(e) && decodedRequestOf(e).isReadOperation).map(urlOf)
+  const reads = round.filter(e => isGet(e) && decodedRequestOf(e).isReadOperation)
+  const read = reads.map(urlOf)
+  const isVisitor = canonicalPersonaId(viewer) === ANONYMOUS_PERSONA
+  const voidable = reads.filter(e => isVisitor && e.sessionLogin !== undefined).map(urlOf)
   const { named, guessed } = createdUrlsOf(write)
   const loaded = facts.filter(f => loadedBy(f, viewer) && isHtmlPage(f)).map(urlOf)
   const open = (urls: readonly string[]) => [...new Set(urls)].filter(u => !ended.has(u))
@@ -249,6 +256,7 @@ export function runRenderTargetsOf(input: {
   const ownLoads = new Set([
     ...loaded,
     ...round.filter(e => e.actorPersona === viewer && isGet(e) && isHttp2xx(e.status)).map(urlOf),
+    ...(voidable.length > 0 ? [...traced, ...voidable] : []),
   ])
   return {
     urls,

@@ -27,7 +27,7 @@ import type { Writable } from 'node:stream'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { LabCopyAnswer, LabCopyDatabase } from '../../src/domain/lab-copies.ts'
+import type { LabCopyAnswer } from '../../src/domain/lab-copies.ts'
 import { makeClosedNetwork } from '../../src/server/runtime/lab-copy-gate/closed-network.ts'
 import { LAB_COPY_GATE_MEMORY_BYTES } from '../../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
@@ -36,6 +36,8 @@ import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
 import { linkFakeTool } from './fake-tool.ts'
+import { collected, readAnswer } from './lab-copy-lines.ts'
+import type { ReadDatabase } from './lab-copy-lines.ts'
 import { strangerOwned, strangerOwner } from './owner-labels.ts'
 
 /**
@@ -328,7 +330,9 @@ export class Rig {
     })
     const never = new AbortController().signal
     return async request =>
-      JSON.parse(String(await gate.answer(JSON.stringify(request), never, () => {})))
+      JSON.parse(
+        String(await gate.answer(JSON.stringify(request), never, () => {}, collected().send)),
+      )
   }
 
   /** Starts a container of this run and answers its full id. */
@@ -416,16 +420,27 @@ export class Rig {
 
   /** What the server's container gets for one request to the gate; it hangs up when `hangUp` appears in its files. */
   async ask(request: unknown, hangUp = ''): Promise<LabCopyAnswer> {
+    return (await this.#asked(request, hangUp)).answer
+  }
+
+  /** Every row the gate reads of a copy. */
+  async read(copy: string): Promise<readonly ReadDatabase[]> {
+    const { answer, databases } = await this.#asked({ kind: 'read', copy }, '')
+    expectKind(answer, 'rows')
+    return databases
+  }
+
+  async #asked(request: unknown, hangUp: string): Promise<ReturnType<typeof readAnswer>> {
     const js = `const gone = new AbortController()
       const [body, file] = process.argv.slice(1)
       const watch = file ? setInterval(() => require('node:fs').existsSync(file) && gone.abort(), 5) : 0
       fetch('http://gate:7070/', { method: 'POST', body, signal: gone.signal })
         .then(r => r.text()).then(t => process.stdout.write(t)).finally(() => clearInterval(watch))`
     const exec = ['exec', this.server, 'node', '-e', js, JSON.stringify(request), hangUp]
-    const answer = JSON.parse(await docker(...exec)) as LabCopyAnswer
+    const read = readAnswer(await docker(...exec))
     // The answer names no cause; the gate's own log does.
-    if (answer.kind === 'engine_error') process.stderr.write(await logs(this.gate))
-    return answer
+    if (read.answer.kind === 'engine_error') process.stderr.write(await logs(this.gate))
+    return read
   }
 
   /** Settles once every earlier request is over and has cleaned up, also one whose caller is gone: they take turns. */
@@ -530,7 +545,7 @@ async function memoryMiB(names: readonly string[]): Promise<number> {
   }, 0)
 }
 
-const accountsIn = (databases: readonly LabCopyDatabase[], name: string): unknown => {
+const accountsIn = (databases: readonly ReadDatabase[], name: string): unknown => {
   const table = databases.find(db => db.name === name)?.tables.find(t => t.name === 'account')
   // A server lists columns in any order it likes.
   const at = ['id', 'owner', 'balance'].map(column => table?.columns.indexOf(column) ?? -1)
@@ -555,8 +570,8 @@ export interface Round {
   /** Looks at the first copy: its containers' names start with `own`, `rows` is what the gate read of it, `read` asks again. */
   readonly also?: (
     own: string,
-    rows: readonly LabCopyDatabase[],
-    read: () => Promise<readonly LabCopyDatabase[]>,
+    rows: readonly ReadDatabase[],
+    read: () => Promise<readonly ReadDatabase[]>,
   ) => Promise<void>
 }
 
@@ -589,21 +604,19 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   assert.deepEqual(await rig.call(at(one), 'POST'), { uid, balance: '80' })
 
   from = performance.now()
-  const rows = expectKind(await rig.ask({ kind: 'read', copy: one.copy }), 'rows').databases
+  const rows = await rig.read(one.copy)
   const readMs = performance.now() - from
   const ann = (balance: string) => [
     ['1', 'ann', balance],
     ['2', 'bob', null],
   ]
   assert.deepEqual(accountsIn(rows, database), ann('80'))
-  const others = expectKind(await rig.ask({ kind: 'read', copy: two.copy }), 'rows').databases
+  const others = await rig.read(two.copy)
   assert.deepEqual(accountsIn(others, database), ann('100'), 'one copy never sees the other')
   assert.deepEqual(await live(lab), { uid, balance: '90' }, 'the lab never sees a copy')
 
   const own = `kovo-copy-${one.copy}`
-  await also?.(own, rows, async () => {
-    return expectKind(await rig.ask({ kind: 'read', copy: one.copy }), 'rows').databases
-  })
+  await also?.(own, rows, () => rig.read(one.copy))
 
   // No way out: not the internet, the computer, the live lab, the server, the gate or the other copy.
   const address = (id: string, net: string): Promise<string> =>

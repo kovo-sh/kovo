@@ -7,10 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { attachCrossSiteWireRecorder } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import type {
-  PlaywrightBrowserContext,
-  PlaywrightLivePage,
-} from '../src/server/boundary/browser/launch.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 
 const CANARY = 'https://kovo-xs-0123456789abcdef.invalid'
 const OTHER = 'https://kovo-xs-fedcba9876543210.invalid'
@@ -38,7 +35,7 @@ async function recorded(during: string, script: (emit: Emit) => void, treeOrigin
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
   const recorder = await attachCrossSiteWireRecorder(
-    { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext,
+    { newCDPSession: async () => cdp },
     {} as unknown as PlaywrightLivePage,
     'ctx-1',
     Buffer.alloc(32, 1),

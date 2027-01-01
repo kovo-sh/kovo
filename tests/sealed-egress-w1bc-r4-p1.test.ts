@@ -382,7 +382,7 @@ describe('a form login in a page that writes in the background', () => {
       blocks.attach({
         on: (_event: string, listener: (request: unknown) => void) =>
           listener({ url: () => url, resourceType: () => 'fetch' }),
-      } as unknown as AuthBrowserPage)
+      })
       const renews = async () =>
         assert.deepEqual(
           await route({

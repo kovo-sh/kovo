@@ -6,7 +6,8 @@
  * credential rotation drops it (a new credential may belong to another principal), never carries it over. A sidecar with
  * unsafe permissions, an unknown version or an empty identifier fails closed at resolve time.
  */
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 
 const PERSONA_PRINCIPAL_SUFFIX = PERSONA_SIDECARS.principal.suffix
@@ -18,12 +19,10 @@ export function writePersonaPrincipalFile(
 ): void {
   const id = principalIdentifier?.trim()
   if (!id) return
-  const path = credentialPath + PERSONA_PRINCIPAL_SUFFIX
-  writeFileSync(path, JSON.stringify({ v: 1, principalIdentifier: id }), {
-    mode: 0o600,
-    flag: 'wx',
-  })
-  chmodSync(path, 0o600)
+  writeFileDurable(
+    credentialPath + PERSONA_PRINCIPAL_SUFFIX,
+    JSON.stringify({ v: 1, principalIdentifier: id }),
+  )
 }
 
 /** The credential's declared identifier as a `ResolvedPersona` spread: `{}` when undeclared; a corrupt sidecar throws. */

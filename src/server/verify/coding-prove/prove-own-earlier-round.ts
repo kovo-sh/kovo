@@ -44,14 +44,18 @@ export const DB_OWN_EARLIER_ROUND_SET_ASIDE = 'coding_prove.db_bracket.own_earli
 export interface EarlierRound {
   readonly exchanges: readonly RecordedProveExchange[]
   readonly mints: readonly { readonly kind: string; readonly plaintext: string }[]
+  /** Whether it ran on a fork of the target: then no later round of the proof may run on the live one. */
+  readonly onFork: boolean
 }
 /** What the running round's attempt leaves for the proof's later ones. */
 export const earlierRoundOf = ({
   exchanges,
   mints,
-}: Pick<RoundState, 'exchanges' | 'mints'>): EarlierRound => ({
+  fork,
+}: Pick<RoundState, 'exchanges' | 'mints' | 'fork'>): EarlierRound => ({
   exchanges: [...exchanges],
   mints: [...mints.values()].map(({ kind, plaintext }) => ({ kind, plaintext })),
+  onFork: fork.served.length > 0,
 })
 
 /** A hop the host sent itself: a control or a peer run, which it sends again in every round. */

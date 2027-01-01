@@ -187,7 +187,7 @@ test('a wait for silence that nobody waits for any more does not end the next on
   const activity = new SignInPageActivity(clock, LISTENS_NOWHERE)
   activity.attach({
     on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
-  } as unknown as AuthBrowserContext)
+  })
   const never = new AbortController().signal
   const settling = async (ms: number) => {
     await clock.advance(ms)

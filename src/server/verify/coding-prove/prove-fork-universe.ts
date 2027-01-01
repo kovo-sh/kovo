@@ -259,6 +259,7 @@ type ExploreForkRound = Pick<
   | 'booleanOperands'
   | 'round'
   | 'exchanges'
+  | 'earlierRounds'
 >
 
 async function sourcedDialOf(

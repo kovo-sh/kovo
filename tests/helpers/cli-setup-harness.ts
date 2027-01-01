@@ -196,6 +196,8 @@ export function harness(t: TestContext, platform = 'linux') {
       credit: model.credit,
       answer: () => {},
     }),
+    // The server has no other model than the one that setup saves.
+    listSavedModels: async (): Promise<Record<string, unknown>[]> => [],
     saveOpenRouter: async (
       _ctx: unknown,
       _conn: unknown,
@@ -304,7 +306,14 @@ export function harness(t: TestContext, platform = 'linux') {
       // The answer about a scan is for CI too, and has the report and the question in fields of their own.
       const isAboutRun = args[0] === 'scan' || 'runId' in (envelope.data as object)
       if (!args.includes('--full') && !isAboutRun)
-        assert.deepEqual(repeatedFacts(envelope), [], stdout)
+        assert.deepEqual(
+          // The link of a sign-in is a field of its own beside the text for the user, also in `kovo wait`, which has no `--full`.
+          repeatedFacts(envelope).filter(
+            repeat => repeat !== 'data.signInUrl repeated in data.message',
+          ),
+          [],
+          stdout,
+        )
     }
     // The one-time link is printed only as the undelivered dashboard's relayable sign-in link, never on stderr.
     const offered = (envelope?.data as Record<string, unknown> | undefined)?.signInUrl === pairing

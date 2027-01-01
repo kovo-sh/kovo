@@ -5,9 +5,8 @@
  * rewritten: a rolled-back server still reads both. A commit is synchronous, so writers of one process never interleave
  * and an abort never lands inside one.
  */
-import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { rmSync } from 'node:fs'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import {
   type CaptureSnapshot,
   decodeCapture,
@@ -40,22 +39,6 @@ export const sessionPathOf = (credentialPath: string): string =>
 function storedCaptureOf(sessionPath: string): CaptureSnapshot | null {
   const read = readSessionFile(sessionPath)
   return read?.kind === 'v3' ? read.file.capture : null
-}
-
-/** Atomically replace an owner-only file. */
-function replaceOwnerOnlyFile(path: string, body: string): void {
-  const dir = dirname(path)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
-  const staging = `${path}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(staging, body, { mode: 0o600, flag: 'wx' })
-    chmodSync(staging, 0o600)
-    renameSync(staging, path)
-  } catch (err) {
-    rmSync(staging, { force: true })
-    throw err
-  }
 }
 
 /** Add `values` to the credential's retired needles; writes only when one is new. */
@@ -116,7 +99,7 @@ function commit(
   parseStoredSessionFile(JSON.parse(body)) // never store what a later read would refuse
   // Needles first: a crash between the two writes over-redacts, never under-redacts.
   retireNeedles(credentialPathOf(sessionPath), [...scrubTokens, ...issuedHeaderValues(stored)])
-  replaceOwnerOnlyFile(sessionPath, body)
+  writeFileDurable(sessionPath, body)
   return { ...sessionOfSnapshot(scoped), scrubTokens, updatedAt }
 }
 
@@ -177,7 +160,7 @@ export function dropMintedSession(credentialPath: string): void {
   if (stored === null || stored.capture === null) return
   const revision = stored.revision + 1
   const kept = { ...stored, revision, updatedAt: Date.now(), session: null, scrubTokens: [] }
-  replaceOwnerOnlyFile(sessionPath, JSON.stringify(kept satisfies StoredSessionFile))
+  writeFileDurable(sessionPath, JSON.stringify(kept satisfies StoredSessionFile))
 }
 
 /** Remove every session file of a credential. */

@@ -80,7 +80,7 @@ export interface JwtCausalCustody {
 export const slotRequestOf = (ex: RecordedRoundExchange): SlotRequest => ({
   pathAndQuery: ex.pathAndQuery,
   mediaType: requestMediaTypeOf(ex.requestHeaders),
-  body: ex.requestBody ?? (requestBodyViewOf(ex).kind === 'absent' ? '' : null),
+  body: ex.requestBody ?? (requestBodyViewOf(ex).kind === 'empty' ? '' : null),
 })
 
 /**

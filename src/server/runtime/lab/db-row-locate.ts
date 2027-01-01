@@ -147,7 +147,8 @@ export async function scanGrantRowsOf(
   const keyless = new Set<string>()
   for (const { at, graph, read } of scans) {
     if (read.kind !== 'complete') return read
-    if (at === home) homeRows.push(...read.rows)
+    // One by one: a lab may have more rows than one call takes arguments.
+    if (at === home) for (const r of read.rows) homeRows.push(r)
     const placed = (table: string): string =>
       at === home ? table : JSON.stringify(['lab_db', at, table])
     for (const [table, schema] of graph.tables)
@@ -180,22 +181,27 @@ function unwalkableKeyless(
   rows: readonly DbRowObservation[],
   keyless: ReadonlySet<string>,
 ): Set<string> {
-  const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
+  const out = new Set<string>()
+  const ofKeyless = rows.filter(r => keyless.has(r.table))
+  if (ofKeyless.length === 0) return out
   const texts = (r: DbRowObservation): string[] =>
     r.cells.flatMap(c =>
       c.value.kind === 'text' && joinsThrough(c.valueClass) ? [c.value.spelling] : [],
     )
-  const holders = new Map<string, number>()
-  for (const r of rows)
-    for (const v of new Set(texts(r).map(joinFold))) holders.set(v, (holders.get(v) ?? 0) + 1)
-  const out = new Set<string>()
-  for (const r of rows) {
-    if (!keyless.has(r.table)) continue
-    const joins = texts(r)
+  const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
+  const joinsOf = (r: DbRowObservation): string[] =>
+    texts(r)
       .filter(t => !keys.has(t))
       .map(joinFold)
-    if (joins.some(v => v !== '' && holders.get(v)! > 1)) out.add(r.table)
-  }
+      .filter(v => v !== '')
+  /** How many rows hold each value a keyless row may be joined by. No other value is kept: a lab may hold very many. */
+  const holders = new Map(ofKeyless.flatMap(joinsOf).map(v => [v, 0]))
+  for (const r of rows)
+    for (const v of new Set(texts(r).map(joinFold))) {
+      const count = holders.get(v)
+      if (count !== undefined) holders.set(v, count + 1)
+    }
+  for (const r of ofKeyless) if (joinsOf(r).some(v => holders.get(v)! > 1)) out.add(r.table)
   return out
 }
 

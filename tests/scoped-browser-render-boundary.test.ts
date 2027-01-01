@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
@@ -29,7 +29,8 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
+import { mergeRunSecretsWithCustody } from '../src/server/boundary/custody/principal.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { FakeCdpBrowserPage, type FakeFrameSpec } from './helpers/scoped-browser-port-fake.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -40,6 +41,7 @@ import {
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const APP = 'https://app.render.example'
 const FOREIGN = 'https://evil.render.example'
@@ -227,14 +229,14 @@ function documentNav(fields: Partial<BrokerExchangeResult>): BrokerExchangeResul
   return e
 }
 
-const grant = {
-  canRead: (origin: string) => origin === APP,
-  audit: () => undefined,
-  scopePolicy: undefined,
-  secrets: [{ value: 'sekret-token-0123456789', placeholder: '[tok]' }],
-} as unknown as Grant
+/** The grant of a run on the app that learned a token while it went on. */
+function grantOf(t: TestContext) {
+  const { grant, secrets } = realGrant(t, { environment: 'public', origins: [APP] })
+  mergeRunSecretsWithCustody(secrets, [{ value: 'sekret-token-0123456789', placeholder: '[tok]' }])
+  return grant
+}
 
-function grantRuntime(result: Partial<BrowserVisitResult>) {
+function grantRuntime(t: TestContext, result: Partial<BrowserVisitResult>) {
   const port = createBrowserPort({
     openBrowser: async () => ({
       browser: {
@@ -256,7 +258,12 @@ function grantRuntime(result: Partial<BrowserVisitResult>) {
       close: async () => undefined,
     }),
   })
-  return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
+  return bindScopedBrowserGrant({
+    port,
+    grant: grantOf(t),
+    allowedOrigins: [APP],
+    maxConcurrent: 1,
+  })
 }
 
 describe('scoped-browser grant projection', () => {
@@ -264,7 +271,7 @@ describe('scoped-browser grant projection', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const attestation = await attestedSnapshot(`${APP}/q?t=sekret-token-0123456789`, 1, () => 'x')
-    const runtime = grantRuntime({ attestation })
+    const runtime = grantRuntime(t, { attestation })
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     const r = await runtime.visitPage('owner', `${APP}/q`, {
@@ -294,7 +301,7 @@ describe('scoped-browser grant projection', () => {
     const attestation = await attestedSnapshot(`${APP}/`, ceiling + 5, () => 'x')
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
-    const r = await grantRuntime({ attestation }).visitPage('owner', `${APP}/`, {
+    const r = await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       scratch: {
         dir: join(root, 'browser'),
@@ -320,7 +327,7 @@ describe('scoped-browser grant projection', () => {
     const attestation = await attestedSnapshot(`${APP}/`, ceiling + 8, i => `s${i}`)
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
-    await grantRuntime({ attestation }).visitPage('owner', `${APP}/`, {
+    await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       scratch: {
         dir: join(root, 'browser'),
@@ -427,9 +434,9 @@ describe('scoped-browser grant projection', () => {
     )
   })
 
-  test('the grant scrub keeps each hop sealed exchange id verbatim', async () => {
+  test('the grant scrub keeps each hop sealed exchange id verbatim', async t => {
     const secretUrl = `${APP}/doc/sekret-token-0123456789`
-    const r = await grantRuntime({
+    const r = await grantRuntime(t, {
       documentLoad: {
         url: secretUrl,
         finalUrl: secretUrl,
@@ -442,9 +449,9 @@ describe('scoped-browser grant projection', () => {
     ])
   })
 
-  test('the grant relays the visit documentLoad grant-scrubbed; a null load projects to no documentLoad', async () => {
+  test('the grant relays the visit documentLoad grant-scrubbed; a null load projects to no documentLoad', async t => {
     const secretUrl = `${APP}/doc/sekret-token-0123456789`
-    const runtime = grantRuntime({
+    const runtime = grantRuntime(t, {
       documentLoad: {
         url: secretUrl,
         finalUrl: secretUrl,
@@ -463,7 +470,7 @@ describe('scoped-browser grant projection', () => {
       status: 200,
       hops: [{ url: scrubbed, status: 200 }],
     })
-    const none = await grantRuntime({ documentLoad: null }).visitPage('owner', `${APP}/a`, {
+    const none = await grantRuntime(t, { documentLoad: null }).visitPage('owner', `${APP}/a`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

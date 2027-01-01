@@ -8,15 +8,43 @@ import {
   type ContestedGain,
 } from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { issuedHandleReachOf } from './issued-handle-reach.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
+import { disclosureAttestationOf } from './served-disclosure.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
 import { flipPollution, type PollutionFact, type RunAuthority } from './state-pollution.ts'
 import type { ClaimAxes, ObtainedSettlement } from './thin-wire-effect.ts'
 
 /**
- * A write that only answered, or whose changed state shows no more than a change, and that handed over another principal's
- * account. A refusal stands. So does an answer that disclosed data, which a sensor's no-op never refuted, and a gain of
- * access, which is reviewed beside the exchange that issued it.
+ * Whether what the probe handed over may say more than what it settled as: a bare answer, a changed state, or a served body
+ * that nothing recorded ties to another principal (the greeting of a sign-in). A refusal, an answer that disclosed another
+ * principal's data, and every other effect stand as they are.
+ */
+function isOpenToUpgrade(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  probe: KisFact,
+): settled is Exclude<ObtainedSettlement, { readonly kind: 'refused' }> {
+  switch (settled.kind) {
+    case 'refused':
+      return false
+    case 'source_only':
+      return settled.witness.kind === 'served_only'
+    case 'obtained': {
+      const { effect } = settled
+      if (effect.kind !== 'disclosure') return effect.kind === 'state_delta'
+      const { bearing } = effect
+      const isMintless = bearing.kind === 'principal' && bearing.mint === 'none'
+      return isMintless && disclosureAttestationOf(snapshot, probe, false) === null
+    }
+    default:
+      return assertNever(settled, 'ObtainedSettlement')
+  }
+}
+
+/**
+ * A write that handed over another principal's account, where its own answer or changed state says no more
+ * ({@link isOpenToUpgrade}). A gain of access stands: it is reviewed beside the exchange that issued it.
  */
 export function withCredentialTakeover(
   snapshot: KernelInputSnapshotV1,
@@ -24,14 +52,18 @@ export function withCredentialTakeover(
   probe: KisFact | undefined,
   { scope, plane }: ClaimAxes,
 ): ObtainedSettlement {
-  if (settled.kind === 'refused') return settled
-  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
-  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
-  if (probe === undefined) return settled
   if (scope !== 'access_control' || plane !== 'state') return settled
+  if (probe === undefined || !isOpenToUpgrade(snapshot, settled, probe)) return settled
   const effect = credentialTakeoverEffectOf(snapshot, probe)
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
+
+/** What the probe's answer issued and a later request reached data with: a credential, else a request handle. */
+const issuedReachOf = (
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): MintedCredentialReachWitness | null =>
+  mintedReachEffectOf(snapshot, probe) ?? issuedHandleReachOf(snapshot, probe)
 
 /** The issued credential's reach, for the one kind of claim it can bear on: access control over state. */
 export const mintedReachClaimOf = (
@@ -39,12 +71,11 @@ export const mintedReachClaimOf = (
   probe: KisFact,
   { scope, plane }: ClaimAxes,
 ): MintedCredentialReachWitness | null =>
-  scope === 'access_control' && plane === 'state' ? mintedReachEffectOf(snapshot, probe) : null
+  scope === 'access_control' && plane === 'state' ? issuedReachOf(snapshot, probe) : null
 
 /**
  * A request whose answer issued a credential that a later request reached another principal's data with. It says more than
- * a bare answer, and more than the row or the value the request itself changed. A refusal, a disclosure and every other
- * effect stand as they are.
+ * a bare answer, and more than the row or the value the request itself changed ({@link isOpenToUpgrade}).
  */
 export function withMintedCredentialReach(
   snapshot: KernelInputSnapshotV1,
@@ -52,10 +83,8 @@ export function withMintedCredentialReach(
   probe: KisFact | undefined,
   axes: ClaimAxes,
 ): ObtainedSettlement {
-  if (settled.kind === 'refused') return settled
-  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
-  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
-  const effect = probe === undefined ? null : mintedReachClaimOf(snapshot, probe, axes)
+  if (probe === undefined || !isOpenToUpgrade(snapshot, settled, probe)) return settled
+  const effect = mintedReachClaimOf(snapshot, probe, axes)
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 
@@ -72,7 +101,7 @@ const isOutranked = (
   gain.change === 'read_withdrawn' &&
   (settled.kind === 'obtained' ||
     credentialTakeoverEffectOf(snapshot, probe) !== null ||
-    mintedReachEffectOf(snapshot, probe) !== null)
+    issuedReachOf(snapshot, probe) !== null)
 
 /**
  * A withdrawal or an opened write is not credited beside a read of the actor's own that a write before the probe may have

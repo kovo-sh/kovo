@@ -1,7 +1,7 @@
 /**
  * The end of a merge-batch run (scripts/merge-batch.mjs), after its last group settled: catch-up push and hooks, the
- * detached post-merge review of the landed range, the waived red lock's proof, the FLAKY ledger, the red-base lock and the
- * drained-host probe. Landings stand whatever fails here.
+ * detached post-merge review of the landed range and of every older landing without one, the waived red lock's proof, the
+ * FLAKY ledger, the red-base lock and the drained-host probe. Landings stand whatever fails here.
  */
 import { join } from 'node:path'
 import { startDetachedProbe } from './gate-worker-health.mts'
@@ -17,6 +17,7 @@ import {
 } from './merge-batch-main-red.mts'
 import type { createLandingPublisher, HookDeps } from './merge-batch-publish.mts'
 import type { BatchOpts, Made, RunState, RunSummary } from './merge-batch-run-state.mts'
+import { reviewGaps } from './post-merge-review-gaps.mts'
 import { recordReviewSkipped, type ReviewRange, type StartResult } from './post-merge-review.mts'
 import { ledgerPath, reviewIdFor, type ReviewSkipReason } from './post-merge-review-ledger.mts'
 import { childAttempt, commitTerminalRows } from './post-merge-review-writer.mts'
@@ -161,6 +162,9 @@ export async function finishBatch(d: {
         : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content,
     ) // exact snapshot
   }
+  // After the own range has its row: what an earlier landing left without one (a killed batch, a path with no review).
+  if (!opts.dryRun && opts.opusReview)
+    reviewGaps(opts, range => startLandedReview(range, null, postMergeReview), say)
   // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
   const landedNames = state.order.filter(n => state.results.get(n)?.status === 'MERGED')
   try {

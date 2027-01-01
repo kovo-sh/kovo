@@ -138,19 +138,26 @@ describe('lossless wire body', () => {
     const view = (requestBody: string) =>
       requestBodyViewOf({ requestBody, requestJson: undefined, requestHeaders: {} })
     assert.deepEqual(view('{"t":"a","t":"b"}'), {
-      kind: 'json',
-      node: {
-        members: [
-          ['t', 'a'],
-          ['t', 'b'],
-        ],
+      kind: 'decoded',
+      body: {
+        format: 'json',
+        node: {
+          members: [
+            ['t', 'a'],
+            ['t', 'b'],
+          ],
+        },
+        folded: { t: 'b' },
       },
-      folded: { t: 'b' },
     })
     const escaped = String.raw`["a\"b\\c\/d\b\f\n\r\t\u00e9\ud83d\ude00"]`
     const parsed: unknown = JSON.parse(escaped)
-    assert.deepEqual(view(escaped), { kind: 'json', node: parsed, folded: parsed })
-    for (const text of ['{"t":"a",}', 't=a']) assert.deepEqual(view(text), { kind: 'opaque' }, text)
+    assert.deepEqual(view(escaped), {
+      kind: 'decoded',
+      body: { format: 'json', node: parsed, folded: parsed },
+    })
+    for (const text of ['{"t":"a",}', 't=a'])
+      assert.deepEqual(view(text), { kind: 'opaque_binary' }, text)
   })
 
   it('decodes a form body only under its declared media type', () => {
@@ -161,13 +168,16 @@ describe('lossless wire body', () => {
     })
     const form = body('application/x-www-form-urlencoded; charset=utf-8')
     assert.deepEqual(requestBodyViewOf(form), {
-      kind: 'form',
-      pairs: [
-        ['t', 'a'],
-        ['t', 'b'],
-      ],
-      folded: Object.assign(Object.create(null), { t: ['a', 'b'] }),
+      kind: 'decoded',
+      body: {
+        format: 'form',
+        pairs: [
+          ['t', 'a'],
+          ['t', 'b'],
+        ],
+        folded: Object.assign(Object.create(null), { t: ['a', 'b'] }),
+      },
     })
-    assert.deepEqual(requestBodyViewOf(body('text/plain')), { kind: 'opaque' })
+    assert.deepEqual(requestBodyViewOf(body('text/plain')), { kind: 'opaque_binary' })
   })
 })
