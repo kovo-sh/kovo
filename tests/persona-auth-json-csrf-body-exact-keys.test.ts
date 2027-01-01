@@ -68,7 +68,9 @@ function strictDeps(formEncoded: boolean, seenKeys: string[][]): PersonaAuthStra
       })
     },
     finishSession: (_sessionPath, session) => session,
-    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    browserHostSafety: async () => {
+      throw new Error('host safety not used')
+    },
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },
