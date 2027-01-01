@@ -431,22 +431,17 @@ export function writeSurfaceCheckpoint(
   options: FrontierStoreOptions,
   surface: RestorableSurface,
 ): void {
-  const store = new FrontierStore(options)
-  try {
-    store.put({
-      itemKey: CHECKPOINT_ITEM_KEY,
-      lane: CHECKPOINT_LANE,
-      origin: '',
-      classSig: CHECKPOINT_ITEM_KEY,
-      status: 'saved',
-      tieKey: CHECKPOINT_ITEM_KEY,
-      features: {},
-      payload: surfaceCheckpointOf(surface),
-      attempts: 0,
-    })
-  } finally {
-    store.close()
-  }
+  new FrontierStore(options).put({
+    itemKey: CHECKPOINT_ITEM_KEY,
+    lane: CHECKPOINT_LANE,
+    origin: '',
+    classSig: CHECKPOINT_ITEM_KEY,
+    status: 'saved',
+    tieKey: CHECKPOINT_ITEM_KEY,
+    features: {},
+    payload: surfaceCheckpointOf(surface),
+    attempts: 0,
+  })
 }
 
 /** The operations nothing was ever sent to, nor proved on. */
@@ -481,7 +476,13 @@ function readCheckpointRow(db: DatabaseSync, runId: string): SurfaceCheckpointRe
  * Only reads: a `FrontierStore` brings the table's schema up to date when it opens, which fails on a read-only database
  * an older Kovo wrote.
  */
-export function readSurfaceCheckpoint({ db, runId }: FrontierStoreOptions): SurfaceCheckpointRead {
+export function readSurfaceCheckpoint({
+  db,
+  runId,
+}: {
+  readonly db: DatabaseSync | string
+  readonly runId: string
+}): SurfaceCheckpointRead {
   if (typeof db !== 'string') return readCheckpointRow(db, runId)
   if (!existsSync(db)) return { kind: 'absent' }
   const own = new DatabaseSync(db, { readOnly: true })

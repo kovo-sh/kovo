@@ -2,10 +2,13 @@
  * recall-1118abaebb (Rung 1, real loopback, real prove host, real kernel): a document shared with a viewer of another
  * tenant passes every check a planted signed-value, cache or framing round makes, so none of those rounds confirms. Each
  * stands as an open policy (`effect_policy_open`) the Tier 2 review decides, whether the app checks access or forgets to;
- * the host reads the probe's parent as the prober first, and the store keeps no confirmed causal capsule.
+ * the host reads the probe's parent as the prober first, and the store keeps no confirmed causal capsule. The sealed
+ * lead names the viewer's own served probe, never a replay or refuter the host sent after it, so the review reads a live
+ * disclosure.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { wireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -72,6 +75,7 @@ const PLANT = `await kovo.control('plant', () => kovo.user('owner').fetch('/api/
 const ROUNDS = {
   crypto_scope_replay: {
     call: { oracle: 'cryptographic_scope_replay' },
+    probed: `/api/v1/docs/${DOC}/signed`,
     script: `
 await kovo.user('viewer').fetch('/api/v1/docs')
 const link = await kovo.control('sourceValidIssuance', () =>
@@ -87,6 +91,7 @@ await kovo.control('replayedAcceptance', () => read('${DOC}', pass))`,
   },
   cache_primed: {
     call: { oracle: 'parser_cache_differential', mode: 'cache_primed' },
+    probed: `/api/v1/docs/${DOC}/summary`,
     script: `
 const read = who => kovo.user(who).fetch('/api/v1/docs/${DOC}/summary')
 await kovo.control('lowBefore', () => read('viewer'))
@@ -98,6 +103,7 @@ await kovo.control('attackerProbe', () => read('viewer'))`,
   },
   framing_differential: {
     call: { oracle: 'parser_cache_differential', mode: 'parser_differential' },
+    probed: `/api/v1/docs/${DOC}/raw`,
     script: `
 const url = '/api/v1/docs/${DOC}/raw'
 const framed = () => kovo.user('viewer').fetch(url, { headers: { 'x-workspace': 'shared-with-me' } })
@@ -109,7 +115,7 @@ await kovo.control('differentialProbe', framed)`,
 } as const
 
 describe('a planted adapter round across a tenant line never confirms', () => {
-  for (const [adapter, { call, script }] of Object.entries(ROUNDS))
+  for (const [adapter, { call, probed, script }] of Object.entries(ROUNDS))
     for (const access of ['shared', 'leaky'] as const)
       it(`${adapter}, ${access}: an open policy, with the probe's parent read`, async t => {
         const wire: string[] = []
@@ -133,5 +139,11 @@ describe('a planted adapter round across a tenant line never confirms', () => {
         assert.ok(wire.includes(`viewer GET /api/v1/docs/${DOC}`), dump)
         assert.deepEqual(kis.failures, [])
         for (const row of kis.rows) assert.notEqual(kis.read(row)?.oracle, 'causal_authz', dump)
+        const lead = kis.rows.map(kis.read).find(s => s?.reasonCode === 'effect_policy_open')
+        assert.ok(lead, dump)
+        const probe = lead.facts.find(f => f.exchangeId === lead.claims.probe)
+        assert.ok(probe, dump)
+        assert.deepEqual([probe.actorPersona, probe.path, probe.status], ['viewer', probed, 200])
+        assert.equal(wireEffectOf(lead, probe)?.kind, 'disclosure')
       })
 })

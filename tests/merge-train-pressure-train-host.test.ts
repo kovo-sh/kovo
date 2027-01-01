@@ -125,6 +125,7 @@ const req = (stream: string): AdmitRequest => ({
   criticalReason: null,
   lease: [],
   repair: null,
+  held: false,
 })
 
 describe('merge-train-pressure CLI is host-local (never forwarded to the train host)', () => {
