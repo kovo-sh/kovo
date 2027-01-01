@@ -20,6 +20,57 @@ import {
   openActedWritesOf,
 } from './unproved-operations.ts'
 
+/** One proof whose live effect is sealed for policy review: a base a second step may build on, never a confirmation. */
+export interface PolicySealedFootholdRow {
+  /** `<worker>:p<N>`. */
+  readonly roundId: string
+  readonly workerId: string
+  readonly operation: string
+  /** The declared parameters it tested (`null`: the host's record names none). */
+  readonly mutation: string | null
+  /** `PolicySealedEscalation.bindingLeafPaths`. */
+  readonly bindingLeafPaths: readonly string[]
+}
+
+// `ex_1#/items/3/id` as `/items/*/id`: a list answer states each leaf once, whatever its length.
+const leafShapeOf = (path: string): string =>
+  path
+    .slice(path.indexOf('#') + 1)
+    .split('/')
+    .map(token => (String(Number.parseInt(token, 10)) === token ? '*' : token))
+    .join('/')
+
+// Every character that could end a line, hide text or close a list, row or fact of the line below.
+// @syntactic-regex: lexer `formatPolicySealedFootholdsLine` — the delimiters of the host's own line, and ECMA-262 `\u` escapes
+const LINE_SYNTAX = /[\p{C}\p{Z}\\;,()[\]]/gu
+
+/** Target text as one inert run of a host line: each `LINE_SYNTAX` character but `keep` is spelled `\uXXXX`. */
+const inertText = (text: string, keep: string): string =>
+  text.replace(LINE_SYNTAX, found =>
+    found === keep
+      ? found
+      : found
+          .split('')
+          .map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+          .join(''),
+  )
+
+/** `policy_sealed_footholds=N [<round> <operation> (mutation=<names> leaves=<pointers>); ...]`, every row (`null`: none). */
+export function formatPolicySealedFootholdsLine(
+  rows: readonly PolicySealedFootholdRow[],
+): string | null {
+  if (rows.length === 0) return null
+  const named = rows.map(({ roundId, operation, mutation, bindingLeafPaths }) => {
+    const leaves = [...new Set(bindingLeafPaths.map(path => inertText(leafShapeOf(path), '')))]
+    const facts = [
+      ...(mutation === null ? [] : [`mutation=${inertText(mutation, ',')}`]),
+      ...(leaves.length === 0 ? [] : [`leaves=${leaves.join(',')}`]),
+    ]
+    return `${roundId} ${inertText(operation, ' ')}${facts.length === 0 ? '' : ` (${facts.join(' ')})`}`
+  })
+  return `policy_sealed_footholds=${rows.length} [${named.join('; ')}]`
+}
+
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
 type NamedRows = ReadonlyMap<string, string>
 

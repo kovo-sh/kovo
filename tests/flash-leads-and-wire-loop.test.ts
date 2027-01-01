@@ -52,7 +52,7 @@ const tmp = (): string => {
 
 const newBoard = (): { board: SwarmBoard; counters: string[] } => {
   const counters: string[] = []
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   board.bindFactPlane({
     scrubber: { exactValues: 0, scrub: t => t },
     count: n => void counters.push(n),

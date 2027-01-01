@@ -434,9 +434,6 @@ export class SwarmBoard {
   private readonly ownLeadObservers = new Map<string, OwnLeadObserver>()
   private disposed = false
 
-  /** `_onTruncated` is never called: the board cuts no entry. Kept so existing callers still compile. */
-  constructor(_onTruncated: (omittedBytes: number) => void) {}
-
   /** Current head sequence number (0 = empty board). */
   get head(): number {
     return this.log.length

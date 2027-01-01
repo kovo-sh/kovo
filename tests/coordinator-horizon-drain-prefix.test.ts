@@ -126,7 +126,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
   }
   return new RootOrchestrator({
     cfg, // never spread: its `deadlineMs` is the horizon's live read
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: ROOT,
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

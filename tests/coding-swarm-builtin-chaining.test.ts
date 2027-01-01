@@ -235,7 +235,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       .description
     assert.equal(description.split('\n').filter(line => line === `  ${KOVO_BOARD_USAGE}`).length, 1)
     const r = runKovoBoardCommand(
-      new SwarmBoard(() => undefined),
+      new SwarmBoard(),
       'w1',
       ['list'],
       undefined,

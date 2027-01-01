@@ -114,7 +114,7 @@ function harness(
   share: ForbiddenShare = { forbidden: 0, sends: 0 },
   live: Partial<RootOrchestrationHost> = {},
 ) {
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},

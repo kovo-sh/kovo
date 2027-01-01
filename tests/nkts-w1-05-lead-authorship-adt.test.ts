@@ -57,7 +57,7 @@ function harness(t: TestContext) {
     emitted.push(lead)
     persist(lead)
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
     board,

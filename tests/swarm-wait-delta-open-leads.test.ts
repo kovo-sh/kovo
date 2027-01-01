@@ -23,7 +23,7 @@ import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 /** An idle pool (no running child) over a fresh board. */
 function idlePool() {
   const controller = new AbortController()
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const llm: SwarmLlmPort = {
     model: 'fixture',

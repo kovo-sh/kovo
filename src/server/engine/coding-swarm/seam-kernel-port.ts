@@ -513,7 +513,10 @@ export function createSeamKernelPort(
     } catch (err) {
       return persistFailed(receipt, err)
     }
-    if (ref && receipt.target.kind === 'chain_composite') st.bump('finding.chain_promoted')
+    // A proof with parents is counted once, where its lineage is checked (`seam-confirmed-escalation.ts`).
+    const isOwnChain =
+      receipt.target.kind === 'chain_composite' && !receipt.parentReceiptIds?.length
+    if (ref && isOwnChain) st.bump('finding.chain_promoted')
     if (ref) return { kind: 'persisted', ref }
     return {
       kind: 'refused',

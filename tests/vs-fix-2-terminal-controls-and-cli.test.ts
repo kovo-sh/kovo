@@ -170,7 +170,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'repo:svc',

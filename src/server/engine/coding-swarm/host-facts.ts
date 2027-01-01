@@ -22,6 +22,7 @@ export type RootFooterKey =
   | 'uncollected_reports'
   | 'proves_run'
   | 'confirmed'
+  | 'policy_sealed_footholds'
   | 'transport_error_unresolved'
   | 'reject_split'
   | 'status_403'
@@ -62,6 +63,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   uncollected_reports: 'settled reports not pushed to you yet',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
+  policy_sealed_footholds:
+    'proofs whose effect is sealed for policy review, never in confirmed and no --parent-receipt: <worker>:p<N> ' +
+    '<operation> (input tested, JSON paths of served ids and tokens); fork_from that worker for a next step',
   transport_error_unresolved: 'prove keys last settled by a transport failure',
   reject_split:
     'all unconfirmed proves by kind; policy_sealed: live effects sealed for policy review; ' +
