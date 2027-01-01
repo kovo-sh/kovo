@@ -155,7 +155,15 @@ test('Tier 1 trap cell: the real scan passes intake, reads the app source and is
   const probe = join(dir, 'probe')
   mkdirSync(probe)
   writeFileSync(join(probe, 'docker'), '#!/bin/sh\n[ "$1" = info ]\n', { mode: 0o755 })
-  Object.assign(process.env, host.env, { PATH: `${probe}${delimiter}${host.env['PATH']}` })
+  // The trap's source lies in this checkout, whose `origin` the scan's preflight reads too. A checkout made from a local
+  // path has one that it refuses, so the remote is named here.
+  const remote = {
+    ...{ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url' },
+    GIT_CONFIG_VALUE_0: 'https://git.example.test/example/orders-app.git',
+  }
+  Object.assign(process.env, host.env, remote, {
+    PATH: `${probe}${delimiter}${host.env['PATH']}`,
+  })
   const manifests = {
     'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
     'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },

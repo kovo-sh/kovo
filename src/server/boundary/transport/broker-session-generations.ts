@@ -11,13 +11,10 @@
  * Shared principal address: whether a hop's target names a shared scan persona's differentially attested own principal
  * id (`SharedPrincipalAddress`), read by the lane-isolation shield (`persona-round-lease.ts`).
  *
- * Session-end tripwire (`SessionEndTripwire`): the first persona response whose wire attests a session end
- * (`core/http/session-end-wire.ts`: an auth-cookie deletion or a `Clear-Site-Data` cookie clear) the caller did not
- * declare kills the jar generation it rode. Until a re-login heals it, every exchange of that persona session rode a dead
- * jar (`dead_jar`: never control evidence, it re-auths and retries); after the heal, an exchange sent before it is
- * `superseded_jar` and kills nothing. The response's route joins the run's wire-attested session-end routes (never a
- * login route, never an expired / refused answer's), which the read-only privileged guard refuses: no path vocabulary
- * decides it. Jars are keyed per upstream login (`personaLoginKey`).
+ * Session-end routes (`SessionEndRoutes`): the route of a persona response whose wire attests a session end
+ * (`core/http/session-end-wire.ts`: an auth-cookie deletion or a `Clear-Site-Data` cookie clear) the caller did not declare
+ * (never a login route, never an expired / refused answer's). The read-only privileged guard refuses them: no path
+ * vocabulary decides it. What such an answer does to the login it rode is the login's own state (`login-machine.ts`).
  */
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { sameSessionRoute } from '../../core/http/session-end-wire.ts'
@@ -130,94 +127,33 @@ export function mintSessionGeneration(input: {
 
 /**
  * Key of ONE upstream login of a persona session. An isolated session logs in per origin (`IsolatedSessionCache`), so
- * its key carries that `isolatedOrigin`: a re-mint, jar death or heal of origin A never touches origin B's login. The
+ * its key carries that `isolatedOrigin`: a re-mint, end or heal of origin A never touches origin B's login. The
  * shared session (`null`) is one login on every origin. The run-scoped `personaKey` prefix is kept for run disposal.
  */
 export function personaLoginKey(personaKey: string, isolatedOrigin: string | null): string {
   return isolatedOrigin === null ? personaKey : `${personaKey}\0${isolatedOrigin}`
 }
 
-/** Jar-generation liveness of one persona session after a wire-attested session end. */
-type JarGenerationLiveness =
-  | { readonly kind: 'dead'; readonly since: number }
-  | { readonly kind: 'healed'; readonly healedAt: number }
-
-/** How {@link SessionEndTripwire.classify} reads one persona exchange (module doc). */
-export type JarGenerationStanding =
-  | { readonly kind: 'live' }
-  | { readonly kind: 'dead_jar' }
-  | { readonly kind: 'superseded_jar' }
-
-/** One persona exchange through the tripwire: its jar generation's verdict, or `tripped` when its response ended it. */
-export type SessionEndObservation = JarGenerationStanding | { readonly kind: 'tripped' }
-
-export const SESSION_END_TRIPPED: SessionEndObservation = Object.freeze({ kind: 'tripped' })
-
-const LIVE_JAR: JarGenerationStanding = Object.freeze({ kind: 'live' })
-const DEAD_JAR: JarGenerationStanding = Object.freeze({ kind: 'dead_jar' })
-export const SUPERSEDED_JAR: JarGenerationStanding = Object.freeze({ kind: 'superseded_jar' })
-
-interface RunSessionEnds {
-  readonly routes: AuthCustodyRoute[]
-  /** `personaLoginKey` -> liveness of the jar generation a session end killed. */
-  readonly jars: Map<string, JarGenerationLiveness>
-}
-
-/** Run-scoped session-end tripwire of the broker (module doc); `disposeRun` drops a run's state. */
-export class SessionEndTripwire {
-  private readonly runs = new Map<string, RunSessionEnds>()
-
-  private run(runKey: string): RunSessionEnds {
-    let run = this.runs.get(runKey)
-    if (!run) this.runs.set(runKey, (run = { routes: [], jars: new Map() }))
-    return run
-  }
-
-  /** A persona exchange's response attested a session end at `at`: the jar generation of `loginKey` is dead. */
-  trip(runKey: string, loginKey: string, at: number): void {
-    this.run(runKey).jars.set(loginKey, { kind: 'dead', since: at })
-  }
+/** The run's wire-attested session-end routes (module doc); `disposeRun` drops a run's. */
+export class SessionEndRoutes {
+  private readonly byRun = new Map<string, AuthCustodyRoute[]>()
 
   /**
    * `route` ended a live session: it joins the run's session-end routes unless it is one of `loginRoutes` (a sign-in
    * page clearing a cookie is login).
    */
-  recordRoute(
-    runKey: string,
-    route: AuthCustodyRoute,
-    loginRoutes: readonly AuthCustodyRoute[],
-  ): void {
-    const run = this.run(runKey)
-    const known = [...run.routes, ...loginRoutes].some(other => sameSessionRoute(other, route))
-    if (!known) run.routes.push(Object.freeze({ ...route }))
+  record(runKey: string, route: AuthCustodyRoute, loginRoutes: readonly AuthCustodyRoute[]): void {
+    const routes = this.byRun.get(runKey) ?? []
+    const known = [...routes, ...loginRoutes].some(other => sameSessionRoute(other, route))
+    if (!known) this.byRun.set(runKey, [...routes, Object.freeze({ ...route })])
   }
 
-  /** The jar generation a persona exchange sent at `startedAt` rode. */
-  classify(runKey: string, loginKey: string, startedAt: number): JarGenerationStanding {
-    const jar = this.runs.get(runKey)?.jars.get(loginKey)
-    if (jar === undefined) return LIVE_JAR
-    if (jar.kind === 'dead') return DEAD_JAR
-    return startedAt < jar.healedAt ? SUPERSEDED_JAR : LIVE_JAR
-  }
-
-  /** When the persona session's jar generation died (`null` = not dead: never tripped, or healed). */
-  deadSince(runKey: string, loginKey: string): number | null {
-    const jar = this.runs.get(runKey)?.jars.get(loginKey)
-    return jar?.kind === 'dead' ? jar.since : null
-  }
-
-  /** A re-login minted the persona session's next generation at `healedAt`: a dead generation is healed. */
-  heal(runKey: string, loginKey: string, healedAt: number): void {
-    const jars = this.runs.get(runKey)?.jars
-    if (jars?.get(loginKey)?.kind === 'dead') jars.set(loginKey, { kind: 'healed', healedAt })
-  }
-
-  /** The run's session-end routes the tripwire recorded (first-seen order). */
-  routes(runKey: string): readonly AuthCustodyRoute[] {
-    return this.runs.get(runKey)?.routes ?? []
+  /** In first-seen order. */
+  of(runKey: string): readonly AuthCustodyRoute[] {
+    return this.byRun.get(runKey) ?? []
   }
 
   disposeRun(runKey: string): void {
-    this.runs.delete(runKey)
+    this.byRun.delete(runKey)
   }
 }

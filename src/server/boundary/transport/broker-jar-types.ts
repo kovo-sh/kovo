@@ -74,6 +74,12 @@ export interface ClearedCookieSlot {
   readonly path: string
 }
 
+/** A cleared slot, and the vault cookie the clearing answer took away: one of a later login was never cleared. */
+export interface ClearedCookie {
+  readonly slot: ClearedCookieSlot
+  readonly vaultWrite: JarVaultWrite
+}
+
 /** What a page open on the jar's session must change to observe the jar: slots to clear, then cookies to set. */
 export interface JarRotationDelta {
   readonly cleared: readonly ClearedCookieSlot[]
@@ -93,7 +99,7 @@ export interface SessionJar {
   scopeRevision: number
   cookies: Map<string, JarCookieEntry>
   /** Slots the server cleared, by jar key (a vault cookie the jar never held included); a page mirrors them. */
-  readonly cleared: Map<string, ClearedCookieSlot>
+  readonly cleared: Map<string, ClearedCookie>
   /** CSRF tokens this jar handle writes (a run-scoped jar handle's own per-worker sub-map). */
   csrfTokens: Map<string, StoredCsrfToken>
   /**
@@ -124,7 +130,7 @@ export interface SessionJar {
    * `bumpJarIncarnation` (`broker-jar-incarnation.ts`).
    */
   readonly lineage: JarLineageCell
-  /** Epoch ms when broker auto-reauth refreshed the owning persona's Vault credential. */
-  vaultRefreshedAt?: number
+  /** Names the login the jar pairs with: epoch ms when it replaced the one before (`0`: the jar saw no other). */
+  vaultRefreshedAt: number
   lastUsedAt: number
 }

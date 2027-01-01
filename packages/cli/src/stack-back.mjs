@@ -29,11 +29,11 @@ import { whyOldOff } from './nested-labs.mjs'
 import { labsInTheWay, leaveSandbox, whyNotNow } from './sandbox-folders.mjs'
 import { databaseWork, refusalBefore, stopFailedServer } from './server-refusal.mjs'
 import { healthyServer } from './server-pin.mjs'
-import { isUnproven, isUpdateOpen, serversOf, withStartOf } from './server-worked.mjs'
+import { isUnproven, isUpdateOpen, serversOf, withoutOwn, withStartOf } from './server-worked.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
-import { compose, dockerFailure, dockerTime, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
+import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
@@ -66,7 +66,9 @@ async function onDatabase(ctx, config, action) {
   const res = await compose(ctx, config, ['run', '--rm', '--no-deps', '-T', SERVER, 'node', PROGRAM, action])
   if (res.code !== 0) return { kind: 'failed', reason: dockerFailure("Kovo's look at its database", res).message }
   try {
-    return JSON.parse(String(res.stdout).trim().split('\n').at(-1) ?? '')
+    const said = JSON.parse(String(res.stdout).trim().split('\n').at(-1) ?? '')
+    // The image of an earlier Kovo has no word about an older copy.
+    return said.kind === 'database' ? { ...said, older: said.older ?? null } : said
   } catch {
     return { kind: 'failed', reason: "Kovo's look at its database gave no answer." }
   }
@@ -82,22 +84,26 @@ export async function beforeNewServer(ctx, config, say) {
   const before = readState(home)
   if (before.tag === undefined) return
   const healthy = await healthyServer(ctx, config)
-  if (isDeepStrictEqual(before.server?.pinned, config.pin)) {
+  const isHere = isDeepStrictEqual(before.server?.pinned, config.pin)
+  if (isHere) {
     // Nobody had waited for it.
     if (isUnproven(before) && healthy(config.pin)) newServerWorks(config)
     const { own } = serversHere(config, { kind: 'none' })
-    if (own === null || own.reads !== null || !isOpenIn({ own })) return
+    // Another version was tried since, and Docker never started it: its record goes. And the user can have put back another database by
+    // hand since a start that failed.
+    const isLast = !before.servers?.length || isDeepStrictEqual(before.servers.at(-1).pin, config.pin)
+    if (isLast && !isOpenIn({ own })) return
   }
   const look = await onDatabase(ctx, config, 'look')
   if (look.kind === 'failed') say(`[kovo] Kovo could not look at its database before the update: ${look.reason}`)
-  if (look.kind === 'database' && look.refusal !== null) {
+  // One that was here already says itself why it does not start.
+  if (!isHere && look.kind === 'database' && look.refusal !== null) {
     if (before.kovoImage && before.workerImage) writeAtomic(stackPaths(home).pin, renderPinFile(before))
     throw new CliError(look.refusal, { hint: 'Kovo changed nothing, and the server from before was left as it was.' })
   }
   // The server of this version makes a new database, so there is nothing to take back.
   if (look.kind === 'none') return void writeState(home, { worked: null, halfBack: null })
-  const now = await dockerTime(ctx, config)
-  const servers = withStartOf(before, config.pin, { look: look.kind === 'failed' ? null : look, now, healthy })
+  const servers = withStartOf(before, config.pin, { look: look.kind === 'failed' ? null : look, healthy })
   // `worked`: also when it had worked before another version ran. `formerServers`: an older Kovo that comes back takes no update for open.
   const formerServers = { byForm: {}, ...before.formerServers, from: null }
   writeState(home, { worked: null, halfBack: null, servers, formerServers })
@@ -199,11 +205,13 @@ const NOT_SEEN = 'Kovo could not see whether this update changed its database'
 /**
  * What gets the database back from here: `--back` itself and every place that names a way back go by this.
  * @typedef {{ kind: 'copy', copy: Copy, older: Copy | null } | { kind: 'as_it_is', older: Copy | null }
- *   | { kind: 'either', copy: Copy, older: Copy | null } | { kind: 'no_copy', older: Copy | null } | { kind: 'unknown' }} WayBack
+ *   | { kind: 'either', copy: Copy, older: Copy | null } | { kind: 'no_copy', damaged: Copy | null, older: Copy | null }
+ *   | { kind: 'unseen', damaged: Copy, older: Copy | null } | { kind: 'unknown' }} WayBack
  *   `copy`: this update changed the database, and the version before needs the copy from right before that; `as_it_is`: it did not, so the
  *   version before opens the database as it is; `either`: nothing tells, or no failed update of this version is under way; `no_copy`: the
- *   version before cannot open the database, and there is no copy for it; `unknown`: nobody saw the database. `older`: a copy that an
- *   update before this one left. To put it in place would take back both, with all that was done between them
+ *   version before cannot open the database, and there is no copy for it, or only a damaged one; `unseen`: nothing tells whether this
+ *   update changed the database, and the copy that could be its own is damaged; `unknown`: nobody saw the database. `older`: a copy that
+ *   an update before this one left. To put it in place would take back both, with all that was done between them
  * @param {StackConfig} config @param {Servers} servers @param {Look | Failed} look @returns {WayBack}
  */
 function wayBack(config, { own }, look) {
@@ -211,12 +219,29 @@ function wayBack(config, { own }, look) {
   const { form, copy, older } = look
   // The copy of this update is in its place already, so one that is there is from an update before it.
   if (isHalfBack(config, look)) return { kind: 'as_it_is', older: copy }
+  const before = own?.form ?? null
   // After an update that worked, whoever goes back is told what is lost, and which version needs no copy.
-  const before = isOpenIn({ own }) ? own.form : null
-  if (before === null) return copy === null ? { kind: 'as_it_is', older: null } : { kind: 'either', copy, older }
-  if (form <= before) return { kind: 'as_it_is', older: copy }
-  return copy?.form === before ? { kind: 'copy', copy, older } : { kind: 'no_copy', older: copy }
+  if (isReadable(copy) && (before === null || !isOpenIn({ own }))) return { kind: 'either', copy, older }
+  if (own !== null && before === null && copy !== null) return { kind: 'unseen', damaged: copy, older }
+  // A server changes the database to its own form only. Another one was put back by hand.
+  const isOther = own !== null && own.reads !== null && own.reads !== form
+  if (before === null || form <= before || isOther) return { kind: 'as_it_is', older: copy }
+  if (copy?.form !== before) return { kind: 'no_copy', damaged: null, older: copy }
+  return isReadable(copy) ? { kind: 'copy', copy, older } : { kind: 'no_copy', damaged: copy, older }
 }
+
+/**
+ * {@link wayBack} for who asks for it: when no other version opens the database as it is, the only way goes by the copy.
+ * @param {StackConfig} config @param {Servers} servers @param {Look | Failed} look @returns {WayBack}
+ */
+function wayAsked(config, servers, look) {
+  const way = wayBack(config, servers, look)
+  if (look.kind !== 'database' || way.kind !== 'as_it_is' || servers.own === null) return way
+  return isReadable(way.older) && isThisOne(config, servers, look.form) ? { kind: 'either', copy: way.older, older: look.older } : way
+}
+
+/** @param {Copy | null} copy @returns {copy is Copy} */
+const isReadable = copy => copy !== null && copy.since !== 'unknown'
 
 /** Is this the Kovo to go back to for this form? @param {StackConfig} config @param {Servers} servers */
 const isThisOne = (config, servers, form) => isDeepStrictEqual(servers.opens(form), config.pin)
@@ -230,11 +255,18 @@ const isThisOne = (config, servers, form) => isDeepStrictEqual(servers.opens(for
 function furtherBack(ctx, servers, form, older, how) {
   const to = servers.at(form)
   const pin = older ? servers.opens(older.form) : undefined
-  if (!older || pin === undefined || older.since === 'work' || (to.kind !== 'nobody' && to.first.known === 'worked')) return ''
+  if (!isReadable(older) || pin === undefined || older.since === 'work') return ''
+  if (to.kind !== 'nobody' && to.first.known === 'worked') return ''
   const name = to.kind === 'nobody' ? 'that version' : earlierKovo(ctx, to.first.pin).name
   return ` Only if ${name} does not work either, run ${how}: it asks first, then it puts back the copy of ${minute(older.madeAt)}, from ` +
     `before the update from ${earlierKovo(ctx, pin).name}. What was done in Kovo since then is lost to that version.`
 }
+
+/** @param {Extract<WayBack, { kind: 'unseen' }>} way */
+const notSeen = ({ damaged }) => `${NOT_SEEN}, and the copy of ${minute(damaged.madeAt)} is damaged`
+const GO_ON = 'If that version cannot open the database, go on with this one: nothing is lost with that.'
+
+const NO_OTHER = 'Kovo knows no other version that ran here and can open the database as it is'
 
 /** Can the Kovo to go back to read its files only once its machine is as it was then? */
 const needsFolders = async (ctx, config, servers, form) =>
@@ -281,8 +313,11 @@ async function installBefore(ctx, config, flags, servers, form) {
   const other = to.kind === 'nobody' ? null : to.kind === 'sure' ? to.last : to.instead
   if (other === null) return { text, fixes }
   const [first, second] = [to.first, other].map(({ pin }) => capital(earlierKovo(ctx, pin).name))
+  const unknown = other.reads === null
+    ? 'could not see whether it opens the database. If it does:'
+    : 'did not see whether it worked. If it did:'
   const when = to.kind === 'sure'
-    ? `${second} was started after that one, and Kovo did not see whether it worked. If it did:`
+    ? `${second} was started after that one, and Kovo ${unknown}`
     : `Kovo could not see whether ${first} or ${second} had the database last. If that version cannot open it:`
   return { text: `${text} ${when} ${(await installEarlier(ctx, config, flags, other.pin)).text} Nothing is lost with either.`, fixes }
 }
@@ -348,7 +383,7 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
     const keeps = further === '' ? '' : ` Nothing from before this update is lost with that.${further}`
     return takeBack("The update changed Kovo's database, so the version before cannot open it as it is. ", keeps)
   }
-  if (way.kind === 'no_copy') return new CliError(`${failure}. ${server} ${noCopy(way.older)}`, { hint: inspect })
+  if (way.kind === 'no_copy') return new CliError(`${failure}. ${server} ${noCopy(way)}`, { hint: inspect })
   if (look.kind !== 'database') {
     // `--back` looks once more, and asks before anything is lost.
     const { text } = await installBefore(ctx, config, flags, servers, servers.own.form)
@@ -356,8 +391,10 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
   }
 
   const { form } = look
-  const unchanged = `The update ${isStopped ? 'did not change' : 'has not changed'} Kovo's database${isStopped ? '' : ' so far'}`
-  const seen = way.kind === 'either' ? NOT_SEEN : unchanged
+  const isItself = isThisOne(config, servers, form)
+  const notYet = isStopped ? "did not change Kovo's database" : "has not changed Kovo's database so far"
+  const unchanged = `${servers.hadBefore(form) ? 'This start' : 'The update'} ${notYet}`
+  const seen = way.kind === 'either' ? NOT_SEEN : way.kind === 'unseen' ? notSeen(way) : unchanged
   if (await needsFolders(ctx, config, servers, form)) {
     return takeBack(`${seen}, but ${machineHere(ctx)} has to be made ready for the version before. `)
   }
@@ -369,15 +406,17 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
     return takeBack(`${seen}, but ${but}. `)
   }
   const { text, fixes } = await installBefore(ctx, config, flags, servers, form)
-  const further = way.kind === 'as_it_is' ? furtherBack(ctx, servers, form, way.older, twice) : ''
+  const further = way.kind === 'as_it_is' ? furtherBack(ctx, servers, form, way.older, isItself ? `\`${back}\`` : twice) : ''
   const held = labs.stay.map(lab => heldText(ctx, config.home, lab, back))
   const remediation = fixes.map(fix => next(fix.text, fix.command))
   const enough = labs.stay.length === 0 ? 'going back needs no more than the version before' : 'the version before can open it as it is'
-  const so = way.kind === 'as_it_is' && isStopped ? `, so ${enough}` : ''
+  const which = isItself ? `, and ${NO_OTHER}` : `, so ${enough}`
+  const so = way.kind === 'as_it_is' && isStopped ? which : ''
   const lost = way.kind === 'either'
     ? ` It asks first, then it puts back the copy of ${minute(way.copy.madeAt)}, and what was done in Kovo since then is lost.`
     : ''
-  const ifNot = so === '' ? [`If that version cannot open the database, run \`${back}\` with this one first.${lost}`] : []
+  const orBack = so === '' ? [`If that version cannot open the database, run \`${back}\` with this one first.${lost}`] : []
+  const ifNot = way.kind === 'unseen' ? [GO_ON] : orBack
   const message = [`${failure}.`, server, `${seen}${so}.`, `${text}${further}`, ...ifNot, ...held].join(' ')
   return new CliError(message, { hint: inspect, remediation })
 }
@@ -389,11 +428,15 @@ const sameCommand = (ctx, command, flags) => kovoCommand([command, ...Object.ent
 /** @param {object} ctx @param {{ dir?: string }} flags */
 const backCommand = (ctx, flags) => kovoCommand(['upgrade', '--back', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
 
-const NO_COPY = "The update changed Kovo's database, so the version before cannot open it, and there is no copy from before the update. " +
-  'Nothing in the database is lost: go on with this version, or with a newer one.'
-
-/** @param {Copy | null} older */
-const noCopy = older => `${NO_COPY}${older ? ` The copy of ${minute(older.madeAt)} is from an update before it.` : ''}`
+/** @param {Extract<WayBack, { kind: 'no_copy' }>} way */
+function noCopy({ damaged, older }) {
+  const copy = damaged !== null
+    ? `the copy of ${minute(damaged.madeAt)}, from before the update, is damaged`
+    : `there is no copy ${older === null ? 'from before the update' : 'for that version'}`
+  const other = older === null ? '' : ` The copy of ${minute(older.madeAt)} is for a version before that one.`
+  return `The update changed Kovo's database, so the version before cannot open it, and ${copy}. ` +
+    `Nothing in the database is lost: go on with this version, or with a newer one.${other}`
+}
 
 /** @param {number} at milliseconds since 1970 */
 const minute = at => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
@@ -414,8 +457,8 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const look = await onDatabase(ctx, config, 'look')
   if (look.kind === 'failed') throw new CliError(did === STOPPED_LATE ? `${look.reason} Kovo ${did}.` : look.reason)
   const servers = serversHere(config, look)
-  const way = wayBack(config, servers, look)
-  if (way.kind === 'no_copy') throw new CliError(`Kovo ${did}. ${noCopy(way.older)}`)
+  const way = wayAsked(config, servers, look)
+  if (way.kind === 'no_copy') throw new CliError(`Kovo ${did}. ${noCopy(way)}`)
   const copy = way.kind === 'copy' || way.kind === 'either' ? way.copy : null
   const older = way.kind === 'unknown' ? null : way.older
   const opens = look.kind === 'database' && (await needsFolders(ctx, config, servers, (copy ?? look).form))
@@ -437,7 +480,9 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     const isOpen = look.kind === 'database' && isOpenIn(servers) && !(await checkHealth(ctx, config)).ok
     const isBefore = look.kind === 'database' && (servers.own !== null || servers.opens(look.form) !== undefined)
     const { text } = isBefore ? await installBefore(ctx, config, flags, servers, look.form) : { text: '' }
-    const earlier = text === '' ? '' : ` The version before can open the database as it is. ${text}`
+    const isItself = look.kind === 'database' && isThisOne(config, servers, look.form)
+    const which = isItself ? ` ${capital(NO_OTHER)}.` : way.kind === 'unseen' ? '' : ' The version before can open the database as it is.'
+    const earlier = text === '' ? '' : `${which} ${text}${way.kind === 'unseen' ? ` ${GO_ON}` : ''}`
     if (isOpen) {
       try {
         await refuseWhileScanning(ctx, config, flags, stopping)
@@ -453,9 +498,11 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     const further = isOpen ? furtherBack(ctx, servers, look.form, older, `\`${again}\` once more`) : ''
     // This update is taken back with that, so the next call is about the one before.
     if (further !== '') noServerNow(config, null)
-    const has = !older
+    const has = way.kind === 'unseen' ? notSeen(way) : !older
       ? 'There is no copy of an older database to go back to'
-      : `There is no copy from this update to go back to, and the one of ${minute(older.madeAt)} is from an update before it`
+      : look.kind === 'database' && servers.hadBefore(look.form)
+        ? `This start did not change Kovo's database, and the copy of ${minute(older.madeAt)} is from before this version had it so`
+        : `There is no copy from this update to go back to, and the one of ${minute(older.madeAt)} is from an update before it`
     const none = `${has}, so Kovo ${isOpen ? 'only stopped its server' : did}.${earlier}${further}`
     throw new CliError([none, ...labs.stay.map(lab => heldText(ctx, home, lab, again))].join(' '))
   }
@@ -481,8 +528,13 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const before = earlier === undefined ? 'before the update' : `before the update from ${earlierKovo(ctx, earlier).name}`
   const isUnseen = way.kind === 'either' && servers.own?.form === null
   const needsNone = last !== undefined && !isDeepStrictEqual(last, config.pin)
+  // This version had it in this form before its last start, and may have changed it in an earlier one.
+  const isItself = isThisOne(config, servers, look.form)
+  // The version before had it in this form, and nobody saw which one that was.
+  const isSame = way.kind === 'either' && !needsNone && !isItself && servers.own?.form === look.form
   // The way that loses nothing comes first. Who has taken this update back already, and asks once more, means the copy.
-  const first = !opens && !labs.due && (isUnseen || (needsNone && servers.own !== null))
+  const isFirst = (isUnseen && !isItself) || isSame || (needsNone && servers.own !== null)
+  const first = !opens && !labs.due && isFirst
     ? await installBefore(ctx, config, flags, servers, look.form)
     : { text: '', fixes: [] }
   const other = needsNone && (!isUnseen || first.text === '')
@@ -490,14 +542,19 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     : ''
   const tryFirst = first.text === '' ? '' : ` First try the version before: nothing is lost with that. ${first.text} ` +
     'Only if that version cannot open the database, go back with this one.'
-  const unseen = isUnseen ? `${NOT_SEEN}.${tryFirst} ` : ''
-  const lost = `${unseen}This puts Kovo's database back as it was on ${minute(copy.madeAt)}, ${before}. What was done in Kovo since ` +
+  const unseen = isUnseen || isSame ? `${isSame ? "This update did not change Kovo's database" : NOT_SEEN}.${tryFirst} ` : ''
+  // Nobody saw this version work, and it may have: then going on with it loses nothing.
+  const hasServed = first.text === '' && isOpenIn(servers) && (copy.since === 'work' || copy.since === 'served')
+  const goOn = kovoCommand(['up', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
+  const firstFixes = hasServed ? [{ text: 'Start this version again', command: goOn }] : first.fixes
+  const going = hasServed ? `A server of Kovo has run since then, and going on with this version loses nothing: \`${goOn}\`. ` : ''
+  const lost = `${unseen}This puts Kovo's database back as it was on ${minute(copy.madeAt)}, ${before}. ${going}What was done in Kovo since ` +
     `then is lost to the older version: scans, findings, accounts, settings and model keys.${other}${files}`
   if (asks) {
     // A server that does not work, or is stopped for the way back already, starts no lab: then they are only named.
     const named = settle ?? { text: labs.stay.map(lab => heldText(ctx, home, lab, again)).join(' '), fixes: [] }
     const text = named.text === '' ? lost : `${lost} ${named.text}`
-    if (!(await saidYes(ctx, flags, emit, overrides, { text, fixes: [...named.fixes, ...first.fixes] }, did))) return 0
+    if (!(await saidYes(ctx, flags, emit, overrides, { text, fixes: [...named.fixes, ...firstFixes] }, did))) return 0
   }
 
   say('[kovo] Stopping the Kovo server ...')
@@ -509,7 +566,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
       hint: 'To start this version again, run `kovo up`.',
     })
   }
-  noServerNow(config, back.form)
+  noServerNow(config, back.form, back.form)
   const kept = { kept: back.kept, madeAt: copy.madeAt }
   return leaveToEarlier(ctx, config, flags, emit, servers, { form: back.form, copy: kept, older, opens, files })
 }
@@ -605,10 +662,11 @@ function labsNotReady(flags, again, what) {
 /**
  * The update is taken back, so its record goes, and the next start is a new server's for this database, whichever it is.
  * @param {StackConfig} config @param {number | null} halfBack the form of the database while the sandbox is still to be left; null: it is not
+ * @param {number | null} [copied] the form of the copy that took the place of the database
  */
-function noServerNow(config, halfBack) {
-  const { own, runs } = serversHere(config, { kind: 'none' })
-  writeState(config.home, { server: null, halfBack, refusal: null, servers: runs.filter(run => run !== own) })
+function noServerNow(config, halfBack, copied = null) {
+  const servers = withoutOwn(serversHere(config, { kind: 'none' }), copied)
+  writeState(config.home, { server: null, halfBack, refusal: null, servers })
 }
 
 /**

@@ -3,7 +3,7 @@
  */
 import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { EnvironmentMode, ScopeHook, ScopeSurface } from '../../core/scope/policy.ts'
+import type { EnvironmentMode, ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
@@ -52,7 +52,6 @@ export type AdmissionReasonCode =
   | 'asset_origin_active_probe'
   | 'readonly_environment'
   | 'staging_denylist'
-  | 'staging_untagged_mutation'
   | 'explicit_denylist'
   | 'destructive_payload'
   | 'webshell_signature'
@@ -118,7 +117,6 @@ export interface AdmissionRequest {
   execMints?: readonly RuntimeHostExecMint[] | undefined
   personaHandle?: string | null | undefined
   authMutation?: BrokerAuthMutation | undefined
-  scopeHook?: ScopeHook | null | undefined
   surface?: ScopeSurface | undefined
   redirectHop?: boolean | undefined
   isRaceBurst?: boolean | undefined

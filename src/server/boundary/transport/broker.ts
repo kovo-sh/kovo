@@ -35,11 +35,8 @@ import type {
 import { type PersonaAuthCounters, type QuiesceHopGrant, quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
-  type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT, EXTERNAL_ORIGIN_MAX_RPS_CAP, isLoopbackOrigin, LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
-  LOOPBACK_ORIGIN_MAX_RPS_CAP, normalizeIpBucketKey, resolveBrokerPerOriginConcurrencyCap,
-  resolveBrokerPerOriginRpsCap, resolveExternalApexBucketKey, resolveExternalApexRpsCap,
-  resolveExternalIpConcurrencyCap, resolveExternalIpRpsCap, type TargetClass,
+  LOOPBACK_ORIGIN_MAX_IN_FLIGHT, LOOPBACK_ORIGIN_MAX_RPS_CAP,
+  resolveBrokerPerOriginConcurrencyCap, resolveBrokerPerOriginRpsCap,
 } from '../../target-load-policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { RequestAdmissionEngine, type StateChangeDecision } from './request-admission.ts'
@@ -119,12 +116,6 @@ export type Grant = {
   /** Optional live getter for dynamic mid-run RPS updates (survives `{ ...grant }` spreads). */
   getMaxRpsPerOrigin?: () => number
   allowLocalLab?: boolean
-  /**
-   * R2-16: Optional per-grant `TargetClass` override (`'external' | 'loopback' | 'local_lab'`)
-   * forcing load-policy caps (e.g. external caps on loopback fixtures without toggling env-wide
-   * `KOVO_ALLOW_LOCAL_LAB`). Takes precedence over `BrokerOptions.targetClassOverride`.
-   */
-  targetClassOverride?: TargetClass
   personas?: ReadonlyMap<string, ResolvedPersona>
   secrets?: readonly NamedSecret[]
   sandboxWriteAllowlist?: ApprovedEndpointPattern[]
@@ -232,18 +223,7 @@ export type BrokerOptions = {
   admissionEngine?: RequestAdmissionEngine
   /** R2-H-19: TTL in ms for per-origin batch/race burst owner locks (defaults to 60_000 ms). */
   batchLockTtlMs?: number
-  /** Optional override for the shared external registrable-apex RPS safety ceiling (defaults to `KOVO_EXTERNAL_APEX_MAX_RPS` or `EXTERNAL_APEX_MAX_RPS_CAP`). */
-  externalApexMaxRps?: number
-  /** R2-16: Optional override for the shared external per-IP aggregate RPS ceiling (defaults to `KOVO_EXTERNAL_IP_MAX_RPS` or 45). */
-  externalIpMaxRps?: number
-  /** R2-16: Optional override for the shared external per-IP aggregate concurrent in-flight ceiling (defaults to `KOVO_EXTERNAL_IP_MAX_IN_FLIGHT` or 8). */
-  externalIpMaxInFlight?: number
-  /**
-   * R2-16: Optional `TargetClass` override (`'external' | 'loopback' | 'local_lab'`) forcing
-   * load-policy enforcement (e.g. external caps on loopback fixtures without toggling env-wide flags).
-   */
-  targetClassOverride?: TargetClass
-  /** R2-16: Structured throttle / breaker / aggregate-cap telemetry callback. */
+  /** R2-16: Structured throttle / breaker telemetry callback. */
   onLoadEvent?: (event: BrokerLoadEvent) => void
   /** C14: opt-in run-scoped pre-dial wire budget + tarpit quarantine (`origin-budget-breaker.ts`); runless calls are exempt. */
   originBudgetBreaker?: OriginBudgetBreakerConfig
@@ -319,10 +299,6 @@ function collectSecrets(req: BrokerHttpRequest, grant: Grant): NamedSecret[] {
 }
 
 export {
-  EXTERNAL_APEX_MAX_RPS_CAP,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
-  EXTERNAL_ORIGIN_MAX_RPS_CAP,
-  isLoopbackOrigin,
   LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
 }
@@ -395,11 +371,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     signal: AbortSignal,
     bypassConcurrency = false,
     routeTemplate?: RouteScope,
-    localLab = false,
     runKey?: string,
     slotOptions?: {
-      resolvedIp?: string | undefined
-      targetClassOverride?: TargetClass | undefined
       storage?: SecondOrderStore | undefined
       /** Max admission wait: a Retry-After longer than this fails fast with `BrokerThrottled` instead of sleeping. */
       admissionBudgetMs?: number
@@ -410,32 +383,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     },
   ): Promise<() => void> {
     const lane = slotOptions?.lane ?? origin
-    const targetClassOverride = slotOptions?.targetClassOverride ?? this.options.targetClassOverride
-    const targetClass = classifyTargetClass(origin, {
-      allowLocalLab: localLab,
-      ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-    })
-    const inFlightCap = resolveBrokerPerOriginConcurrencyCap(origin, localLab, process.env, targetClassOverride)
+    const inFlightCap = resolveBrokerPerOriginConcurrencyCap(process.env)
     const readConfiguredRps = () =>
-      resolveBrokerPerOriginRpsCap(
-        origin,
-        typeof maxRps === 'function' ? maxRps() : maxRps,
-        localLab,
-        targetClassOverride,
-      )
-    const apexKey = resolveExternalApexBucketKey(origin, localLab, targetClassOverride)
-    let fallbackHostIp: string | null = null
-    if (!slotOptions?.resolvedIp && targetClass === 'external') {
-      try {
-        fallbackHostIp = new URL(origin).hostname
-      } catch { /* ignore invalid origin */ }
-    }
-    const ipKey = targetClass === 'external'
-      ? normalizeIpBucketKey(slotOptions?.resolvedIp ?? fallbackHostIp)
-      : null
-    const readApexRps = () => resolveExternalApexRpsCap(process.env, this.options.externalApexMaxRps)
-    const readIpRps = () => resolveExternalIpRpsCap(process.env, this.options.externalIpMaxRps)
-    const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
+      resolveBrokerPerOriginRpsCap(typeof maxRps === 'function' ? maxRps() : maxRps)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
     const state = this.health(lane, readConfiguredRps())
@@ -452,85 +402,37 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
       refillTokenBucket(state, rps, now)
 
-      const apexRps = apexKey ? readApexRps() : 0
-      const apexBucket = apexKey ? this.acquireAggregateBucket('apex', apexKey, apexRps, now, runKey) : undefined
-      const ipRps = ipKey ? readIpRps() : 0
-      const ipInFlightCap = ipKey ? readIpInFlightCap() : 0
-      const ipBucket = ipKey ? this.acquireAggregateBucket('ip', ipKey, ipRps, now, runKey) : undefined
-
       const retryAfterWait =
         slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
       if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
-      const apexTokensOk = !apexBucket || apexBucket.tokens >= 1
-      const ipTokensOk = !ipBucket || ipBucket.tokens >= 1
-      const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
-      const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
+      const admissible = retryAfterWait <= 0 && concurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, lane, state.tokens, inFlightCap))) {
-        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
+        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage)
         const wire = acquireOriginWirePermit(
           telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
         )
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
-        if (apexBucket) apexBucket.tokens -= 1
-        if (ipBucket) {
-          ipBucket.tokens -= 1
-          ipBucket.inFlight += 1
-        }
         state.inFlight += 1
         let released = false
         return () => {
           if (released) return
           released = true
           state.inFlight = Math.max(0, state.inFlight - 1)
-          if (ipBucket) ipBucket.inFlight = Math.max(0, ipBucket.inFlight - 1)
           wire.settle()
           settleHalfOpenProbe()
         }
       }
 
       let waitMs = 40
-      let aggregateWaitKind: AggregateBucketKind | null = null
-      let aggregateWaitKey: string | null = null
       if (retryAfterWait > 0) {
         waitMs = Math.min(1_000, Math.max(50, retryAfterWait))
       } else {
-        const tokenWait = Math.max(
-          computeTokenWaitMs(state.tokens, rps),
-          apexBucket ? computeTokenWaitMs(apexBucket.tokens, apexRps) : 0,
-          ipBucket ? computeTokenWaitMs(ipBucket.tokens, ipRps) : 0,
-        )
+        const tokenWait = computeTokenWaitMs(state.tokens, rps)
         if (tokenWait > 0) waitMs = tokenWait
-        if (ipBucket && (!ipTokensOk || !ipConcurrencyOk)) {
-          aggregateWaitKind = 'ip'
-          aggregateWaitKey = ipKey
-        } else if (apexBucket && !apexTokensOk) {
-          aggregateWaitKind = 'apex'
-          aggregateWaitKey = apexKey
-        }
-      }
-      if (aggregateWaitKind && aggregateWaitKey) {
-        const dedupeKey = `${aggregateWaitKind}:${aggregateWaitKey}`
-        const lastEmitted = this.lastAggregateWaitEventAt.get(dedupeKey) ?? -Infinity
-        if (now - lastEmitted >= 500) {
-          this.lastAggregateWaitEventAt.set(dedupeKey, now)
-          this.emitLoadEvent(
-            {
-              kind: 'broker.aggregate_cap_wait',
-              runId: telemetryRunId,
-              origin,
-              targetClass,
-              bucketKind: aggregateWaitKind,
-              bucketKey: aggregateWaitKey,
-              waitMs,
-              reason: `Pacing request for ${origin} against shared external ${aggregateWaitKind} bucket "${aggregateWaitKey}" (${waitMs}ms).`,
-            },
-            slotOptions?.storage,
-          )
-        }
       }
       await new Promise<void>((resolve, reject) => {
         const settle = (): void => {

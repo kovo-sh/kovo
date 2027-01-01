@@ -245,13 +245,14 @@ class MinimalCodingWorker {
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.rt.hostRuntime.wallNow
     this.leads = new SourceLeadEmitter({ ...o, plane: this.scratch.shared })
+    const openedMs = this.now()
     this.shellExec = new SessionShell({
       scratch: this.scratch,
       outputsDir: this.outputsDir,
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: settleDeadlineMs(this.deadlineMs() ?? undefined, this.now()), // a relayed proof round may still be settling
+      deadlineMs: () => settleDeadlineMs(this.deadlineMs() ?? undefined, openedMs), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })

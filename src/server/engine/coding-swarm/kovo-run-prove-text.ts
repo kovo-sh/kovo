@@ -242,6 +242,8 @@ export interface ProveJsonV2 {
   readonly disposition: ProveDispositionKind
   /** Whom the verdict settles its operation for (`actor`, `claim`: the route stays open for the rest). */
   readonly scope: ProveDispositionScope
+  /** Why no Tier 1 claim accepts this shape (`null`: none ruled out); the plain text says it in `diagnosis:`. */
+  readonly tier1Reach: ProveDisposition['tier1Reach']
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
@@ -417,6 +419,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     header: formatProveHeader(header),
     disposition: d.kind,
     scope: d.scope,
+    tier1Reach: d.tier1Reach,
     reasonCode: d.reasonCode,
     operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,

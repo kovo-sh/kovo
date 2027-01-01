@@ -143,7 +143,7 @@ function sessionShell(scratchDir: string) {
     toolOutputMaxBytes: 32_768,
     health: new WorkerShellHealth(tally, 'w1'),
     signal: new AbortController().signal,
-    deadlineMs: undefined,
+    deadlineMs: () => undefined,
     now: () => 0,
     counter: () => undefined,
   })

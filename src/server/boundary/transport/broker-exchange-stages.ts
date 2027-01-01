@@ -11,15 +11,9 @@ import { type CanonicalOrigin, requireCanonicalOrigin } from '../../core/ports/f
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
-import { classifyTargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
-import {
-  personaLoginKey,
-  SESSION_END_TRIPPED,
-  SessionEndTripwire,
-  type SessionEndObservation,
-  SUPERSEDED_JAR,
-} from './broker-session-generations.ts'
+import { personaLoginKey, SessionEndRoutes } from './broker-session-generations.ts'
+import { clearedAtIn, On, type RiddenLogin, riddenLoginOf } from './login-machine.ts'
 import type { CustodyExchange, RunPersonaCustodyBinding } from './persona-auth-custody-types.ts'
 import { type CustodyHost, readFirstHop } from './persona-custody-host.ts'
 import type { PersonaPoolRotation } from '../auth/persona-auth-types.ts'
@@ -107,7 +101,7 @@ export type {
   VaultHeaderNames,
 } from './broker-exchange-hop-custody.ts'
 
-/** The expiry a dead jar generation reads as (`SessionEndTripwire`): the persona re-auths and the hop retries once. */
+/** The expiry a login in doubt reads as (`login-machine.ts`): the persona re-auths and the hop retries once. */
 const SESSION_END_EXPIRY: SessionExpirySignal = Object.freeze({
   expired: true,
   reason: 'session_end_wire',
@@ -138,11 +132,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   ): Promise<Pick<WireRequest, 'address' | 'admitted'>> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
     const chosenAddress = preferredPinnedAddress(s.addresses)
-    const targetClassOverride = this.resolveTargetClassOverride(grant)
-    s.hopTargetClass = classifyTargetClass(s.url.origin, {
-      allowLocalLab: s.localLab,
-      ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-    })
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
     const personaHandle = s.includePersona ? (s.personaHandle ?? null) : null
@@ -186,11 +175,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         s.deadline,
         lease.slot.bypassConcurrency,
         s.hopRouteTemplate,
-        s.localLab,
         scopeRunKey,
         {
-          resolvedIp: chosenAddress.address,
-          targetClassOverride,
           storage: grant.storage,
           admissionBudgetMs: s.timeoutMs,
           rawRateLimitProbe: req.rawRateLimitProbe === true,
@@ -368,7 +354,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         ...{ personaCookieRaw: headerCI(personaHeaders, 'cookie'), persona, login },
         ...{ url: new URL(pathAndQuery, origin), isCrossSiteHop: false, activeMethod: 'GET' },
         jarCookies: [...jar.cookies.values()],
-        jarVaultRefreshedAtMs: jar.vaultRefreshedAt ?? 0,
+        jarVaultRefreshedAtMs: jar.vaultRefreshedAt,
       })
       const { mergedCookies, jarCookieNames } = merged.binding
       const hop = {
@@ -447,7 +433,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       probeClass: req.probeClass,
       rawRateLimitProbe: req.rawRateLimitProbe === true,
       runId: s.telemetryRunId,
-      targetClass: s.hopTargetClass,
       storage: grant.storage,
       lane: s.admissionLane,
     })
@@ -470,8 +455,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return this.personaKeeper
   }
 
-  /** Run-scoped session-end tripwire: dead jar generations + wire-attested session-end routes. */
-  private readonly sessionEnds = new SessionEndTripwire()
+  private readonly sessionEnds = new SessionEndRoutes()
 
   /** Also syncs the run's shared-session state to every new login of the pool, whoever asked for it (the timer included). */
   override bindRunPersonaCustody(runId: string, binding: RunPersonaCustodyBinding): () => void {
@@ -490,7 +474,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     }
   }
 
-  /** ONE new pool login: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
+  /** ONE new pool login: the custody takes it over, and the jars drop the replaced login's cookies. */
   private syncPoolRotation(runKey: string, rotation: PersonaPoolRotation): void {
     const { handle, generation, session, trigger } = rotation
     const personaKey = personaSessionKeeperKey(runKey, handle, null)
@@ -499,7 +483,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       this.options.storage?.event(runKey === 'default' ? null : runKey, kind, message, detail)
     }
     const jars = this.clearRotatedPersonaJars(runKey, handle, session)
-    this.sessionEnds.heal(runKey, personaLoginKey(personaKey, null), this.now())
     const now = () => this.now()
     this.authCustody.noteRotated({ runKey, handle, personaKey }, generation, { event, now })
     // The run reports its sign-ins itself (`persona.authenticated`); this event counts renewals.
@@ -656,14 +639,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       : read
     const loginKey = personaLoginKey(exchange.personaKey, shared ? null : s.initialOrigin)
     const jar = this.observeSessionEnd(s, req, grant, exchange, loginKey, classified.expired)
-    if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
+    if (jar !== 'live') s.evidenceInvalid = 'stale_generation'
     s.readsSignedOut = classified.expired
-    sessionWindows.noteWireEnd({ ...answered, isExpired: classified.expired }, jar.kind)
+    sessionWindows.noteWireEnd({ ...answered, isExpired: classified.expired }, jar)
     // The session was dead before this response (a session end this response itself attests is its own old login's).
-    const killedBefore =
-      jar.kind === 'dead_jar' ? this.sessionEnds.deadSince(runKey, loginKey) : null
+    const { lifecycle } = this.authCustody
+    const killedBefore = jar === 'dead_jar' ? clearedAtIn(lifecycle.state(loginKey)) : null
     const forced =
-      jar.kind === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
+      jar === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
     const forkLogin: PersonaSessionSentinel['forkLogin'] =
       req.forkDial === undefined
         ? null
@@ -686,7 +669,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           ? null
           : (this.authCustody.leases.lease(s.personaLease.id) ?? s.personaLease),
       callerSignal: s.signal,
-      sessionEnded: jar.kind === 'dead_jar' || jar.kind === 'tripped',
+      sessionEnded: jar === 'dead_jar' || jar === 'tripped',
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
       // Recovery re-executes the ORIGINAL request: a write the target already answered with a redirect may have been
@@ -694,7 +677,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       autoReauth:
         !s.signal?.aborted && // nobody waits for the answer (`askedBy`)
         !(ctx.hop.index > 0 && this.isMutatingMethod(req.method, req.body)) &&
-        (jar.kind !== 'tripped' || classified.expired) &&
+        (jar !== 'tripped' || classified.expired) &&
         req.disableAutoReauth !== true &&
         !reauthAttempted &&
         !req.authMutation &&
@@ -724,12 +707,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
               prepared: s.prepared, // request-time `servedGeneration` = the 401's re-auth dedup baseline
               urlOrigin: s.url.origin,
             })
-            // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
-            if (settled.kind === 'recovered' && settled.credential === 'rotated') {
-              this.sessionEnds.heal(runKey, loginKey, this.now())
-              // The custody renews a shared login itself; an isolated one is minted for this origin only.
-              if (!shared) sessionWindows.renewedOn(exchange.personaKey, s.initialOrigin)
-            }
+            // A shared login is announced by the pool, or by the sentinel for an account without one.
+            if (!shared && settled.kind === 'recovered' && settled.credential === 'rotated')
+              this.authCustody.noteIsolatedRotated(loginKey, this.now())
             return settled
           },
       initialOrigin: s.initialOrigin,
@@ -748,12 +728,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
     if (evidence === 'session_doubt') s.sessionDoubt = true
-    // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
-    const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
-    const supersedes = (since: number) =>
-      this.authCustody.supersedingGeneration({ personaKey: exchange.personaKey, startedAt: since })
-    if (recovery?.kind === 'recovered' && deadSince !== null && supersedes(deadSince) !== null)
-      this.sessionEnds.heal(runKey, loginKey, this.now())
+    if (recovery?.kind === 'recovered') lifecycle.send(loginKey, On.Retried({ at: this.now() }))
     // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.
     const current = recovery?.kind === 'recovered' && !recovery.rebuilt && shared && persona
     const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
@@ -814,9 +789,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   }
 
   /**
-   * Session-end tripwire of one persona exchange (`SessionEndTripwire`): an undeclared response whose wire attests a
-   * session end (`sessionEndWireOf`: a carried session cookie cleared, or `Clear-Site-Data` cookies) kills the jar
-   * generation it rode and records its route; a declared revocation (`allowSessionDestructive`) is the caller's own.
+   * Session-end tripwire of one persona exchange (`login-machine.ts`): an undeclared response whose wire attests a
+   * session end (`sessionEndWireOf`: a carried session cookie cleared, or `Clear-Site-Data` cookies) puts the
+   * login it rode in doubt and records its route; a declared revocation (`allowSessionDestructive`) is the caller's own.
    * Only a LIVE jar can die (a late answer to a replaced login never re-kills its successor), and only on its own
    * credential: a mutated or caller-set credential's rejection is the probe's evidence. An `expired` or `>= 400` answer
    * clears the cookie of a session that had already ended, so its route is an ordinary one and is never recorded.
@@ -828,21 +803,22 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     x: CustodyExchange,
     loginKey: string,
     expired: boolean,
-  ): SessionEndObservation {
-    const jar = this.sessionEnds.classify(x.runKey, loginKey, x.startedAt)
-    if (jar.kind !== 'live' || req.allowSessionDestructive === true) return jar
+  ): RiddenLogin | 'tripped' {
+    const { lifecycle } = this.authCustody
+    const jar = riddenLoginOf(lifecycle.state(loginKey), x.startedAt)
+    if (jar !== 'live' || req.allowSessionDestructive === true) return jar
     if (req.authMutation || !vaultCarried(x)) return jar
     const headers = normalizeHeaders(s.response.headers)
     const cleared = sessionCookieEffect(x.persona, s.url, headers, x.wireCookies) === 'cleared'
     if (sessionEndWireOf(headers, cleared) === null) return jar
-    // A custody heal the tripwire never saw (no prior trip) replaced this exchange's login: its successor stays live.
-    if (this.authCustody.supersedingGeneration(x) !== null) return SUPERSEDED_JAR
-    this.sessionEnds.trip(x.runKey, loginKey, this.now())
+    // This exchange's login was replaced since: its successor stays live.
+    if (x.startedAt < lifecycle.login(loginKey).since) return 'superseded_jar'
+    lifecycle.send(loginKey, On.CookieCleared({ at: this.now() }))
     if (!expired && x.status < 400) {
       const { loginRoutes } = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map())
-      this.sessionEnds.recordRoute(x.runKey, sessionEndRouteOf(s.url, x.method), loginRoutes)
+      this.sessionEnds.record(x.runKey, sessionEndRouteOf(s.url, x.method), loginRoutes)
     }
-    return SESSION_END_TRIPPED
+    return 'tripped'
   }
 
   /**
@@ -851,7 +827,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
    */
   sessionEndRoutes(runId: string | null | undefined, grant: Grant): readonly AuthCustodyRoute[] {
     const captured = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map()).sessionEndRoutes
-    return [...captured, ...this.sessionEnds.routes(normalizeRunKey(runId))]
+    return [...captured, ...this.sessionEnds.of(normalizeRunKey(runId))]
   }
 
   /**
@@ -868,7 +844,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     if (!callerSignal.aborted && !(err instanceof KillSwitchTrippedError)) {
       this.recordTransportFailure(s.url.origin, grant.audit, {
         runId: s.telemetryRunId,
-        targetClass: s.hopTargetClass,
         storage: grant.storage,
         err,
         lane: s.admissionLane,

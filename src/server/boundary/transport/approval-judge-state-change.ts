@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import type { ApprovedEndpointPattern } from '../../../domain.ts'
 import { computeApprovalHeadersDigest, normalizeOriginKey } from '../../approval-pattern.ts'
 import type { LeaseEligibilityCode } from '../../approval-pattern.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
@@ -21,8 +20,7 @@ import type { DisposableTargetAttestation } from './run-disposable-objects.ts'
 // Tier-3 state changes are only auto-authorized for the exact request the operator/judge saw:
 // origin, method, exact path + query, persona, body hash, multipart/race/rce flags, and scope
 // revision. Automatic decisions are never reused for a different path or a later identical probe:
-// the ledger consumes a grant on first use. Segment-prefix matching remains available only for
-// explicit operator-approved endpoint patterns (matchesApprovedEndpointPattern).
+// the ledger consumes a grant on first use.
 // ---------------------------------------------------------------------------
 
 export interface StateChangeApprovalContext {
@@ -234,19 +232,5 @@ export class StateChangeApprovalLedger {
 export type StateChangeAuthorizationVia =
   | 'local_lab'
   | 'local_lab_recon_refused'
-  | 'operator_pattern'
   | 'one_shot'
   | 'none'
-
-/**
- * Filter approved patterns strictly to `scopeRevision`: a pattern whose `scopeRevision` is
- * `undefined` is treated as STALE (fail-closed) whenever a run `scopeRevision` is known (`R3-03`).
- */
-export function filterPatternsForScopeRevision(
-  patterns: readonly ApprovedEndpointPattern[] | undefined,
-  scopeRevision: number | undefined,
-): readonly ApprovedEndpointPattern[] | undefined {
-  if (!patterns) return undefined
-  if (scopeRevision === undefined) return patterns
-  return patterns.filter(p => p.scopeRevision !== undefined && p.scopeRevision === scopeRevision)
-}

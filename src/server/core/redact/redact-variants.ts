@@ -90,6 +90,7 @@ function collectEncodingForms(
     add(value.replaceAll('/', '\\/'))
     add(jsonEscaped.replaceAll('/', '\\/'))
   }
+  // For readers that look for a spelling as it is: `SecretMatcher` decodes HTML references, however they are written.
   if (/[&<>"']/.test(value)) {
     const htmlEsc = encodeInertHtmlText(value)
     add(htmlEsc)

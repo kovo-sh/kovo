@@ -25,9 +25,7 @@ import {
 } from '../../src/domain.ts'
 import { StateChangeApprovalLedger, authorizeStateChange } from '../../src/server/boundary/transport/approval-judge.ts'
 import {
-  deriveOperatorPrefixPattern,
-  matchesApprovedEndpointPattern,
-  normalizeApprovalPathPattern,
+  deriveOperatorPrefixPattern
 } from '../../src/server/approval-pattern.ts'
 import { RequestAdmissionEngine, tier3ApprovalRequired } from '../../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../../src/server/store.ts'
@@ -209,13 +207,11 @@ test('scope=once approves ONLY the exact card, mints NO lease and NO pattern, an
   const first = authorizeStateChange({
     ...fp,
     context: { body: fp.body, assignmentId: fp.assignmentId },
-    approvedPatterns: store.run(runId).approvedEndpointPatterns,
     ledger,
   })
   const second = authorizeStateChange({
     ...fp,
     context: { body: fp.body, assignmentId: fp.assignmentId },
-    approvedPatterns: store.run(runId).approvedEndpointPatterns,
     ledger,
   })
   assert.equal(first.approved, true)
@@ -528,13 +524,12 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
   assert.equal(store.leaseAuthorizes(runId, OTHER_ORIGIN, 'POST', '/api/items'), false, 'host lease MUST NOT cover other origin')
 
   // R3-H-1 / R2-H-1 RequestAdmissionEngine invariants: host lease NEVER bypasses method override,
-  // compressed body, >64 KiB body, multipart upload, race burst, denylist, or out-of-scope!
-  store.setRouteDenylist(store.run(runId), ['/api/forbidden'])
+  // compressed body, >64 KiB body, multipart upload, race burst, or a non-lab run!
   const engine = new RequestAdmissionEngine()
   const grant = {
     tier: 3 as const,
     canRead: (o: string) => o === ORIGIN,
-    scopePolicy: store.scopePolicy(runId),
+    scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
     approvalPolicy: 'auto_review' as const,
     approvalLeases: store.approvalLeaseAuthorizer(runId),
     isStateChangeApproved: tier3ApprovalRequired,
@@ -602,15 +597,15 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
   }, grant)
   assert.equal(raceDecision.allowed, false)
 
-  // Denylisted route -> denied even with host lease
-  const denylistDecision = engine.admit({
+  // A stored non-lab run -> read-only even with the host lease
+  const nonLabDecision = engine.admit({
     origin: ORIGIN,
     method: 'POST',
-    pathAndQuery: '/api/forbidden/step',
+    pathAndQuery: '/api/items',
     headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  }, grant)
-  assert.equal(denylistDecision.allowed, false)
+    body: '{"name":"ok"}',
+  }, { ...grant, scopePolicy: store.scopePolicy(runId) })
+  assert.equal(nonLabDecision.reasonCode, 'readonly_environment')
 
   // 1-click revoke immediately ends host lease authorization
   store.command(runCommand.parse({
