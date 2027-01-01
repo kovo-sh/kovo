@@ -16,7 +16,7 @@ import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeArgs, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
   recordedPlace, regionOf, untestedNote, wantedPlace, withoutMetWish,
 } from './model-providers.mjs'
-import { lostRegion, modelAt, modelInUse, notedLimit, withUsedModel } from './model-region.mjs'
+import { knownProfile, lostRegion, modelAt, modelInUse, notedLimit, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState, signInNow } from './openrouter-signin.mjs'
 import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
@@ -93,9 +93,10 @@ export async function settleRegionWish(ctx, home, state, deps) {
   const used = saved === null ? undefined : modelAt(saved, wish, state)
   if (used === undefined) return { state, warnings: [] }
   if (regionOf(used) === wish.region) {
-    // Noted too, with the model that meets it: once that one is gone, only the note says in which region the next one runs.
-    const model = { profileId: used.id, profileName: used.name, model: used.model }
-    const model_key = { ...step, details: { ...step.details, ...model, ...placeRecord({ provider: wish.provider, region: wish.region }) } }
+    // Another model that the user added says nothing of setup's own, which can be switched on again: for that one the wish stays.
+    if (used.id !== knownProfile(state, wish.provider)) return { state, warnings: [] }
+    // Noted too: once that model is gone, only the note says in which region the next one runs.
+    const model_key = { ...step, details: { ...step.details, ...placeRecord({ provider: wish.provider, region: wish.region }) } }
     return { state: withoutMetWish({ ...state, steps: { ...state.steps, model_key } }), warnings: [] }
   }
   const where = wish.region === 'us' ? 'only on hosts in the United States' : 'on hosts in any region'
