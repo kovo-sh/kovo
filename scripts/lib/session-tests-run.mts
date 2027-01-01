@@ -1,8 +1,9 @@
 /**
  * The worker's half of "a coding session's test files run on a free tests-only machine" (coordinator: session-tests-broker.mts).
  *
- * Session (`runSessionTests`, behind scripts/session-tests.mts): snapshot the worktree as a commit object, put a request
- * into the channel folder, and start the files here at once. The answer file decides what still starts here:
+ * Session (`runTestFiles`, behind scripts/session-tests.mts and the self-check's worker-self-check-run.mts): start the
+ * files here at once, snapshot the worktree as a commit object, and put a request for the files that had to wait into the
+ * channel folder. The answer file decides what still starts here:
  *
  *   {"kind":"taken","node":"m","files":[..]}        a machine took these files: none of them starts here any more
  *   {"kind":"back","files":[..]}                    it will not run these: they run here
@@ -13,6 +14,9 @@
  * `end` is written by the shell that holds the answer file on this node, once its input ends, however the coordinator died
  * (session-tests-broker.mts `openAnswer`). So a taken run always ends, and no side needs a time limit. A cut line, or one
  * that names a file nobody asked for, makes the whole answer void: every file it spoke for runs here.
+ *
+ * With a budget (`TestBudget`, the self-check) a taken file may still start here while the budget lasts, and nobody waits for a
+ * machine once nothing runs or may start here: see worker-self-check-run.mts.
  *
  * The channel is a folder of the worktree (`SESSION_TESTS_DIR`, git-excluded with the inbox) that `worker-exec`, the
  * parent of the session, opens and removes (`openSessionTests`). It announces each request as one stderr line, and again once
@@ -35,7 +39,6 @@ import {
 } from 'node:fs'
 import { availableParallelism, constants } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from './atomic-write.mts'
 import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './kovo-dispatch-timeout-rescue.mjs'
@@ -304,6 +307,21 @@ type FileState =
 
 const POLL_MS = 50
 
+/** `files` are not started here any more once `ms` have passed since the first start; only they are offered to a machine. */
+interface TestBudget {
+  readonly files: ReadonlySet<string>
+  readonly ms: number
+}
+
+interface TestFilesResult {
+  readonly here: ReadonlyMap<string, { readonly ok: boolean; readonly output: string }>
+  /** Files that a machine ran and proved -> its name. */
+  readonly proven: ReadonlyMap<string, string>
+  /** Without a verdict when the budget was spent; always empty without a budget. */
+  readonly notRun: readonly string[]
+  readonly elapsedMs: number
+}
+
 /** Run `named` (paths as given from `cwd`); resolves to the exit code. */
 export async function runSessionTests(
   named: readonly string[],
@@ -317,11 +335,49 @@ export async function runSessionTests(
   const cwd = realpathSync(io.cwd) // as git names the top level
   const root = top.status === 0 ? top.stdout.trim() : cwd
   const files = [...new Set(named.map(f => relative(root, resolve(cwd, f))))]
+  const { here, proven } = await runTestFiles(files, {
+    ...{ root, env: io.env, out, budget: null, showPassed: false },
+    jobs: Number(io.env.KOVO_FAST_TEST_JOBS) || Math.max(1, availableParallelism() - 1),
+  })
+  const red = [...here].filter(([, r]) => !r.ok)
+  for (const [f, r] of red) out(`\n== FAILED ${f}\n${r.output.trimEnd()}`)
+  out(
+    `\nsession-tests: ${files.length} file(s), ${red.length} failed; ${ranWhere({ here, proven })}`,
+  )
+  return red.length > 0 ? 1 : 0
+}
+
+/** `ran 3 here, 21 on m`. */
+export function ranWhere({ here, proven }: Pick<TestFilesResult, 'here' | 'proven'>): string {
+  const there = new Map<string, number>()
+  for (const node of proven.values()) there.set(node, (there.get(node) ?? 0) + 1)
+  return `ran ${[`${here.size} here`, ...[...there].map(([m, n]) => `${n} on ${m}`)].join(', ')}`
+}
+
+/** Run `files` (relative to `root`), started in the given order, each in a `node --test` process of its own. */
+export async function runTestFiles(
+  files: readonly string[],
+  io: {
+    readonly root: string
+    readonly env: Env
+    readonly out: Say
+    readonly jobs: number
+    readonly budget: TestBudget | null
+    /** Print the output of a passing file too. */
+    readonly showPassed: boolean
+  },
+): Promise<TestFilesResult> {
+  const { root, out, budget } = io
+  const jobs = Math.max(1, io.jobs)
   const state = new Map<string, FileState>(files.map(f => [f, { at: 'queued' }]))
   const asked = new Set(files)
   const children = new Set<ChildProcess>()
   const { NODE_TEST_CONTEXT: _parent, ...env } = io.env // else the files report to a runner around us and exit 0
-  const jobs = Number(env.KOVO_FAST_TEST_JOBS) || Math.max(1, availableParallelism() - 1)
+  const began = performance.now()
+  const mayStart = (file: string) =>
+    !budget?.files.has(file) || performance.now() - began < budget.ms
+  /** Ends the current wait of the loop below. */
+  let wake = () => {}
 
   const start = (file: string) => {
     state.set(file, { at: 'running' })
@@ -339,7 +395,9 @@ export async function runSessionTests(
       const output = `${Buffer.concat(chunks).toString('utf8')}${why}`
       state.set(file, { at: 'ran-here', ok, output })
       const s = ((performance.now() - t0) / 1000).toFixed(1)
+      if (ok && io.showPassed) out(output.trimEnd())
       out(ok ? `ok ${file} (${s}s)` : `FAILED ${file} (${s}s; output below)`)
+      wake()
     }
     child.on('error', err => ended(false, `${err.message}\n`))
     child.on('close', (code, signal) => ended(code === 0, signal ? `ended by ${signal}\n` : ''))
@@ -365,7 +423,8 @@ export async function runSessionTests(
         return true
       case 'open':
         for (const { file, reason } of a.files)
-          if (state.get(file)?.at === 'handed') out(`runs here again: ${file} (${reason})`)
+          if (state.get(file)?.at === 'handed')
+            out(`${mayStart(file) ? 'runs here again' : 'no verdict'}: ${file} (${reason})`)
         takeBack(handed(a.files.map(f => f.file)))
         return true
       case 'proven':
@@ -386,8 +445,18 @@ export async function runSessionTests(
     }
   }
 
-  const id = ask(root, files, env, out)
-  let answer = id === null ? null : lineReader(answerPath(root, id))
+  const filesAt = (at: FileState['at']) =>
+    [...state].flatMap(([file, s]) => (s.at === at ? [file] : []))
+  const startMore = () => {
+    while (children.size < jobs) {
+      // A machine starts with the last file of its list, so the two meet in the middle.
+      const next = filesAt('queued').find(mayStart) ?? (budget && filesAt('handed').find(mayStart))
+      if (!next) return
+      start(next)
+    }
+  }
+
+  let id: string | null = null
   const withdraw = () => {
     if (id === null) return
     rmSync(requestPath(root, id), { force: true })
@@ -401,11 +470,18 @@ export async function runSessionTests(
   process.once('SIGTERM', onSignal)
   process.once('SIGINT', onSignal)
   try {
-    const left = () => [...state].filter(([, s]) => s.at !== 'ran-here' && s.at !== 'proven')
-    while (left().length > 0) {
+    startMore() // before the snapshot: no file waits for a machine that may not exist
+    const offered = files.filter(f => !budget || budget.files.has(f))
+    if (offered.some(f => state.get(f)?.at === 'queued')) id = ask(root, offered, env, out)
+    let answer = id === null ? null : lineReader(answerPath(root, id))
+    for (;;) {
       if (answer && !answer().every(apply)) answer = null
-      for (const [file, s] of state) if (s.at === 'queued' && children.size < jobs) start(file)
-      await delay(POLL_MS)
+      startMore()
+      if (children.size === 0 && (budget || filesAt('handed').length === 0)) break
+      await new Promise<void>(next => {
+        const timer = setTimeout(next, POLL_MS)
+        wake = () => (clearTimeout(timer), next())
+      })
     }
   } finally {
     withdraw()
@@ -413,16 +489,12 @@ export async function runSessionTests(
     process.off('SIGINT', onSignal)
   }
 
-  const settled = [...state]
-  const red = settled.flatMap(([f, s]) => (s.at === 'ran-here' && !s.ok ? [{ f, s }] : []))
-  for (const { f, s } of red) out(`\n== FAILED ${f}\n${s.output.trimEnd()}`)
-  const there = new Map<string, number>()
-  for (const [, s] of settled)
-    if (s.at === 'proven') there.set(s.node, (there.get(s.node) ?? 0) + 1)
-  const where = [
-    `${settled.filter(([, s]) => s.at === 'ran-here').length} here`,
-    ...[...there].map(([node, n]) => `${n} on ${node}`),
-  ]
-  out(`\nsession-tests: ${files.length} file(s), ${red.length} failed; ran ${where.join(', ')}`)
-  return red.length > 0 ? 1 : 0
+  const here = new Map<string, { ok: boolean; output: string }>()
+  const proven = new Map<string, string>()
+  const notRun: string[] = []
+  for (const [file, s] of state)
+    if (s.at === 'ran-here') here.set(file, { ok: s.ok, output: s.output })
+    else if (s.at === 'proven') proven.set(file, s.node)
+    else notRun.push(file)
+  return { here, proven, notRun, elapsedMs: performance.now() - began }
 }
