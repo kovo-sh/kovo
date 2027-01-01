@@ -18,7 +18,7 @@ import {
 } from './model-providers.mjs'
 import { typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
-import { later, settleReport, SIGN_IN } from './reports.mjs'
+import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
 import { confirm } from './setup-host.mjs'
 import { emitRunning, runningJobData, runningText } from './setup-job-report.mjs'
 import {
@@ -26,6 +26,7 @@ import {
   STEP_COMMAND_RESUME, WAIT_FIX,
 } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, stoppedData } from './setup-state.mjs'
+import { CliError } from './util.mjs'
 import { failedProvider } from './signin-failure.mjs'
 
 /**
@@ -129,13 +130,22 @@ const keyThere = (ctx, state, deps, { passed, ...look }) => findModelKey(ctx, {
 
 /**
  * A finished browser sign-in has saved its key in the Kovo server that runs now, which still has it and uses it, and no key step has taken
- * that up yet. While no server runs (`stage`), the one that got the key is not asked.
+ * that up yet. While no server runs (`stage`), the one that got the key is not asked. A server that does not answer that question has said
+ * nothing against the key.
  * @param {object} ctx @param {string} home @param {Pick<typeof import('./setup-deps.mjs').setupDeps, 'bootId' | 'listSavedModels'>} deps
  * @param {import('./openrouter-signin.mjs').SignInSink} sink
  */
 async function hasSavedKey(ctx, home, deps, sink) {
-  const isThere = async ({ profileId }) => (await savedModels(ctx, home, deps)).some(({ id, enabled }) => id === profileId && enabled)
-  return (await settleReport(ctx, home, SIGN_IN, deps, sink === 'save' ? isThere : later)).kind === 'counts'
+  /** @type {Parameters<typeof settleReport>[4]} */
+  const isThere = async ({ profileId }) => {
+    try {
+      return (await savedModels(ctx, home, deps)).some(({ id, enabled }) => id === profileId && enabled) ? 'yes' : 'no'
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error
+      return 'not_known'
+    }
+  }
+  return (await settleReport(ctx, home, SIGN_IN, deps, sink === 'save' ? isThere : askedLater)).kind === 'counts'
 }
 
 /** {@link hasSavedKey}, and that is the provider the user wants. @param {import('./setup-state.mjs').SetupState} state */

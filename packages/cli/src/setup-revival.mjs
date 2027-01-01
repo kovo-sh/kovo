@@ -12,7 +12,7 @@ import { labFileOf } from './lab-state.mjs'
 import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
-import { jobReport, never, settleReport } from './reports.mjs'
+import { askedLater, jobReport, sayEnd, settleReport } from './reports.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
   appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
@@ -80,13 +80,15 @@ export const reviveStack = async (local, home, state, deps, deadline, announce, 
 
 /**
  * {@link reviveStack}, and setup's start step itself. That a start job ended well says only that Kovo was started once, also when nobody
- * has read it yet: what it has to say is told (`reports.mjs`), and whether Kovo runs now, Kovo is asked. Before any such end Kovo is
- * started.
+ * has read it yet: whether Kovo runs now, Kovo is asked. When it does, what that start has to say is told as it stands (`reports.mjs`).
+ * Else a new start takes its place. Before any such end Kovo is started.
  * @param {JobCtx} local @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
  * @param {Announce} announce @param {ReturnType<typeof onRunning>} whileRunning @param {Tell} tell @returns {Promise<StackRevival>}
  */
 export async function bringStackUp(local, home, state, deps, deadline, announce, whileRunning, tell) {
   const start = async () => {
+    // This one looks for itself. Why one failed is still told.
+    await settleReport(local, home, jobReport(START_JOB), deps, async () => 'no')
     const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, whileRunning))
     if (started.kind !== 'live') return started
     tell(started.note)
@@ -98,8 +100,14 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     return start()
   }
   const isFirst = !isPassed(state.steps.start)
-  const left = await settleReport(local, home, jobReport(START_JOB), deps, never)
-  const job = left.kind === 'over' ? left.record : null
+  await settleReport(local, home, jobReport(START_JOB), deps, askedLater)
+  const left = readJob(home, START_JOB)
+  const job = left?.kind === 'finished' && left.result.kind === 'ready' ? left : null
+  /** @param {'proven' | 'unproven'} lab @returns {StackRevival} */
+  const live = lab => {
+    sayEnd(local, home, START_JOB, tell)
+    return { kind: 'live', lab }
+  }
   if (isFirst && job === null) return start()
   // The step took that long.
   if (isFirst && job?.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
@@ -118,7 +126,7 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     recorded !== null && !jobRuns && !outdated ? deps.liveProof.holds(local, home, recorded) : false,
   ])
   const healthy = health.ok && !outdated
-  if (healthy && (recorded === null || jobRuns || proven)) return { kind: 'live', lab: proven ? 'proven' : 'unproven' }
+  if (healthy && (recorded === null || jobRuns || proven)) return live(proven ? 'proven' : 'unproven')
   announce('start')
   if (healthy) {
     const runtime = await deps.runtime(local, false).ensureRunning()
@@ -129,7 +137,7 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     if (restarted !== null) local.onJobRestarted?.(restarted)
     else if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
       local.stackRuntime = runtime
-      return { kind: 'live', lab: 'unproven' }
+      return live('unproven')
     }
   }
   return start()
@@ -235,8 +243,14 @@ async function probeLab(ctx, home, repo, deps, deadline) {
   return live
 }
 
-/** Does this answer of {@link labLiveness} bear out a "ready" that the lab's job left? @param {Awaited<ReturnType<typeof labLiveness>>} live */
-const isLive = live => !['down', 'part_off', 'unrecorded', 'stopped', 'error'].includes(live.kind)
+/**
+ * Does this answer of {@link labLiveness} bear out a "ready" that the lab's job left? @param {Awaited<ReturnType<typeof labLiveness>>} live
+ * @returns {import('./reports.mjs').Still} `not_known`: Docker did not say it
+ */
+function isStillReady({ kind }) {
+  if (kind === 'error') return 'not_known'
+  return ['down', 'part_off', 'unrecorded', 'stopped'].includes(kind) ? 'no' : 'yes'
+}
 
 /**
  * Before a lab boot (`kovo lab boot`, or setup's first) takes the end an earlier job left unread (`settleReport`): forget a "ready" when
@@ -251,10 +265,10 @@ const isLive = live => !['down', 'part_off', 'unrecorded', 'stopped', 'error'].i
 export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
   let isOlder = false
   const left = await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => {
-    if ((isOlder = isReadyOfOlderFiles(ctx, home, repo))) return false
+    if ((isOlder = isReadyOfOlderFiles(ctx, home, repo))) return 'no'
     /** @type {SetupState['steps']} */
     const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
-    return isLive(await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline))
+    return isStillReady(await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline))
   })
   return isOlder && left.kind === 'over' ? 'boot_anew' : 'as_it_is'
 }
@@ -378,7 +392,7 @@ export async function labRecovery(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
   const live = await labLiveness(ctx, home, state, deps, deadline)
-  await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => isLive(live))
+  await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => isStillReady(live))
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }

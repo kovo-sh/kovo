@@ -223,7 +223,10 @@ const isLinkOpen = (home, state, nowMs) =>
  * Did this sign-in save its key in a server that Kovo has no more? One that does not say where is for the server to answer.
  * @param {string} home @param {Extract<ListenerState, { kind: 'saved' }>} state
  */
-export const isInOtherServer = (home, { setupId }) => setupId !== undefined && setupId !== (aboutNow(home).setupId ?? null)
+export function isInOtherServer(home, { setupId }) {
+  const now = aboutNow(home)
+  return setupId !== undefined && now !== null && setupId !== (now.setupId ?? null)
+}
 
 /**
  * The background sign-in as it stands now: `waiting` only while its link can still be used, `saved` only while Kovo has the server that got
@@ -433,9 +436,10 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved
+      const now = aboutNow(home)
       return publish({
         kind: 'saved',
-        setupId: aboutNow(home).setupId ?? null,
+        ...(now === null ? {} : { setupId: now.setupId ?? null }),
         profile: { source, profileId, profileName, model, credit },
       })
     }

@@ -8,7 +8,7 @@ import { onKovoVm } from './lab-vm.mjs'
 import { runtimeCommandContext } from './runtime/index.mjs'
 import { delaysShutdown, shortStop } from './runtime/linux-vm-shutdown.mjs'
 
-/** @typedef {{ code: 'short_shutdown', message: string }} ShutdownWarning */
+/** @typedef {import('./lab-news.mjs').Happened<'short_shutdown'>} ShutdownWarning */
 
 /**
  * @param {object} ctx @param {import('./lab-network.mjs').LabEngine} engine @param {string} home @param {string} project of a lab that runs
@@ -23,9 +23,13 @@ export async function shutdownWarning(ctx, engine, home, project) {
   const seconds = await shortStop(host)
   if (seconds === null || (await delaysShutdown(host))) return []
   writeFileDurable(told, '', 0o600)
+  const lost = 'A database in a lab can need longer, and then loses what it has not saved.'
   return [{
     code: 'short_shutdown',
-    message: `When this computer shuts down or restarts, it gives Kovo only ${seconds} seconds to stop. A database in a lab can need ` +
-      'longer, and then loses what it has not saved. So run `kovo down` before you shut down or restart this computer.',
+    message: `When this computer shuts down or restarts, it gives Kovo only ${seconds} seconds to stop. ${lost} ` +
+      'So run `kovo down` before you shut down or restart this computer.',
+    // `told` keeps every later start from looking.
+    past: `Kovo found that this computer gave it only ${seconds} seconds to stop at a shutdown or a restart. ${lost} ` +
+      '`kovo down` before one prevents that.',
   }]
 }

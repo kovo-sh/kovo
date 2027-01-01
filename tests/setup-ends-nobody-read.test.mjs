@@ -2,10 +2,16 @@
 // user resets setup or moves Kovo to another sandbox. Every case goes through `kovo setup` with the setup harness; its jobs run beside the
 // calls, and the server, the lab and the saved keys are those of one small made-up computer.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { endedJobs, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { markComesBack, recordStart } from '../packages/cli/src/lab-folders.mjs'
+import { emitWithNews, tellPast } from '../packages/cli/src/lab-news.mjs'
+import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { committedVendorKeyWarnings } from '../packages/cli/src/lab-repo-config.mjs'
 import {
   browserSignIn,
   readSignInState,
@@ -13,12 +19,13 @@ import {
   signInStatePath,
   stopSignInListener,
 } from '../packages/cli/src/openrouter-signin.mjs'
+import { withSaid } from '../packages/cli/src/nested-labs.mjs'
 import { onlyUserCan } from '../packages/cli/src/runtime/linux-root-results.mjs'
-import { jobReport, later, settleReport } from '../packages/cli/src/reports.mjs'
+import { askedLater, jobReport, settleReport } from '../packages/cli/src/reports.mjs'
 import { bootId } from '../packages/cli/src/setup-host.mjs'
 import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { aboutNow, loadSetupState } from '../packages/cli/src/setup-state.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import { harness, serverHasKeyOf, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const turn = () => new Promise(resolve => setImmediate(resolve))
@@ -98,12 +105,13 @@ for (const [what, flags] of [
   ['--reset', ['--reset', '--app-current', '--skip-model-key']],
   ['--runtime native', ['--runtime', 'native']],
 ])
-  test(`${what}: what the unread sandbox job and first start had to tell the user is said, once`, async t => {
+  test(`${what}: what the unread sandbox job and first start did is said, once, as something of before, and not how things were`, async t => {
     const h = harness(t, 'linux')
     const note = 'Another stack on this Docker is called "kovo", so Kovo named its own "kovo-2".'
+    const restart = 'Kovo restarted its VM, because it did not work.'
     const logout = 'The Kovo VM stops when you log out.'
     const { startStack, runtime } = h.setup
-    const once = { start: note, sandbox: logout }
+    const once = { start: note, sandbox: restart, session: logout }
     const take = name => {
       const said = once[name] ?? null
       once[name] = null
@@ -114,21 +122,27 @@ for (const [what, flags] of [
     h.setup.runtime = () => ({
       ...runtime(),
       install: async () => {
-        const notice = take('sandbox')
-        const session = { kind: notice === null ? 'stays' : 'ends_at_logout', notice }
-        return { ...(await runtime().install()), session }
+        const [notice, logoutNow] = [take('sandbox'), take('session')]
+        const session = { kind: logoutNow === null ? 'stays' : 'ends_at_logout', notice: logoutNow }
+        const restarted = { kind: notice === null ? 'none' : 'restarted', notice }
+        return { ...(await runtime().install()), session, restart: restarted }
       },
     })
     const { finish } = await oneCallThenAway(t, h)
     assert.equal(readJob(h.home, 'start').result.note, note)
+    assert.equal(readJob(h.home, 'runtime').result.notice, `${restart} ${logout}`)
     const all = await finish(...flags)
     assert.equal(all.at(-1).data.complete, true, all.at(-1).stdout)
-    for (const one of [note, logout])
+    for (const one of [note, restart])
       assert.equal(
-        all.filter(({ stdout }) => stdout.includes(JSON.stringify(one).slice(1, -1))).length,
+        all.filter(({ stdout }) =>
+          stdout.includes(JSON.stringify(`At the start before: ${one}`).slice(1, -1)),
+        ).length,
         1,
         one,
       )
+    // The sandbox of now goes on after a logout, as it has just said.
+    assert.ok(!all.some(out => saysOf(out).includes(logout)))
   })
 
 for (const [what, flags] of [
@@ -241,7 +255,8 @@ test('a key that the user has deleted in the dashboard since the sign-in saved i
 test('a start that failed after it had stopped a lab: a reset says that it did', async t => {
   const h = harness(t, 'linux')
   const { finish } = await oneCallThenAway(t, h)
-  const stopped = { code: 'lab_stopped', message: 'Kovo stopped the lab of /somewhere.' }
+  const past = 'Kovo stopped the lab of /somewhere.'
+  const stopped = { code: 'lab_stopped', message: past, past }
   const result = {
     kind: 'error',
     reason: `No server. ${stopped.message}`,
@@ -252,7 +267,7 @@ test('a start that failed after it had stopped a lab: a reset says that it did',
   const all = await finish('--reset', '--app-current', '--skip-model-key')
   assert.deepEqual(
     all.flatMap(({ envelope }) => envelope.warnings),
-    [stopped],
+    [{ code: 'lab_stopped', message: `At the start before: ${past}` }],
   )
   assert.ok(!all.some(out => saysOf(out).includes('No server')))
 })
@@ -284,7 +299,7 @@ test('macOS: a job that failed names the start of the Mac, and after another one
   const ctx = createContext({ env: {}, stdout: () => {}, stderr: () => {} })
   Object.assign(ctx, { platform: 'darwin', runner })
   const deps = { ...h.setup, bootId, checkHealth: async () => assert.fail('no server yet') }
-  const settle = () => settleReport(ctx, h.home, jobReport('start'), deps, later)
+  const settle = () => settleReport(ctx, h.home, jobReport('start'), deps, askedLater)
   deps.runtime = () => ({
     ensureRunning: async () => ({ kind: 'blocked', reason: 'x', remediation: [] }),
   })
@@ -299,10 +314,195 @@ test('macOS: a job that failed names the start of the Mac, and after another one
   assert.equal(readJob(h.home, 'start'), null)
 })
 
+// ---- What an old report is worth ----
+
+const LAB_FILE = '.kovo/lab.compose.yml'
+const readyLab = warnings => ({
+  ...{ kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', blockedHosts: [] },
+  ...{ services: [{ name: 'web', healthy: true }], baseImageRegistries: [], vendors: [] },
+  ...{ buildHosts: { kind: 'not_built' }, warnings },
+})
+const writeIn = (repo, rel, text) => {
+  mkdirSync(join(repo, '.kovo'), { recursive: true })
+  writeFileSync(join(repo, rel), text)
+}
+
+test('a start that is forgotten passes on what happened, as of before, and not how things were; also through the next one', () => {
+  const past = 'Kovo filled the data anew.'
+  const stays = { code: 'committed_vendor_key', message: '.env sets a live key.' }
+  const ctx = { labNews: [] }
+  tellPast(ctx, readyLab([stays, { code: 'lab_data_refilled', message: `${past} Do this.`, past }]))
+  tellPast(ctx, {
+    kind: 'ready',
+    origin: '',
+    note: `Kovo took the name. ${stays.message}`,
+    past: 'Kovo took the name.',
+  })
+  const stopped = 'Kovo stopped the lab of /x.'
+  const why = [{ code: 'lab_stopped', message: `${stopped} It is inside /y.`, past: stopped }]
+  tellPast(ctx, withSaid({ kind: 'failed', hint: 'The seed is broken.' }, why))
+  // The job that forgot them ends, and is forgotten itself.
+  const next = { labNews: [] }
+  tellPast(next, { ...readyLab([]), labNews: ctx.labNews })
+  let out = ''
+  emitWithNews({ ...next, write: text => (out += text) }, { exitCode: 0, warnings: [] })
+  assert.deepEqual(JSON.parse(out).warnings, [
+    { code: 'lab_data_refilled', message: `At the start before: ${past}` },
+    { code: 'kovo_note', message: 'At the start before: Kovo took the name.' },
+    { code: 'lab_stopped', message: `At the start before: ${stopped}` },
+  ])
+})
+
+test('a boot warned of a key in a file, and the user repaired that before anybody read it: the next boot does not say it', async t => {
+  const h = harness(t, 'linux')
+  const git = async args => {
+    const stdout = execFileSync('git', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return { code: 0, stdout, stderr: '' }
+  }
+  execFileSync('git', ['init', '-q', h.repo])
+  writeIn(h.repo, LAB_FILE, 'services:\n  web:\n    image: app\n')
+  writeIn(
+    h.repo,
+    '.env',
+    `STRIPE_SECRET_KEY=${['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_')}\n`,
+  )
+  h.setup.labBoot = async (_ctx, input) => {
+    await input.labSource()
+    return readyLab((await committedVendorKeyWarnings(h.repo, git)).warnings)
+  }
+  const { ended, clock } = beside(t, h)
+  const boot = () => h.cli(['lab', 'boot', '--json', '--repo', h.repo], clock)
+  const first = await boot()
+  // It ended while the call waited, so it is left again as if nobody had waited.
+  await ended()
+  const [warning] = first.envelope.warnings
+  assert.equal(warning?.code, 'committed_vendor_key', first.stdout)
+  const owner = {
+    schema: 'kovo.job/v1',
+    pid: process.pid,
+    identity: null,
+    startedAt: 0,
+    kind: 'finished',
+  }
+  const task = { kind: 'lab_boot', repo: h.repo, source: { kind: 'not_copied' } }
+  publishJob(h.home, labJobName(h.repo), { ...owner, task, result: readyLab([warning]) })
+  writeIn(h.repo, '.kovo/.env', 'STRIPE_SECRET_KEY=fake\n')
+  const anew = await boot()
+  assert.equal(anew.envelope.status, 'ok', anew.stdout)
+  assert.deepEqual(anew.envelope.warnings, [])
+})
+
+test('the server does not say which models it has: a key that the sign-in saved still finishes the key step', async t => {
+  const h = harness(t, 'linux')
+  h.setup.browserSignIn = (ctx, home, options) =>
+    readSignInState(home)?.kind === 'saved' ? browserSignIn(ctx, home, options) : waitingSignIn()
+  await h.cli(['setup', '--json', '--app-current'])
+  const profile = { ...PROFILE, profileId: 'p', credit: { kind: 'ok', balanceUsd: 2 } }
+  leaveSignIn(h, { kind: 'saved', pid: 1, sink: 'save', way: 'callback', profile, setupId: null })
+  h.setup.listSavedModels = async () => {
+    throw new CliError('listModels: HTTP 500 from Kovo.')
+  }
+  const out = await h.cli(['setup', '--json'])
+  assert.equal(out.data.complete, true, out.stdout)
+})
+
+test(
+  'a start that failed is no news any more once Kovo runs, and not the answer when Kovo is off later',
+  LINUX_ONLY,
+  async t => {
+    const h = harness(t, 'linux')
+    const { finish } = await oneCallThenAway(t, h)
+    assert.equal((await finish()).at(-1).data.complete, true)
+    const result = { kind: 'error', reason: 'port 8000 is already in use', fixes: [] }
+    const identity = `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:1`
+    const owner = {
+      schema: 'kovo.job/v1',
+      pid: process.pid,
+      identity,
+      startedAt: 0,
+      kind: 'finished',
+    }
+    publishJob(h.home, 'start', { ...owner, task: { kind: 'start' }, result })
+    const out = (await finish()).at(-1)
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.equal(readJob(h.home, 'start'), null)
+  },
+)
+
+for (const change of ['a restart of the computer', 'nothing'])
+  test(
+    `the last boot of another app failed, then ${change}: setup says why, and the command that it names boots the lab`,
+    LINUX_ONLY,
+    async t => {
+      const h = harness(t, 'linux')
+      const other = join(h.repo, '..', 'other')
+      for (const repo of [h.repo, other])
+        writeIn(repo, LAB_FILE, 'services:\n  web:\n    image: app\n')
+      const reason = 'The seed of the other app is broken.'
+      let isBroken = true
+      h.setup.labBoot = async (_ctx, input) => {
+        if (isBroken && input.repo === other) throw new CliError(reason)
+        return readyLab([])
+      }
+      const { ended, call, open, clock } = beside(t, h)
+      open()
+      // It ran once.
+      const project = labProjectName(other)
+      const entry = { args: [], override: '{}', service: 'web', network: 'n', alias: 'a' }
+      recordStart(h.home, project, other, LAB_FILE)
+      writeLabRecord(h.home, project, {
+        ...{ projectId: 'project-1', origin: 'http://web:3000', hostPorts: [] },
+        ...{ database: { kind: 'none' }, untoldUsers: [] },
+        restore: { ...entry, root: other, copied: false, composeFile: LAB_FILE },
+      })
+      const boot = () => h.cli(['lab', 'boot', '--json', '--repo', other], clock)
+      await boot()
+      await ended()
+      const failed = readJob(h.home, labJobName(other)) ?? {
+        ...{ schema: 'kovo.job/v1', pid: process.pid, startedAt: 0, kind: 'finished' },
+        ...{
+          task: { kind: 'lab_boot', repo: other },
+          result: { kind: 'error', reason, fixes: [] },
+        },
+        identity: `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:1`,
+      }
+      publishJob(h.home, labJobName(other), failed)
+      markComesBack(h.home, project, other)
+      // The first call of a setup that gets to its end says it, too.
+      if (change !== 'nothing') restarted(h)
+      for (const flags of [['--app-current', '--skip-model-key'], []]) {
+        let out = await call(...flags)
+        while (out.data.next?.kind === 'running') {
+          await ended()
+          out = await call()
+        }
+        assert.equal(out.data.complete, true, out.stdout)
+        const [said, ...more] = out.envelope.warnings.filter(({ message }) =>
+          message.includes(reason),
+        )
+        assert.match(
+          said?.message ?? out.stdout,
+          /its last boot failed\. .* `kovo lab boot [^`]*` boots it\.$/,
+        )
+        assert.deepEqual(more, [])
+      }
+      isBroken = false
+      const quiet = async () => ({ code: 0, stdout: '', stderr: '' })
+      h.setup.labEngine = () => ({ kovoProject: 'kovo', docker: quiet, compose: quiet })
+      const booted = await boot()
+      assert.match(booted.data.message, /The lab is healthy/, booted.stdout)
+    },
+  )
+
 // ---- Every order ----
 
 const STAGES = ['runtime', 'start', 'model_key', 'lab_boot']
-const ENDS = ['well', 'badly', 'with a note']
+/** `with a note`: what this work did, once; `with a warning`: how things are, which all work of that kind finds until the user repairs it. */
+const ENDS = ['well', 'badly', 'with a note', 'with a warning']
+const BEFORE = 'At the start before: '
 const CHANGES = {
   nothing: { flags: [], isNew: false },
   '`kovo down`': { flags: [], isNew: false },
@@ -313,7 +513,7 @@ const CHANGES = {
 
 /**
  * A computer on which the first work of step `stage` ends as `end` says, and all other work ends well. A server has the keys that were saved
- * in it, and there is one for each sandbox.
+ * in it, and there is one for each sandbox. `world.isMute`: it does not answer the next question about them.
  */
 function computer(t, stage, end) {
   const h = harness(t, 'linux')
@@ -323,11 +523,14 @@ function computer(t, stage, end) {
     isLabUp: false,
     sandbox: 'vm',
     keys: { vm: [], native: [] },
+    isBroken: end === 'with a warning',
+    isMute: false,
   }
   let isFirst = true
   const words = {
     badly: `It went wrong in ${stage}.`,
     'with a note': `There is a note about ${stage}.`,
+    'with a warning': `Something is wrong with ${stage}.`,
   }
   /** How this work of step `name` ends. @returns {{ note: string | null }} */
   const endOfWork = name => {
@@ -336,6 +539,8 @@ function computer(t, stage, end) {
     if (end === 'badly') throw new Error(words.badly)
     return { note: end === 'with a note' ? words[end] : null }
   }
+  /** What all work of step `name` finds now. */
+  const findsNow = name => (name === stage && world.isBroken ? words[end] : null)
   const { runtime, startStack, labBoot } = h.setup
   const links = { made: 0 }
   // The first boot of the lab takes longer than the call that starts it.
@@ -348,8 +553,10 @@ function computer(t, stage, end) {
       install: async () => {
         const { note } = endOfWork('runtime')
         world.isMachineOn = true
-        const session = { kind: note === null ? 'stays' : 'ends_at_logout', notice: note }
-        return { ...(await runtime().install()), session }
+        const notice = findsNow('runtime')
+        const session = { kind: notice === null ? 'stays' : 'ends_at_logout', notice }
+        const restart = { kind: note === null ? 'none' : 'restarted', notice: note }
+        return { ...(await runtime().install()), session, restart }
       },
       ensureRunning: () => {
         world.isMachineOn = true
@@ -365,7 +572,7 @@ function computer(t, stage, end) {
       assert.ok(world.isMachineOn, 'the machine is on before Kovo starts')
       const { note } = endOfWork('start')
       world.isUp = true
-      return { ...(await startStack()), note }
+      return { ...(await startStack()), note, leftAlone: findsNow('start') }
     },
     checkHealth: async () =>
       world.isUp ? { ok: true, status: 200 } : { ok: false, error: 'refused' },
@@ -377,7 +584,12 @@ function computer(t, stage, end) {
       world.isLabUp = true
       return {
         ...(await labBoot(ctx, input)),
-        warnings: note === null ? [] : [{ code: 'lab_note', message: note }],
+        warnings: [
+          ...(note === null ? [] : [{ code: 'lab_note', message: note, past: note }]),
+          ...[findsNow('lab_boot')].flatMap(message =>
+            message === null ? [] : [{ code: 'lab_warning', message }],
+          ),
+        ],
       }
     },
     labRestore: async () => {
@@ -393,7 +605,11 @@ function computer(t, stage, end) {
         blockedHosts: [],
       }
     },
-    listSavedModels: async () => world.keys[world.sandbox],
+    listSavedModels: async () => {
+      if (!world.isMute) return world.keys[world.sandbox]
+      world.isMute = false
+      throw new CliError('listModels: HTTP 500 from Kovo.')
+    },
     // The listener is this process.
     stopSignInListener: home => stopSignInListener(home, { kill: () => {}, isAlive: () => true }),
     // Without a server nobody is asked yet: then it is always the server that gets the key.
@@ -414,7 +630,7 @@ function computer(t, stage, end) {
   /** The user signs in with the link that waits; its listener saves the key in the server that runs now. */
   const signIn = () => {
     const { pid, way } = readSignInState(h.home)
-    const setupId = aboutNow(h.home).setupId ?? null
+    const setupId = aboutNow(h.home)?.setupId ?? null
     const profile = {
       ...PROFILE,
       profileId: `key-${links.made}`,
@@ -476,10 +692,13 @@ function computer(t, stage, end) {
   return { ...h, ...live, world, words: words[end] ?? null, reach, finish }
 }
 
-/** One order on a computer of its own. @param {string} change a key of {@link CHANGES} */
-async function checkOrder(t, stage, end, isRead, change) {
+/**
+ * One order on a computer of its own. @param {string} change a key of {@link CHANGES} @param {{ isRepaired: boolean, isMute: boolean }} also
+ *   `isRepaired`: the user repairs what the warning is about before the next command; `isMute`: the server does not answer once
+ */
+async function checkOrder(t, stage, end, isRead, change, { isRepaired, isMute }) {
   const { flags, isNew } = CHANGES[change]
-  const order = `${stage} ends ${end}, ${isRead ? 'read' : 'unread'}, then ${change}`
+  const order = `${stage} ends ${end}, ${isRead ? 'read' : 'unread'}${isRepaired ? ', repaired' : ''}, then ${change}${isMute ? ', mute' : ''}`
   const pc = computer(t, stage, end)
   const { world, words } = pc
   const before = await pc.reach()
@@ -491,22 +710,44 @@ async function checkOrder(t, stage, end, isRead, change) {
     world.isMachineOn = false
     restarted(pc)
   }
+  if (isRepaired) world.isBroken = false
+  world.isMute = isMute
   const after = await pc.finish(...flags)
+  if (isMute)
+    assert.ok(
+      after.every(({ envelope }) => envelope.status !== 'error'),
+      `${order}: one question without an answer`,
+    )
   const { steps, app } = loadSetupState(pc.home, 0)
   assert.deepEqual([world.isMachineOn, world.isUp, world.isLabUp], [true, true, true], order)
   assert.equal(app.path, pc.repo, order)
   assert.equal(world.sandbox, change === 'another runtime' ? 'native' : 'vm', order)
   const keys = world.keys[world.sandbox].map(({ id }) => id)
   assert.ok(keys.includes(steps.model_key.details.profileId), `${order}: the server has the key`)
-  const timesIn = all =>
+  const timesIn = (all, said = words) =>
     all.filter(({ data, envelope }) =>
-      JSON.stringify([data.message, envelope.warnings]).includes(words),
+      JSON.stringify([data.message, envelope.warnings]).includes(said),
     ).length
+  const isLost =
+    change === 'another runtime' ||
+    (stage !== 'runtime' && change !== 'nothing' && change !== '--reset')
+  /** New work of this step took the place of the one that nobody had read. A lab that runs outlasts a reset. */
+  const isReplaced = !isRead && (isLost || (change === '--reset' && stage !== 'lab_boot'))
   const all = [...before, ...after]
   if (end === 'with a note') {
     // The sentence of the sandbox step has a field of its own, for as long as that step counts.
     const isInField = all.some(({ data }) => data.runtimeNotice === words)
     assert.equal(timesIn(all), isInField ? 0 : 1, `${order}: the note`)
+    assert.equal(
+      timesIn(after, BEFORE + words),
+      isReplaced ? 1 : 0,
+      `${order}: as something of before`,
+    )
+  }
+  if (end === 'with a warning') {
+    assert.equal(timesIn(all, BEFORE), 0, `${order}: the work of now looks for itself`)
+    const isSaid = after.some(out => saysOf(out).includes(words))
+    if (isReplaced) assert.equal(isSaid, !isRepaired, `${order}: as it is now`)
   }
   // How a sign-in failed comes with the fresh link, whatever became of the server.
   if (end === 'badly' && isNew && (isRead || stage !== 'model_key'))
@@ -523,7 +764,14 @@ test(
           // A sign-in has nothing to say but how it ended, and what ended well and was read is every setup.
           if ((stage === 'model_key' && end === 'with a note') || (end === 'well' && isRead))
             continue
-          for (const change of Object.keys(CHANGES)) await checkOrder(t, stage, end, isRead, change)
+          // What was read as it stood is not told again, and a sign-in warns of nothing.
+          if (end === 'with a warning' && (isRead || stage === 'model_key')) continue
+          for (const change of Object.keys(CHANGES))
+            for (const isRepaired of end === 'with a warning' ? [false, true] : [false])
+              for (const isMute of stage === 'model_key' && end === 'well'
+                ? [false, true]
+                : [false])
+                await checkOrder(t, stage, end, isRead, change, { isRepaired, isMute })
         }
   },
 )

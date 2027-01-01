@@ -143,7 +143,8 @@ async function holdLeftOff(ctx, engineOf, home) {
       const repo = labFolder(ctx, home, project)
       const began = `Docker started ${nameOf(ctx, home, project)} together with itself, because this machine was off when Kovo left it`
       const ran = repo === null || isOwnFolder(home, project, repo) ? '' : ` ${RAN_ON_DATA}.`
-      if (stop.kind === 'stopped') tellLabNews(ctx, [{ code: 'lab_stopped', message: `${began}.${ran} Kovo stopped it and kept the data.` }])
+      const past = `${began}.${ran} Kovo stopped it and kept the data.`
+      if (stop.kind === 'stopped') tellLabNews(ctx, [{ code: 'lab_stopped', message: past, past }])
       if (stop.kind === 'failed') {
         const next = repo === null ? '' : ` Run \`${stopCommand(ctx, repo)}\`.`
         const message = `Docker may start ${nameOf(ctx, home, project)} by itself, because Kovo could not prevent that: ${redactText(stop.reason)}.${next}`
@@ -240,7 +241,8 @@ async function holdAgain(ctx, engineOf, home) {
       if (runs && isFirst) {
         const stop = await stopAndHold(engineOf(), home, project)
         if (stop.kind === 'failed') throw new Error(stop.reason)
-        done.said.push(`Docker started ${nameOf(ctx, home, project)} together with itself. Kovo stopped it and kept the data.`)
+        const past = `Docker started ${nameOf(ctx, home, project)} together with itself. Kovo stopped it and kept the data.`
+        done.said.push({ code: 'lab_stopped', message: past, past })
       } else if (!runs) await startOnlyThroughKovo(engineOf(), home, project)
       clearLetGo(home, project)
     } catch (error) {
@@ -260,8 +262,8 @@ const mayStartText = (ctx, home, project) => `Docker may start ${nameOf(ctx, hom
  * a way back to an older Kovo ({@link holdAgain}).
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
  * @param {string | null} [own] the lab whose start is this very command: held like every other one until that start begins
- * @returns {Promise<{ said: string[], failed: string[] }>} for the user. `said`: which labs Kovo stopped; `failed`: what Docker did not
- *   do or confirm
+ * @returns {Promise<{ said: import('./lab-news.mjs').LabNews[], failed: string[] }>} for the user. `said`: which labs Kovo
+ *   stopped; `failed`: what Docker did not do or confirm
  */
 export async function holdOldLabs(ctx, engineOf, home, own = null) {
   /** @type {Awaited<ReturnType<typeof holdOldLabs>>} */
@@ -288,7 +290,8 @@ export async function holdOldLabs(ctx, engineOf, home, own = null) {
     // It keeps the mark that it has: `kovo down` stopped it.
     const stop = await stopAndHold(engine, home, project)
     if (stop.kind !== 'failed') {
-      done.said.push(`${reason} ${RAN_ON_DATA}. Kovo stopped it and kept the data.`)
+      const past = `Kovo stopped ${nameOf(ctx, home, project)} and kept its data, on which the app in another folder may have run.`
+      done.said.push({ code: 'lab_stopped', message: `${reason} ${RAN_ON_DATA}. Kovo stopped it and kept the data.`, past })
       continue
     }
     const repo = labFolder(ctx, home, project)
@@ -307,7 +310,7 @@ export async function holdOldLabs(ctx, engineOf, home, own = null) {
 export async function holdAndTell(ctx, engineOf, home, own) {
   const { said, failed } = await holdOldLabs(ctx, engineOf, home, own)
   tellLabNews(ctx, [
-    ...said.map(message => ({ code: /** @type {const} */ ('lab_stopped'), message })),
+    ...said,
     ...failed.map(message => ({ code: /** @type {const} */ ('lab_may_start'), message })),
   ])
   return failed

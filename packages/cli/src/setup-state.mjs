@@ -378,21 +378,24 @@ export function loadSetupState(kovoHome, nowMs) {
 export const withNewId = state => ({ ...state, setupId: randomUUID() })
 
 /**
- * For a report that is written now: what it is about. Empty for the first setup, and when the state cannot be read.
- * @param {string} home @returns {{ setupId?: string }}
+ * For a report that is written now: what it is about. Empty for the first setup; null when the state cannot be read, so that nobody knows.
+ * @param {string} home @returns {{ setupId?: string } | null}
  */
 export function aboutNow(home) {
   try {
     const { setupId } = loadSetupState(home, 0)
     return setupId === undefined ? {} : { setupId }
   } catch (error) {
-    if (error instanceof CliError) return {}
+    if (error instanceof CliError) return null
     throw error
   }
 }
 
-/** Is this report about another setup, or server, than `now`? @param {{ setupId?: string }} report @param {{ setupId?: string }} now */
-export const isOfOther = (report, now) => report.setupId !== now.setupId
+/**
+ * Is this report about another setup, or server, than `now`? Not while nobody knows which one is here.
+ * @param {{ setupId?: string }} report @param {{ setupId?: string } | null} now
+ */
+export const isOfOther = (report, now) => now !== null && report.setupId !== now.setupId
 
 /** Durable owner-only write (tmp file mode 600, fsync, rename, directory fsync): a crash never loses progress. */
 export function saveSetupState(kovoHome, state) {

@@ -223,7 +223,7 @@ export function markFailureShown(ctx, home, state, step, shown) {
  * @param {Parameters<typeof bootOnce>[1]} deps
  */
 export async function askLeftQuestion(ctx, home, state, deps) {
-  const here = { setupId: state.setupId, boot: bootOnce(ctx, deps) }
+  const here = { setup: state, boot: bootOnce(ctx, deps) }
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
     const job = name === null ? null : readJob(home, name)

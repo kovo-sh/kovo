@@ -15,7 +15,7 @@ import { lastLine, serviceContainer } from './lab-network.mjs'
  *   | { kind: 'empty_cut' } | { kind: 'unreadable' } | { kind: 'unknown' }} EmulatorStart `loaded_older`: with the last whole save; a
  *   later one was `cut_off`, or the run after it ended and had `not_saved`; `empty`: nothing was saved for this project; `empty_cut`: its
  *   only save was cut off; `unknown`: the container did not say
- * @typedef {{ code: 'lab_firestore_not_saved', message: string }} NotSavedWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'lab_firestore_not_saved'>} NotSavedWarning
  */
 
 /** In the image this folder belongs to the user 1000, and a new volume there takes that over: the container needs no root. */

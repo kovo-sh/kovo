@@ -57,7 +57,7 @@ import { clerkFrontendHost, liveKeysText, liveLabKeys, readLabSecrets, readManif
  *   | { kind: 'failed', reason: string }} LabClerk `off`: the lab does not run Clerk in test mode; `user_keys`: the
  *   user's keys in `.kovo/.env` (compose already reads them); `local_keys`: the app's own keys in `files`; `kovo_app`: the app Kovo created
  * @typedef {{ kind: 'old_library', reason: string }} OldClerkLibrary a new Clerk app refuses the app's Clerk library
- * @typedef {{ code: 'clerk_origin_not_set', message: string }} ClerkWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'clerk_origin_not_set'>} ClerkWarning
  * @typedef {{ kind: 'failed', status: number | null, detail: string }} ClerkFailure `status`: null when Clerk did not answer
  * @typedef {{ kind: 'answer', body: any } | ClerkFailure} ClerkAnswer
  * @typedef {{ kind: 'failed', reason: string, check: string | null }} ClerkNotDone `reason` has no full stop; `check`: what to check on

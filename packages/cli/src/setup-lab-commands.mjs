@@ -19,7 +19,7 @@ import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
 import { otherPlace, settleBefore, whyAsk } from './nested-labs.mjs'
-import { newsOf, tellLabNews } from './lab-news.mjs'
+import { tellPast } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { readLabRecord } from './lab-record.mjs'
@@ -27,7 +27,7 @@ import { olderFiles, standingLab } from './lab-standing.mjs'
 import { labFileOf, savedLabEntry, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
 import { labCommand, labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
-import { jobReport, later, settleReport } from './reports.mjs'
+import { askedLater, jobReport, settleReport } from './reports.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { leavingMachineAsFound, ownDockerOff } from './sandbox-stop.mjs'
@@ -164,11 +164,11 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       if (stopped !== null) return stopped
     }
     // How a start of before ended says nothing about this one.
-    if (!flags.plan) await settleReport(ctx, home, jobReport(labJobName(repo)), deps, later)
+    if (!flags.plan) await settleReport(ctx, home, jobReport(labJobName(repo)), deps, askedLater)
     const question = flags.plan ? null : readQuestion(ctx, home, labJobName(repo))
     // It says what that job stopped, too. With a yes there is nothing left to ask.
     if (sameApp === null) throwQuestion(question)
-    else if (question !== null) tellLabNews(ctx, newsOf(question))
+    else if (question !== null) tellPast(ctx, question)
     const project = labProjectName(repo)
     // Only a start writes the record of it and gives the lab its restart policies back.
     const unrecorded = hasNoStartRecord(home, project)

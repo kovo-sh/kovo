@@ -145,7 +145,7 @@ const jobSource = (ctx, deps, home, boot = bootOnce(ctx, deps)) => ({
     }
     if (run !== null && !atWork.has('setup'))
       atWork.set('setup', going('setup', `the setup that is running (step: ${run.step ?? 'starting'})`, {}))
-    const here = { setupId: state.setupId, boot }
+    const here = { setup: state, boot }
     const left = await Promise.all(endedJobs(home).map(async job => ({ ...job, isOld: !job.isStopped && (await isPast(job.record, here)) })))
     const ended = left.flatMap(({ name, record, end, poll, isStopped, isOld }) => {
       const [id, aim] = [idOf(name), jobAim(record.task)]

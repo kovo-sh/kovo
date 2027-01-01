@@ -12,7 +12,7 @@ import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
-import { forgetEnd, jobReport, later, settleReport } from './reports.mjs'
+import { askedLater, forgetEnd, jobReport, settleReport } from './reports.mjs'
 import { dropVendorKeys } from './user-steps.mjs'
 import * as windows from './runtime/windows.mjs'
 import { nameEnd } from './told.mjs'
@@ -185,7 +185,7 @@ export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
 export async function settleJobs(ctx, home, state, deps) {
   const repo = appRepo(state)
   for (const name of [RUNTIME_JOB, START_JOB, ...(repo === null ? [] : [labJobName(repo)])])
-    await settleReport(ctx, home, jobReport(name), deps, later)
+    await settleReport(ctx, home, jobReport(name), deps, askedLater)
 }
 
 /**
@@ -196,7 +196,7 @@ export async function settleJobs(ctx, home, state, deps) {
  */
 export async function installRuntimeJob(local, home, deps, deadline, reader) {
   // This very call may have found the sandbox gone.
-  await settleReport(local, home, jobReport(RUNTIME_JOB), deps, later)
+  await settleReport(local, home, jobReport(RUNTIME_JOB), deps, askedLater)
   const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, onRunning(reader))
   switch (poll.kind) {
     case 'running':

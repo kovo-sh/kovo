@@ -44,7 +44,7 @@ import { CliError, readState } from './util.mjs'
  * @typedef {{ kind: 'off' } | { kind: 'done' } | { kind: 'failed', reason: string }} CopiesStep `off`: this Kovo makes no copies
  * @typedef {CopiesStep | { kind: 'held', reason: string }} LabOut `held`: the gate may still work on the lab, so its containers must
  *   stay as they are
- * @typedef {{ code: 'lab_copies_not_ready', message: string }} CopiesWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'lab_copies_not_ready'>} CopiesWarning
  */
 
 const GATE_PROGRAMS = '/app/src/server/runtime/lab-copy-gate'

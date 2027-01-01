@@ -11,7 +11,7 @@
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  awaitJob, detachedSpawner, dropRead, JOB_SCHEMA, JOB_STARTING, peekJob, publishJob, readJob, takeJob,
+  awaitJob, detachedSpawner, JOB_SCHEMA, JOB_STARTING, peekJob, publishJob, readJob, takeJob,
 } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -20,12 +20,11 @@ import {
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
-import { clearKeptByUninstall, clearStoppedByDown, hasNoStartRecord, lastStart, markComesBack } from './lab-folders.mjs'
-import { takeLabNews } from './lab-news.mjs'
+import { clearKeptByUninstall, clearStoppedByDown, lastStart, markComesBack } from './lab-folders.mjs'
+import { newsOf, takeLabNews } from './lab-news.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-standing.mjs'
-import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { runningLabJobs } from './lab-stop.mjs'
 import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
@@ -35,6 +34,7 @@ import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { leaveOthersOff, settleRestarted, setupLabs, stopHalfLab } from './labs-after-restart.mjs'
+import { offSinceBoot } from './labs-off.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, loadOffAnswer, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
@@ -89,7 +89,8 @@ export {
  *   onNote?: (sentence: string) => void }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
- *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`. `onNote`: see `tellUnsaid`
+ *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`.
+ *   `onNote`: see `tellPast`
  * @typedef {import('./lab-folders.mjs').SameApp} SameApp
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
@@ -107,9 +108,10 @@ export {
  *   | { kind: 'start' } | { kind: 'runtime' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL).
  *   `again`: setup started this job again after one that was killed. `sameApp`: the user's yes to the folder, which only the start of the
  *   lab writes down (`beginStart`): until then the lab stays as it is
- * @typedef {{ kind: 'ready', origin: string, note: string | null, labNews?: import('./lab-news.mjs').LabNews[] }
+ * @typedef {{ kind: 'ready', origin: string, note: string | null, past?: string, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue, labNews?: import('./lab-news.mjs').LabNews[] }
- *   | JobError} StartResult `note`: a sentence about this start that the user has to know. `labNews`: what
+ *   | JobError} StartResult `note`: what the user has to know of this start; `past`: that of it which no later
+ *   start finds again (`lab-news.mjs`). `labNews`: what
  *   it did to other labs; absent without any
  * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[], status?: 'needs_human',
  *   labNews?: import('./lab-news.mjs').LabNews[] }} JobError `fixes`:
@@ -124,11 +126,11 @@ export {
  * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' | 'restart_required' }>
  *   | Extract<import('./setup-recovery.mjs').InstallResult, { kind: 'restart_required', reason: string }>
  *   | { kind: 'restart_required', resumeCommand: string, bootId: string }
- *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string,
+ *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string, past?: string,
  *   labNews?: import('./lab-news.mjs').LabNews[] } | JobError} RuntimeJobResult the install result without the ready
  *   runtime's argv functions (the job record is JSON). `restarted`: the engine started again under Kovo and its lab, which
- *   still have to come back. `notice`: a sentence about the sandbox that the user has to know. `bootId`: the boot of Windows that the
- *   restart has to end
+ *   still have to come back. `notice`: a sentence about the sandbox that the user has to know; `past`: as in {@link StartResult}.
+ *   `bootId`: the boot of Windows that the restart has to end
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine, labRpc: typeof serverRpc,
@@ -282,9 +284,8 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
       const { app } = setupLabs(ctx, home)
       await settleOtherLabs(ctx, home, deps, app)
-      const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo, 'all')
-      const others = whyOthersOff(home, off, app)
-      if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
+      // Which ones stay off, and why, each command that reads this end finds out itself.
+      await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo, 'all')
     }
     // The lab's job goes on from here and checks at its own end.
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
@@ -292,7 +293,9 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     // Never cut: the cause of a Docker failure is at the end of its message.
     const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY })
     const asks = isQuestion(error) ? { status: /** @type {const} */ ('needs_human') } : {}
-    result = { kind: 'error', reason, fixes: errorFixes(error), ...asks }
+    // What the job had stopped before it asked is in the reason, too.
+    const { labNews } = /** @type {{ labNews?: import('./lab-news.mjs').LabNews[] }} */ (error)
+    result = { kind: 'error', reason, fixes: errorFixes(error), ...asks, ...(labNews === undefined ? {} : { labNews }) }
   }
   if (task.kind === 'lab_restore' && result.kind !== 'ready') await stopWhatIsHalf(ctx, home, task.repo, deps, result)
   result = withNews(task, result, takeLabNews(ctx))
@@ -362,10 +365,10 @@ function withNews(task, result, all) {
   const text = news.map(({ message }) => message).join(' ')
   const isLab = task.kind === 'lab_boot' || task.kind === 'lab_restore'
   // How a job ended can be forgotten before anybody reads it (`forgetEnd`); this is said then.
-  const apart = { labNews: news }
+  const apart = { labNews: [...newsOf(result), ...news] }
   if (result.kind === 'error' || result.kind === 'cancelled') return { ...result, ...apart, reason: `${result.reason} ${text}` }
   if (result.kind === 'runtime_issue') return { ...result, ...apart, result: /** @type {typeof result.result} */ (issueWith(result.result, text)) }
-  if (isLab) return { ...withSaid(/** @type {any} */ (result), news), ...(result.kind === 'ready' ? {} : apart) }
+  if (isLab) return withSaid(/** @type {any} */ (result), news)
   if (result.kind !== 'ready') return /** @type {JobResult} */ ({ ...issueWith(result, text), ...apart })
   return /** @type {JobResult} */ ({ ...result, ...apart })
 }
@@ -463,16 +466,20 @@ export function dropEndedRestore(ctx, home, repo) {
 }
 
 /**
- * Start the restore of every lab that has to come back, except the one of `skip` and those that stay off (`labsComingBack`, or a boot
- * that failed and nobody has read why). Each has its own background job, and they run one after the other, setup's own app first: the end
- * of each starts the next one ({@link startNextLab}). A boot for which Kovo keeps the user's yes goes on instead, at once. How it ends
- * stays in the job's record for the next command that asks about that lab.
+ * Start the restore of every lab that has to come back, except the one of `skip` and those that stay off (`labsComingBack`, or the last
+ * boot failed: that is somebody's work, and only who asks for the lab starts it again). Each has its own background job, and they run one
+ * after the other, setup's own app first: the end of each starts the next one ({@link startNextLab}). A boot for which Kovo keeps the
+ * user's yes goes on instead, at once. How it ends stays in the job's record for the next command that asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
  * @param {'all' | 'untried'} which `untried`: none that is being started, or that a restore was made of since `kovo down`
- * @returns {Promise<ReturnType<typeof labsComingBack>>} `starting`: also those whose turn is still to come
+ * @returns {Promise<{ starting: string[], off: import('./labs-off.mjs').OffLab[] }>} `starting`: also those whose turn is still to come.
+ *   Who gives the reasons of `off` in an answer takes them through `tellOff`
  */
 export async function startStoppedLabs(ctx, home, deps, skip, which) {
-  const { starting, off } = labsComingBack(ctx, home)
+  const coming = labsComingBack(ctx, home)
+  const { starting } = coming
+  /** @type {import('./labs-off.mjs').OffLab[]} */
+  const off = coming.off.map(lab => ({ ...lab, isBoot: false }))
   const { app } = setupLabs(ctx, home)
   /** @type {string[][]} */
   const [repos, waiting] = [[], []]
@@ -483,16 +490,12 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
     if (which === 'untried' && isTried(ctx, home, labProjectName(repo))) continue
     const kept = keptStart(home, repo)
     if (kept !== null) dropQuestion(ctx, home, repo)
-    // From before the lab was stopped, or known already.
+    // From before the lab was stopped.
     dropOutdatedReady(ctx, home, labJobName(repo))
-    dropRead(home, labJobName(repo), ctx.now(), () => true)
     dropEndedRestore(ctx, home, repo)
     const left = peekJob(home, labJobName(repo), ctx.now())
     if (left !== null && left.kind !== 'running') {
-      const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
-      const reason = `Kovo did not start the lab of ${repo} again: its last boot failed, and nobody has read why. \`${command}\` says it, ` +
-        'and starts the lab when it is run again.'
-      off.push({ repo, reason })
+      off.push(offSinceBoot(ctx, home, repo, /** @type {Parameters<typeof offSinceBoot>[3]} */ (left)))
       continue
     }
     repos.push(repo)
@@ -505,14 +508,6 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
   if (waiting.length > 0 && !isBusy) await start(waiting[0], { kind: 'lab_restore', repo: waiting[0], sameApp: null })
   return { starting: repos, off }
 }
-
-/**
- * Why labs with a start record stay off, for the user. Of its own app's lab setup speaks itself, and of those without a start record, too
- * (`labsOffWarnings`).
- * @param {string} home @param {ReturnType<typeof labsComingBack>['off']} off @param {string | null} app the folder of setup's app
- */
-export const whyOthersOff = (home, off, app) =>
-  off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo))).map(({ reason }) => reason)
 
 /** `labSource` for a lab job, with the copy as its progress. */
 function copyForEngine(ctx, deps, repo, onProgress) {
@@ -614,11 +609,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const result = await deps.runtime(host, false).install()
       if (result.kind === 'restart_required' && !('reason' in result)) return { ...result, bootId: await deps.bootId(ctx) }
       if (result.kind !== 'ready') return result
-      const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted }
+      const past = restartNotice(result)
+      const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted, ...(past === null ? {} : { past }) }
       // Kovo's VM says when it was restarted or ends with the login, and native Docker when it is the user's own, or
       // Kovo's because the user's is not running.
       const notice = joinNotices([
-        restartNotice(result),
+        past,
         'session' in result && result.session.kind === 'ends_at_logout' ? result.session.notice : null,
         'reuse' in result && result.reuse && result.reuse.kind !== 'fresh' ? result.reuse.notice : null,
       ])
@@ -639,7 +635,6 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         async () => (await deps.sandboxUse(local, home)).scans,
         () => onProgress({ label: 'restarting the sandbox once, without shared folders', step: 1, total: 3 }))
       if (closed.kind === 'failed') return { kind: 'error', reason: closed.reason, fixes: normalizeRemediation(closed.remediation) }
-      const closedNote = 'notice' in closed ? closed.notice : null
       // The engine runs; an unchanged stack whose server answers needs no image load or `docker compose up`.
       const fingerprint = stackFingerprint(local, home)
       const unchanged =
@@ -658,15 +653,17 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         if (downloads.length === 0) onServer()
         starting = withDatabaseWork(tellDownloads(local, downloads, bringing, onServer), onProgress, SERVER_STARTS)
       }
-      const { config, note } = unchanged
-        ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null }
+      const { config, note, leftAlone } = unchanged
+        ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null, leftAlone: null }
         : await deps.startStack(starting, { json: true })
       // The owner session of the server running now (a reset or engine switch may have removed session.json).
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
       recordStartedStack(home, { fingerprint: stackFingerprint(local, home), ...where })
-      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), repaired, closedNote, note]) ?? null }
+      const past = joinNotices([restartNotice(runtime), repaired, closed.kind === 'restarted' ? closed.notice : null, note])
+      const all = joinNotices([past, closed.kind === 'left_open' ? closed.notice : null, leftAlone]) ?? null
+      return { kind: 'ready', origin: config.origin, note: all, ...(past === undefined ? {} : { past }) }
     }
     default:
       return assertNever(task, 'job task')
