@@ -130,9 +130,7 @@ export function threadWaits(pids: Iterable<number>, root: string): Map<number, n
   let ran = 0
   for (const pid of pids) {
     for (const tid of unlessGone(() => readdirSync(`${root}/${pid}/task`)) ?? []) {
-      const stat = unlessGone(() =>
-        readFileSync(`${root}/${pid}/task/${tid}/schedstat`, 'utf8'),
-      )
+      const stat = unlessGone(() => readFileSync(`${root}/${pid}/task/${tid}/schedstat`, 'utf8'))
       if (stat === null) continue
       const [run, wait] = stat.split(' ').map(Number)
       if (!Number.isFinite(run) || !Number.isFinite(wait))

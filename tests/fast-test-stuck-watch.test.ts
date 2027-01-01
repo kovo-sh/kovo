@@ -323,7 +323,9 @@ test('every reader of a timeout verdict reads each limit as one', () => {
     LEAVES_OUT_WAITS,
     look('0 runnable, none in D, 14 asleep; 0.3s CPU'),
     // The names of processes that hang in a check the readers look for.
-    look('1 runnable, in D: 2 cmd_tsc at btrfs_tree_read_lock, 1 cmd_npm_run_lint at unknown; 3.0s CPU'),
+    look(
+      '1 runnable, in D: 2 cmd_tsc at btrfs_tree_read_lock, 1 cmd_npm_run_lint at unknown; 3.0s CPU',
+    ),
     '55s wall cap',
     '600s wall cap',
   ]
