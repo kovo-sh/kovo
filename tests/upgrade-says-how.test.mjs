@@ -83,6 +83,8 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     /** Does the server's container run? One that is off changes nothing any more. */
     on: false,
     stopFails: false,
+    /** How often Docker started the server again by itself since the last `up`. */
+    restarts: 0,
     /** For each look at the database: did the server's container run then? */
     looks: [],
     /** What the server does when the command stops it, before it ends. */
@@ -112,6 +114,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
         JSON.stringify({ Running: docker.on, Restarting: docker.on && ended, StartedAt: last.at }),
       )
     }
+    if (args.includes('{{json .RestartCount}}')) return ok(`${docker.restarts}\n`)
     if (args[0] === 'logs') {
       const since = args[args.indexOf('--since') + 1]
       const [out, err] = ['stdout', 'stderr'].map(stream =>
@@ -145,6 +148,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       // Compose leaves a container alone that runs already.
       if (isAtWork()) return ok()
       docker.on = true
+      docker.restarts = 0
       docker.onStart()
       if (docker.data !== null && docker.changes) new Store(docker.data).close()
       docker.serverUp = !docker.sick
@@ -775,6 +779,48 @@ test('a call in a terminal, and a job of setup, say what the new server does on 
   Object.assign(four.docker, { ...work, says: { stdout: '', stderr: copies } })
   const onWait = waited => void (waited === 300_000 && (four.docker.log.at(-1).says.stderr = ''))
   await assert.rejects(four.upgrade({}, { onWait }), /did not become healthy within 180s/)
+})
+
+test('a server that fails in the change again and again is a failed update, also while it is at work once more', async t => {
+  const stderr = wordsOf(t).slice(0, 2).join('')
+  const work = { sick: true, changes: false, after: Infinity, says: { stdout: '', stderr } }
+  const told = []
+  const calls = {
+    'a terminal': pc => pc.upgrade({}),
+    'an agent': pc => pc.upgrade({ json: true }),
+    'a job of setup': async pc => {
+      const { error } = await pc.upgrade({}, { up: true, onDatabaseWork: how => told.push(how) })
+      throw error
+    },
+  }
+  for (const [who, call] of Object.entries(calls)) {
+    const pc = await updated(t)
+    Object.assign(pc.docker, work)
+    // Each start says the same before it ends, and every look at it falls into its work.
+    const upgrade = (flags, more) => {
+      const onWait = waited => {
+        assert.ok(waited < 1_000_000, `${who}: the wait does not end`)
+        if (waited % 20_000 !== 0) return
+        pc.docker.restarts += 1
+        const at = new Date(Date.UTC(2026, 11, 31, 1) + waited).toISOString()
+        pc.docker.log.push({ at, says: pc.docker.says, endsAt: Infinity })
+      }
+      return pc.upgrade(flags, { ...more, onWait })
+    }
+    const text = await call({ ...pc, upgrade }).then(
+      ({ stdout }) => stdout,
+      error => `${error.message}`,
+    )
+    assert.match(text, /did not become healthy within 180s/, who)
+    assert.match(text, /Kovo stopped the new server/, who)
+    assert.doesNotMatch(text, /Nothing has failed/, who)
+    assert.equal(pc.docker.on, false, who)
+
+    // The next command starts it anew, and that start has not failed.
+    const { said } = await started(pc, UPGRADE)
+    assert.match(said, /Nothing has failed/, who)
+  }
+  assert.deepEqual([told.length, told[1]], [2, null], 'the job no longer says that it is at work')
 })
 
 test('a server that was killed in the change is at work no more: the database is as before, and the next start changes it', async t => {
