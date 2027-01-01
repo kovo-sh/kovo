@@ -505,7 +505,7 @@ export function admissionRefusal(node, prof) {
   if (prof.requiresDocker && !node.hasDocker) return 'requires_docker'
   if (prof.requiresKvm && !node.hasKvm) return 'requires_kvm'
   if (prof.headlessOnly && node.interactive) return 'headless_only'
-  // The gate nodes run scans and checks side by side; only the node kept out of landings waits for its scan to end.
+  // The gate nodes run scans and checks side by side; only the node kept out of landings waits for a scan that asked for quiet.
   // Every class but `worker` waits: the shard floor pick places static checks under the billed merge-gate profile.
   const worker = (prof.workloadClass ?? 'worker') === 'worker'
   if (node.gateDisabled === true && !worker && node.scanLocks > 0) return SCAN_RUNNING_REASON

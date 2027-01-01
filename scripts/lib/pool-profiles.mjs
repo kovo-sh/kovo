@@ -35,7 +35,7 @@
  *    class (merge gates, merge-train checks: a landing waits for its slowest shard) with `node_gate_disabled`. It takes
  *    every other class: pre-enqueue checks and the rest of `static-check`, coding workers, research, ops
  *    (PRECHECK-W4 a: barred there too, each pre-enqueue check ran beside the landing gates). A static check waits while
- *    a warm-farm scan holds a node lock there (pool-headroom `scan_running`). For a slower node.
+ *    a scan holds a `*.quiet.lock` there (pool-headroom `scan_running`). For a slower node.
  */
 
 export const RESERVES = Object.freeze({
