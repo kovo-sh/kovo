@@ -200,7 +200,13 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
   it('spawn_worker with null optional args spawns a plain worker', async () => {
     const { root } = rootHarness()
     const out = await root.dispatch(
-      call('spawn_worker', { area: 'src/a', brief: 'b', lead: null, attempt: null }),
+      call('spawn_worker', {
+        duty: 'prover',
+        area: 'src/a',
+        brief: 'b',
+        lead: null,
+        attempt: null,
+      }),
     )
     assert.equal(out.kind, 'output')
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area=/)

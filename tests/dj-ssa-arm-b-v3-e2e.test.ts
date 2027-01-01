@@ -65,7 +65,7 @@ const bash = (command: string): Call => ['bash', { command }]
 const end = (summary: string) => act(['end_task', { summary }])
 const spawn = (area: string, brief: string, more: object = {}): Call => [
   'spawn_worker',
-  { area, brief, ...more },
+  { duty: 'auditor', area, brief, ...more },
 ]
 
 const textOf = (req: SwarmLlmRequest): string => req.messages.map(m => m.content ?? '').join('\n')
@@ -235,7 +235,7 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
     () => end('role left open'),
   ]
   const spawnProver = (lead: Lead, brief: string) =>
-    act(spawn('src', brief, { lead: Number(seq[lead]) }))
+    act(spawn('src', brief, { duty: 'prover', lead: Number(seq[lead]) }))
   const root: Turns = [
     () =>
       act(...Array.from({ length: AUDITORS + 1 }, (_, i) => spawn(`area-${i}`, `auditor-${i}`))),

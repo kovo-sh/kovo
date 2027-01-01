@@ -360,7 +360,11 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
     const n = view.results.length
     if (n === 0) return proveReply('prove-read', READ_OP)
     if (n === 1)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
     if (!roundEntered) return bashReply('wait-round', 'true')
     if (!stopSent) {
       stopSent = true
@@ -486,9 +490,17 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'set
       const n = view.results.length
       if (n === 0) return proveReply('prove-read', READ_OP)
       if (n === 1)
-        return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
+        return toolReply('spawn-a', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/a',
+          brief: 'prove the write',
+        })
       if (n === 2)
-        return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
+        return toolReply('spawn-b', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/b',
+          brief: 'prove the delete',
+        })
       return bashReply(`busy-${n}`, 'true')
     }
     const { pool } = synthPool(server, brain, [clean])
@@ -757,7 +769,11 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
         ? proveReply('w1-prove', WRITE_OP)
         : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     if (n === 0)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
     if (roundLive && !graphAsked) {
       graphAsked = true
       // The plane says the graph is ready, but its database cannot be opened.

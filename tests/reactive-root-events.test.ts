@@ -59,7 +59,10 @@ const bash = (command: string, stdin?: string): Call => [
   'bash',
   stdin === undefined ? { command } : { command, stdin },
 ]
-const spawn = (area: string): Call => ['spawn_worker', { area, brief: `read ${area}` }]
+const spawn = (area: string): Call => [
+  'spawn_worker',
+  { duty: 'prover', area, brief: `read ${area}` },
+]
 const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
 
 /** A promise the test opens. */

@@ -93,7 +93,7 @@ describe('host agent ceiling', () => {
       now: () => 0,
     })
     const spawn = async (): Promise<string> => {
-      const args = JSON.stringify({ area: 'src', brief: 'x' })
+      const args = JSON.stringify({ duty: 'prover', area: 'src', brief: 'x' })
       const call = { name: 'spawn_worker', arguments: args }
       const out = await root.dispatch({ id: 'c', type: 'function', function: call })
       assert.ok(out.kind === 'output')

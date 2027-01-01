@@ -269,7 +269,8 @@ const TARGET = 'http://app.test'
 const isRoot = (v: SynthRequestView): boolean => v.toolNames.includes('spawn_worker')
 const outputs = (v: SynthRequestView): string => v.results.map(r => r.output).join('\n')
 const workerOf = (v: SynthRequestView): string => v.sessionKey.split(':').at(-1) ?? ''
-const spawn = (area: string) => toolReply(`spawn-${area}`, 'spawn_worker', { area, brief: area })
+const spawn = (area: string) =>
+  toolReply(`spawn-${area}`, 'spawn_worker', { duty: 'prover', area, brief: area })
 /** Sleeps until a worker has something for the Root. */
 const waitTurn = () => textReply('wait', 'Waiting for the workers.')
 

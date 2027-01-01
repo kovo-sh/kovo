@@ -200,7 +200,7 @@ const TURNS: readonly Turn[] = [
       shell('graph', 'kovo-graph overview'),
       shell('role', "kovo-run --premise 'GET /api/items/1' --as user_a"),
       ['message', 'message_worker', { workerId: SECRET, message: 'hello' }],
-      ['spawn', 'spawn_worker', { area: 'src/users', brief: 'read the users' }],
+      ['spawn', 'spawn_worker', { duty: 'prover', area: 'src/users', brief: 'read the users' }],
     ),
   () => reply('stop now', finish('held')),
   ({ length }) => reply('stop', finish(`done-${length}`)),

@@ -68,7 +68,12 @@ function harness() {
     now: () => NOW,
   })
   const spawn = async (focus: Record<string, unknown>): Promise<string> => {
-    const args = JSON.stringify({ area: 'src/items', brief: 'check the handler', ...focus })
+    const args = JSON.stringify({
+      duty: 'prover',
+      area: 'src/items',
+      brief: 'check the handler',
+      ...focus,
+    })
     const out = await root.dispatch({
       id: 'c-spawn',
       type: 'function',

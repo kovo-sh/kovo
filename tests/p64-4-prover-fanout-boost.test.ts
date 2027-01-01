@@ -128,7 +128,11 @@ describe('shared-pool width at $15 / 1500s', () => {
         type: 'function',
         function: {
           name: 'spawn_worker',
-          arguments: JSON.stringify({ area: `api/items-${i}`, brief: `prove GET /api/items-${i}` }),
+          arguments: JSON.stringify({
+            duty: 'prover',
+            area: `api/items-${i}`,
+            brief: `prove GET /api/items-${i}`,
+          }),
         },
       })
       assert.ok(out.kind === 'output')

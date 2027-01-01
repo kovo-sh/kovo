@@ -57,7 +57,7 @@ const reply = (text: string, ...calls: readonly Call[]): SwarmLlmResponse => ({
 const spawn = (id: string, area: string, brief: string): Call => [
   id,
   'spawn_worker',
-  { area, brief },
+  { duty: 'prover', area, brief },
 ]
 const shell = (id: string, command: string): Call => [id, 'bash', { command }]
 
@@ -197,7 +197,7 @@ test('area workers run beside the Root: rows, system lines, links, stop causes, 
         return reply('follow it', [
           's4',
           'spawn_worker',
-          { area: 'src/items', brief: 'settle it', lead: 4 },
+          { duty: 'prover', area: 'src/items', brief: 'settle it', lead: 4 },
         ])
       },
       async () => {

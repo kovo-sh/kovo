@@ -3,7 +3,7 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ area, brief, duty?, lead?, fork_from?, attempt? })` (optional: the Root spawns only on its own
+ *   - `spawn_worker({ area, brief, duty, lead?, fork_from?, attempt? })` (optional: the Root spawns only on its own
  *     judgment): a Source Auditor (reads and posts leads) or a prover (`worker-mode.ts`) on a canonical path-prefix area
  *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead. A prover on an
  *     auditor's lead opens on a copy of that auditor's context (`worker-context-fork.ts`).
@@ -426,10 +426,12 @@ export class RootOrchestrator {
   /** The Root's live surface as its fact projections read it (`root-surface-facts.ts`). */
   private surface(): RootSurface {
     const { board, host } = this.o
+    const slots = this.liveSlots()
     return {
       host,
       board,
-      maxChildren: maxChildrenOf(this.liveSlots()),
+      activeAuditors: slots.activeAuditors,
+      maxChildren: maxChildrenOf(slots),
       secondsLeft: this.secondsLeft(),
       routeCoverageFile: this.coverage?.file ?? null,
     }

@@ -266,7 +266,7 @@ function brain(
   if (view.toolNames.includes('spawn_worker')) {
     const area = areas[turn]
     if (area !== undefined)
-      return toolCall('spawn', 'spawn_worker', { area, brief: `verify ${area}` })
+      return toolCall('spawn', 'spawn_worker', { duty: 'prover', area, brief: `verify ${area}` })
     if (root === 'patient' && turn === areas.length)
       return { kind: 'text', label: 'wait', text: 'waiting for the workers' }
     return toolCall('finish', 'finish_scan', {

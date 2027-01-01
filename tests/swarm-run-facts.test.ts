@@ -325,7 +325,8 @@ describe('production coding swarm emits the passive host summary', () => {
       complete: async req => {
         const { id, turn } = req.conversation!
         if (id !== 'coordinator') return tool('end_task', { summary: 'area exhausted' })
-        if (turn === 0) return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
+        if (turn === 0)
+          return tool('spawn_worker', { duty: 'auditor', area: 'svc/api', brief: 'read' })
         return tool('finish_scan', { disposition: 'inconclusive', summary: 'done' })
       },
     }

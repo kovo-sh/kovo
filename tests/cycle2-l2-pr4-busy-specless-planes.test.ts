@@ -144,7 +144,11 @@ async function runToAbort(runScratchDir: string | null) {
     if (turn === 1) {
       coverageFile = /route_coverage=(\S+)/.exec(JSON.stringify(req.messages))?.[1] ?? ''
       coverageFile = coverageFile.replace(/["\\].*$/, '')
-      return reply('', 'spawn_worker', { area: 'items', brief: 'prove the item read' })
+      return reply('', 'spawn_worker', {
+        duty: 'prover',
+        area: 'items',
+        brief: 'prove the item read',
+      })
     }
     if (req.messages.some(m => m.content?.includes('"status":"finished"'))) stop.abort()
     return reply('Waiting for the worker.')

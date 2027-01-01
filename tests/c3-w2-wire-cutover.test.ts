@@ -126,8 +126,8 @@ const ROOT_SCRIPT: readonly Call[] = [
       command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
     },
   ],
-  ['spawn_worker', { area: 'app', brief: 'settle the lead', lead: 3 }],
-  ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
+  ['spawn_worker', { duty: 'prover', area: 'app', brief: 'settle the lead', lead: 3 }],
+  ['spawn_worker', { duty: 'auditor', area: 'app', brief: 'map the other handlers' }],
   ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
 ]
 

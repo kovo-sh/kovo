@@ -69,8 +69,8 @@ function stopScript(runSignal: AbortSignal): StopScript {
         let tools
         if (turn === 0)
           tools = [
-            call('spawn_worker', { area: 'svc/hung', brief: 'hangs' }, 0),
-            call('spawn_worker', { area: 'svc/ok', brief: 'works' }, 1),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/hung', brief: 'hangs' }, 0),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/ok', brief: 'works' }, 1),
           ]
         else if (turn === 1)
           tools = [

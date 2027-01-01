@@ -4,8 +4,8 @@
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
  * (board seqs start at 1) and an empty or single-attempt `attempt` (`{}`, `k <= 1`) mean omitted,
  * like `null`; any other seq that is not a board lead is a raw `[host facts]` refusal naming the plain-spawn recovery
- * and the board's lead seqs. The duty (`worker-mode.ts`) defaults to a prover for a lead or a pass@k attempt, and to what
- * the run's source allows for a plain area spawn (`areaDutyOf`). `fork_from` names the auditor whose context a prover opens on
+ * and the board's lead seqs. The duty (`worker-mode.ts`) is required: an omitted or `null` one is a usage string, never a default.
+ * `fork_from` names the auditor whose context a prover opens on
  * (`worker-context-fork.ts`); whether that auditor has one is the orchestrator's to say.
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
@@ -21,7 +21,6 @@ import {
 import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
 import {
-  areaDutyOf,
   FORKED_PROVER_LINE,
   SUB_WORKER_DUTIES,
   workerDutyLine,
@@ -47,7 +46,7 @@ export interface SpawnFocus {
 
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
-  `are optional: omit both for an area spawn; duty is ${SUB_WORKER_DUTIES.join(' or ')} (a lead, an attempt or a ` +
+  `are optional: omit both for an area spawn; duty is required, ${SUB_WORKER_DUTIES.join(' or ')} (a lead, an attempt or a ` +
   'fork_from always goes to a prover); fork_from is the worker id of an auditor (w3); there is no mode argument'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
@@ -69,11 +68,11 @@ export function parseSpawnFocus(
   if (rawFork != null && typeof rawFork !== 'string') return USAGE
   const forkFrom = rawFork?.trim() || null
   const settles = leadEvent !== null || parsedAttempt !== null || forkFrom !== null
-  const duty = args.duty == null ? null : SUB_WORKER_DUTIES.find(d => d === args.duty)
+  const duty = SUB_WORKER_DUTIES.find(d => d === args.duty)
   if (duty === undefined || (duty === 'auditor' && settles)) return USAGE
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
   return {
-    duty: duty ?? (settles ? 'prover' : areaDutyOf(source)),
+    duty,
     source,
     attempt: parsedAttempt,
     forkFrom,

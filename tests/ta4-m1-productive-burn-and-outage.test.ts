@@ -333,7 +333,9 @@ test('the engine credits a sub-worker wait to the burn meter and finishes', asyn
       }
       rootCalls += 1
       if (rootCalls === 1)
-        return reply('', [['spawn_worker', { area: 'items', brief: 'cover items' }]])
+        return reply('', [
+          ['spawn_worker', { duty: 'prover', area: 'items', brief: 'cover items' }],
+        ])
       if (c('worker.settled') === 0) return reply('Waiting for the worker.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
     },

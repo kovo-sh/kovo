@@ -76,7 +76,7 @@ function harness() {
     now: () => NOW,
   })
   const spawn = async (args: Record<string, unknown>): Promise<string> => {
-    const out = await root.dispatch(call('spawn_worker', { brief: 'b', ...args }))
+    const out = await root.dispatch(call('spawn_worker', { duty: 'prover', brief: 'b', ...args }))
     return out.kind === 'output' ? out.text : assert.fail('spawn never finishes')
   }
   return { board, root, launched, counters, spawn }

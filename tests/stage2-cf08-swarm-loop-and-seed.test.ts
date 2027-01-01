@@ -174,7 +174,8 @@ describe('(a) only end_task ends a child', () => {
         if (turn === 1) return reply('', 'bash', { command: 'kovo-board leads' })
         return turn === 2 ? reply('Nothing there.') : reply('', 'end_task', { summary: 'covered' })
       }
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
       const pushed = pushedText(req)
       if (!pushed.includes('"status":"finished"')) return reply('Waiting for the worker.')
       report = pushed
@@ -216,7 +217,8 @@ describe('(b) Root empty-response resets', () => {
   test('a child never resets: its spent retries settle it', async () => {
     const r = await run((id, turn) => {
       if (id.startsWith('w1')) return reply('')
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
       return finish()
     }, 1)
     assert.ok(!r.requests.some(q => q.id === 'w1.r1'))
@@ -237,7 +239,8 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
         if (turn === 1) return reply('', 'bash', { command: 'kovo-board fact items half read' })
         return reply('', 'end_task', { summary: 'items covered' })
       }
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
       if (turn === 1) return reply('Waiting for the worker.')
       const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
       rootSaw.push({ tool, pushed: pushedText(req) })

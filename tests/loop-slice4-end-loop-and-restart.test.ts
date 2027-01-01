@@ -66,7 +66,11 @@ const reply = (text: string, ...calls: readonly Call[]): SwarmLlmResponse => ({
   model: 'mock-model',
 })
 const shell = (id: string, command: string): Call => [id, 'bash', { command }]
-const spawn = (id: string, area: string): Call => [id, 'spawn_worker', { area, brief: 'read it' }]
+const spawn = (id: string, area: string): Call => [
+  id,
+  'spawn_worker',
+  { duty: 'prover', area, brief: 'read it' },
+]
 const finish = (id: string): Call => [
   id,
   'finish_scan',

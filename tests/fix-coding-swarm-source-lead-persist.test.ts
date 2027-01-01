@@ -119,7 +119,9 @@ describe('coding-swarm source leads persist at emission time', () => {
         }
         if (id !== 'coordinator') return reply('left open') // the prover the host starts on that lead
         if (turn === 0) {
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'read handlers' }],
+          ])
         }
         // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
         // finish_scan is held until the child's report was pushed.

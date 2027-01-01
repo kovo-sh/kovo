@@ -69,8 +69,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         type: 'string',
         enum: [...SUB_WORKER_DUTIES],
         description:
-          'Omit for the default: prover with a lead or an attempt, else auditor (prover on a black-box run, which has no ' +
-          'source to read).',
+          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt, ' +
+          'and for a black-box run, which has no source to read.',
       },
       lead: {
         type: 'integer',
@@ -83,6 +83,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         type: 'string',
         description:
           'Optional, provers only: the auditor (e.g. w3) whose context to open on. Omit it to use the auditor that posted lead. ' +
+          'When an auditor has already read the target area, prefer fork_from or lead over a fresh prover. ' +
           FORK_REUSE_LINE,
       },
       attempt: {
@@ -97,7 +98,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         additionalProperties: false,
       },
     },
-    required: ['area', 'brief'],
+    required: ['area', 'brief', 'duty'],
     additionalProperties: false,
   },
 }
