@@ -2,7 +2,7 @@
  * The one way the server writes a file it cannot do without (the session, the keys, the kill switch): a power cut leaves the
  * old file or the whole new one, never an empty or a cut-off one. The bytes go into a new file beside it and are forced to the
  * disk before the name points at them; then the folder is forced, so that the name itself lasts. `packages/cli/src/durable-write.mjs`
- * does the same for the command line.
+ * does the same for the command line. {@link forceFileSync} and {@link forceToDisk} force what was written, made or removed another way.
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -17,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 const OWNER_ONLY = 0o600
@@ -73,15 +74,46 @@ function place(
     syncDirectory(dirname(made))
 }
 
+const isCode = (error: unknown, codes: readonly string[]): boolean =>
+  codes.includes(String((error as NodeJS.ErrnoException).code))
+
+/** What was written to `path` so far is on the disk when this returns. A file that is gone has nothing left to force. */
+export function forceFileSync(path: string): void {
+  let fd: number
+  try {
+    fd = openSync(path, 'r+')
+  } catch (error) {
+    if (isCode(error, ['ENOENT'])) return
+    throw error
+  }
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** {@link forceFileSync} that lets the rest of the server go on meanwhile; of a folder, what was made and removed in it. */
+export async function forceToDisk(path: string, kind: 'file' | 'folder'): Promise<void> {
+  try {
+    await using handle = await open(path, kind === 'file' ? 'r+' : 'r')
+    await handle.sync()
+  } catch (error) {
+    if (!isCode(error, kind === 'file' ? ['ENOENT'] : ['ENOENT', ...CANNOT_FORCE_FOLDER]))
+      throw error
+  }
+}
+
 /** Some platforms and network file systems cannot force a folder; a rename there is as lasting as it gets. */
+const CANNOT_FORCE_FOLDER = ['EISDIR', 'EINVAL', 'EPERM'] as const
+
 function syncDirectory(path: string): void {
   let fd: number | null = null
   try {
     fd = openSync(path, 'r')
     fsyncSync(fd)
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    if (code !== 'EISDIR' && code !== 'EINVAL' && code !== 'EPERM') throw error
+    if (!isCode(error, CANNOT_FORCE_FOLDER)) throw error
   } finally {
     if (fd !== null) closeSync(fd)
   }
