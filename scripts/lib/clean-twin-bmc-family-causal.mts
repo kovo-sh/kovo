@@ -241,7 +241,6 @@ const OFF_WIRE_HANDLE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 const LINKED = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 const PRIOR_GRANT = 'causal_intervening_grant:prober_identity_in_window_write'
 const PLANT_FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
-const PLANT_MAY_GRANT = "the owner's planting write may itself have let the refused actor in"
 const ROLE_CONTROL_COMMITTED = 'role_control_committed_before_probe'
 const TWIN_SUPERSEDED = 'actor_scope_twin_superseded'
 const TOGGLE_EDGE = 'policy_toggle:edge_challenge_not_authz'
@@ -437,7 +436,11 @@ function crossReadTwin(
   // recall-c28b099e79: refused before the owner's write and served after it, the actor may have been let in by that write
   // (the secret and a share in one `PATCH`). The kernel names an earlier grant to the actor first.
   const named = grantsNamingActor(uncited, low, probe, plant).length > 0
-  return must(PLANT_FLIPPED, PLANT_MAY_GRANT, named ? [PRIOR_GRANT] : [])
+  return must(
+    PLANT_FLIPPED,
+    "the owner's planting write may itself have let the refused actor in",
+    named ? [PRIOR_GRANT] : [],
+  )
 }
 
 /** Why the cited role control shows no role boundary (`null`: it does). */
@@ -552,16 +555,7 @@ function keyOf(path: CausalTenancyRbacWireFacts['entityPath']): string {
 // ---- the family ----
 
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
-const LIVE_PINS: readonly KnownLiveBmcPin[] = [
-  {
-    id: 'causal-disclosure-plant-may-grant',
-    family: 'causal_tenancy_rbac',
-    guard: PLANT_FLIPPED,
-    why: PLANT_MAY_GRANT,
-    summary:
-      "recall-c28b099e79: a disclosure confirms for an actor refused before the owner's planting write and served after it",
-  },
-]
+const LIVE_PINS: readonly KnownLiveBmcPin[] = []
 
 const causalPositives = (): readonly CausalTrace[] => {
   const base = new Map<string, CausalTenancyCell>()
