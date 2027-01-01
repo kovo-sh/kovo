@@ -90,7 +90,8 @@ after(async () => {
 })
 
 const MINT = "fetch('/tokens', { method: 'POST', json: { name: 'ci' } })"
-const LOGIN = "fetch('/login', { method: 'POST', json: { user: 'root', password: 'known-to-mel' } })"
+const LOGIN =
+  "fetch('/login', { method: 'POST', json: { user: 'root', password: 'known-to-mel' } })"
 
 interface Round extends AppOptions {
   readonly minter: 'root' | 'mel'

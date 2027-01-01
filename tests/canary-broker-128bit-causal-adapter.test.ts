@@ -184,7 +184,10 @@ function brokerCarriers(width: 'full' | 'truncated_96') {
 /** Synthetic recorded facts carry no broker wire-auth custody: the producer's plane names that host reason. */
 const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
 function withRoundOrder(
-  round: Omit<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody' | 'binaryCustody' | 'writerPrivilege'>,
+  round: Omit<
+    OobCausalHostRound,
+    'hostOrder' | 'wireAuthCustody' | 'binaryCustody' | 'writerPrivilege'
+  >,
 ): OobCausalHostRound {
   const ids = round.facts.map(f => f.exchangeId)
   const hostOrder: OobCausalHostRound['hostOrder'] = id => {
@@ -193,7 +196,13 @@ function withRoundOrder(
       ? { sentOrder: null, doneOrder: null }
       : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
-  return { ...round, hostOrder, writerPrivilege: writerPrivilegeOf, wireAuthCustody: () => UNPROJECTED, binaryCustody: () => null }
+  return {
+    ...round,
+    hostOrder,
+    writerPrivilege: writerPrivilegeOf,
+    wireAuthCustody: () => UNPROJECTED,
+    binaryCustody: () => null,
+  }
 }
 
 function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
