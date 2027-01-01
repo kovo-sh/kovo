@@ -60,6 +60,8 @@ async function smokeHost(t: TestContext, dir: string, dataDir: string) {
     KOVO_ALLOW_LOCAL_LAB: '1',
     KOVO_ALLOW_LOCAL_MODEL: '1',
     PLAYWRIGHT_BROWSERS_PATH: join(dir, 'no-browsers'),
+    // The trap source lies in this checkout, whose own git remote is not the name of the scanned app.
+    GIT_CEILING_DIRECTORIES: join(ROOT, 'tests/fixtures/fp-traps'),
   })
   return { env, outputs }
 }
