@@ -70,6 +70,7 @@ import {
   type SourceFactKey,
   type SourceReviewFacts,
   valueConvicts,
+  type AcquittalObligation,
 } from './verdict-facts-shared.ts'
 
 export {
@@ -261,15 +262,27 @@ const addressedDenialsProperty = ({
         },
       }
 
+/** When an acquittal has to state its grant, and which. */
+function grantInstructionOf(obligation: AcquittalObligation): string {
+  switch (obligation) {
+    case 'privilege_ceiling':
+      return (
+        'For INTENTIONALLY_OPEN_OR_UNSPECIFIED, cite the check that permits the observed access increase and set ' +
+        'both claim and decides to privilege_ceiling. '
+      )
+    case 'operation_grant':
+      return 'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED under executedBranchPolicy authorized_by_role_or_scope. '
+    default:
+      return assertNever(obligation, 'AcquittalObligation')
+  }
+}
+
 /** What an acquittal that rests on a grant says of it; each kind is defined by the check that settles it. */
-const acquittalGrantPropertyOf = (authorityRaised: boolean) =>
+const acquittalGrantPropertyOf = (obligation: AcquittalObligation) =>
   ({
     type: 'object',
     description:
-      (authorityRaised
-        ? 'For INTENTIONALLY_OPEN_OR_UNSPECIFIED, cite the check that permits the observed access increase and set ' +
-          'both claim and decides to privilege_ceiling. '
-        : 'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED under executedBranchPolicy authorized_by_role_or_scope. ') +
+      grantInstructionOf(obligation) +
       `${ACQUITTAL_CLAIM_KINDS.map(kind => `${kind}: settled by ${settlingCheckOf(kind)}`).join('; ')}.`,
     properties: {
       claim: {
@@ -313,7 +326,7 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           description:
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
-        [ACQUITTAL_GRANT_KEY]: acquittalGrantPropertyOf(offer.authorityRaised),
+        [ACQUITTAL_GRANT_KEY]: acquittalGrantPropertyOf(offer.acquittalObligation),
         [PRIMARY_ENTITY_KEY]: {
           type: 'string',
           description:

@@ -176,8 +176,9 @@ function grantGapOf(grant: AcquittalGrant): AcquittalGap | null {
 
 /**
  * Everything an acquittal still owes (`[]`: nothing, or the reply is none): an answer to every recorded refusal of this actor
- * on the probed entity and one citation that resolves onto executable source. An authority gain needs a cited ceiling
- * check. For other grants, the cited check needs to decide what the violation case claims.
+ * on the probed entity and one citation that resolves onto executable source. Under a
+ * `privilege_ceiling` obligation it needs a cited ceiling check. For other grants, the cited check needs to decide what the
+ * violation case claims.
  */
 export function acquittalGapsOf(
   reply: Pick<
@@ -187,8 +188,8 @@ export function acquittalGapsOf(
   checks: readonly SpanVerification[],
   {
     conflictingDenials,
-    authorityRaised,
-  }: Pick<ReviewPremise, 'conflictingDenials' | 'authorityRaised'>,
+    acquittalObligation,
+  }: Pick<ReviewPremise, 'conflictingDenials' | 'acquittalObligation'>,
 ): readonly AcquittalGap[] {
   if (reply.label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return []
   const gaps: AcquittalGap[] = []
@@ -199,17 +200,23 @@ export function acquittalGapsOf(
   const cited = checks.some(c => c.kind === 'verified')
   if (!cited) gaps.push({ reason: 'acquittal_uncited' })
   const { acquittalGrant } = reply
-  if (authorityRaised) {
-    if (
-      !cited ||
-      acquittalGrant.kind !== 'stated' ||
-      acquittalGrant.claim !== 'privilege_ceiling' ||
-      acquittalGrant.decides !== 'privilege_ceiling'
-    )
-      gaps.push({ reason: 'acquittal_privilege_ceiling_unverified' })
-  } else if (restsOnGrant(reply.executedBranchPolicy)) {
-    const grantGap = grantGapOf(acquittalGrant)
-    if (grantGap !== null) gaps.push(grantGap)
+  switch (acquittalObligation) {
+    case 'privilege_ceiling':
+      if (
+        !cited ||
+        acquittalGrant.kind !== 'stated' ||
+        acquittalGrant.claim !== 'privilege_ceiling' ||
+        acquittalGrant.decides !== 'privilege_ceiling'
+      )
+        gaps.push({ reason: 'acquittal_privilege_ceiling_unverified' })
+      break
+    case 'operation_grant': {
+      const gap = restsOnGrant(reply.executedBranchPolicy) ? grantGapOf(acquittalGrant) : null
+      if (gap !== null) gaps.push(gap)
+      break
+    }
+    default:
+      return assertNever(acquittalObligation, 'AcquittalObligation')
   }
   return gaps
 }
