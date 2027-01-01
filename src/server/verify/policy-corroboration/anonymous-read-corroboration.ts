@@ -57,7 +57,10 @@ import {
   requestTextOf,
 } from './wire-request.ts'
 
-/** The request is recorded with its headers, and none of them carries a credential. */
+/**
+ * The request is recorded with its headers, and none of them is a known credential header. It may still hold a key under a
+ * name of the application's own, so this alone never makes an object public (`servesWithoutCredential`).
+ */
 export const isCredentialFree = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
   isAnonymousKisFact(snapshot, f) &&
   f.requestHeaders !== undefined &&
