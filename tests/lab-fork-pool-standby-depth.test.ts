@@ -16,16 +16,18 @@ const BOOT_MS = 30_000
 
 const sized = (load: Partial<LabForkStandbyLoad>) =>
   resolveLabForkStandbyDepth({
-    ...{ armed: true, waiting: 0, activeNonIdle: 0, arrivalsInFastestBootWindow: 0 },
+    ...{ armed: true, waiting: 0, arrivalsInSlowBootWindow: 0 },
     ...{ stocked: 0, launching: 0, forkMemoryBytes: GIB, hostAvailableBytes: 64 * GIB },
     ...{ hostCpus: 8, forkCpus: 1 },
     ...load,
   })
 
-test('stock: waiting + in use + arrivals within one fastest boot, at least one while armed', () => {
+test('stock: waiting + one spare + arrivals within one slow boot, at least one while armed', () => {
   assert.equal(sized({}).depth, 1)
-  assert.equal(sized({ waiting: 2, activeNonIdle: 3, arrivalsInFastestBootWindow: 4 }).depth, 9)
-  const unarmed = sized({ armed: false, waiting: 5, activeNonIdle: 2 })
+  assert.equal(sized({ waiting: 2 }).depth, 3)
+  assert.equal(sized({ arrivalsInSlowBootWindow: 4 }).depth, 5)
+  assert.equal(sized({ waiting: 2, arrivalsInSlowBootWindow: 4 }).depth, 7)
+  const unarmed = sized({ armed: false, waiting: 5, arrivalsInSlowBootWindow: 2 })
   assert.deepEqual([unarmed.depth, unarmed.wanted], [0, 0])
 })
 
@@ -70,17 +72,68 @@ test('checkouts within one boot deepen the stock, and older ones no longer count
   const h = scriptedForkPool(t)
   await h.prewarm(BOOT_MS)
   await forkOf(await h.fork()).dispose()
-  assert.equal(h.booting.size, 2, 'one in use and one arrival')
+  assert.equal(h.booting.size, 2, 'one spare and one arrival')
   const second = h.fork()
   await settle()
-  assert.equal(h.booting.size, 3, 'one waiting and two arrivals')
+  assert.equal(h.booting.size, 4, 'one waiting, one spare and two arrivals')
   h.sim.clock += BOOT_MS
   await h.boot(2, 0)
   await forkOf(await second).dispose()
-  assert.equal(h.launched(), 4, 'two boots left for a run that wants one')
+  assert.equal(h.launched(), 5, 'three boots left for a run that wants one')
   await h.boot(3, BOOT_MS)
   forkOf(await h.fork())
-  assert.equal(h.launched(), 5, 'one in use and one arrival again')
+  assert.equal(h.launched(), 5, 'one spare and one arrival: the two boots left')
+  await h.boot(4, 0)
+  forkOf(await h.fork())
+  assert.equal(h.launched(), 7, 'one spare and two arrivals again')
+})
+
+test('before any finished boot only the waiting checkouts and one spare boot', async t => {
+  const h = scriptedForkPool(t)
+  const ready = h.pool.prewarm(POOL_RUN, new AbortController().signal)
+  await settle()
+  assert.equal(h.booting.size, 1)
+  const claims = [h.fork(), h.fork()]
+  await settle()
+  assert.equal(h.booting.size, 3, 'two waiting and one spare: no arrival counts yet')
+  await h.bootAll()
+  await ready
+  for (const claim of claims) forkOf(await claim)
+})
+
+test('arrivals count over the p90 finished boot: not the fastest, and not one outlier', async t => {
+  const h = scriptedForkPool(t)
+  const idle = (): void => void (h.sim.clock += 10_000)
+  /** One checkout after a quiet spell; its one refill boots in `ms`. */
+  const refillIn = async (ms: number): Promise<void> => {
+    idle()
+    forkOf(await h.fork())
+    assert.equal(h.booting.size, 1)
+    await h.boot(h.launched(), ms)
+  }
+  /** Boots in flight after two checkouts one second apart. */
+  const bootsAfterPair = async (): Promise<number> => {
+    idle()
+    forkOf(await h.fork())
+    h.sim.clock += 1_000
+    forkOf(await h.fork())
+    return h.booting.size
+  }
+  await h.prewarm(200)
+  idle()
+  forkOf(await h.fork())
+  await h.boot(2, 200)
+  await h.boot(3, 0)
+  for (let fast = 3; fast < 9; fast++) await refillIn(200)
+  await refillIn(2_000)
+  assert.equal(h.launched(), 10, 'nine boots of 200ms and one of 2000ms')
+  assert.equal(await bootsAfterPair(), 2, 'p90 200ms: the first checkout no longer counts')
+  const [first, second] = [...h.booting]
+  await h.boot(first!, 1_000)
+  await h.boot(second!, 0)
+  assert.equal(h.booting.size, 0)
+  // Twelve boots now: nine of 200ms, one of 1000ms, two of 2000ms.
+  assert.equal(await bootsAfterPair(), 3, 'p90 2000ms: both checkouts count')
 })
 
 test('a template swap ends the stock of the old template: booted and booting', async t => {
