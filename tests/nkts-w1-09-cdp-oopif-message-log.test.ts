@@ -192,10 +192,7 @@ async function pageOver(
     ),
     drain: async () => ({ kind: 'settled' }),
     close: async () => undefined,
-    wireLog: losslessWire([
-      documentLoad(`${origin}/`, 'F-0', at),
-      documentLoad(embed, 'F-1', at),
-    ]),
+    wireLog: losslessWire([documentLoad(`${origin}/`, 'F-0', at), documentLoad(embed, 'F-1', at)]),
     witnesses: rootWitness(witness),
   })
 }

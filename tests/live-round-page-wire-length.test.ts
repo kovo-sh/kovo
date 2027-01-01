@@ -124,18 +124,19 @@ function chromiumContext(): PlaywrightContext {
     return null
   }
   const unused = (): never => assert.fail('no such call of the page in this test')
-  const page: PlaywrightPage & Record<'locator' | 'route' | 'waitForEvent' | 'keyboard', unknown> = {
-    goto,
-    ...{ waitForTimeout: unused, setInputFiles: unused, url: unused, title: unused },
-    evaluate: unused,
-    on: () => undefined,
-    locator: () => undefined,
-    route: async () => undefined,
-    waitForEvent: async () => undefined,
-    keyboard: { press: async () => undefined },
-    ...{ mainFrame: () => frame },
-    close: async () => undefined,
-  }
+  const page: PlaywrightPage & Record<'locator' | 'route' | 'waitForEvent' | 'keyboard', unknown> =
+    {
+      goto,
+      ...{ waitForTimeout: unused, setInputFiles: unused, url: unused, title: unused },
+      evaluate: unused,
+      on: () => undefined,
+      locator: () => undefined,
+      route: async () => undefined,
+      waitForEvent: async () => undefined,
+      keyboard: { press: async () => undefined },
+      ...{ mainFrame: () => frame },
+      close: async () => undefined,
+    }
   const context: PlaywrightContext & Record<'on' | 'clearCookies' | 'exposeBinding', unknown> = {
     on: () => undefined,
     clearCookies: async () => undefined,

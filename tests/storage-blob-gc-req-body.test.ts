@@ -398,8 +398,7 @@ function chromiumAsking(
   const page: PlaywrightPage = {
     goto: async url => {
       await ask(url, 'GET', null, true)
-      for (const [method, body = null] of asks)
-        await ask(`${labOrigin}/items`, method, body, false)
+      for (const [method, body = null] of asks) await ask(`${labOrigin}/items`, method, body, false)
       return { status: () => 200 }
     },
     ...{ on: () => undefined, url: () => `${labOrigin}/form`, title: async () => '' },

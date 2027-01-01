@@ -67,10 +67,7 @@ const SCRUB = { secrets: SECRETS, zdr: false }
 function leaveRunFiles(dir: string): void {
   for (const run of [RUN_A, RUN_B])
     mkdirSync(join(dir, 'scratch', run, 'outputs'), { recursive: true })
-  writeFileSync(
-    join(dir, 'scratch', RUN_A, 'outputs', 'turn-1.txt'),
-    `seen ${NEEDLE} here\nok\n`,
-  )
+  writeFileSync(join(dir, 'scratch', RUN_A, 'outputs', 'turn-1.txt'), `seen ${NEEDLE} here\nok\n`)
   writeFileSync(join(dir, 'scratch', RUN_B, 'private.txt'), 'run b only\n')
 }
 
@@ -253,7 +250,10 @@ describe('run-fs RPC ownership', () => {
     /** A workspace in which both runs are those of `projectId`. */
     const ctx = (projectId: string) => {
       const onTeardown = (fn: () => void) => t.after(fn)
-      const { store } = realRunStore(onTeardown, { runs: [RUN_A, RUN_B], project: { id: projectId } })
+      const { store } = realRunStore(onTeardown, {
+        runs: [RUN_A, RUN_B],
+        project: { id: projectId },
+      })
       leaveRunFiles(store.directory)
       return createActionContext({ store: () => store })
     }
