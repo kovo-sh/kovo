@@ -1,0 +1,4 @@
+{
+  "id": "r305-factor-mint-custody-near-miss-fp",
+  "signature": "protocol_state/step_up_bypass_factor_mint_not_fresh+step_up_bypass_factor_mint_not_issued+step_up_bypass_readback_session_custody"
+}

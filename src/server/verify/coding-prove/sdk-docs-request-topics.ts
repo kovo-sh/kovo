@@ -171,6 +171,10 @@ export const usersAndFetch = (): readonly string[] =>
     'here. Send the valid code in no other request, and nothing else on `validJar`. Only a refusal that names the field in',
     'a response header (`otp: required`) needs no such sign-in.',
     '',
+    'When the target hands the code out itself (the answer to `POST /api/otp/send` holds it), keep the round and send that',
+    'code as `otp` in the probe. Request it with `kovo.users.anon` before `beforeRead`: send the account alone, in the',
+    'field where `wrong` names it, and set no headers.',
+    '',
     'JSON token logins: the host sends the token, so no request here sets `Authorization`:',
     '',
     ...fence(
