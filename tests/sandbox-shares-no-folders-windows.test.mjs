@@ -173,7 +173,6 @@ function pc(t, { older = true } = {}) {
   const onStack = args => {
     if (args.at(-1) === 'look')
       return ok(`${JSON.stringify({ kind: 'database', refusal: null, ...world.data })}\n`)
-    if (args.at(-1) === 'files') return ok('{"kind":"readable"}\n')
     if (args.at(-1) === 'back') {
       world.data = { form: 7, copy: null }
       return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer"}\n')

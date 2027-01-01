@@ -83,11 +83,9 @@ function withDatabase(pc, form) {
     if (world.left-- <= 0) return { code: 1, stdout: '', stderr: 'this Kovo has ended' }
     if (args.includes('run') && args.at(-1) === 'look')
       return ok(`${JSON.stringify({ kind: 'database', refusal: null, ...data })}\n`)
-    if (args.includes('run') && args.at(-1) === 'files') return ok('{"kind":"readable"}\n')
     if (args.includes('run') && args.at(-1) === 'back') {
-      const newer = { file: 'kovo.sqlite.newer-form-8.at', backAt: data.copy.madeAt }
-      Object.assign(data, { form: 7, copy: data.older ?? null, older: null, newer })
-      return ok(`${JSON.stringify({ kind: 'back', form: 7, kept: newer.file })}\n`)
+      Object.assign(data, { form: 7, copy: data.older ?? null, older: null })
+      return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer-form-8.at"}\n')
     }
     // A server that ends again and again, without a word about its database.
     if (args.includes('{{json .State}}'))

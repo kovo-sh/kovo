@@ -124,9 +124,6 @@ function* newerFiles(directory: string): Generator<{ path: string; body: string 
   }
 }
 
-/** Would an older Kovo refuse one of the files in this data folder? It changes nothing. */
-export const hasNewerFiles = (directory: string): boolean => !newerFiles(directory).next().done
-
 /** Leave out of each file what an older Kovo does not know. With the server stopped; once more does nothing. */
 export function readableForOlder(directory: string): void {
   // Of a credential and its two kinds of session files, the one that was written last counts: each keeps its time.

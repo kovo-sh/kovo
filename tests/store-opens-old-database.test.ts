@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,6 +16,7 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { On } from '../src/server/storage/run-machine.ts'
+import { lookAtStore } from '../src/server/storage/store-before-migration.ts'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { STORE_COLUMNS } from './fixtures/store-columns.ts'
@@ -237,6 +238,27 @@ const MISSES: Record<FailureTaxonomyBucket, number> = {
   ...{ context_reset: 0, tier_blocked: 0, trigger_miss: 1, jq_assertion_bug: 1 },
   ...{ spa_catchall_fp: 0, replay_spec_miss: 1, budget_exhausted: 0 },
 }
+
+test('before form 15, where each model names its own key: a look at the database says whether each model that is on finds it', t => {
+  const dir = tempDir(t)
+  writeOldDatabase(dir, 14)
+  const credentials = join(dir, 'credentials')
+  mkdirSync(credentials, { mode: 0o700 })
+  const modelKey = () => {
+    const look = lookAtStore(dir)
+    return look.kind === 'database' && look.modelKey
+  }
+  assert.equal(modelKey(), 'missing')
+  writeFileSync(join(credentials, 'cred-1'), 'key', { mode: 0o600 })
+  assert.equal(modelKey(), 'there')
+  const db = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  db.exec(`INSERT INTO model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, updated_at, enabled)
+    VALUES ('mp-2', 'ws-1', 'Second', 'https://api.example/v1', 'm2', 'responses', 'cred-2', ${NOW}, 0)`)
+  assert.equal(modelKey(), 'there', 'one that is off needs none')
+  db.exec("UPDATE model_profiles SET enabled = 1 WHERE id = 'mp-2'")
+  assert.equal(modelKey(), 'missing')
+  db.close()
+})
 
 test('a run under a status word of an older Kovo does not keep the store from opening, and its row stays as it was', t => {
   for (const [word, ended] of [

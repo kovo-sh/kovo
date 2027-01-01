@@ -201,13 +201,9 @@ test(
       setInterval(() => {}, 1000)`
     docker('stop', server)
     const mount = [...strangerOwned, '-v', volume]
-    const holdData = async () => {
-      docker('run', '-d', '--name', holder, ...mount, images.newer, 'node', '-e', hold)
-      while (!docker('logs', holder).includes('held'))
-        await new Promise(done => setTimeout(done, 50))
-    }
+    docker('run', '-d', '--name', holder, ...mount, images.newer, 'node', '-e', hold)
     t.after(() => docker('rm', '-f', holder))
-    await holdData()
+    while (!docker('logs', holder).includes('held')) await new Promise(done => setTimeout(done, 50))
     const held = await kovo('newer', 'upgrade', '--timeout', '4')
     assert.match(held.data.message, /Kovo stopped the new server.*did not change Kovo's database/)
     docker('rm', '-f', holder)
@@ -248,14 +244,9 @@ test(
 
     // This version signed an account in, and its session has a field that the older one refuses.
     const session = '/data/credentials/persona-0.v3.session'
-    const signIn = () => {
-      const newer = JSON.stringify({ v: 3, session: { signedInAs: { subject: 'ada' } } })
-      const write = `mkdir -p -m 700 /data/credentials && umask 077 && echo '${newer}' > ${session}`
-      onVolume('sh', '-c', write)
-    }
-    const saved = () => onVolume('sh', '-c', `stat -c %a:%u ${session} && cat ${session}`)
-    const readable = '600:10001\n{"v":3,"session":{}}'
-    signIn()
+    const newer = JSON.stringify({ v: 3, session: { signedInAs: { subject: 'ada' } } })
+    const write = `mkdir -p -m 700 /data/credentials && umask 077 && echo '${newer}' > ${session}`
+    onVolume('sh', '-c', write)
 
     const question = await kovo('newer', 'upgrade', '--back', '--force')
     assert.equal(question.status, 'needs_human', JSON.stringify(question))
@@ -263,7 +254,8 @@ test(
     assert.equal(back.status, 'ok', JSON.stringify(back))
     assert.match(back.remediation[0].command, /KOVO_INSTALL_REF=v0\.0\.6/)
     assert.deepEqual(databases(), { 'kovo.sqlite': old, [back.data.kept]: changed })
-    assert.equal(saved(), readable)
+    const readable = onVolume('sh', '-c', `stat -c %a:%u ${session} && cat ${session}`)
+    assert.equal(readable, '600:10001\n{"v":3,"session":{}}')
 
     const again = await kovo('older', 'up')
     assert.equal(again.status, 'ok', JSON.stringify(again))
@@ -274,17 +266,6 @@ test(
       /removes it for good, while Kovo runs: `([^`]+)`/.exec(back.data.message) ?? []
     assert.ok(remove, back.data.message)
     execFileSync('sh', ['-c', remove])
-    assert.deepEqual(databases(), { 'kovo.sqlite': old })
-
-    // An update that never gets to the database: only the session is in the way of the older version.
-    docker('stop', server)
-    await holdData()
-    await kovo('newer', 'upgrade', '--timeout', '4')
-    docker('rm', '-f', holder)
-    signIn()
-    const files = await kovo('newer', 'upgrade', '--back', '--force')
-    assert.deepEqual([files.status, files.data.kept], ['ok', null], JSON.stringify(files))
-    assert.equal(saved(), readable)
     assert.deepEqual(databases(), { 'kovo.sqlite': old })
   },
 )

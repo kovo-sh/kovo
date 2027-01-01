@@ -23,7 +23,8 @@ import * as vault from '../src/server/boundary/custody/vault.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { writeFileDurable } from '../src/server/core/fs/durable-file.ts'
 import { type PersonaSidecar, PERSONA_SIDECARS } from '../src/server/core/ports/persona-sidecars.ts'
-import { filesForOlder, goBack, lookAtStore } from '../src/server/storage/store-before-migration.ts'
+import { readableForOlder } from '../src/server/storage/files-for-older-kovo.ts'
+import { goBack, lookAtStore } from '../src/server/storage/store-before-migration.ts'
 import { Store } from '../src/server/store.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { rotateModelProviderKey } from '../src/server/runtime/llm/model-providers.ts'
@@ -91,7 +92,7 @@ test('a session file and a captured account with every field of this version are
     writeFileDurable(`${path}.v3.session`, JSON.stringify(file))
   }
   const before = contents(dir)
-  assert.deepEqual(filesForOlder(dir), { kind: 'readable' })
+  readableForOlder(dir)
   const after = contents(dir)
   const names = Object.keys(before)
   const json = (of: typeof before, name: string): Json => JSON.parse(String(of[name]![0]))
@@ -120,7 +121,7 @@ test('a session file and a captured account with every field of this version are
     assert.ok(Math.abs(Number(timeNow) - Number(time)) < 0.001, `${name} keeps its time`)
     assert.equal(modeNow, mode)
   }
-  filesForOlder(dir)
+  readableForOlder(dir)
   assert.deepEqual(contents(dir), after, 'once more does nothing')
 })
 
@@ -169,11 +170,10 @@ for (const version of published)
     const before = needles(vault.personaSecrets, accounts())
     assert.ok(before.length > sessions.length && before.includes(PASSWORD))
     store.close()
-    const look = lookAtStore(dir)
-    assert.equal(look.kind === 'database' && look.files, 'newer')
+    const saved = contents(dir)
 
-    // A published version can have the form of the database that this one has.
-    if (goBack(dir).kind === 'nothing_to_put_back') filesForOlder(dir)
+    assert.equal(goBack(dir).kind, 'back')
+    assert.notDeepEqual(contents(dir), saved, 'else this tests nothing')
     const back = new old.Store(dir)
     t.after(() => back.close())
     const personas = old.resolveRunPersonas(back, projectId, ids)
@@ -217,14 +217,12 @@ for (const version of [published[0]!, published.at(-1)!])
       const look = lookAtStore(dir)
       assert.ok(look.kind === 'database')
       const [copy, here] = [look.copy?.modelKey, look.modelKey]
-      assert.deepEqual([copy, here], [look.copy ? kind : undefined, 'there'])
+      assert.deepEqual([copy, here], [kind, 'there'])
       const went = goBack(dir)
-      // With no newer form there is no older database, and the key that this version has is there.
-      if (went.kind === 'nothing_to_put_back') return
+      assert.equal(went.kind, 'back')
       const now = lookAtStore(dir)
       assert.ok(now.kind === 'database')
-      assert.deepEqual([now.modelKey, now.newer?.file], [kind, went.kept])
-      assert.equal(now.newer?.modelKey, 'there', 'the newer one still tells of its key')
+      assert.equal(now.modelKey, kind)
       const back = new old.Store(dir)
       t.after(() => back.close())
       assert.equal(old.inspectModelProfileLoad(back).profiles.length, isGone ? 0 : 1)
@@ -301,7 +299,7 @@ test('each published version reads every other file beside a credential, and the
   const written = contents(dir)
   for (const name of Object.keys(OTHERS) as (keyof typeof OTHERS)[])
     assert.ok(`persona-0${PERSONA_SIDECARS[name].suffix}` in written, `${name} is written`)
-  filesForOlder(dir)
+  readableForOlder(dir)
   assert.deepEqual(contents(dir), written, 'the way back leaves them alone')
 
   for (const { name, load } of published) {

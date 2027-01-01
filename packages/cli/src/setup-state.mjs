@@ -653,28 +653,21 @@ export function reopenLostSandbox(state, platform) {
   }
 }
 
-/** Has setup noted that Kovo has the model key? Notes that nobody can read say nothing. @param {string} home */
-export const isKeyNoted = home => notesIn(home)?.steps.model_key.status === 'done'
-
-/** @param {string} home @returns {SetupState | null} null: the file cannot be read, which each version says itself */
-function notesIn(home) {
-  try {
-    return loadSetupState(home, 0)
-  } catch (error) {
-    if (error instanceof CliError) return null
-    throw error
-  }
-}
-
 /**
  * Leave setup's notes to the version before an update. With `isKeyGone` its server has no model key, so the key step is open again: it
  * would else say that Kovo is ready, and not save the key it is given. A failed sign-in goes when it names its provider, because a version
- * from before that field refuses the whole file. Everything else that is new it reads over.
+ * from before that field refuses the whole file. Everything else that is new it reads over. Once more does nothing.
  * @param {string} home @param {boolean} isKeyGone @returns {boolean} does setup ask for the key, from this call or from one before it?
  */
 export function leaveNotesToEarlier(home, isKeyGone) {
-  const state = notesIn(home)
-  if (state === null) return false
+  let state
+  try {
+    state = loadSetupState(home, 0)
+  } catch (error) {
+    // Notes that cannot be read: each version says that itself.
+    if (error instanceof CliError) return false
+    throw error
+  }
   const { signInFailure, ...rest } = state
   const readable = signInFailure?.provider === undefined ? state : rest
   const isReopened = isKeyGone && state.steps.model_key.status === 'done'
