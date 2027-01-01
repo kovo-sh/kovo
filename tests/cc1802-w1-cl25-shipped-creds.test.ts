@@ -223,9 +223,7 @@ describe('a default credential in a committed configuration file', () => {
     const gapOn = (path: string): string | null =>
       shippedCredentialGapOf(
         { restrictionBasis: 'shipped_source_credential' },
-        verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [
-          { path, startLine: 1, endLine: 2 },
-        ]),
+        verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ path, startLine: 1, endLine: 2 }]),
         credential,
       )
     for (const [path, [, ships]] of Object.entries(LINES))
