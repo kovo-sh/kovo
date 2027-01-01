@@ -174,8 +174,8 @@ function writeKeysNote(home, project, dir, tried) {
 }
 
 /**
- * The containers of the lab are about to change to these keys. Until all of it has started ({@link noteClerkStarted}), a part of it can
- * still run on those of before, so both are noted.
+ * A boot is about to change the containers of the lab to these keys. Until all of it has started ({@link noteClerkStarted}), a part of it
+ * can still run on those of before, so both are noted. A restore takes the keys that are noted already.
  * @param {string} home @param {string} project @param {LabClerk} clerk
  */
 export function noteClerkStart(home, project, clerk) {

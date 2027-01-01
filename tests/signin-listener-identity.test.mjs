@@ -10,6 +10,7 @@ import fs, {
   writeFileSync,
 } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   isSameProcess,
@@ -18,6 +19,7 @@ import {
   processesOf,
 } from '../packages/cli/src/process-identity.mjs'
 import {
+  giveSignInCode,
   readSignInState,
   runSignInListener,
   runDir,
@@ -167,6 +169,10 @@ test('a listener whose place is taken writes nothing any more, also when it only
     // Slow to start, it finds the newer link there.
     await runSignInListener(silent(), configOf(home, 1_000, 10))
     assert.equal(fileOf(home), after)
+    // And it leaves the code that the user brings for the newer link.
+    const code = giveSignInCode(home, other.pid, 'c-1')
+    await runSignInListener(silent(), { ...configOf(home, 1_000, 10), way: 'code' })
+    assert.equal(readFileSync(join(runDir(home), 'openrouter-signin-code'), 'utf8'), code)
     // The newest one takes the place.
     await runSignInListener(silent(), configOf(home, 3_000, 10))
     assert.equal(readSignInState(home).stage, 'link_ended')
