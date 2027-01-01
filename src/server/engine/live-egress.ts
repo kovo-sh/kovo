@@ -616,7 +616,8 @@ function recordV9Exchange(
         raw?.requestCookie,
         req.hostCookieCustody !== undefined,
       ),
-      { status: res.status, body: res.bodyTruncated ? '' : factBody },
+      // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
+      { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),
     rawRequestBody: sentBody ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),

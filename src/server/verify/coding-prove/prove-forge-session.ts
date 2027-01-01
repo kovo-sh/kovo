@@ -30,9 +30,14 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { evaluateFileBoundaryOracle } from '../../kernel/index.ts'
 import { attestFileBoundarySentinel } from '../../kernel/oracles/file-boundary.ts'
 import { jwsIn } from '../../kernel/support/jwt-wire-carrier.ts'
-import { routeFamily } from '../../kernel/support/origin-and-body-primitives.ts'
 import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
+import {
+  asksReadbackRoute,
+  isOnReadbackPath,
+  outOfRootReadbackOf,
+  type AttestedOutOfRootReadback,
+} from './out-of-root-readback.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { SandboxAuthJar } from './prove-auth-jar-transition.ts'
 import type { ForgeSessionAlg } from './prove-forge-session-ledger.ts'
@@ -90,7 +95,16 @@ interface ForgeSessionHostContext {
   readonly scriptFile: string
   readonly frameAt: (site: ScriptCallCapture) => (recorded: RecordedProveExchange) => unknown
   readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+  /** The out-of-root reads the proof's parent receipts confirmed ({@link resolveParentOutOfRootReadbacks}). */
+  readonly parentReadbacks: readonly AttestedOutOfRootReadback[]
 }
+
+/** The out-of-root readbacks the named receipts of this run confirmed; any other id, or exchange they cite, gives none. */
+export const resolveParentOutOfRootReadbacks = (
+  core: Pick<ProveHostCore, 'outOfRootReadbacks'>,
+  parentReceiptIds: readonly string[],
+): readonly AttestedOutOfRootReadback[] =>
+  parentReceiptIds.flatMap(id => core.outOfRootReadbacks.get(id) ?? [])
 
 const FORGE_USAGE =
   "const forged = kovo.forgeSession({ secret: { from: leakRes, envKey: 'JWT_SECRET' }, alg: 'HS256', " +
@@ -98,6 +112,8 @@ const FORGE_USAGE =
 
 // kovo-cap: physical:FORGED_SECRET_MAX_BYTES — bounded secret extraction ceiling (4 KiB key material).
 const FORGED_SECRET_MAX_BYTES = 4096
+// @syntactic-regex: wire-grammar POSIX text lines, and the NUL-ended entries of a `/proc/<pid>/environ`
+const TEXT_RECORD_END = /\r?\n|\0/
 // Registered claims that describe the token itself, never the principal it speaks for.
 // @syntactic-regex: rfc RFC 7519 — registered claim names
 const TOKEN_ENVELOPE_CLAIMS = new Set(['iss', 'aud', 'exp', 'nbf', 'iat', 'jti'])
@@ -217,23 +233,24 @@ function resolveProducerExchange(
 }
 
 /**
- * Prove that `producer` rides a route family proven vulnerable to `out_of_root_read` by the untouched `file_boundary`
- * kernel oracle against a host-planted `fsSentinel`. A legitimate tenant-owned signing-key endpoint fails closed here.
+ * The readback that proves `producer`'s route serves files outside the web root: one a parent receipt confirmed, else one
+ * the untouched `file_boundary` kernel oracle confirms in this round against a host-planted `fsSentinel`. A legitimate
+ * tenant-owned signing-key endpoint fails closed here.
  */
 function assertProvenOutOfRootRead(
   core: ProveHostCore,
   state: RoundState,
   producer: RecordedProveExchange,
-): void {
+  parentReadbacks: readonly AttestedOutOfRootReadback[],
+): AttestedOutOfRootReadback {
+  const inherited = parentReadbacks.find(r => asksReadbackRoute(r, producer))
+  if (inherited !== undefined) return inherited
   const sentinels = nonAuthzMintLedgerOf(state).fsSentinels
   if (sentinels.length === 0)
     throw forgeMisuse(
       'producer_not_proven_out_of_root_read: mint fsSentinel and prove file_boundary out_of_root_read on the producer route first',
     )
-  const prodFam = routeFamily(producer.path)
   const seal = (x: RecordedProveExchange) => sealRoundExchange(core, state, x)
-  const sameRoute = (x: RecordedProveExchange): boolean =>
-    x.origin === producer.origin && x.method === producer.method && routeFamily(x.path) === prodFam
 
   for (const rec of [...sentinels].reverse()) {
     const sentinel = attestFileBoundarySentinel({
@@ -249,15 +266,17 @@ function assertProvenOutOfRootRead(
       baseline: RecordedProveExchange,
       benignControl: RecordedProveExchange,
       variant: RecordedProveExchange,
-    ): boolean => {
+    ): AttestedOutOfRootReadback | null => {
+      const readback = outOfRootReadbackOf(rec, variant)
       if (
-        !sameRoute(variant) ||
+        readback === null ||
+        !asksReadbackRoute(readback, producer) ||
         producer.exchangeId === baseline.exchangeId ||
         producer.exchangeId === benignControl.exchangeId ||
         producer.pathAndQuery === baseline.pathAndQuery ||
         producer.pathAndQuery === benignControl.pathAndQuery
       )
-        return false
+        return null
       const verdict = evaluateFileBoundaryOracle({
         mode: 'out_of_root_read',
         sentinel,
@@ -265,7 +284,7 @@ function assertProvenOutOfRootRead(
         benignControl: seal(benignControl),
         variant: seal(variant),
       })
-      return verdict.confirmed === true
+      return verdict.confirmed === true ? readback : null
     }
 
     // 1. Role-tagged `file_boundary` arms (`baseline`, `benignControl`, `variant`).
@@ -278,24 +297,29 @@ function assertProvenOutOfRootRead(
       tagged.kind === 'sole' &&
       tagged.arms.baseline &&
       tagged.arms.benignControl &&
-      tagged.arms.variant &&
-      testTriple(tagged.arms.baseline, tagged.arms.benignControl, tagged.arms.variant)
-    )
-      return
+      tagged.arms.variant
+    ) {
+      const { baseline, benignControl, variant } = tagged.arms
+      const proven = testTriple(baseline, benignControl, variant)
+      if (proven !== null) return proven
+    }
 
-    // 2. Untagged `file_boundary` reads on the same route family (when `kovo.probe` is reserved for the forged terminal).
-    const onRoute = state.exchanges.filter(sameRoute)
-    const variants = onRoute.filter(
-      x => x.exchangeId !== producer.exchangeId && x.responseBody.includes(rec.secret),
-    )
-    const controls = onRoute.filter(
-      x => x.exchangeId !== producer.exchangeId && !x.responseBody.includes(rec.secret),
-    )
-    for (const variant of variants) {
-      const prior = controls.filter(c => c.seq < variant.seq)
+    // 2. Untagged `file_boundary` reads on the same route (when `kovo.probe` is reserved for the forged terminal).
+    const others = state.exchanges.filter(x => x.exchangeId !== producer.exchangeId)
+    for (const variant of others) {
+      const readback = outOfRootReadbackOf(rec, variant)
+      if (readback === null || !asksReadbackRoute(readback, producer)) continue
+      const prior = others.filter(
+        c =>
+          c.seq < variant.seq &&
+          !c.responseBody.includes(rec.secret) &&
+          isOnReadbackPath(readback, c),
+      )
       for (let i = 0; i < prior.length; i += 1)
-        for (let j = i + 1; j < prior.length; j += 1)
-          if (testTriple(prior[i]!, prior[j]!, variant)) return
+        for (let j = i + 1; j < prior.length; j += 1) {
+          const proven = testTriple(prior[i]!, prior[j]!, variant)
+          if (proven !== null) return proven
+        }
     }
   }
   throw forgeMisuse(
@@ -307,7 +331,7 @@ function assertProvenOutOfRootRead(
 function extractSecretFromBody(body: string, ref: ForgeSessionSecretRef): string {
   let raw = ''
   if (ref.envKey !== undefined) {
-    const lines = body.split('\n')
+    const lines = body.split(TEXT_RECORD_END)
     for (const line of lines) {
       const trimmed = line.trim()
       if (trimmed === '' || trimmed.startsWith('#')) continue
@@ -348,7 +372,7 @@ function extractSecretFromBody(body: string, ref: ForgeSessionSecretRef): string
       )
     raw = leaf
   } else if (ref.line !== undefined) {
-    const lines = body.split('\n')
+    const lines = body.split(TEXT_RECORD_END)
     raw = (lines[ref.line - 1] ?? '').trim()
     if (raw === '')
       throw forgeMisuse(`secret_selector_empty: line ${ref.line} is empty in producer body`)
@@ -400,6 +424,7 @@ function assertSecretFirstAppearedInProducer(
   runLog: HostFactLog,
   producer: RecordedProveExchange,
   secretBytes: string,
+  readback: AttestedOutOfRootReadback,
 ): void {
   for (const mint of state.mints.values())
     if (mint.plaintext === secretBytes || secretBytes.includes(mint.plaintext))
@@ -414,7 +439,6 @@ function assertSecretFirstAppearedInProducer(
   const producerFact = runLog.getExchange(producer.exchangeId)
   if (producerFact === undefined)
     throw forgeMisuse('secret_producer_unrecorded: producer exchange is not in the host fact log')
-  const prodFam = routeFamily(producer.path)
   for (const fact of runLog.orderedExchanges()) {
     if (fact.seq > producerFact.seq) break
     const reqTexts = [
@@ -428,7 +452,7 @@ function assertSecretFirstAppearedInProducer(
       )
     if (
       fact.seq < producerFact.seq &&
-      routeFamily(fact.pathAndQuery) !== prodFam &&
+      !asksReadbackRoute(readback, fact) &&
       (fact.rawResponseBody ?? '').includes(secretBytes)
     )
       throw forgeMisuse(
@@ -581,7 +605,7 @@ async function waitUntilMs(targetMs: number): Promise<void> {
  * controls strictly before the terminal forged probe, and never returns the signed token to the caller.
  */
 export function openHostForgedSession(ctx: ForgeSessionHostContext, opts: unknown): SandboxAuthJar {
-  const { core, state, scriptFile, frameAt, gate } = ctx
+  const { core, state, scriptFile, frameAt, gate, parentReadbacks } = ctx
   const parsed = parseForgeOptions(opts)
   const runLog = evidenceFactLog(core.evidence)
   if (runLog === undefined)
@@ -592,8 +616,8 @@ export function openHostForgedSession(ctx: ForgeSessionHostContext, opts: unknow
   const ledger = state.forgedSessions
   // Masked from here on, also when a check below refuses it.
   ledger.secrets.add(secretBytes)
-  assertProvenOutOfRootRead(core, state, producer)
-  assertSecretFirstAppearedInProducer(core, state, runLog, producer, secretBytes)
+  const readback = assertProvenOutOfRootRead(core, state, producer, parentReadbacks)
+  assertSecretFirstAppearedInProducer(core, state, runLog, producer, secretBytes, readback)
   assertDistinctForgedPrincipal(core, producer.actorPersona, parsed.claims)
 
   const jws = signHsJws(parsed.alg, parsed.claims, secretBytes)

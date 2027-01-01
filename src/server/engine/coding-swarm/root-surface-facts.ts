@@ -25,15 +25,11 @@ import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import {
-<<<<<<< HEAD
   formatConfirmedFootholdsLine,
   formatPolicySealedFootholdsLine,
   formatUnsentOpWithGuard,
   guardNoteOf,
-=======
-  formatPolicySealedFootholdsLine,
   probedUnservedOf,
->>>>>>> main
   unsentNamesOf,
 } from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
@@ -64,9 +60,6 @@ export interface RootFrontier {
   readonly untriedFamilyWrites: readonly string[]
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedServedReads: readonly string[]
-<<<<<<< HEAD
-  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`), with its guard note. */
-=======
   /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutating: readonly string[]
   /**
@@ -74,8 +67,7 @@ export interface RootFrontier {
    * `GET /a (answered=ada:403 untested=anonymous,bob)`.
    */
   readonly probedUnservedOps: readonly string[]
-  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
->>>>>>> main
+  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`), with its guard note. */
   readonly unsentForms: readonly string[]
   /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
   readonly unsentAllowed: readonly string[]
@@ -243,15 +235,11 @@ export function rootFrontierOf({
         owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
       ),
     ),
-<<<<<<< HEAD
-    unsentForms: unsentFormNamesOf(siblings),
-=======
     unsentMutating: unsentNamesOf(siblings.unsentMutating),
     probedUnservedOps: [...probedUnservedOf(probedUnserved)].map(
       ([name, facts]) => `${name} (${facts})`,
     ),
-    unsentForms: unsentNamesOf(siblings.unsentForms),
->>>>>>> main
+    unsentForms: unsentFormNamesOf(siblings),
     unsentAllowed: unsentNamesOf(
       siblings.unsentAllowed.flatMap(({ origin, path, methods }) =>
         methods.map(method => ({ op: `${method} ${path}`, origin })),

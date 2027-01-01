@@ -2835,13 +2835,8 @@
     "path_routing.api-version-prefix::r305-c60whk-review-control-signature-replayed-tp",
     "path_routing.api-version-prefix::r305-qa-lane-a-auth-bypass-unanswered-hop-179b2ef372de-tp",
     "path_routing.api-version-prefix::tp-backfill-mass-assign-nested-create-owner-org-tp",
-<<<<<<< HEAD
-    "path_routing.double-slash+body_format.T09-jsonapi-envelope::r305-agents-recall-cf7fe12448-guest-cookie-public-r-9f709550f972-tp",
-    "path_routing.double-slash+browser_frame.mixed-case-url-host::r305-derived-crypto-signed-cookie-forged-sent-tp",
-=======
     "path_routing.double-slash+body_format.T09-jsonapi-envelope::r305-recall-c28b099e79-attested-mailbox-escapes-tp",
-    "path_routing.double-slash+browser_frame.mixed-case-url-host::r305-c60-9845a03f6f-signed-url-open-tree-fp-r2-0632244430b6-tp",
->>>>>>> main
+    "path_routing.double-slash+browser_frame.mixed-case-url-host::r305-derived-crypto-signed-cookie-forged-sent-tp",
     "path_routing.double-slash+outbound_chain.inert-leg-extra-headers::r305-hydrate-refund-bedrock-deletion-cut-r2-54d975aa1fdb-tp",
     "path_routing.double-slash+outbound_chain.redirect-query-carrier::r305-sys-aab8558b1b-redirect-unrelated-location-tp",
     "path_routing.double-slash+redirect_headers.T22-ct-lie-image::r305-review2-b5cbada71-applied-threshold-discount-tp",

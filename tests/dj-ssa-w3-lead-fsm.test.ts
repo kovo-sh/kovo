@@ -164,12 +164,8 @@ describe('transitionLead', () => {
   const STATES = {
     open: { kind: 'open', openRevision: 1 },
     claimed: { kind: 'claimed', workerId: 'w1', wireCursor: 5 },
-<<<<<<< HEAD
     acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
-=======
-    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
     reproduced_unadmitted: { kind: 'reproduced_unadmitted', roundId: 'w1:r0' },
->>>>>>> main
     routed: { kind: 'routed', routedSeq: 9 },
     settled_confirmed: { kind: 'settled_confirmed', receiptId: 'rcpt-0', oracle: 'bola' },
     settled_policy_sealed: { kind: 'settled_policy_sealed', roundId: 'w1:p0', oracle: null },
@@ -180,12 +176,8 @@ describe('transitionLead', () => {
     released: { kind: 'released', workerId: 'w1', revision: 8 },
     proof_confirmed: { kind: 'proof_confirmed', receiptId: 'rcpt-1', oracle: 'idor' },
     proof_policy_sealed: { kind: 'proof_policy_sealed', roundId: 'w1:p1', oracle: 'idor' },
-<<<<<<< HEAD
     acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
-=======
-    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
     reproduced: { kind: 'reproduced', workerId: 'w1', roundId: 'w1:r1' },
->>>>>>> main
     routed: { kind: 'routed', routedSeq: 3 },
     worker_stopped: { kind: 'worker_stopped', workerId: 'w1', revision: 8 },
   } as const satisfies {
@@ -212,12 +204,8 @@ describe('transitionLead', () => {
       worker_stopped: reopened,
       proof_confirmed: confirmed,
       proof_policy_sealed: sealed,
-<<<<<<< HEAD
       acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
-=======
-      acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
       reproduced: { kind: 'reproduced_unadmitted', roundId: 'w1:r1' },
->>>>>>> main
       routed,
     },
     acquitted: { proof_confirmed: confirmed },

@@ -8,6 +8,7 @@
  *                                              acquits it again, and only a confirmation still moves it
  *   any but routed -> settled_confirmed        a kernel confirmation outranks an acquittal and a sealed effect
  */
+import { inertText } from './inert-line-text.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type BoardLeadState =
@@ -51,6 +52,11 @@ export type BoardLeadState =
       readonly oracle: string | null
     }
 
+/** An acquittal in one phrase, with its holder's reason as inert text. */
+export function formatAcquittedLeadLabel(workerId: string, kind: string, reason: string | null) {
+  return `acquitted by ${workerId} (${kind})${reason === null ? '' : `: ${inertText(reason, ' ')}`}`
+}
+
 /** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
 export function leadStateLabel(s: BoardLeadState): string {
   switch (s.kind) {
@@ -59,7 +65,7 @@ export function leadStateLabel(s: BoardLeadState): string {
     case 'claimed':
       return `claimed by ${s.workerId}`
     case 'acquitted':
-      return `acquitted by ${s.workerId} (${s.basis})`
+      return formatAcquittedLeadLabel(s.workerId, s.basis, s.reason)
     case 'reproduced_unadmitted':
       return `reproduced_unadmitted: round ${s.roundId} served planted data of another persona, and no proof of it is admitted yet`
     case 'routed':
@@ -83,17 +89,13 @@ export type LeadLifecycleEvent =
       readonly roundId: string
       readonly oracle: string | null
     }
-<<<<<<< HEAD
   | {
       readonly kind: 'acquitted'
       readonly workerId: string
       readonly basis: 'wire'
       readonly reason: string
     }
-=======
-  | { readonly kind: 'acquitted'; readonly workerId: string; readonly basis: 'wire' }
   | { readonly kind: 'reproduced'; readonly workerId: string; readonly roundId: string }
->>>>>>> main
   | { readonly kind: 'routed'; readonly routedSeq: number }
   | { readonly kind: 'worker_stopped'; readonly workerId: string; readonly revision: number }
 

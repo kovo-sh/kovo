@@ -21,11 +21,6 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { anchorRoutesOf, leadRoutesOf } from './board-lead-key.ts'
 import {
-<<<<<<< HEAD
-  formatAcquittedLeadLabel,
-  leadStateLabel,
-=======
->>>>>>> main
   unroutedLeadHint,
   type AcquittalOffer,
   type BoardLeadHost,
@@ -40,7 +35,7 @@ import {
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
 import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
-import { leadStateLabel } from './lead-state-machine.ts'
+import { formatAcquittedLeadLabel, leadStateLabel } from './lead-state-machine.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -530,16 +525,12 @@ function acquitBoardLead(
   const out = board.leads.acquit(seq, workerId, offer, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
-<<<<<<< HEAD
-  const { route, oracle, scope, basis } = out.acquittal
-=======
   if (out.kind === 'reproduced')
     return boardUsageError(
       `kovo-board acquit: nothing was acquitted; #${seq} is now ${leadStateLabel(out.state)}. ` +
         'That answer is evidence for the lead, not against it: prove it with kovo-run --prove',
     )
-  const { route, oracle, scope } = out.acquittal
->>>>>>> main
+  const { route, oracle, scope, basis } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,

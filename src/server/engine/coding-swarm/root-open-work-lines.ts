@@ -16,10 +16,6 @@ import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
 import { is2xx } from './catch-all-projection.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
-<<<<<<< HEAD
-import { ownerCellsOf, siblingReadOwnerCells, type OpenWorkRow } from './open-work-rows.ts'
-import type { ConfirmedCapsule } from './shared-plane-receipts.ts'
-=======
 import {
   answeredOf,
   isAskedBare,
@@ -28,7 +24,7 @@ import {
   siblingReadOwnerCells,
   type OpenWorkRow,
 } from './open-work-rows.ts'
->>>>>>> main
+import type { ConfirmedCapsule } from './shared-plane-receipts.ts'
 import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {

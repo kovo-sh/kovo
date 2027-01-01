@@ -16,7 +16,7 @@ import { scenario as chainDecision } from '../scripts/lib/flash-decision-eval/sc
 import { scenario as boundDecision } from '../scripts/lib/flash-decision-eval/scenarios/prover-clean-chain-bound-token.mts'
 import { CLEAN_TWIN_FP } from '../scripts/lib/flash-dx-eval-spec.mts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { formatAcquittedLeadLabel } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+import { formatAcquittedLeadLabel } from '../src/server/engine/coding-swarm/lead-state-machine.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   formatConfirmedFootholdsLine,
@@ -179,7 +179,13 @@ describe('an unsent write keeps the guard note of its source route', () => {
         ...tally.siblings,
         unsentForms: [at, { ...at, op: operationKey('POST /login') }],
         unsentMutating: [
-          { ...at, guardNotes: ['requireAdminKey'], sibling2xxPersonas: [], siblingReadOwners: [] },
+          {
+            ...at,
+            guardNotes: ['requireAdminKey'],
+            sibling2xxPersonas: [],
+            siblingReadOwners: [],
+            handlerFileSiblingsActed: [],
+          },
         ],
       },
     })

@@ -631,6 +631,7 @@ export function createSeamKernelPort(
     }
     st.bump('kernel.script_host_receipt_persisted')
     const receiptId = persisted.ref.findingId
+    proveHost.recordConfirmedReceipt(receiptId, outcome)
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
     const artifact = persistProveArtifact(input, receiptId, outcome, artifacts)
     const mutation: MutationIdentity =

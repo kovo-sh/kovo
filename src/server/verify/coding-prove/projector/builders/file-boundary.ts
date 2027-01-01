@@ -31,6 +31,7 @@ import {
   fileBoundaryReadFacts,
   relayFileBoundary,
 } from '../../oracles/file-boundary/relay.obligation.ts'
+import { outOfRootReadbackOf, type AttestedOutOfRootReadback } from '../../out-of-root-readback.ts'
 import { sealRoundExchange } from '../../support/seal-round-exchange.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
@@ -251,6 +252,7 @@ const sealed = (
   blindRead: BlindRead = null,
   dropWatch: DropWatch = null,
   trigger: RecordedRoundExchange | null = null,
+  outOfRootReadbacks: readonly AttestedOutOfRootReadback[] = [],
 ): SealedFileBoundary => ({
   kind: 'sealed',
   custody,
@@ -266,7 +268,14 @@ const sealed = (
     )
     // The planted path a confirmation crossed to: the engine reads which request input carried it off the wire.
     return result.confirmed && 'sentinel' in custody
-      ? { ...result, receipt: { ...result.receipt, sentinelPath: custody.sentinel.path } }
+      ? {
+          ...result,
+          receipt: {
+            ...result.receipt,
+            sentinelPath: custody.sentinel.path,
+            ...(outOfRootReadbacks.length > 0 && { outOfRootReadbacks }),
+          },
+        }
       : result
   },
 })
@@ -415,6 +424,9 @@ function fileBoundaryCustodyOf({
         readback ? null : { rec, sources: { baseline, benignControl, variant } },
         null,
         readTriggerOf(state, rec, [baseline, benignControl], variant),
+        [variant, ...(readback?.variantSeries ?? [])].flatMap(
+          x => outOfRootReadbackOf(rec, x) ?? [],
+        ),
       )
     }
     case 'out_of_root_write':

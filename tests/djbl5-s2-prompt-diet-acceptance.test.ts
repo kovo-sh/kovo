@@ -195,13 +195,9 @@ const fullFacts: RootFooterFacts = {
     siblings: {
       unsentMutating: [
         {
-<<<<<<< HEAD
           ...{ op: 'POST /e', origin, guardNotes: [] },
           ...{ sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
-=======
-          ...{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
           handlerFileSiblingsActed: [],
->>>>>>> main
         },
       ],
       unsentSourceReads: [],

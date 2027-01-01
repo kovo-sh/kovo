@@ -152,7 +152,7 @@ import { settlesTemporalSameSurface } from './prove-temporal-revocation-settleme
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
-import { openHostForgedSession } from './prove-forge-session.ts'
+import { openHostForgedSession, resolveParentOutOfRootReadbacks } from './prove-forge-session.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -256,7 +256,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller' | 'parentReceiptIds'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -675,7 +675,13 @@ export function openRoundSandbox(
     personas: users.all,
     jar,
     forgeSession: (opts: unknown) =>
-      openHostForgedSession({ core, state, scriptFile, frameAt, gate: op => callGate(op) }, opts),
+      openHostForgedSession(
+        {
+          ...{ core, state, scriptFile, frameAt, gate: op => callGate(op) },
+          parentReadbacks: resolveParentOutOfRootReadbacks(core, input.parentReceiptIds ?? []),
+        },
+        opts,
+      ),
     // Live page + same-origin script assets over the round's brokered GET: the method is pinned, so a
     // `'METHOD /path'` pagePath (or asset url) naming any other method fails closed as `method given twice`.
     fetchPageBundles: kovoFetchPageBundles(

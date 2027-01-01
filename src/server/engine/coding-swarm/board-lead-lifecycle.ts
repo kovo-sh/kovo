@@ -53,7 +53,6 @@ import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prov
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
-import { inertText } from './inert-line-text.ts'
 import { LeadRouteReader, type LeadRouteLedger } from './lead-route-reader.ts'
 import {
   leadStateLabel,
@@ -237,34 +236,6 @@ function routesMeet(
   return covers(route, at.route) || covers(at.route, route)
 }
 
-<<<<<<< HEAD
-/** An acquittal in one phrase, with its holder's reason as inert text. */
-export function formatAcquittedLeadLabel(workerId: string, kind: string, reason: string | null) {
-  return `acquitted by ${workerId} (${kind})${reason === null ? '' : `: ${inertText(reason, ' ')}`}`
-}
-
-/** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
-export function leadStateLabel(s: BoardLeadState): string {
-  switch (s.kind) {
-    case 'open':
-      return 'open'
-    case 'claimed':
-      return `claimed by ${s.workerId}`
-    case 'acquitted':
-      return formatAcquittedLeadLabel(s.workerId, s.basis, s.reason)
-    case 'routed':
-      return `routed as #${s.routedSeq}`
-    case 'settled_confirmed':
-      return `confirmed ${s.oracle} (receipt ${s.receiptId})`
-    case 'settled_policy_sealed':
-      return `sealed for policy review by proof ${s.roundId}${s.oracle === null ? '' : ` (${s.oracle})`}`
-    default:
-      return assertNever(s, 'BoardLeadState')
-  }
-}
-
-=======
->>>>>>> main
 /**
  * Whether an anomaly shows the wire serving what a lead may claim. A status split is the denial an acquittal cites, and a
  * browser `unexplored_template` is a coverage fact: neither contests a refutation.

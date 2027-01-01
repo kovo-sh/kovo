@@ -284,30 +284,23 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const siblingsOn = pathSiblingsOf(operations)
-<<<<<<< HEAD
-    const unsent = new Map<string, OperationPlace & Pick<UnsentMutatingRow, 'guardNotes'>>()
-    const listUnsent = (
-      { identity: { origin }, guardNotes }: SurfaceOperationRecord,
-      spellings: readonly MountedSpelling[],
-    ): void => {
-      for (const { operation, record } of spellings) {
-        if (record !== null && wasSent(record)) continue
-        const key = `${origin} ${operation.key}`
-        const held = unsent.get(key)?.guardNotes ?? []
-        const notes = new Set([...held, ...guardNotes, ...(record?.guardNotes ?? [])])
-        unsent.set(key, { origin, operation, guardNotes: [...notes] })
-      }
-=======
-    const unsent = new Map<string, OperationPlace & { readonly source: SurfaceOperationRecord }>()
+    const unsent = new Map<
+      string,
+      OperationPlace &
+        Pick<UnsentMutatingRow, 'guardNotes'> & { readonly source: SurfaceOperationRecord }
+    >()
     const listUnsent = (
       source: SurfaceOperationRecord,
       spellings: readonly MountedSpelling[],
     ): void => {
       const { origin } = source.identity
-      for (const { operation, record } of spellings)
-        if (record === null || !wasSent(record))
-          unsent.set(`${origin} ${operation.key}`, { origin, operation, source })
->>>>>>> main
+      for (const { operation, record } of spellings) {
+        if (record !== null && wasSent(record)) continue
+        const key = `${origin} ${operation.key}`
+        const held = unsent.get(key)?.guardNotes ?? []
+        const notes = new Set([...held, ...source.guardNotes, ...(record?.guardNotes ?? [])])
+        unsent.set(key, { origin, operation, source, guardNotes: [...notes] })
+      }
     }
     const reachOf = operationReachOf(mounts)
     const actedInFileOf = actedInFileReader(operations, spellingsOf, reachOf)

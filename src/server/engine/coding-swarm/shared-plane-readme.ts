@@ -227,13 +227,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-<<<<<<< HEAD
-      'unsent_mutating_ops: [{op, origin, guardNotes, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}]}], ' +
-      'unsent_source_reads: [{op, origin}], ' +
-=======
-      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
+      'unsent_mutating_ops: [{op, origin, guardNotes, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
       'handlerFileSiblingsActed: [op]}], unsent_source_reads: [{op, origin}], ' +
->>>>>>> main
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], ' +
