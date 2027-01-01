@@ -25,7 +25,11 @@ const LEASE = ['src/shared.ts']
 
 function host(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-parked-job-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const ends: (() => Promise<unknown>)[] = []
+  t.after(async () => {
+    await Promise.all(ends.map(end => end())) // a live child still writes here
+    rmSync(dir, { recursive: true, force: true })
+  })
   seedBaseRepo(join(dir, 'repo'))
   const env: Record<string, string | undefined> = suiteStateEnv(dir)
   const runs = join(env.KOVO_STATE_DIR!, 'dag-runs')
@@ -44,6 +48,7 @@ function host(t: TestContext) {
     let errors = ''
     child.stderr?.setEncoding('utf8').on('data', (s: string) => (errors += s))
     const closed = once(child, 'close')
+    ends.push(() => (child.kill('SIGKILL'), closed))
     const log = () => readFileSync(join(dir, `${run}.log`), 'utf8')
     return {
       log,
