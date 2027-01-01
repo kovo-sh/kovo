@@ -25,6 +25,10 @@
  * (`prove-sensor-clone-reach.ts`). Minted before the first hop it grades the checkout; minted on a template clone, the
  * runner replays the rejected round once on an independent one.
  *
+ * An installed lab can lose its private copies for the rest of a run ({@link lostItsCopies}): a proof that begins then runs on
+ * the lab itself. One whose earlier round was on a copy refuses: Round 2 on the lab would confirm what Round 1 saw in another
+ * state, and no row, session or id of a copy says anything of the lab.
+ *
  * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
  * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
@@ -35,6 +39,7 @@ import {
   checkoutFailureText,
   checkoutFork,
   FORK_COUNTER,
+  lostItsCopies,
   targetProvenForkable,
   topologyUnattested,
   unforkableWitnessOf,
@@ -252,7 +257,7 @@ function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDia
  */
 export async function proveAutoForkDialOf(
   core: AutoForkCore & LiveSensorCore & Pick<ProveHostCore, 'allowedOrigins'>,
-  state: AutoForkRound & LiveSensorRound & Pick<RoundState, 'exchanges'>,
+  state: AutoForkRound & LiveSensorRound & Pick<RoundState, 'exchanges' | 'earlierRounds'>,
   origin: string,
 ): Promise<ForkHopDial | null> {
   const ledger = state.fork
@@ -292,7 +297,9 @@ export async function proveAutoForkDialOf(
     out.kind !== 'forked' &&
     (topologyUnattested(out) ||
       effectiveRoundSignal(state.signal).aborted ||
-      (await targetProvenForkable(core, state)))
+      (lostItsCopies(out)
+        ? state.earlierRounds.some(round => round.onFork)
+        : await targetProvenForkable(core, state)))
   // Re-read: a concurrent hop or `kovo.fork` entry may have committed the round, or its end released it, meanwhile.
   const now: RoundForkLedger = state.fork
   if (now.explore.kind === 'fork_released')

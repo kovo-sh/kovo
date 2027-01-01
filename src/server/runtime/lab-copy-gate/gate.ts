@@ -30,6 +30,7 @@ import { Journal } from './journal.ts'
 import type { Made } from './journal.ts'
 import { containersOf, recordedLab, recordedLabs } from './lab-record.ts'
 import { Refused } from './refusal.ts'
+import type { Send } from './row-sums.ts'
 import { Workshop } from './workshop.ts'
 import type { Log } from './workshop.ts'
 
@@ -48,6 +49,8 @@ function newId<T extends FrozenId | CopyId>(is: (value: unknown) => value is T):
   if (!is(id)) throw new Error('the gate drew an id that is none')
   return id
 }
+
+const NEWLINE = 0x0a
 
 /** The requests that take turns. */
 type LabCopyWork = Exclude<LabCopyRequest, { readonly kind: 'lost' }>
@@ -120,10 +123,10 @@ export class LabCopyGate {
 
   /**
    * The answer to one request body, as JSON. Requests take turns: `begins` is called when this one has its turn, and `signal`
-   * fires when nobody waits for it any more. An answer with rows is large, so it is written within the turn too: a gate that runs
-   * out of memory over it was at work on this lab, and not on the next.
+   * fires when nobody waits for it any more. What goes before the answer, the rows of a copy, is given to `send` within the turn:
+   * a gate that runs out of memory over it was at work on this lab, and not on the next.
    */
-  answer(body: string, signal: AbortSignal, begins: () => void): Promise<Buffer> {
+  answer(body: string, signal: AbortSignal, begins: () => void, send: Send): Promise<Buffer> {
     const written = (answer: LabCopyAnswer): Buffer => Buffer.from(JSON.stringify(answer))
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(written(read))
@@ -131,10 +134,17 @@ export class LabCopyGate {
       return Promise.resolve(written(this.#becameOf(read.request.lab)))
     const { request } = read
     const either = AbortSignal.any([signal, this.#stopping.signal])
+    let isCut = false
+    const sending: Send = async piece => {
+      if (piece.length > 0) isCut = piece.at(-1) !== NEWLINE
+      await send(piece)
+    }
     const mine = this.#turn.then(async () => {
       if (!either.aborted) begins()
       try {
-        return written(await this.#answered(request, either))
+        const answer = written(await this.#answered(request, either, sending))
+        // A refusal may come in the middle of a row. It still has a line of its own.
+        return isCut ? Buffer.concat([Buffer.of(NEWLINE), answer]) : answer
       } finally {
         this.#journal.idle()
       }
@@ -156,10 +166,10 @@ export class LabCopyGate {
     return isDeepStrictEqual(recordedLab(this.#setup.recordFile, recorded.lab), recorded)
   }
 
-  async #answered(request: LabCopyWork, signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #answered(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
     try {
       signal.throwIfAborted()
-      return await this.#do(request, signal)
+      return await this.#do(request, signal, send)
     } catch (err) {
       if (err instanceof Refused) return err.refusal
       this.#setup.log('request_failed', err)
@@ -171,7 +181,7 @@ export class LabCopyGate {
     }
   }
 
-  async #do(request: LabCopyWork, signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #do(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
     const { recordFile } = this.#setup
     switch (request.kind) {
       case 'freeze': {
@@ -205,7 +215,7 @@ export class LabCopyGate {
         if (!this.#isOfToday(from))
           throw new Refused('unknown_copy', 'The lab was started anew since this copy was made.')
         this.#journal.working(from.recorded.lab)
-        return readCopy(this.#shop, known.copy, signal)
+        return readCopy(this.#shop, known.copy, send, signal)
       }
       case 'remove':
         await this.#remove(request.what)
