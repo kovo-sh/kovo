@@ -61,6 +61,7 @@ import {
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { jwsIn, requestSlotJws } from '../support/jwt-wire-carrier.ts'
 import { sha256Hex } from '../support/host-record-signature.ts'
 export {
@@ -151,23 +152,52 @@ export function derivedCryptoEdgeTargets(
   return termId ? edgeTargetEntries(toHop, byId, true, termId) : []
 }
 
-// @syntactic-regex: rfc RFC 7518 3.1 — the signed JWS `alg` header parameter values
-const JWS_ALG_RE = /^(?:HS|RS|PS|ES)(?:256|384|512)$/i
+/**
+ * Every value one header line carries: the line, each `;` / `,` part (a cookie pair, a `t=..,v1=..` signature), and what
+ * follows that part's auth scheme or `name=` (quotes dropped).
+ */
+const headerArtifacts = (line: string): readonly string[] => [
+  line,
+  ...line
+    .split(';')
+    .flatMap(part => part.split(','))
+    .map(part => part.trim())
+    .flatMap(part => [
+      part,
+      part.slice(part.indexOf(' ') + 1),
+      part.slice(part.indexOf('=') + 1).replaceAll('"', ''),
+    ]),
+]
 
 /**
- * SHA-256 of every artifact of `alg` the recorded request put on the wire: for a JWS algorithm each compact JWS in a
- * header, a cookie pair, the query or the body; for any other algorithm (a webhook signature) each whole header value.
+ * SHA-256 of every artifact the recorded request put on the wire: each header value, path segment, query value and body
+ * leaf, plus each compact JWS inside one. The declared `alg` never picks the carrier: a signed cookie, an opaque bearer
+ * and a signed URL carry HMAC artifacts, and `EdDSA` signs a JWS too.
  */
-function sentArtifactDigests(entry: HostTranscriptEntry, alg: string): ReadonlySet<string> {
+function sentArtifactDigests(entry: HostTranscriptEntry): ReadonlySet<string> {
   const headers = entry.step.requestHeaders ?? {}
-  if (!JWS_ALG_RE.test(alg)) return new Set(Object.values(headers).map(sha256Hex))
+  const pathAndQuery = entry.step.pathAndQuery ?? ''
+  const body = stepRequestBody(entry)
+  const contentType = headerCI(headers, 'content-type')
+  const lines = Object.values(headers)
   const slots = requestSlotJws({
-    pathAndQuery: entry.step.pathAndQuery ?? '',
-    mediaType: headerCI(headers, 'content-type').split(';', 1)[0]!.trim().toLowerCase(),
-    body: stepRequestBody(entry),
+    pathAndQuery,
+    mediaType: contentType.split(';', 1)[0]!.trim().toLowerCase(),
+    body,
   })
+  const [path = '', ...rest] = pathAndQuery.split('?')
+  const query = decodeUrlencodedPlane(rest.join('?'), 'form')
   return new Set(
-    [...Object.values(headers).flatMap(jwsIn), ...slots.map(j => j.token)].map(sha256Hex),
+    [
+      ...lines.flatMap(headerArtifacts),
+      ...lines.flatMap(jwsIn),
+      ...path.split('/'),
+      ...(query.kind === 'pairs' ? query.pairs : query.segmentPairs).map(([, v]) => v),
+      ...extractWireLeafSet({ body, contentType }).leaves.map(l => l.value),
+      ...slots.map(j => j.token),
+    ]
+      .filter(v => v !== '')
+      .map(sha256Hex),
   )
 }
 
@@ -200,7 +230,7 @@ export function verifyDerivedCryptoBindingWitness(
       if (edge.derivedCapabilityId && att.derivedCapabilityId !== edge.derivedCapabilityId) continue
       if (edge.alg && att.alg.toLowerCase() !== edge.alg.toLowerCase()) continue
       if (!isFiniteTs(att.timestampMs)) continue
-      if (!sentArtifactDigests(entry, att.alg).has(att.artifactDigest.toLowerCase())) continue
+      if (!sentArtifactDigests(entry).has(att.artifactDigest.toLowerCase())) continue
       const src = sources.find(o =>
         HO.instantBetweenSpans(
           { span: o.span ?? 'unstamped', timestampMs: o.timestampMs },
