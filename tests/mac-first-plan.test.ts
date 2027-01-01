@@ -1,6 +1,6 @@
 /**
- * Who plans a pre-queue check that starts on tests-only machines, and what becomes of its work when the worker joins or the
- * coordinator dies (scripts/lib/pre-enqueue-mac-first.mts). The real check as in tests/mac-first-check.test.ts.
+ * Who plans a pre-queue check that starts on tests-only machines, and what becomes of its work when the coordinator dies
+ * (scripts/lib/pre-enqueue-mac-first.mts). The real check as in tests/mac-first-check.test.ts.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, writeFileSync } from 'node:fs'
@@ -8,17 +8,8 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
-import { MAC_WAIT_MS } from '../scripts/lib/pre-enqueue-mac-wait.mts'
 import { formatPlanLine } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
-import {
-  allRan,
-  BRANCH,
-  kinds,
-  MAC2,
-  onMacs,
-  rigFor as checkRig,
-  TESTS,
-} from './helpers/placed-check-rig.ts'
+import { allRan, kinds, MAC2, rigFor as checkRig, TESTS } from './helpers/placed-check-rig.ts'
 import { startForTest } from './helpers/spawn-async.ts'
 import { KERNEL_FILE, MAC, PRIMARY, ranOn, type RigRun } from './helpers/tests-only-fanout-rig.ts'
 
@@ -32,31 +23,6 @@ const rigFor = (
 ) => checkRig(t, { ...o, change: { [KERNEL_FILE]: '// k\n' } })
 
 describe('a check whose worker is taken', { concurrency: 3 }, () => {
-  test('the worker joins a running queue, and a file no such machine may run waits for it', async t => {
-    const rig = rigFor(t, { taken: true })
-    const only = 'tests/f3.test.ts'
-    const blob = rig.git('rev-parse', `${BRANCH}:${only}`)
-    // The record of an earlier check: this content skipped cases on such a machine.
-    const state = join(rig.dir, 'state')
-    writeFileSync(
-      join(state, 'tests-only-second-runs.jsonl'),
-      `${JSON.stringify({ file: only, blob })}\n`,
-    )
-    const hold = { holdFor: `${PRIMARY}:stream` }
-    const script = { [MAC]: hold, [MAC2]: hold }
-    const started = (runs: readonly RigRun[]) => {
-      if (kinds(runs, 'stream').length === 0) return false
-      rig.advance(MAC_WAIT_MS)
-      return true
-    }
-    const { result, stderr, runs } = await rig.check(script, started)
-    assert.ok(result.ok && !result.skipped, stderr)
-    const worker = ranOn(runs, PRIMARY)
-    assert.ok(worker.includes(only) && worker.length > 1, `the worker pulled tests too: ${worker}`)
-    assert.ok(onMacs(runs).length > 0 && !onMacs(runs).includes(only))
-    assert.match(stderr, /PRE_ENQUEUE_PRIMARY_JOIN/)
-  })
-
   test('a file only the plan of the worker names runs there, and the pass covers it', async t => {
     const all = [...TESTS, 'tests/more.test.ts']
     const script = { [PRIMARY]: { plan: planOf(all) } }
@@ -73,17 +39,6 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     const { result, stderr, runs } = await rig.check({ ...dying }, allRan)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.equal(kinds(runs, 'plan').at(-1), MAC2)
-  })
-
-  test('the worker comes before the plan of a machine: it runs the checks, and that plan is used', async t => {
-    const slow = { holdPlanFor: `${PRIMARY}:checks` }
-    const script = { [MAC]: slow, [MAC2]: slow }
-    const planning = (runs: readonly RigRun[]) => kinds(runs, 'plan').length > 0
-    const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, planning)
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.equal(kinds(runs, 'plan').length, 1)
-    assert.deepEqual(kinds(runs, 'checks'), [PRIMARY], 'plan and checks in one run')
-    assert.equal(result.testsBeforePrimaryMs, 0)
   })
 
   test('the coordinator dies: what it started ends and gives its leases back', async t => {

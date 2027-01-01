@@ -1,5 +1,5 @@
 /**
- * What becomes of a finding of the type check or a static check on a tests-only machine: a second run decides
+ * A finding of the checks step on a tests-only machine counts once a second machine or the worker has it too
  * (scripts/lib/pre-enqueue-mac-checks.mts). The real check as in tests/mac-checks.test.ts.
  */
 import assert from 'node:assert/strict'
@@ -31,16 +31,6 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
       assert.match(stderr, /PRE_ENQUEUE_FAIL job=work .*checks_node_os=darwin/)
     })
 
-  for (const second of ['pass', 'static', 'lose'] as const)
-    test(`a type error the second machine answers with ${second}: the worker decides`, async t => {
-      const script = { checksInTurn: ['tsc', second] } as const
-      const free = (runs: readonly RigRun[]) => checksOnMachines(runs, 2)
-      const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, free)
-      assert.ok(result.ok && !result.skipped, stderr)
-      assert.equal(kinds(runs, 'checks').at(-1), PRIMARY)
-      assert.equal(result.checksNodeOs, 'linux')
-    })
-
   test('a type error on a machine, and the worker is the second one: its own verdict counts', async t => {
     const rig = rigFor(t, { taken: true })
     const script = { checksInTurn: ['tsc'], [PRIMARY]: { checks: 'fail' } } as const
@@ -49,5 +39,13 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
     assert.ok(!result.ok, stderr)
     assert.equal(result.reason, 'tsc')
     assert.equal(result.checksNodeOs, 'linux')
+  })
+
+  test('the machine dies during the step: another one runs it', async t => {
+    const script = { checksInTurn: ['die', 'pass'] } as const
+    const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script)
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.deepEqual([...kinds(runs, 'checks')].sort(), [...MACS].sort())
+    assert.deepEqual(atWorker(runs), [])
   })
 })

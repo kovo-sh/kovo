@@ -124,7 +124,7 @@ describe('right before a shard starts', { concurrency: 3 }, () => {
     ['the command is gone', null, 'ci-busy-unknown'],
   ] as const)
     test(`${what}: the shard goes elsewhere`, async t => {
-      const rig = fanoutRig(t, { ciBusy }) // the placement probe still says the machine is free
+      const rig = fanoutRig(t, { keepsCalls: true, ciBusy }) // the placement probe still says the machine is free
       const { out, runs, stderr } = await rig.fanout({})
       assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
       assert.deepEqual(startedOn(runs, MAC), [], 'nothing ran there')
@@ -225,7 +225,7 @@ async function gate(
 const receipt = `${RESULT_MARKER}{"ok":true}\n`
 
 test('a hostile machine: no state, no cache, no control character, no pass', async t => {
-  const rig = fanoutRig(t)
+  const rig = fanoutRig(t, { keepsCalls: true })
   const here = coordinator(rig)
   const lines = hostileLines(rig)
   const before = here.files()
@@ -257,7 +257,7 @@ test('a hostile machine: no state, no cache, no control character, no pass', asy
 })
 
 test('a machine drained while its shard was on the way is still a tests-only machine', async t => {
-  const rig = fanoutRig(t)
+  const rig = fanoutRig(t, { keepsCalls: true })
   const here = coordinator(rig)
   const pool = JSON.parse(String(rig.env.KOVO_COMPUTE_POOL)) as { nodes: { name: string }[] }
   const nodes = pool.nodes.map(n => (n.name === MAC ? { ...n, disabled: true } : n))

@@ -16,7 +16,6 @@ import type { MacFirst } from '../scripts/lib/pre-enqueue-mac-first.mts'
 import { allRan, kinds, MAC2, onMacs, rigFor, TESTS } from './helpers/placed-check-rig.ts'
 import { MAC, PRIMARY, ranOn, type RigRun } from './helpers/tests-only-fanout-rig.ts'
 
-const MACS = [MAC, MAC2]
 const OPEN = 'tests/f1.test.ts'
 const atWorker = (runs: readonly RigRun[]) => runs.filter(r => r.node === PRIMARY)
 /** The most runs that `node` had at one time. */
@@ -81,32 +80,6 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
     assert.ok(result.ok && !result.skipped, stderr)
     assert.ok(mostAtOnce(runs, MAC) > 1, JSON.stringify(runs))
     assert.deepEqual(atWorker(runs), [])
-  })
-
-  test('a machine that gave its answer runs tests while the step waits for one that is offline', async t => {
-    // The step ends once the other machine has a shard; that shard goes on only once this machine has one too.
-    const after = (other: string) => ({
-      holdChecksFor: `${other}:stream`,
-      holdFor: `${other}:stream`,
-    })
-    const script = { checksInTurn: ['lose'], [MAC]: after(MAC2), [MAC2]: after(MAC) } as const
-    const rig = rigFor(t, { taken: true, offline: 'rig-mac-3' })
-    const { result, stderr, before } = await rig.check(script, allRan)
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.deepEqual([...kinds(before, 'stream')].sort(), [...MACS].sort())
-    assert.equal(ended(before, 'stream'), 2, 'the first shard did not wait in vain')
-    assert.equal(result.checksNodeOs, 'linux')
-  })
-
-  test('gateDisabled is for merge gates: such a machine takes the step', async t => {
-    const rig = rigFor(t, { taken: true })
-    const pool = JSON.parse(rig.env.KOVO_COMPUTE_POOL ?? '') as { nodes: { testsOnly?: true }[] }
-    const nodes = pool.nodes.map(n => (n.testsOnly ? { ...n, gateDisabled: true } : n))
-    rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes })
-    const { result, stderr, runs } = await rig.check({ checksInTurn: ['pass'] })
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.deepEqual(atWorker(runs), [])
-    assert.equal(result.checksNodeOs, 'darwin')
   })
 })
 

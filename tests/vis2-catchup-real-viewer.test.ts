@@ -12,7 +12,8 @@ describe('the devbox viewer updater', () => {
   test('the real viewer is built, checked with a collected run and served from one commit', async t => {
     const box = devbox(t, { npm: `ln -s "${join(REPO, 'node_modules')}" node_modules` })
     // This checkout as it is now, but for what no viewer needs. Its files are read where they are, and its objects shared.
-    const none = ['tests', 'benchmarks', 'docs', 'packages'].map(dir => `:!${dir}`)
+    const none = ['tests', 'benchmarks', 'docs', 'packages', '.agents'].map(dir => `:!${dir}`)
+    none.push(':(exclude,glob)scripts/*') // the programs; what the viewer imports is in scripts/lib
     const files = command(
       'git',
       ['ls-files', '-co', '--exclude-standard', '--', '.', ...none],

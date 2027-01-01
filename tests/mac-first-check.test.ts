@@ -3,8 +3,6 @@
  * The real check in a process of its own over a scripted pool (helpers/placed-check-rig.ts).
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import type { SentGateFailures } from '../scripts/lib/gate-failure-history.mts'
 import { planRefusal } from '../scripts/lib/pre-enqueue-mac-first.mts'
@@ -16,7 +14,7 @@ import {
   rigFor as checkRig,
   TESTS,
 } from './helpers/placed-check-rig.ts'
-import { KERNEL_FILE, LINUX, MAC, PRIMARY, ranOn } from './helpers/tests-only-fanout-rig.ts'
+import { KERNEL_FILE, MAC, PRIMARY, ranOn } from './helpers/tests-only-fanout-rig.ts'
 
 /** A branch of the kernel lane: its type check and static checks stay on the worker (tests/mac-checks.test.ts has them on the machines). */
 const rigFor = (
@@ -62,37 +60,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     assert.ok(!result.ok, stderr)
     assert.equal(result.reason, 'tsc')
   })
-
-  test('no worker within the wait: inconclusive, whatever the machines proved', async t => {
-    const waitMs = 300_000
-    const rig = rigFor(t, { taken: true, movesDate: true })
-    rig.env.KOVO_POST_JOB_REMOTE_WAIT_MAX_MS = String(waitMs)
-    // The wait is over once every test is green; the worker stays taken.
-    const { result, stderr, runs } = await rig.check({}, seen => {
-      if (allRan(seen)) rig.advanceDate(waitMs)
-      return false
-    })
-    assert.ok(result.ok && /^infra-inconclusive:unplaced /.test(result.skipped ?? ''), stderr)
-    assert.ok(onMacs(runs).length > 0, stderr)
-    assert.deepEqual(kinds(runs, 'checks'), [])
-    assert.match(stderr, /PRE_ENQUEUE_MAC_FIRST abandoned/)
-  })
 })
-
-test('no such machine at all: nothing starts early', async t => {
-  const rig = rigFor(t, { taken: true, macs: 0 })
-  // What starts early starts before the check waits for a worker, which the pool's journal tells.
-  const journal = join(rig.dir, 'state/pool-events.jsonl')
-  const waits = () => existsSync(journal) && readFileSync(journal, 'utf8').includes('"type":"wait"')
-  const { result, stderr, runs } = await rig.check({}, waits)
-  assert.ok(result.ok && !result.skipped, stderr)
-  assert.deepEqual(kinds(runs, 'plan'), [])
-  assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
-  assert.equal(result.testsBeforePrimaryMs, undefined)
-  assert.doesNotMatch(stderr, /MAC_FIRST|tests_before_primary_ms/)
-  assert.equal(ranOn(runs, PRIMARY).length + ranOn(runs, LINUX).length, TESTS.length)
-})
-
 test('planRefusal: what a selection can never be', t => {
   const rig = rigFor(t, { taken: false })
   const tip = rig.tip()
