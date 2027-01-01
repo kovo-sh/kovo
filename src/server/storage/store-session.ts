@@ -120,6 +120,7 @@ export {
   artifactShardFile,
   capUtf8Bytes,
   cleanupRunFilesOnDisk,
+  removeFromDisk,
   isSafePathSegment,
   readArtifactFileOnDisk,
   safeFileSize,

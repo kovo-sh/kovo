@@ -122,7 +122,7 @@ describe('board leads', () => {
 
 /** A Root over the real board; `state` is what its worker pool reports. */
 function rootHarness(maxChildren: number) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const state = { active: 0, uncollected: 0, onCounter: (_name: string): void => {} }
   const host: RootOrchestrationHost = {
     launch: () => void state.active++,

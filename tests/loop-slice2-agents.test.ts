@@ -518,7 +518,7 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
   const reasonAfter = (reason: unknown) => {
     const { events, session } = recorder()
     const run = new AbortController()
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const life = startWorkerTimeline(
       {
         rt: { loopTimeline: session(), timeline: UNRECORDED_TURN0, vaultSecrets: () => [] },

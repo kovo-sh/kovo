@@ -26,7 +26,7 @@ import {
   attestedOriginOf,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
-  AuditorSnapshots,
+  ContextSnapshots,
   endsOnAnsweredBatch,
   renderForkHandoff,
   type AuditorContextSnapshot,
@@ -310,14 +310,14 @@ describe('a prover forked from its auditor', () => {
   })
 
   it('drops every context at the run’s end, one published later included', () => {
-    const snapshots = new AuditorSnapshots()
+    const snapshots = new ContextSnapshots()
     const at = { workerId: 'w1', area: 'src', brief: 'b' }
     const { context } = snapshots.open('auditor', null, at)
     assert.ok(context.kind === 'publishes')
-    context.publish({ workerId: 'w1' } as AuditorContextSnapshot)
+    context.publisher.publish({ workerId: 'w1' } as AuditorContextSnapshot)
     assert.ok(snapshots.get('w1'))
     snapshots.dispose()
-    context.publish({ workerId: 'w1' } as AuditorContextSnapshot)
+    context.publisher.publish({ workerId: 'w1' } as AuditorContextSnapshot)
     assert.equal(snapshots.get('w1'), undefined)
   })
 

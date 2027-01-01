@@ -150,6 +150,7 @@ const fullFacts: RootFooterFacts = {
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
+  policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
   rejectSplit: {
     policySealed: 0,

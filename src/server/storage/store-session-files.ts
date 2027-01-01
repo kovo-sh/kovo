@@ -11,7 +11,6 @@ import {
   readdirSync,
   rmSync,
   rmdirSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -140,66 +139,59 @@ export function readArtifactFileOnDisk(
   return null
 }
 
+/**
+ * Remove each file or folder and return those that are still on disk. One failure never stops the rest: the rows that
+ * name these paths are gone by now, so nobody asks for them again.
+ */
+export function removeFromDisk(paths: readonly string[]): string[] {
+  return paths.filter(path => {
+    try {
+      rmSync(path, { recursive: true, force: true })
+      return false
+    } catch (error) {
+      if (error instanceof TypeError) throw error
+      const { code } = error as NodeJS.ErrnoException
+      console.warn(JSON.stringify({ type: 'storage.files.left_on_disk', path, code }))
+      return true
+    }
+  })
+}
+
+/** Remove the files of a deleted run and return the paths that are still on disk. */
 export function cleanupRunFilesOnDisk(
   directory: string,
   runId: string,
   sessionIds: readonly string[],
   flatArtifactIds: readonly string[],
   tenantBlobFiles: readonly string[] = [],
-): void {
+): string[] {
+  const paths: string[] = []
   if (isSafePathSegment(runId)) {
-    for (const dir of [
-      join(directory, 'artifacts', runId),
-      join(directory, 'runs', runId),
-      join(directory, 'agent-sessions', runId),
-    ]) {
-      try {
-        rmSync(dir, { recursive: true, force: true })
-      } catch {
-        /* ignore */
-      }
-    }
     const safeVaultRunId = /^[A-Za-z0-9._-]{1,128}$/.test(runId)
       ? runId
       : runId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 128) || 'run'
-    for (const vaultFile of new Set([`${runId}.json`, `${safeVaultRunId}.json`])) {
-      if (!isSafePathSegment(vaultFile)) continue
-      try {
-        unlinkSync(join(directory, 'capability-vaults', vaultFile))
-      } catch {
-        /* ignore */
-      }
-    }
+    paths.push(
+      join(directory, 'artifacts', runId),
+      join(directory, 'runs', runId),
+      join(directory, 'agent-sessions', runId),
+      ...[...new Set([runId, safeVaultRunId])].map(id =>
+        join(directory, 'capability-vaults', `${id}.json`),
+      ),
+    )
   }
-  for (const sessionId of sessionIds) {
-    if (!isSafePathSegment(sessionId)) continue
+  for (const sessionId of sessionIds.filter(isSafePathSegment)) {
     const base = join(directory, 'agent-sessions', `${sessionId}.sqlite`)
-    for (const file of [base, `${base}-wal`, `${base}-shm`]) {
-      try {
-        unlinkSync(file)
-      } catch {
-        /* ignore */
-      }
-    }
+    paths.push(base, `${base}-wal`, `${base}-shm`)
   }
-  for (const artifactId of flatArtifactIds) {
-    if (!isSafePathSegment(artifactId)) continue
+  for (const artifactId of flatArtifactIds.filter(isSafePathSegment))
+    paths.push(join(directory, 'artifacts', `${artifactId}.txt`))
+  const leftOnDisk = removeFromDisk([...paths, ...tenantBlobFiles])
+  for (const bucket of new Set(tenantBlobFiles.map(file => dirname(file)))) {
     try {
-      unlinkSync(join(directory, 'artifacts', `${artifactId}.txt`))
+      rmdirSync(bucket)
     } catch {
-      /* ignore */
+      /* still holds other blobs, or is gone; an empty folder holds no content */
     }
   }
-  for (const blobPath of tenantBlobFiles) {
-    try {
-      unlinkSync(blobPath)
-      try {
-        rmdirSync(dirname(blobPath))
-      } catch {
-        /* non-empty */
-      }
-    } catch {
-      /* missing or already removed */
-    }
-  }
+  return leftOnDisk
 }

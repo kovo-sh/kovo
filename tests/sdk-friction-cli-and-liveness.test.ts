@@ -171,7 +171,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -215,7 +215,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -267,7 +267,7 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

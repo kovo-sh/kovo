@@ -123,7 +123,7 @@ function rootHarness() {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 6, deadlineMs: 1_000_000 + 1_200_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

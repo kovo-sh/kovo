@@ -18,7 +18,7 @@ import { promisify } from 'node:util'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
-import { ContainerSupervisor, readLabRunRecord } from '../../src/server/lab-runner.ts'
+import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import { labForkDbSnapshots } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { LabForkTemplate } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -44,6 +44,7 @@ import {
   provisionedCloningHost,
   published,
 } from './vm-host-artifacts.ts'
+import { readLabRunRecord } from './lab-run-record.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const

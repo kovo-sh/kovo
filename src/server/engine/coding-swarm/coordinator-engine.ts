@@ -21,7 +21,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
+import { createTurnGate } from '../../core/budgets/turn-gate.ts'
 import {
   PassiveRunFactsLedger,
   type HostRunTerminalFacts,
@@ -579,7 +579,7 @@ async function runCodingSwarmCoordinator(
   const llm = served === null || observed.roleMeter ? served : roleMeter.wrap(served)
   const counter: Counter = (name, delta = 1) =>
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
-  const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
+  const board = new SwarmBoard()
   const vaultSecrets = () => observed.vaultSecrets()
   const factMirror = bindBoardFactPlane(board, vaultSecrets, counter)
   const receiptCapsules = bindBoardReceiptPlane(board, observed.runId, vaultSecrets, counter)

@@ -20,11 +20,11 @@ import { buildLabImageBuildArgs } from '../src/server/runtime/lab/oss-onboarder.
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Store } from '../src/server/store.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const OWNER_NS = 'pid:[4026531836]'
 const CRASHED_PID = 4_001

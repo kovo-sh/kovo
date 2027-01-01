@@ -41,7 +41,7 @@ function harness(t: TestContext) {
   const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
   const sources = new SourceRouteSink()
   sources.bind({ repoRoot: dir, plane, routeLedger: adapter, spillRouteCoverage: () => {} })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   let n = 0
   const command = (...argv: string[]) =>
     runKovoBoardCommand(board, 'w1', argv, undefined, sources, boardLeadHost())

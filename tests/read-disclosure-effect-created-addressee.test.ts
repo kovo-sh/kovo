@@ -245,12 +245,15 @@ await kovo.probe(() => kovo.user('viewer').fetch('/api/notes/' + id))
   return live.host.runProofScript({ oracle: 'cross_tenant_read', script })
 }
 
+// AKS-M4-READ-IDOR: nobody refused the viewer either message, so neither live round reaches this leaf (pinned above): both
+// stay open for the policy review, which reads whom the planting write names.
 test('@kernel live FP: a direct message its recipient reads never confirms', async t => {
   const out = await proveRead(t, true, ACCOUNTS.viewer)
   assert.equal(out.confirmed, false)
-  assert.match(out.hint ?? '', /plant_names_viewer/)
+  assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
 })
-test('@kernel live TP twin: a message to somebody else the viewer reads confirms', async t => {
+test('@kernel live TP twin: a message to somebody else the viewer reads stays an open policy', async t => {
   const out = await proveRead(t, false, 12)
-  assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+  assert.equal(out.confirmed, false)
+  assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
 })

@@ -6,7 +6,6 @@
  * `store-findings.ts`). Backward-compatible facade over the `store-projects-*.ts` class chain
  * (core -> settings -> assets -> inventory -> `ProjectsRepository`).
  */
-import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
@@ -15,6 +14,7 @@ import * as tables from './schema.ts'
 import {
   TenantIsolationError,
   isSafePathSegment,
+  removeFromDisk,
   resolvePageLimit,
   type OpenRun,
   type Run,
@@ -199,12 +199,13 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
   /**
    * Delete a project, cascading all runs (and their child rows), specs, personas, assets,
    * on-disk run artifacts/sessions, local 0600 persona credentials, and synced repo cache dir.
+   * `leftOnDisk` names the paths that could not be removed.
    * `inTxPrecondition` re-reads live run state under the IMMEDIATE write lock and throws to roll back.
    */
   deleteProject(
     projectId: string,
     inTxPrecondition: ProjectDeletePrecondition | null = null,
-  ): { deleted: boolean; projectId: string; deletedRuns: number } {
+  ): { deleted: boolean; projectId: string; deletedRuns: number; leftOnDisk: string[] } {
     this.session.flushNow()
     const committed = this.session.transaction(() => {
       const existing = this.deletableProjectRow(projectId)
@@ -258,19 +259,14 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
         deletedRuns: runRows.length,
       }
     }, { behavior: 'immediate' })
-    if (!committed) return { deleted: false, projectId, deletedRuns: 0 }
+    if (!committed) return { deleted: false, projectId, deletedRuns: 0, leftOnDisk: [] }
 
-    for (const cleanup of committed.runCleanups) {
-      this.session.cleanupRunFilesOnDisk(cleanup.runId, cleanup.sessionIds, cleanup.flatArtifactIds, cleanup.tenantBlobFiles)
-    }
-    deletePersonaCredentialFiles(this.session.directory, committed.credentialIds)
-    if (isSafePathSegment(projectId)) {
-      try {
-        rmSync(join(this.session.directory, 'repos', projectId), { recursive: true, force: true })
-      } catch {
-        // Best-effort repo cache cleanup.
-      }
-    }
-    return { deleted: true, projectId, deletedRuns: committed.deletedRuns }
+    const leftOnDisk = [
+      ...committed.runCleanups.flatMap(run =>
+        this.session.cleanupRunFilesOnDisk(run.runId, run.sessionIds, run.flatArtifactIds, run.tenantBlobFiles)),
+      ...deletePersonaCredentialFiles(this.session.directory, committed.credentialIds),
+      ...(isSafePathSegment(projectId) ? removeFromDisk([join(this.session.directory, 'repos', projectId)]) : []),
+    ]
+    return { deleted: true, projectId, deletedRuns: committed.deletedRuns, leftOnDisk }
   }
 }

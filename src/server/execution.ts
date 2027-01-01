@@ -2,7 +2,8 @@
 import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { getAppRuntime, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { getAppRuntime, storeRecoveryError, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { unwrapOrThrow } from './core/fx/result.ts'
 import {
   maxWorkerConcurrency,
   type CheckCoverage,
@@ -665,11 +666,13 @@ export function productionTurnTimeouts(): V9TurnTimeoutOverrides {
   return resolveLlmTurnTimeoutBudgets(readEngineRunConfig())
 }
 
+/** The server's engine. It wakes on any request, so there is none over a store whose crash recovery failed. */
 export function execution(): Execution {
   const key = resolve(dataDirectory())
   const reg = getExecutionRegistry()
   let existing = reg.get(key)
   if (!existing) {
+    unwrapOrThrow(getAppRuntime().recoverStore(), storeRecoveryError)
     existing = new Execution(store(), { turnTimeouts: productionTurnTimeouts() })
     reg.set(key, existing)
   }

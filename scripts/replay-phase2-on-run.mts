@@ -497,7 +497,7 @@ export async function runPhase2Replay(
   cloneDatabase(db, dir)
   // No crash recovery: it would settle the recorded run's rows and reap containers it names.
   const storage = new Store(dir, { autoRecover: false })
-  cleanup.defer(() => storage.close())
+  cleanup.defer(() => void storage.close()) // a clone: what it could not save goes with it
   const recorded = selectRun(storage, options.runId, db)
   const repoDir = repoDirOf(options.repo, sourceDir, recorded.projectId)
   cloneRunFiles(storage, recorded, sourceDir)

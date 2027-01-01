@@ -385,7 +385,7 @@ test("a conversation presents its worker's assignment, the jar key of that worke
   const worker: RuntimeRoundCaller = {
     ...{ kind: 'swarm_worker', workerId: 'w7', signal, sessionEnd: signal },
     refusedWrites: refusedWriteLeadSink(
-      ...([new SwarmBoard(() => {}), new RefusedWriteFrontier(), 'w7', () => {}] as const),
+      ...([new SwarmBoard(), new RefusedWriteFrontier(), 'w7', () => {}] as const),
     ),
   }
   assert.equal(await assignmentOf(RUN_SESSION_CALLER, { kind: 'hop_lease' }), 'asg-sibling')
