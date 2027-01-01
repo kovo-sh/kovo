@@ -135,6 +135,7 @@ const withPriors = (base: SpanClaimProbe, pages: readonly string[]): SpanClaimPr
       ({
         ...({ exchangeId, slot: 'prior', method, path, status, party, fork, database } as const),
         ...({ request: { kind: 'none' }, response: { kind: 'full', text } } as const),
+        responseContentType: null,
         step: 100 + i,
       }) as const,
   )

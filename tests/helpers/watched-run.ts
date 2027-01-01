@@ -1,12 +1,17 @@
 /**
  * The real run and egress context of a test (`real-grant.ts`, `real-egress-context.ts`), watched until the test ends: the
  * test also fails when the run reported something it does not expect (a cut scan, an evicted jar, a refused request), or
- * when an exchange of its fact log has no stamp event or never reached the run's role-denial ledger.
+ * when an exchange of its fact log has no stamp event or never reached the run's role-denial ledger (one sent to a fork of
+ * the lab belongs to the ledger of that fork).
  */
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
 import { LIVE_EGRESS_STAMP_EVENT } from '../../src/server/engine/live-egress-witness-fields.ts'
 import type { HostFactLog } from '../../src/server/host-fact-log.ts'
+import {
+  onForksOnly,
+  originDispatchLedgerOf,
+} from '../../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { realEgressContext } from './real-egress-context.ts'
 import { realGrant, type RealGrantSetup } from './real-grant.ts'
 
@@ -56,11 +61,13 @@ export function watchedRun(
     const ids = facts.map(fact => fact.exchangeId)
     const stamped = events.filter(({ kind }) => kind === LIVE_EGRESS_STAMP_EVENT)
     assert.deepEqual(new Set(stamped.map(({ detail }) => detail.exchangeId)), new Set(ids))
+    const dispatches = originDispatchLedgerOf(egress.factLog)
+    const live = facts.filter(fact => !onForksOnly(dispatches.universesOf([fact])))
     const fed = egress.liveRoleDenial.ledger.sameOriginExchanges(target)
     if (fed.kind === 'complete')
       assert.deepEqual(
         fed.exchanges.map(ex => ex.exchangeId),
-        ids,
+        live.map(fact => fact.exchangeId),
         'the ledger has every exchange',
       )
     else assert.ok(facts.some(fact => fact.responseHeaders['x-kovo-truncated'] === '1'))

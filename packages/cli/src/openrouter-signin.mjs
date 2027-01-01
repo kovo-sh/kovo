@@ -458,9 +458,9 @@ export async function browserSignIn(ctx, home, options) {
       // This newer sign-in supersedes a recorded failure (the `retry` result below still names it once).
       supersedeSignInFailure(home, ctx.now())
       const waiting = waitingResult(ctx, { url: now.url, way }, true)
-      if (replaced) return { ...waiting, reason: `${waiting.reason} ${REPLACED}` }
-      if (prior) return { ...waiting, kind: 'retry', failure: prior }
-      return waiting
+      // Of a refused code, too: the page of the earlier link still shows one, which is worth nothing now.
+      const said = replaced || (prior && way === 'code') ? { ...waiting, reason: `${waiting.reason} ${REPLACED}` } : waiting
+      return prior && !replaced ? { ...said, kind: 'retry', failure: prior } : said
     }
     if (now?.pid === pid && now.kind === 'blocked')
       return {

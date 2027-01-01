@@ -7,6 +7,11 @@
  */
 import type { MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
 import { isExactOperation, isHttpMethod } from '../../core/url/exact-operation.ts'
+import {
+  oracleNotRoutableHint,
+  resolveOracleRoute,
+  routesOfLabel,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { isMatchableCatchAllTemplate } from './catch-all-projection.ts'
 import {
   parseSourceOperationKey,
@@ -547,6 +552,14 @@ function namedInputOf(value: string): MutatedInput {
   return { kind: 'param', name: value }
 }
 
+/** Why `--oracle` is refused, with the routes to name instead: those sealed under a class label, else the host's own hint. */
+function unroutableOracleReason(oracle: string): string {
+  const sealed = routesOfLabel(oracle).map(r => r.canonical)
+  return sealed.length > 0
+    ? `--oracle "${oracle}" is the class a proof is sealed under, not an oracle; name the oracle: ${sealed.join(', ')}`
+    : `--oracle ${oracleNotRoutableHint(oracle)}`
+}
+
 /**
  * Leading `--route "METHOD [origin]/path"` / `--origin <origin>` / `--oracle <oracle>` / `--at <file:line>` /
  * `--param <name>` flags (only `--route` and `--at` repeat), then text.
@@ -569,6 +582,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
+      if (resolveOracleRoute(value) === null) return unroutableOracleReason(value)
       oracle = value
     } else if (flag === '--at') {
       ats.push(value)

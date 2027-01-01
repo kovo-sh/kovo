@@ -629,7 +629,7 @@ describe('settlement probe and owner canary selectors', () => {
       assert.equal(
         out.hint,
         'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400: For read-only seeded resources with no ' +
-          'create/write endpoint to plant a host canary, prove via access_control (--oracle intra_tenant_rbac, with ' +
+          'create/write endpoint to plant a host canary, prove via --oracle intra_tenant_rbac (' +
           'owner read + sibling denial contrast) so it hands off to Tier-2',
       )
     }

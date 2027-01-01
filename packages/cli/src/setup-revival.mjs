@@ -14,7 +14,7 @@ import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
-  appRepo, dropOutdatedReady, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask, START_JOB, yesFor,
+  appRepo, dropOutdatedReady, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
 } from './setup-job-poll.mjs'
 import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
@@ -75,7 +75,7 @@ import { assertNever, lookAtState } from './util.mjs'
 export async function reviveStack(local, home, state, deps, deadline, announce, reader, tell) {
   if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
   const start = async () => {
-    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
+    const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, onRunning(reader)))
     if (started.kind !== 'live') return started
     tell(started.note)
     return { kind: started.kind, lab: started.lab }
