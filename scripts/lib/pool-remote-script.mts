@@ -35,7 +35,6 @@ import {
   REMOTE_GATE_SLOT_RELEASE_LINES,
   REMOTE_WORKTREE_DEPS_LINES,
   commandMemory,
-  remoteGateCacheLines,
   remoteProcessGroupRunLines,
   remoteWorktreeCleanupLines,
   remoteWorktreeLifecycle,
@@ -52,6 +51,7 @@ import {
 } from './node-boot-identity.mts'
 import { REMOTE_OUT_KEPT_FILE, remoteTmpGcLaunchSh } from './remote-tmp-gc.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { CHECKOUT_COMPILE_CACHE_DIR } from './node-compile-cache.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, remoteGateRunLines } from './remote-gate-ceiling.mts'
 import {
   REMOTE_GATE_RUN_PHASE_LINE,
@@ -177,7 +177,6 @@ const REMOTE_WORKTREE_CLEANUP = remoteWorktreeCleanupLines(INFRA_FAULT_EXIT).joi
 // its lock inode lives outside the disposable tree and the kernel releases it even if the holder dies.
 // No slot count: the first unlocked slot wins, so the slot set grows to the node's peak gate concurrency (bounded by
 // physical admission, pool-admission-order). flock exit 1 = held; any other status (no flock) stops the scan.
-// `slots` (read by pool-remote-run `remoteGateCacheLines`) is the observed slot set: the scanned index + 1.
 // remoteGateSlotLines: the leased slot's checkout is disposed at lease and at exit (pool-exec adds its own).
 export function remoteGateSlotLines(): string[] {
   return gateSlotLines([`remote_worktree_dispose "$WT" 0 1 || exit ${INFRA_FAULT_EXIT}`])
@@ -191,7 +190,7 @@ function remoteWarmGateSlotLines(): string[] {
 
 function gateSlotLines(leased: readonly string[]): string[] {
   return [
-    'slot=0; SLOT_DIR=; slot_warm=0',
+    'slot=0; SLOT_DIR=; slot_warm=0; wt_reaped=0',
     'slot_root=$(cd "$KOVO_TMPDIR" && pwd -P)',
     'slot_locks="$slot_root.kovo-gate-locks"',
     'if (umask 077; mkdir -p "$slot_locks") && [ -w "$slot_locks" ]; then',
@@ -207,20 +206,9 @@ function gateSlotLines(leased: readonly string[]): string[] {
     '    exec 9>&-; [ "$slot_rc" -eq 1 ] || break; slot=$((slot + 1))',
     '  done',
     'fi',
-    'slots=$((slot + 1))',
     'if [ -z "$SLOT_DIR" ]; then echo "remote gate: using a temporary worktree (no slot acquired)" >&2; fi',
   ]
 }
-
-// Set the worker-gate default before the remote process runner can pick its smaller cache.
-export const REMOTE_COMPILE_CACHE = [
-  'case "${KOVO_FAST_TEST_COMPILE_CACHE:-}" in',
-  '  0|off) ;;',
-  '  *) if [ "${KOVO_NODE_COMPILE_CACHE:-}" != 0 ]; then',
-  '       export NODE_COMPILE_CACHE="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-$HOME/.cache/kovo/node-compile-cache}}"',
-  '     fi ;;',
-  'esac',
-].join('\n')
 
 /** Build the remote preflight POSIX sh script (checks repo + existing commits + allocates 0700 temp dir). */
 export function buildRemotePreflightScript(
@@ -350,7 +338,8 @@ export function buildRemoteGateScript(
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(baseTransferRef)} >/dev/null 2>&1 || true`,
     // KEEP_TMP=1 (green gate, tsc buildinfo staged for the pull-back): runRemoteGate removes the dir after the scp.
-    '  if [ "$KEEP_TMP" = "1" ]; then rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-*.tsbuildinfo >/dev/null 2>&1 || true',
+    `  if [ "$KEEP_TMP" = "1" ]; then rm -rf "$REMOTE_TMP/${CHECKOUT_COMPILE_CACHE_DIR}" "$REMOTE_TMP/in.bundle" \\`,
+    '    "$REMOTE_TMP"/seed-*.tsbuildinfo >/dev/null 2>&1 || true',
     '  else rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
@@ -381,7 +370,6 @@ export function buildRemoteGateScript(
     ...(forceFullGate ? ['export KOVO_GATE_FULL=1'] : []),
     // Fresh host tsc seeds win over the remote's stale shared caches (scripts/lib/remote-tsc-seed.mts).
     ...remoteSeedExportLines(tscSeedNames),
-    ...remoteGateCacheLines(),
     // Gate check memo PASSes for this tree ride in; this run's PASSes ride back on stderr (scripts/lib/remote-gate-memo.mts).
     ...(exchangesCaches ? remoteGateMemoSeedLines(gateMemoEntries) : []),
     // A role-dispatched gate shadows the gate unit cache: signed PASSes ride in, this run's ride back (remote-gate-memo.mts).
@@ -496,7 +484,7 @@ export function buildRemoteJobScript(
     `  else printf '\\n%s%s\\n' ${shellQuote(REMOTE_OUT_KEPT_MARKER)} "$REMOTE_TMP" >&2`,
     '  fi',
     STALE_JOB_REF_PRUNE_CALL, // sweep kovo-job-* refs a killed / failed-cleanup job left behind
-    '  rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-* >/dev/null 2>&1 || true',
+    `  rm -rf "$REMOTE_TMP/${CHECKOUT_COMPILE_CACHE_DIR}" "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-* >/dev/null 2>&1 || true`,
     '  if [ "$KEEP_TMP" != "1" ] && [ "$KEEP_OUT" != "1" ]; then rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
@@ -520,7 +508,6 @@ export function buildRemoteJobScript(
     ...(validBranch ? [`export KOVO_REMOTE_BRANCH=${shellQuote(validBranch)}`] : []),
     // BH7-08 process group; C29 S1: the local SIGTERM rescue signals the recorded CMD_PID, then pulls back a moved HEAD.
     ...job.lines,
-    REMOTE_COMPILE_CACHE,
     ...remoteProcessGroupRunLines(
       job.launch,
       REMOTE_CMD_PID_LINE,

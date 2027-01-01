@@ -36,7 +36,6 @@ import {
   REMOTE_WORKTREE_DEPS_LINES,
   commandMemory,
   execFilePromise,
-  remoteGateCacheLines,
   remoteProcessGroupRunLines,
   remoteWorktreeCleanupLines,
   remoteWorktreeLifecycle,
@@ -50,7 +49,6 @@ import type { ExecCmd, StreamOpts } from './pool-remote-run.mts'
 import {
   DEFAULT_REMOTE_REPO_DIR,
   PRELUDE_POOL_ENV,
-  REMOTE_COMPILE_CACHE,
   REMOTE_RESCUE_KIT,
   buildRemotePreflightScript,
   parseRemotePreflight,
@@ -229,7 +227,6 @@ export function buildRemoteExecScript(
   lines.push(
     'export KOVO_REMOTE_TMP="$REMOTE_TMP"',
     ...envExports,
-    ...(gate ? remoteGateCacheLines() : [REMOTE_COMPILE_CACHE]),
     'cd "$WT"',
     // Own process group + CMD_PID file: a cancelled pool-exec SIGTERMs this group over ssh (REMOTE_RESCUE_KIT).
     ...remoteProcessGroupRunLines(
