@@ -662,7 +662,9 @@ describe('the eligibility of a run on this host', () => {
     const out = await lab.port.fork(signal(), FRESH_STATE)
     assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
     const isAppleSilicon = process.platform === 'darwin' && process.arch === 'arm64'
-    const refusal = isAppleSilicon ? /^hvf_not_enabled: / : /^(?:guest_image_missing|cpu_unsupported)/
+    const refusal = isAppleSilicon
+      ? /^hvf_not_enabled: /
+      : /^(?:guest_image_missing|cpu_unsupported)/
     assert.match(String(why[0]?.detail), refusal)
     assert.deepEqual([why.length, captured.length], [1, 0])
   })
