@@ -3,9 +3,9 @@
  * One state machine per origin serves two seams:
  *
  *   - Broker wire seam (Council 14 S2): every wire dial the `RequestBroker` makes (each redirect hop, batch member,
- *     race-burst stream, WebSocket upgrade) passes through `acquireOriginWirePermit` pre-dial. A per-origin token
- *     bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget) plus an optional run-wide
- *     ceiling fails closed pre-dial (`budget_exhausted`), so a runaway SPA XHR burst never dials past its cap.
+ *     race-burst stream, WebSocket upgrade) passes through `acquireOriginWirePermit` pre-dial. An operator may set a
+ *     per-origin token bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget) and a run-wide
+ *     ceiling, which fail closed pre-dial (`OriginBudgetDenialReason`); with neither, dials are not capped.
  *   - Engine/orchestration send seam: `sendThroughHostBreaker` bounds each live probe with `requestTimeoutMs`, fails
  *     fast (zero network, `HostQuarantinedError`) on a quarantined origin, and keeps per-origin coverage stats.
  *
@@ -33,8 +33,8 @@ import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { wireFailureOf, type WireFailureKind } from '../egress/wire-stream.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { ForkAdmissionLanes } from './broker-fork-admission.ts'
+import { type OriginBudgetDenialReason, wireBurstCapacity } from './origin-wire-budget.ts'
 
-export type OriginBudgetDenialReason = 'budget_exhausted' | 'origin_quarantined'
 export type OriginWirePermit =
   | { readonly ok: true; readonly remaining: number }
   | { readonly ok: false; readonly reason: OriginBudgetDenialReason; readonly firstDenial: boolean }
@@ -66,11 +66,11 @@ export interface TarpitTransition {
 }
 
 export interface OriginBudgetBreakerConfig {
-  /** Per-origin token-bucket capacity (wire dials). */
+  /** Operator budget: per-origin token-bucket capacity in wire dials (unset = no per-origin cap). */
   readonly wireBurstRequests?: number
-  /** Per-origin refill rate; `0` makes the bucket a fixed per-run budget. */
+  /** Per-origin refill rate; `0` or unset makes the bucket a fixed per-run budget. */
   readonly wireRefillRps?: number
-  /** Optional run-wide ceiling across every origin (unset = per-origin buckets only). */
+  /** Optional run-wide ceiling across every origin (unset = no run-wide cap). */
   readonly runWireRequests?: number
   /** Consecutive timeouts on one origin that quarantine it. */
   readonly tarpitConsecutiveTimeouts?: number
@@ -115,8 +115,6 @@ export interface OriginBreakerCounters {
   readonly 'broker.origin_recoveries': number
 }
 
-export const DEFAULT_ORIGIN_WIRE_BURST_REQUESTS = 5_000
-export const DEFAULT_ORIGIN_WIRE_REFILL_RPS = 0
 export const DEFAULT_TARPIT_THRESHOLD_MS = 15_000
 // kovo-cap: physical:TARPIT_TIMEOUT_STREAK — k wire timeouts in a row (each already bounded by the request deadline).
 const TARPIT_CONSECUTIVE_TIMEOUTS = 3
@@ -235,8 +233,8 @@ export class OriginBudgetBreaker {
   private untrackedOriginReported = false
 
   constructor(config: OriginBudgetBreakerConfig = {}) {
-    this.burst = Math.floor(positiveOr(config.wireBurstRequests, DEFAULT_ORIGIN_WIRE_BURST_REQUESTS))
-    this.refillRps = positiveOr(config.wireRefillRps, DEFAULT_ORIGIN_WIRE_REFILL_RPS, true)
+    this.burst = wireBurstCapacity(config.wireBurstRequests)
+    this.refillRps = positiveOr(config.wireRefillRps, 0, true)
     this.runCap = Math.floor(positiveOr(config.runWireRequests, Number.POSITIVE_INFINITY))
     this.maxConsecutiveTimeouts = Math.max(1, Math.floor(positiveOr(config.tarpitConsecutiveTimeouts, TARPIT_CONSECUTIVE_TIMEOUTS)))
     this.quarantineCooldownMs = Math.min(TARPIT_COOLDOWN_MAX_MS, positiveOr(config.tarpitCooldownMs, TARPIT_COOLDOWN_BASE_MS))
@@ -328,11 +326,13 @@ export class OriginBudgetBreaker {
       return { ok: false, reason: 'origin_quarantined', firstDenial: false }
     }
     this.refill(s)
-    if (s.tokens < units || this.runGranted + units > this.runCap) {
+    const runSpent = this.runGranted + units > this.runCap
+    if (s.tokens < units || runSpent) {
       s.denied += 1
       const firstDenial = !s.exhaustionReported
       s.exhaustionReported = true
-      return { ok: false, reason: 'budget_exhausted', firstDenial }
+      const originReason = this.refillRps > 0 && units <= this.burst ? 'budget_refilling' : 'budget_exhausted'
+      return { ok: false, reason: runSpent ? 'run_cap' : originReason, firstDenial }
     }
     s.tokens -= units
     s.granted += units

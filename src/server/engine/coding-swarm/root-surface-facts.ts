@@ -107,7 +107,7 @@ export interface RootSurfaceHost {
   personaExchanges(): readonly PersonaExchangeCount[]
   /** Refused shared-explore writes no isolated round has sent since, registration order. */
   refusedWrites(): readonly RefusedWriteRow[]
-  /** Source directories a verified `file:line` anchor of the run names, sorted (`[]` on a black-box run). */
+  /** Source directories a verified `file:line` anchor of the run names, sorted. */
   anchoredDirs(): readonly string[]
   /** All checkout directories holding a live code line (`anchored_dirs` total). */
   liveSourceDirs(): LiveSourceDirs

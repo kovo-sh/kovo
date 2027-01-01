@@ -196,8 +196,6 @@ describe('UX-A: fonts, modal focus trap, hydration-stable formatting', { timeout
     const targetOrigin = `http://127.0.0.1:${(target.address() as { port: number }).port}`
     await page.getByLabel('Project name').fill('UX-A focus trap')
     await page.getByLabel('Sites').fill(targetOrigin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
     const trigger = page.getByRole('button', { name: 'New run', exact: true })

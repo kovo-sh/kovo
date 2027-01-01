@@ -41,7 +41,6 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { VIEWER_REQUEST } from '../effects/private-read-custody.ts'
 import { disclosureArms, type ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
@@ -109,10 +108,26 @@ const UNJUDGED_STATUSES: ReadonlySet<number | null> = new Set([
   HTTP_GATEWAY_TIMEOUT,
 ])
 
+/** The probe's own request, whoever sent it: the principal is read apart, as it may be unknown. */
+const SAME_PROBE_REQUEST = ['origin', 'operation', 'object', 'requestPlane'] as const
+
+const holdsPrincipal = (
+  p: FactEvidenceProjection,
+  spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
+  x: CustodyArm,
+  y: CustodyArm,
+): boolean =>
+  evaluateObligationTree(spec, p.view, {
+    arms: { x: x.fact.exchangeId, y: y.fact.exchangeId },
+    groups: {},
+  }).ok
+
 /**
- * The viewer was not credibly served the probe's own request ({@link VIEWER_REQUEST}) before the owner's plant, or in any
- * sealed exchange not surely after the probe (a concurrent or unordered one counts: fail closed). A refusal of another
- * principal, of another target, or of a request framed otherwise (an altered signature header) says nothing of the access.
+ * The viewer was not credibly served the probe's own request ({@link SAME_PROBE_REQUEST}) before the owner's plant, or in
+ * any sealed exchange not surely after the probe (a concurrent or unordered one counts: fail closed). A refusal of a caller
+ * with no credential or of a proven other principal says nothing of the access, nor does one of another target or of a
+ * request framed otherwise (an altered signature header). A caller that is neither may be the viewer (one session cookie
+ * beside a changed load-balancer cookie), so its refusal counts.
  * Nor does a hop the app never judged ({@link UNJUDGED_STATUSES}): a rate limit or an outage turns every viewer away.
  */
 const plantFlippedViewerAccess = (
@@ -134,7 +149,9 @@ const plantFlippedViewerAccess = (
     arm =>
       arm.ref !== probe.ref &&
       p.view.order(probe.ref, arm.ref) !== 'before' &&
-      !('kind' in p.view.bind(arm.ref, probe.ref, VIEWER_REQUEST, { baseline: null })) &&
+      !('kind' in p.view.bind(arm.ref, probe.ref, SAME_PROBE_REQUEST, { baseline: null })) &&
+      !hasNoCredential(arm.fact) &&
+      !holdsPrincipal(p, OTHER_PRINCIPAL, arm, probe) &&
       unserved(arm) &&
       !unjudged(arm),
   )
@@ -156,11 +173,7 @@ export function disclosureGrantMiss(
     spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
     x: CustodyArm,
     y: CustodyArm,
-  ) =>
-    evaluateObligationTree(spec, p.view, {
-      arms: { x: x.fact.exchangeId, y: y.fact.exchangeId },
-      groups: {},
-    }).ok
+  ) => holdsPrincipal(p, spec, x, y)
   const principal = (arm: CustodyArm): ProvenanceExchange['principal'] =>
     arm === probe || holds(SAME_PRINCIPAL, arm, probe)
       ? 'prober'

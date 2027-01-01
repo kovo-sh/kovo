@@ -49,6 +49,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -135,7 +136,7 @@ function fakeRuntime(
       },
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,

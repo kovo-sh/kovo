@@ -28,7 +28,7 @@ export const RECEIPT_CAPSULES_SUBDIR = 'receipts'
 export const CONFIRMED_FINDINGS_FILE = 'confirmed-findings.jsonl'
 /** Canary-free projection of a lab run's seed recipe (`publishSeedManifest`); disk pointer only, never inlined. */
 export const SEED_MANIFEST_FILE = 'seed-manifest.json'
-/** White-box Tree-sitter code graph (`code-graph-plane.ts`, mode 0444); queried by the `kovo-graph` host builtin. */
+/** Tree-sitter code graph (`code-graph-plane.ts`, mode 0444); queried by the `kovo-graph` host builtin. */
 export const CODE_GRAPH_DB_FILE = 'code-graph.sqlite'
 /** The graph's `kovo-graph overview` text, written after the database (its presence means the graph is ready). */
 export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
@@ -140,8 +140,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(OPENAPI_ROUTES_DOC),
     writer:
-      'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves, black- and ' +
-      'white-box. A declared route is a lead: ' +
+      'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves. ' +
+      'A declared route is a lead: ' +
       'its live mount prefix may differ',
     schema:
       "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
@@ -156,7 +156,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(GRAPHQL_OPERATIONS_DOC),
     writer:
-      'plane preparation, white-box repos with GraphQL schema documents only: the root fields each document declares. A ' +
+      'plane preparation, repos with GraphQL schema documents only: the root fields each document declares. A ' +
       'schema names no URL; the path serving it is whatever the wire shows',
     schema:
       "{opType: 'query'|'mutation'|'subscription', field, args: [path], declaringFile, line} (args: every declared " +
@@ -308,14 +308,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: `${S(REPO_TREE_DOC)}, ${S(REPO_FILES_DOC)}`,
-    writer: 'white-box runs only: the repository topology digest',
+    writer: 'plane preparation: the repository topology digest',
     schema: 'markdown tree / one repo-relative path per line',
     oneLiner: `wc -l ${S(REPO_FILES_DOC)}`,
   },
   {
     path: `${S(CODE_GRAPH_DB_FILE)}, ${S(CODE_GRAPH_SUMMARY_FILE)}`,
     writer:
-      'white-box runs only: a zero-LLM Tree-sitter code graph of the repository (defs, call edges, decorators, ' +
+      'the code-graph build: a zero-LLM Tree-sitter code graph of the repository (defs, call edges, decorators, ' +
       'base types, imports) + its overview; query it with the kovo-graph host builtin (kovo-graph --help) or python3 sqlite3',
     schema:
       'SQLite tables files, defs, calls, call_edges, header_refs, imports (+ view heritage) / markdown summary',
@@ -324,7 +324,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(CODE_GRAPH_HEADS_FILE),
     writer:
-      'white-box runs only: every decorator (decoration) and base type (heritage) name in the code graph, most ' +
+      'the code-graph build: every decorator (decoration) and base type (heritage) name in the code graph, most ' +
       'frequent first',
     schema: 'tab-separated role, head, count, first file:line',
     oneLiner: `rg '^decoration' ${S(CODE_GRAPH_HEADS_FILE)}`,

@@ -309,7 +309,7 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
  * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
  * `confirmed_footholds`, `policy_sealed_footholds`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `probed_unserved_ops`, `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none`
- * (`route_coverage` is elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
+ * (`route_coverage` is elided before the first spill). `active_children`, `proves_run`, `anchored_dirs`,
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {

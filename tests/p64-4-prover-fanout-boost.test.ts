@@ -151,35 +151,28 @@ describe('shared-pool width at $15 / 1500s', () => {
 })
 
 describe('Root prove fan-out onto unproved served routes', () => {
-  const modes = [
-    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
-    { kind: 'blackbox', liveBaseUrl: TARGET },
-  ] as const
-  const briefOf = (targetMode: (typeof modes)[number]): string[] =>
+  const briefOf = (): string[] =>
     renderRootBrief({
       target: TARGET,
-      targetMode,
       maxChildren: 100,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     }).split('\n')
-  const lineOf = (targetMode: (typeof modes)[number]): string => {
-    const lines = briefOf(targetMode).filter(line => line.startsWith('Open work: '))
+  const lineOf = (): string => {
+    const lines = briefOf().filter(line => line.startsWith('Open work: '))
     assert.equal(lines.length, 1)
     return lines[0]!
   }
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
-    for (const mode of modes) {
-      const line = lineOf(mode)
-      assert.match(line, /kovo-board open lists every row nobody else holds/)
-      assert.match(
-        line,
-        /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
-      )
-      assert.match(line, /a stopped worker's rows reopen by themselves/)
-      assert.doesNotMatch(line.replace(/[23]xx/g, ''), /\d/)
-      assert.doesNotMatch(line, /finish_scan/)
-    }
+    const line = lineOf()
+    assert.match(line, /kovo-board open lists every row nobody else holds/)
+    assert.match(
+      line,
+      /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
+    )
+    assert.match(line, /a stopped worker's rows reopen by themselves/)
+    assert.doesNotMatch(line.replace(/[23]xx/g, ''), /\d/)
+    assert.doesNotMatch(line, /finish_scan/)
   })
 
   it('an OP row prints every fact the operation row has', () => {
@@ -220,7 +213,6 @@ describe('Root prove fan-out onto unproved served routes', () => {
       {
         allowedOrigins: [TARGET],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },

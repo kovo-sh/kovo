@@ -5,9 +5,10 @@
  * waited on) the dispatcher re-reads every live reservation and, when none collides with its own, publishes
  * `<runs>/.queue-claims/<pid>.<key>.json` before dropping the mutex. A reservation collides on a shared stream, or on
  * overlapping lease globs only when either side is `exclusive` (OPTIMISTIC-GIT-CONCURRENCY: leases are soft hints).
- * Exactly one of two colliding dispatchers proceeds; the other keeps waiting until the winner releases (dispatch-wide
- * claims on exit, per-node exclusive claims the instant the node terminates) or its pid is dead (pruned on sight): gone,
- * or reused by another process (the reservation's boot-safe `owner`, scripts/lib/boot-safe-lock.mts; a reservation
+ * Exactly one of two colliding dispatchers proceeds; the other keeps waiting until the winner's claim is over. A
+ * dispatch-wide claim is over when its process is gone; an exclusive one when its job has ended, or its process is gone,
+ * and no merge ticket of its stream can land any more (`Claim` below). Gone = no such pid, or the pid was reused by
+ * another process (the reservation's boot-safe `owner`, scripts/lib/boot-safe-lock.mts; a reservation
  * written before it is judged by the pid probe alone). Reservations are read through the shared state-record reader
  * (scripts/lib/state-record-read.mts): a torn or zero-length reservation (a host crash after tmp + rename) is judged by
  * the writer its file name embeds (`<pid>.`), so a dead writer's record is pruned and a live one still blocks, and an
@@ -18,11 +19,24 @@
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  type AnyOf,
+  events,
+  ignore,
+  live,
+  liveMachine,
+  nothing,
+  oneOf,
+  states,
+  take,
+  words,
+} from '../../src/server/interlock/machine.ts'
+import {
   type BootIdentity,
   bootIdentity,
   type OwnerAlive,
   parseBootIdentity,
 } from './boot-safe-lock.mts'
+import { readDagRuns } from './dag-run-dir-reap.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { acquirePidLock, releasePidLock } from './pid-claim.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
@@ -46,8 +60,82 @@ interface StoredReservation extends QueueReservation {
   readonly owner: BootIdentity | null
 }
 
+/** What the merge ticket of a claim's stream can still do to `main`. */
+export const Ticket = words({
+  Settled: 'nothing',
+  MayLand: 'its merge ticket can still land',
+  Unknown: 'the merge queue cannot be read',
+  /** An operator holds it until the asking job has landed. */
+  AfterOurs: 'its merge ticket waits for us',
+})
+export type Ticket = Exclude<keyof typeof Ticket, 'say'>
+
+const claim = live<StoredReservation>('files')
+const Claim = states({
+  /** No file. */
+  Free: {},
+  /** Its job works on the files. */
+  Working: { claim },
+  /** Its job has ended or its process is gone, but its merge ticket can still change `main`. */
+  Landing: { claim },
+})
+type Claim = AnyOf<typeof Claim>
+const OnClaim = events({
+  Take: { claim },
+  /** A job that publishes no claim was at work already. */
+  GiveWay: {},
+  /** The job has ended, or its process is gone. */
+  End: { ticket: oneOf(Ticket) },
+})
+
+const working = (_: unknown, e: { readonly claim: StoredReservation }) => Claim.Working(e)
+const NotWorking = 'Only a working job can give way.'
+const rules = liveMachine<typeof Claim, typeof OnClaim, typeof NotWorking, object>(Claim, OnClaim, {
+  Free: { work: nothing, on: { Take: working, GiveWay: NotWorking, End: ignore } },
+  Working: {
+    work: nothing,
+    on: {
+      Take: working,
+      GiveWay: () => Claim.Free(),
+      End: (s, e) => (e.ticket === Ticket.Settled ? Claim.Free() : Claim.Landing(s)),
+    },
+  },
+  Landing: {
+    work: nothing,
+    on: {
+      Take: working,
+      GiveWay: NotWorking,
+      End: (_, e) => (e.ticket === Ticket.Settled ? Claim.Free() : ignore),
+    },
+  },
+})
+
+/** The only writer of a claim file. `Landing` is not in the file: every reader sees it from the owner and the ticket. */
+function move(file: string, now: Claim, event: AnyOf<typeof OnClaim>): Claim {
+  const moved = take(now, rules.decide(now, event), to => {
+    switch (to.kind) {
+      case 'Free':
+        return rmSync(file, { force: true })
+      case 'Working':
+        writeFileSync(`${file}.tmp`, JSON.stringify(to.claim), { mode: 0o600 })
+        return renameSync(`${file}.tmp`, file)
+      case 'Landing':
+        return
+      default:
+        return assertNever(to)
+    }
+  })
+  if (!moved.ok) throw new Error(`${file}: ${moved.error}`)
+  return moved.value
+}
+
 export type QueueClaim =
-  | { readonly kind: 'claimed'; readonly release: () => void }
+  | {
+      readonly kind: 'claimed'
+      /** The job has ended. */
+      readonly release: () => void
+      readonly giveWay: () => void
+    }
   | { readonly kind: 'blocked'; readonly why: string }
 
 type Overlap = (a: string, b: string) => boolean
@@ -82,7 +170,30 @@ function overlapWhy(
   return files.length ? `claim:${other.pid}(${files.join(',')})` : null
 }
 
-type ClaimDeps = { pid: number; isPidAlive: OwnerAlive; overlap: Overlap }
+export interface ClaimDeps {
+  readonly pid: number
+  readonly isPidAlive: OwnerAlive
+  readonly overlap: Overlap
+  /** The merge ticket of `streams`, as a job of `ours` sees it. */
+  readonly ticketOf: (streams: readonly string[], ours: readonly string[]) => Ticket
+}
+
+/** The words of `meta.json` for a job that has not ended. */
+export const BUSY: ReadonlySet<string> = new Set(['pending', 'active'])
+
+/** Has the job of this live process ended? A job no run of the process names may still work. */
+function jobEnded(stateDir: string, c: StoredReservation, isPidAlive: OwnerAlive): boolean {
+  const jobs = readDagRuns(stateDir, isPidAlive).flatMap(e =>
+    e.kind === 'readable' && e.ownerLive && e.meta.pid === c.pid
+      ? e.meta.nodes.filter(n => n.id === c.key)
+      : [],
+  )
+  return jobs.length > 0 && jobs.every(n => !BUSY.has(n.status))
+}
+
+/** Only an exclusive claim outlives its job. */
+const ticketOf = (c: QueueReservation, ours: readonly string[], deps: ClaimDeps): Ticket =>
+  c.exclusive ? deps.ticketOf(c.streams, ours) : Ticket.Settled
 
 /**
  * The block reason of an unreadable reservation, or null once it is pruned: a writer proven dead (or this very pid,
@@ -105,8 +216,9 @@ function unreadableWhy(
   return `claim:${name}(${owner.kind === 'live' ? 'unreadable' : 'unjudgeable'}:${read.why})`
 }
 
-/** First live foreign reservation colliding with `mine` (dead holders pruned), or null. */
-function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): string | null {
+/** First foreign claim that stands and collides with `mine` (claims that are over are removed), or null. */
+function firstCollision(stateDir: string, mine: QueueReservation, deps: ClaimDeps): string | null {
+  const dir = claimsDir(stateDir)
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.json')) continue
     const file = join(dir, name)
@@ -123,12 +235,15 @@ function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): s
       case 'parsed': {
         const other = read.value
         if (other.pid === deps.pid) continue
-        if (!recordOwnerLive(other.pid, other.owner, deps.isPidAlive)) {
-          rmSync(file, { force: true })
-          continue
-        }
         const why = overlapWhy(mine, other, deps.overlap)
-        if (why) return why
+        if (recordOwnerLive(other.pid, other.owner, deps.isPidAlive)) {
+          if (why === null) continue
+          if (!other.exclusive || !jobEnded(stateDir, other, deps.isPidAlive)) return why
+        }
+        const ticket = ticketOf(other, mine.streams, deps)
+        const now = move(file, Claim.Working({ claim: other }), OnClaim.End({ ticket }))
+        if (why !== null && now.kind === 'Landing' && ticket !== Ticket.AfterOurs)
+          return `${why}: ${Ticket.say(ticket)}`
         continue
       }
       default:
@@ -144,9 +259,8 @@ export function queueClaimBlocker(
   mine: QueueReservation,
   deps: ClaimDeps,
 ): string | null {
-  const dir = claimsDir(stateDir)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return firstCollision(dir, mine, deps)
+  mkdirSync(claimsDir(stateDir), { recursive: true, mode: 0o700 })
+  return firstCollision(stateDir, mine, deps)
 }
 
 /** One non-blocking claim attempt (call it only once every other precondition cleared). */
@@ -163,14 +277,16 @@ export function tryQueueClaim(
   if (!acquirePidLock(mutex, { pid: deps.pid, isAlive: deps.isPidAlive }))
     return { kind: 'blocked', why: 'claim:mutex-busy' }
   try {
-    const why = firstCollision(dir, mine, deps)
+    const why = firstCollision(stateDir, mine, deps)
     if (why) return { kind: 'blocked', why }
     const own = join(dir, `${deps.pid}.${mine.key}.json`)
-    const tmp = `${own}.tmp`
     const rec = { pid: deps.pid, owner: bootIdentity(deps.pid), ...mine }
-    writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 })
-    renameSync(tmp, own)
-    return { kind: 'claimed', release: () => rmSync(own, { force: true }) }
+    const held = move(own, Claim.Free(), OnClaim.Take({ claim: rec }))
+    return {
+      kind: 'claimed',
+      release: () => void move(own, held, OnClaim.End({ ticket: ticketOf(mine, [], deps) })),
+      giveWay: () => void move(own, held, OnClaim.GiveWay()),
+    }
   } finally {
     releasePidLock(mutex, { pid: deps.pid })
   }

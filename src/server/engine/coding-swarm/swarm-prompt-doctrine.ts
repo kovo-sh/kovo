@@ -73,7 +73,7 @@ records your script created and avoid mutating a shared admin persona's own cred
 export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
-  white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).
+  kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).
 - kovo-board route: register each route you read in source; route-coverage.json lists it under operations.`
 
 /**
@@ -153,7 +153,6 @@ const PROVER_END_LINE =
 export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
-  readonly repo: KovoScanRuntime['repo']
   /** Where the lab keeps its data (`SwarmHostFacts.labDataStores`, which every hosted runtime carries); none: no line. */
   readonly labDataStores?: readonly string[]
   /** The lab's gateway (`SwarmHostFacts.labGateway`, likewise); none, or the pages call it where it is: no line. */
@@ -290,7 +289,7 @@ const LEAD_OWNER_LINE =
 
 /** Root static head: its fan-out by duty, and its own part in the board, with or without sub-workers. */
 const ROOT_OPEN_LEADS_LINE =
-  'You cover the surface by fan-out first: with source mounted, spawn deep auditors across every disjoint unvisited area ' +
+  'You cover the surface by fan-out first: spawn deep auditors across every disjoint unvisited area ' +
   'in parallel with spawn_worker, one cohesive module or directory each, before you deep-dive an area alone. ' +
   'Auditors post leads as they read, and you are woken on each new one while a prover slot is free. ' +
   'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
@@ -422,9 +421,7 @@ export function buildWorkerSystemPrompt(
         ? personaPromptLabels(personas, rt.exploreCustody ?? 'shared_recon_readonly').join(', ')
         : ANONYMOUS_PERSONA),
     provesLive ? stepUpFactorLine(personas) : '',
-    rt.repo
-      ? 'A read-only source checkout is mounted at /repos.'
-      : 'Black-box run: no source checkout is mounted.',
+    'A read-only source checkout is mounted at /repos.',
     rt.labDataStores?.length
       ? `Lab data stores (service and image, from the lab): ${rt.labDataStores.join(', ')}.`
       : '',

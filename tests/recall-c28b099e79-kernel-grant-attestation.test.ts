@@ -210,6 +210,68 @@ for (const [name, request] of Object.entries(LATE_SHARE_ROUNDS)) {
   })
 }
 
+/** `request` with the cookie plane of the named exchanges replaced. */
+const withCookies = (
+  request: Disclosure,
+  cookies: Readonly<Record<string, string>>,
+): Disclosure => ({
+  ...request,
+  ledger: request.ledger.map(e => {
+    const cookie = cookies[e.exchangeId]
+    return cookie === undefined ? e : { ...e, requestHeaders: { ...e.requestHeaders, cookie } }
+  }),
+})
+const ON_NODE_A = { low: 'sid=viewer; node=a', exposure: 'sid=viewer; node=a' }
+
+for (const [name, request] of Object.entries(LATE_SHARE_ROUNDS)) {
+  test(`@kernel FP: a refusal of a reader the wire cannot tell from the viewer rejects (${name})`, () => {
+    assert.equal(settle(withCookies(request, ON_NODE_A)), 'confirmed', 'the round with no refusal')
+    for (const status of [401, 403, 404, 500]) {
+      const round = withHop(request, { ...refusedRead, status })
+      const refused = { ...ON_NODE_A, refused: 'sid=viewer; node=b' }
+      assert.equal(settle(withCookies(round, refused)), FLIPPED, String(status))
+    }
+  })
+
+  test(`@kernel TP twin: a refused visitor or proven other reader is not the viewer (${name})`, () => {
+    for (const status of [401, 403]) {
+      const visitor = withHop(request, { ...refusedRead, who: null, status })
+      assert.equal(settle(withCookies(visitor, ON_NODE_A)), 'confirmed', `visitor ${status}`)
+      const other = withHop(request, { ...refusedRead, who: 'peer', status })
+      const cookies = { ...ON_NODE_A, refused: 'sid=peer; node=b' }
+      assert.equal(settle(withCookies(other, cookies)), 'confirmed', `other reader ${status}`)
+    }
+  })
+}
+
+test('@kernel TP twin: a proven other reader refused in a noisy round is not the viewer', () => {
+  const json = { 'content-type': 'application/json; charset=utf-8' }
+  const savedAt = '2027-01-01T09:30:00Z'
+  const plants: Record<string, Partial<Row>> = {
+    'an empty 204': { status: 204, body: undefined, headers: {} },
+    'a dated reply': { status: 200, body: { ok: true, savedAt, done: '40%' }, headers: json },
+  }
+  for (const [name, plant] of Object.entries(plants)) {
+    const quiet = sharedNote(OTHER_SHARE)
+    const ledger = quiet.ledger.map(e =>
+      e.exchangeId === 'plant'
+        ? {
+            ...e,
+            status: plant.status!,
+            responseHeaders: plant.headers!,
+            responseBody: plant.body === undefined ? '' : JSON.stringify(plant.body),
+          }
+        : e,
+    )
+    const busy = withHop({ ...quiet, ledger }, { ...refusedRead, id: 'busy', status: 429 })
+    for (const status of [401, 403, 404, 500]) {
+      const round = withHop(busy, { ...refusedRead, who: 'peer', status })
+      const cookies = { ...ON_NODE_A, busy: 'sid=viewer; node=b', refused: 'sid=peer; node=b' }
+      assert.equal(settle(withCookies(round, cookies)), 'confirmed', `${name} ${status}`)
+    }
+  }
+})
+
 /** The veto alone on a share sent between the plant and the read: the quiet window refuses that round before it. */
 function inWindowShareVeto(email: string) {
   const hop = (
@@ -332,6 +394,9 @@ for (const file of [
   './parity/corpus/r305-recall-c28b-late-share-other-endpoint-403-tp.json',
   './parity/corpus/r305-recall-c28b-late-share-masked-refusal-then-throttle-fp.json',
   './parity/corpus/r305-recall-c28b-late-share-transient-retry-tp.json',
+  './parity/corpus/r305-recall-1118-unknown-reader-shared-cookie-refusal-fp.json',
+  './parity/corpus/r305-recall-1118-anon-refusal-not-vetoed-tp.json',
+  './parity/corpus/r305-recall-1118-withheld-cookie-recarried-token-refusal-fp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string

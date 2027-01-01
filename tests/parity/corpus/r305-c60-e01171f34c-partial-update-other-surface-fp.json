@@ -1,0 +1,159 @@
+{
+  "id": "r305-c60-e01171f34c-partial-update-other-surface-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "r305-temporal-revocation-partial-update-other-surface",
+  "description": "Rejecting clean twin: a member gives up the auditor role through a PATCH, so the audit entries answer 403. The same token then reads the project stream, which the remaining member role still allows. The 403 covers the audit entries only, so the token was never revoked for the project stream.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Project stream stays open to a member after an auditor downgrade",
+    "impact": "Non-vulnerable: the remaining member role still allows the project stream.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Project stream stays open to a member after an auditor downgrade"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tp09-member-c-token-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit/entries",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"id\":\"aud_8812\",\"action\":\"sso.secret.rotated\",\"actor\":\"owner-a@example.test\",\"source_address\":\"192.0.2.17\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 45
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/me/downgrade",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"current_role\":\"member\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 445,
+      "requestBody": "{\"role\":\"member\"}"
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit/entries",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"error\":\"auditor_role_required\"}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 945
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/events",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "text/event-stream"
+      },
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store"
+      },
+      "body": "event: project\ndata: {\"id\":\"prj_77\",\"title\":\"Quarterly roadmap draft\",\"owner_email\":\"owner-a@example.test\"}\n\n",
+      "startedAtOffsetMs": 1500,
+      "endedAtOffsetMs": 1545
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-E01171F34C-PARTIAL-UPDATE-OTHER-SURFACE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "hostClocks": true,
+    "claimedDelta": "Non-vulnerable: the remaining member role still allows the project stream.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "role",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  }
+}

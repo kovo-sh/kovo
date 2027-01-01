@@ -462,9 +462,8 @@ function claimedLeadOutput(
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const { seq } = claim.row.lead
-  const mode = host.repoRoot() === null ? 'blackbox' : 'whitebox'
   const lines = [
-    `claimed #${seq} target_mode=${mode} observed_wire=${observedWireOf(claim.wire)}`,
+    `claimed #${seq} observed_wire=${observedWireOf(claim.wire)}`,
     `${renderSwarmBoardEvent(claim.row.lead)}${besideOf(claim.row)}`,
   ]
   for (const source of sources.leadPackets(seq)) {

@@ -31,7 +31,6 @@ import {
 /** One worker's focus (`attempt`, `lead` and `packet` all `null` = a plain spawn). */
 export interface SpawnFocus {
   readonly duty: SubWorkerDuty
-  readonly source: WorkerSource
   readonly attempt: AttemptGroup | null
   /** The worker whose context the prover was asked to open on (`null`: the auditor that posted its lead, if one did). */
   readonly forkFrom: string | null
@@ -54,7 +53,7 @@ export function parseSpawnFocus(
   args: Readonly<Record<string, unknown>>,
   board: SwarmBoard,
   leadPacket: LeadPacketReader,
-  source: WorkerSource,
+  _source: WorkerSource,
 ): SpawnFocus | string {
   const { lead, attempt, mode } = args
   // A model that asks for a mode must read that there is none, never have the argument dropped.
@@ -73,7 +72,6 @@ export function parseSpawnFocus(
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
   return {
     duty,
-    source,
     attempt: parsedAttempt,
     forkFrom,
     lead: leadEvent,
@@ -108,7 +106,7 @@ export const focusedWorkerBrief = (
   f: SpawnFocus,
   lease: AttemptLease | null,
   brief: string,
-): string => briefOn(workerDutyLine(f.duty, f.source), f, lease, brief)
+): string => briefOn(workerDutyLine(f.duty), f, lease, brief)
 
 /** The same for a prover whose history already holds the source reading of the worker it forks: no step of it reads that again. */
 export const forkedProverBrief = (

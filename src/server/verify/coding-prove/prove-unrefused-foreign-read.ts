@@ -8,8 +8,10 @@
  * parent listing among them) are sent here, before the round stands.
  */
 import { completeTenancyCausalArms } from './choreography/refuters.ts'
+import type { SensitiveDisclosureCausalSpec } from './prove-causal-disclosure-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isAuthenticatedActor } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
 import {
@@ -51,4 +53,27 @@ export async function settleUnrefusedForeignRead(
   })
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
   return standingTenancyResult(code, pathTemplate, probe, null)
+}
+
+/**
+ * A `secret_mint` read of another tenant (`null`: any other claim, or no one planted mint). Every route that takes a
+ * planted secret stops here before the kernel: `sensitive_disclosure` and the planted v8 adapter rounds.
+ */
+export async function settleUnrefusedSecret(
+  core: ProveHostCore,
+  state: RoundState,
+  spec: SensitiveDisclosureCausalSpec,
+  pathTemplate: string | undefined,
+): Promise<RoundExecutionResult | null> {
+  if (spec.mode !== 'secret_mint') return null
+  const plant = state.exchanges.find(e => e.exchangeId === spec.plant)
+  const probe = state.exchanges.find(e => e.exchangeId === spec.exposure)
+  const [secret, ...others] = [...state.deltaMints.values()].flatMap(m =>
+    m.kind === 'string' && plant?.requestBody?.includes(m.value) ? [m.value] : [],
+  )
+  // The producer names an unrecorded arm, an anonymous viewer and an unbound or ambiguous mint.
+  if (plant === undefined || probe === undefined || secret === undefined || others.length > 0)
+    return null
+  if (!isAuthenticatedActor(probe)) return null
+  return settleUnrefusedForeignRead(core, state, { plant, probe, secret, pathTemplate })
 }

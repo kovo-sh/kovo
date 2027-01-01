@@ -109,9 +109,9 @@ interface SourceRouteRow {
   readonly note: string
 }
 
-/** The run a sink serves; `repoRoot` is `null` on a black-box run. */
+/** The run a sink serves. */
 interface SourceRouteRun {
-  readonly repoRoot: string | null
+  readonly repoRoot: string
   readonly plane: RunSharedPlane
   readonly routeLedger: RunSurfaceAdapter
   /** Ask for a rewrite of `/kovo-shared/route-coverage.json`: a registration changes what it lists. */
@@ -382,9 +382,8 @@ export class SourceRouteSink {
         routeLedger.recordSourceHandler(r, r.at, r.note)
         if (fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
       }
-      if (repoRoot !== null)
-        for (const r of fresh.values())
-          if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))
+      for (const r of fresh.values())
+        if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))
     }
     for (const [key, r] of fresh) {
       this.rows.add(key)
@@ -512,7 +511,6 @@ export class SourceRouteSink {
   private loader(): SourceLoader | string {
     if (this.state.kind === 'unbound') return UNBOUND
     const { repoRoot } = this.state.run
-    if (repoRoot === null) return 'this run has no /repos checkout to verify file:line against'
     const loaded = new Map<string, JailedSourceLines>()
     return path => {
       const source = loaded.get(path) ?? loadJailedSourceLines(repoRoot, path)

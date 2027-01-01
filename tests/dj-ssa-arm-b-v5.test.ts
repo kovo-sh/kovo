@@ -465,7 +465,7 @@ function boardHarness(t: TestContext, target = TARGET) {
   sources.bind({ repoRoot: dir, plane, routeLedger, spillRouteCoverage: () => {} })
   const readWire = (cursor: number) =>
     readLedgerRows(plane.hostDir, cursor, () => assert.fail('an unparsable ledger row'))
-  const host = boardLeadHost({ repoRoot: () => dir, readWire })
+  const host = boardLeadHost({ readWire })
   const run = (...argv: string[]) =>
     runKovoBoardCommand(board, 'w1', argv, undefined, sources, host)
   let sent = 0

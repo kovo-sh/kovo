@@ -1,4 +1,4 @@
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { createRun } from '../../actions.ts'
 import type { ApprovalPolicy, BudgetPresetName, CapabilityTier, PublicPersona } from '../../domain.ts'
@@ -14,7 +14,7 @@ import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
 import { CONFIGURE_MODEL_LABEL, ModelRequiredCallout, useQuickAddModel } from '../settings/ModelRequiredGate.tsx'
 import { Badge } from '../ui/badge.tsx'
-import { Button } from '../ui/button.tsx'
+import { Button, buttonVariants } from '../ui/button.tsx'
 import { Checkbox } from '../ui/checkbox.tsx'
 import {
   Dialog,
@@ -28,6 +28,7 @@ import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosu
 import { Input, Textarea } from '../ui/input.tsx'
 import { AccountCombobox } from './AccountCombobox.tsx'
 import { PersonaFormModal } from './PersonaFormModal.tsx'
+import { SOURCE_REQUIRED_TITLE, useProjectSourceStatus } from './project-source-status.ts'
 import type { PersonaTestState, ProjectLoaderData } from './types.ts'
 
 interface Props {
@@ -53,7 +54,6 @@ interface ScanModePreset {
   badge: string
   desc: string
   badgeVariant: 'neutral' | 'accent' | 'warn'
-  warning?: string
 }
 
 const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
@@ -74,7 +74,7 @@ const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
     goal: 'Run safe active checks, auth/access-control probes, and high-impact proofs while pausing for human approval before risky state-changing actions.',
     label: 'Supervised Scan',
     badge: 'Recommended',
-    desc: 'Safe active checks; pauses for approval before risky writes.',
+    desc: 'Active checks; writes go only to the local lab.',
     badgeVariant: 'accent',
   },
   autonomous: {
@@ -84,9 +84,8 @@ const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
     goal: 'Run all in-scope active probes, mutations, and race bursts automatically with full audit logs and no approval pauses.',
     label: 'Autonomous Scan',
     badge: 'Risky',
-    desc: 'Runs write probes automatically without pausing for approval. Best for staging or local labs.',
+    desc: 'Active checks with every write in the lab allowed up front.',
     badgeVariant: 'warn',
-    warning: 'Not recommended for production environments',
   },
 }
 
@@ -213,6 +212,11 @@ export function ProjectNewRunSheet({
   const checkedModeRef = useRef<HTMLButtonElement | null>(null)
   const submitRef = useRef<HTMLButtonElement | null>(null)
 
+  const source = useProjectSourceStatus(project.id, open)
+  // An unreadable list never blocks here: the server refuses a run without source and says why.
+  const sourceReady = source.kind === 'linked' || source.kind === 'unavailable'
+  const canStart = hasModel && sourceReady
+
   const runAction = useAction()
   const busy = runAction.pending
   const errorRef = useFocusedSubmitError(runAction.error, runAction.pending, submitRef)
@@ -256,6 +260,7 @@ export function ProjectNewRunSheet({
       quickAddModel.openSheet()
       return
     }
+    if (!sourceReady) return
     const { budgetUsd, maxRps, budgetReqs, errors } = limits
     if (budgetUsd === null || maxRps === null || budgetReqs === null) {
       setTouched({ budget: true, rate: true, reqs: true })
@@ -336,6 +341,25 @@ export function ProjectNewRunSheet({
 
             <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
               {!hasModel && <ModelRequiredCallout onKeySaved={quickAddModel.openSheet} />}
+              {source.kind === 'missing' && (
+                <div
+                  role="status"
+                  data-slot="source-required"
+                  className="flex flex-wrap items-center gap-2.5 rounded-[7px] border border-warn-line bg-warn-soft px-3 py-2 text-[12px] text-fg"
+                >
+                  <Icon name="alert" size={14} className="flex-none text-warn" />
+                  <span className="min-w-0 flex-1 basis-[240px]">{SOURCE_REQUIRED_TITLE}.</span>
+                  <Link
+                    to="/projects/$projectId"
+                    params={{ projectId: project.id }}
+                    search={{ tab: 'sources' }}
+                    className={cn(buttonVariants({ variant: 'outline' }), 'flex-none no-underline')}
+                    onClick={onClose}
+                  >
+                    Link source code
+                  </Link>
+                </div>
+              )}
               <div className="flex flex-col gap-2">
                 <div
                   className="flex flex-col gap-1.5"
@@ -366,7 +390,7 @@ export function ProjectNewRunSheet({
                         aria-checked={active}
                         tabIndex={active ? 0 : -1}
                         data-slot="scan-mode-row"
-                        title={m.warning ? `${m.desc} ${m.warning}.` : m.desc}
+                        title={m.desc}
                         className={cn(
                           'flex h-auto min-h-[42px] w-full min-w-0 cursor-pointer items-center gap-2.5 whitespace-normal rounded-[8px] border px-3 py-1.5 text-left font-normal text-fg shadow-none transition-colors active:scale-100',
                           active ? activeClasses : 'border-line-2 bg-panel hover:border-line-strong hover:bg-hover',
@@ -403,19 +427,6 @@ export function ProjectNewRunSheet({
                     )
                   })}
                 </div>
-
-                {scanMode === 'autonomous' && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2 rounded-[7px] border border-warn-line bg-warn-soft px-3 py-1.5 text-[12px] leading-[17px] text-fg"
-                  >
-                    <Icon name="alert" size={14} className="mt-0.5 flex-none text-warn" />
-                    <span>
-                      <strong className="font-semibold">Not recommended for production environments.</strong>{' '}
-                      Write probes run automatically without approval.
-                    </span>
-                  </div>
-                )}
               </div>
 
               <div className="flex min-w-0 flex-col gap-2 border-t border-line pt-3">
@@ -610,10 +621,12 @@ export function ProjectNewRunSheet({
               <Button
                 ref={submitRef}
                 type="submit"
-                variant={hasModel ? 'default' : 'outline'}
-                disabled={runAction.pending || !hasModel}
-                aria-disabled={runAction.pending || !hasModel ? true : undefined}
-                title={hasModel ? undefined : 'Configure an AI model provider to start scanning.'}
+                variant={canStart ? 'default' : 'outline'}
+                disabled={runAction.pending || !canStart}
+                aria-disabled={runAction.pending || !canStart ? true : undefined}
+                title={!hasModel
+                  ? 'Configure an AI model provider to start scanning.'
+                  : source.kind === 'missing' ? `${SOURCE_REQUIRED_TITLE}.` : undefined}
               >
                 {runAction.pending ? 'Starting…' : 'Start run'}
               </Button>

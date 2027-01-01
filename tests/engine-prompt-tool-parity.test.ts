@@ -21,21 +21,11 @@ import {
   renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { promptRuntimes } from './helpers/real-never-casts.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 /** Shell commands that only exist inside the shared workers' `bash` tool. */
 const SHELL_COMMANDS = ['kovo-run', 'kovo-board'] as const
-
-interface Capabilities {
-  readonly repo: boolean
-  readonly sandbox: boolean
-}
-const CAPABILITY_MATRIX: readonly Capabilities[] = [
-  { repo: true, sandbox: true },
-  { repo: false, sandbox: false },
-]
-const label = (c: Capabilities): string => `repo=${c.repo} sandbox=${c.sandbox}`
 
 const names = (tools: readonly { readonly function: { readonly name: string } }[]): string[] =>
   tools.map(t => t.function.name)
@@ -61,10 +51,9 @@ function unbacked(prompt: string, offered: readonly string[]): string[] {
   })
 }
 
-const RUNTIMES = await promptRuntimes(after, TARGET, {
+const RUNTIME = await promptRuntime(after, TARGET, {
   owner: { headers: { authorization: 'Bearer promptOwnerToken42' } },
 })
-const runtimeOf = (c: Capabilities) => (c.repo ? RUNTIMES.whitebox : RUNTIMES.blackbox)
 
 describe('engine prompt/tool parity: prompts name only tools the engine offers', () => {
   test('the vocabulary covers every engine tool channel (checker is not vacuous)', () => {
@@ -90,13 +79,10 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     for (const tool of ROOT_SESSION_TOOLS) {
       assert.deepEqual(unbacked(tool.function.description, offered), [], tool.function.name)
     }
-    for (const caps of CAPABILITY_MATRIX) {
-      const prompt = buildWorkerSystemPrompt(runtimeOf(caps), TARGET, 'root')
-      assert.deepEqual(unbacked(prompt, offered), [], label(caps))
-    }
+    const prompt = buildWorkerSystemPrompt(RUNTIME, TARGET, 'root')
+    assert.deepEqual(unbacked(prompt, offered), [])
     const rootBrief = renderRootBrief({
       target: TARGET,
-      targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
       maxChildren: 0,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -110,26 +96,24 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     assert.equal(mentions(brief, 'kovo-run'), false)
   })
 
-  for (const caps of CAPABILITY_MATRIX) {
-    test(`verification worker (${label(caps)}): bash exposes the shell builtins`, () => {
-      const prompt = buildWorkerSystemPrompt(runtimeOf(caps), TARGET, 'child_prover')
-      const tools = sessionTools({ kind: 'subworker', duty: 'prover', brief: '' })
-      const offered = names(tools)
-      assert.deepEqual(offered, ['bash', 'end_task'])
-      assert.deepEqual(unbacked(prompt, offered), [])
-      assert.ok(mentions(prompt, 'kovo-run'))
-      const bash = tools.find(tool => tool.function.name === 'bash')
-      assert.ok(bash)
-      assert.deepEqual(unbacked(bash.function.description, offered), [])
-      for (const command of SHELL_COMMANDS)
-        assert.ok(mentions(bash.function.description, command), command)
-      assert.ok(
-        prompt.includes(WORKER_TOOL_DOCS),
-        'worker prompt embeds the worker tool docs verbatim',
-      )
-      for (const n of ['run_proof_script', 'prove_kernel', 'http_request']) {
-        assert.equal(mentions(prompt, n), false, n)
-      }
-    })
-  }
+  test('verification worker: bash exposes the shell builtins', () => {
+    const prompt = buildWorkerSystemPrompt(RUNTIME, TARGET, 'child_prover')
+    const tools = sessionTools({ kind: 'subworker', duty: 'prover', brief: '' })
+    const offered = names(tools)
+    assert.deepEqual(offered, ['bash', 'end_task'])
+    assert.deepEqual(unbacked(prompt, offered), [])
+    assert.ok(mentions(prompt, 'kovo-run'))
+    const bash = tools.find(tool => tool.function.name === 'bash')
+    assert.ok(bash)
+    assert.deepEqual(unbacked(bash.function.description, offered), [])
+    for (const command of SHELL_COMMANDS)
+      assert.ok(mentions(bash.function.description, command), command)
+    assert.ok(
+      prompt.includes(WORKER_TOOL_DOCS),
+      'worker prompt embeds the worker tool docs verbatim',
+    )
+    for (const n of ['run_proof_script', 'prove_kernel', 'http_request']) {
+      assert.equal(mentions(prompt, n), false, n)
+    }
+  })
 })

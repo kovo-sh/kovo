@@ -27,7 +27,7 @@ import { join } from 'node:path'
 const { runDag } = await import(${lib('kovo-dispatch-dag.mjs')})
 const { openDagRun } = await import(${lib('kovo-dispatch-dag-inbox.mts')})
 const { dagRunsDir } = await import(${lib('kovo-dispatch-dag-inbox.mts')})
-const { nodeExclusiveWaiter, withNodeExclusiveGate } = await import(${lib('kovo-dispatch-lease-queue.mts')})
+const { nodeExclusiveWaiter, withNodeExclusiveGate } = await import(${lib('kovo-dispatch-exclusive-gate.mts')})
 const [name, exclusive, dir] = process.argv.slice(2)
 const { env } = process
 const say = line => console.log(line)

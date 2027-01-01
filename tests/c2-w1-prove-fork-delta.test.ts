@@ -20,7 +20,6 @@ import { after, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
-import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import {
   captureDbMutationDelta,
   changedTablesOf,
@@ -31,6 +30,7 @@ import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   activeDialOf,
+  newRoundForkLedger,
   newSharedRoundForkLedger,
   roundDbUniverseOf,
   roundUniverseUseOf,
@@ -47,13 +47,14 @@ import {
   roundHostNsSpan,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import {
-  NO_ROLE_DENIAL_WITNESSES,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { proofForkLedger } from './helpers/round-universes.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -409,19 +410,12 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     const state = { fork: newSharedRoundForkLedger() }
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'canonical' })
     assert.equal(roundHopDialOf(state, 'http://127.0.0.1:4201').kind, 'canonical')
-    assert.deepEqual(state.fork.universe, { kind: 'live' })
+    assert.equal(state.fork.universe.kind, 'live')
     assert.equal(roundUniverseUseOf(state.fork), 'live')
   })
 
   it('a proof fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
-    const state = { fork: newSharedRoundForkLedger() }
-    const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
-    state.fork.explore = { kind: 'fork_on_first_hop', checkout }
-    state.fork.universe = {
-      ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial, installedAt: 0 },
-      roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
-      epochs: new OriginStateEpochLedger(() => undefined),
-    }
+    const state = { fork: proofForkLedger(fork, 'http://127.0.0.1:4201') }
     assert.deepEqual(roundHopDialOf(state, 'http://127.0.0.1:4201'), dial)
     enterSettlementFork(state)
     assert.equal(state.fork.universe.kind, 'fork_settling')
@@ -432,16 +426,25 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
       port: NO_FORK_DB,
     })
     await releaseRoundFork(state, { onCounter: undefined })
-    assert.deepEqual(state.fork.universe, { kind: 'fork_spent' })
+    const over = (({ universe }) => universe)(state.fork)
+    assert.equal(over.kind, 'fork_spent')
+    assert.deepEqual(over.plan, { kind: 'fork_released' })
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
     assert.throws(() => roundHopDialOf(state, 'http://127.0.0.1:4201'), /fork_scope_unsupported/)
   })
 
   it('an explore auto-fork and a twins scope never serve a DB bracket', () => {
-    const state = { fork: newSharedRoundForkLedger() }
-    state.fork.universe = { kind: 'explore_fork', dial: { ...dial, role: 'explore' } }
-    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
-    state.fork.universe = { kind: 'fork_scope', dial }
-    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
+    const peers = fork.oobPeers
+    const explore = newRoundForkLedger({ kind: 'fork_on_first_hop' })
+    const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
+    explore.send(On.CheckoutStarted({ checkout }))
+    explore.send(On.ExploreForkInstalled({ dial: { ...dial, role: 'explore' }, peers }))
+    assert.equal(explore.universe.kind, 'explore_fork')
+    assert.deepEqual(roundDbUniverseOf(explore), { kind: 'none' })
+    const twins = newSharedRoundForkLedger()
+    twins.send(On.ScopeOpened())
+    twins.send(On.ScopeDialed({ dial, peers }))
+    assert.equal(twins.universe.kind, 'fork_scope')
+    assert.deepEqual(roundDbUniverseOf(twins), { kind: 'none' })
   })
 })

@@ -32,7 +32,6 @@ const rootRequestBytes = (): number => {
   const brief = renderRootBrief({
     ...{
       target: '',
-      targetMode: { kind: 'blackbox', liveBaseUrl: '' },
       maxChildren: 0,
       wireIndex: { path: '' },
     },

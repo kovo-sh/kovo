@@ -56,6 +56,7 @@ import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -196,6 +197,7 @@ function harness(opts: HarnessOptions = {}): Harness {
     },
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
+    v9RepoDir: SOURCE_REPO_DIR,
     principals: [
       // Production `live-bootstrap.ts` prepends this synthetic unauthenticated principal to every grid: it must stay
       // the `anonymous` persona, never a credentialed one (no `anon` persona, no `anon` prove actor).

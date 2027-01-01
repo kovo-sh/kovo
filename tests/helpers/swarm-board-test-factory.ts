@@ -38,10 +38,9 @@ export function factBoundBoard(
   return { board, mirrored, counters }
 }
 
-/** The lead verbs' host facts for a run with no checkout and no recorded exchange (`over` replaces members). */
+/** The lead verbs' host facts for a run with no recorded exchange (`over` replaces members). */
 export function boardLeadHost(over: Partial<BoardLeadHost> = {}): BoardLeadHost {
   return {
-    repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => undefined,
     ...over,

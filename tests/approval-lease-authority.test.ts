@@ -5,7 +5,7 @@
  *  1. The store's lease authorizer refuses an expired lease, an exhausted (`maxUses`) lease and a foreign persona.
  *  2. Fail-closed `undefined` `scopeRevision`: legacy patterns injected directly into
  *     `runs.approved_endpoint_patterns` are ignored by `store.run()`, `store.runDetail()` and the authorizer.
- *  3. `buildWorkerApprovalRequestFacts` threads `classifyRequestMutation` + `computeHostApprovalRiskFloor`
+ *  3. `buildApprovalRequestFacts` threads `classifyRequestMutation` + `computeHostApprovalRiskFloor`
  *     (`hostFloor`); persisted approval rows keep `originalJudgeDecision`, `originalRiskLevel`, `hostFloor` and
  *     `failSafeReason` with honest `decidedBy`; `Store.verifySchema()` passes with zero DDL drift on reopen.
  *  4. Operator `extend_approval_lease` bounded extension (+30m / +uses, clamped to max bounds,
@@ -33,10 +33,7 @@ import type { ApprovedEndpointPattern } from '../src/domain.ts'
 import {
   buildApprovalRequestFacts
 } from '../src/server/boundary/transport/approval-judge.ts'
-import {
-  buildWorkerApprovalRequestFacts,
-  resolveAutoApprovalDecidedBy,
-} from '../src/server/run-actor.ts'
+import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 
@@ -218,19 +215,23 @@ test('R3-03 Step 2: undefined or stale scopeRevision patterns are treated as sta
 // 3. Unified `ApprovalRequestFacts` + full Judge audit persistence + 0 DDL drift
 // ============================================================================
 
-test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classification + hostFloor, and Judge audit fields persist cleanly without schema drift', t => {
+test('R3-03 Step 3: buildApprovalRequestFacts aligns mutation classification + hostFloor, and Judge audit fields persist cleanly without schema drift', t => {
   const { store, dir } = makeStore(t)
   const { runId, run, worker } = setupTier3Run(store)
 
   // (a) GraphQL mutation -> mutationKind='graphql_mutation_or_unverified', hostFloor='medium'
   const gqlBody = JSON.stringify({ query: 'mutation { updateProfile(name: "qa") { id } }' })
-  const gqlFacts = buildWorkerApprovalRequestFacts(run, {
+  const gqlRequest = {
     origin: ORIGIN,
     method: 'POST',
     pathAndQuery: '/graphql',
-    personaHandle: 'alice',
     headers: { 'content-type': 'application/json' },
+  }
+  const gqlFacts = buildApprovalRequestFacts({
+    ...gqlRequest,
+    personaHandle: 'alice',
     bodyPreview: gqlBody,
+    mutationKind: classifyRequestMutation({ ...gqlRequest, body: gqlBody }).kind,
   })
   assert.equal(gqlFacts.mutationKind, 'graphql_mutation_or_unverified')
   assert.equal(gqlFacts.hostFloor, 'medium')
@@ -276,18 +277,7 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   assert.equal(reloadedAuto.hostFloor, 'low')
   assert.equal(reloadedAuto.failSafeReason, null)
 
-  // (c) Fail-safe fields persist on the human card, and resolveAutoApprovalDecidedBy never hard-codes
-  //     non-judge denials to 'auto-review:judge'.
-  assert.equal(
-    resolveAutoApprovalDecidedBy({ decidedBy: 'operator', failSafe: true, hostFloor: 'low' }),
-    'auto-review:policy',
-  )
-  assert.equal(
-    resolveAutoApprovalDecidedBy({ decidedBy: 'auto-review:environment', failSafe: false, hostFloor: 'high' }),
-    'auto-review:environment',
-    'environment deny must preserve auto-review:environment instead of hard-coding auto-review:judge',
-  )
-
+  // (c) Fail-safe fields persist on the human card.
   const failSafeCard = store.createApprovalRequest(run, worker, {
     origin: ORIGIN,
     method: 'POST',

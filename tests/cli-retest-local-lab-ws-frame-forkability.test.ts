@@ -1,5 +1,5 @@
 /**
- * `kovo retest --local-lab` over a proof that also opens a WebSocket (real process, 127.0.0.1 loopback, zero LLM calls,
+ * `kovo retest` over a proof that also opens a WebSocket (real process, 127.0.0.1 loopback, zero LLM calls,
  * zero internal mocks): the retest process binds no lab, so its run seal must attest the standing `run_has_no_lab` fact
  * instead of a fork universe that can never settle for a loopback origin. Otherwise the live egress judge refuses every
  * client WebSocket message it cannot prove read-only (`forkability did not settle (not_started)`), the round is voided
@@ -22,6 +22,7 @@ import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/p
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI_NODE_FLAGS = [
@@ -121,7 +122,7 @@ function confirmationPersonas(origin: string) {
   return provePersonasOfGrant({ personas: new Map(resolved.map(p => [p.handle, p])) })
 }
 
-/** Spawn the real `kovo retest --local-lab` CLI over an artifact confirmed on a since-recycled lab origin. */
+/** Spawn the real `kovo retest` CLI over an artifact confirmed on a since-recycled lab origin. */
 async function runRetest(t: TestContext, origin: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-retest-ws-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -160,7 +161,8 @@ async function runRetest(t: TestContext, origin: string) {
     origin,
     '--personas',
     personasPath,
-    '--local-lab',
+    '--repo',
+    SOURCE_REPO_DIR,
     '--json',
   ]
   const res = await spawnAsync(t, process.execPath, args, {

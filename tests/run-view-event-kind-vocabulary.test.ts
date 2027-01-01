@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { EVENT_KIND_LABELS } from '../src/components/run/event-kind-labels.ts'
 import { deriveRound0PipelineState, fmtEventKind } from '../src/components/run/format.ts'
 import type { Round0DerivationInput } from '../src/components/run/format.ts'
-import { approvalLabel, ST_LABEL, stLabel } from '../src/components/run/meta.ts'
+import { ST_LABEL, stLabel } from '../src/components/run/meta.ts'
 import type { CoverageStatus, FindingDisplayStatus } from '../src/components/run/meta.ts'
 import type { RunStatus, WorkerStatus } from '../src/domain/run.ts'
 import type { ApprovalRequestStatus } from '../src/server/core/ports/lifecycle.ts'
@@ -187,10 +187,8 @@ describe('status labels', () => {
     assert.deepEqual(missing, [])
   })
 
-  it('open steps and pending approvals never read as awaiting verification; findings still do', () => {
+  it('open steps never read as awaiting verification; findings still do', () => {
     for (const text of Object.values(STEP_STATUS)) assert.doesNotMatch(text, /verification/i)
-    assert.doesNotMatch(approvalLabel('pending'), /verification/i)
-    assert.equal(approvalLabel('denied'), ST_LABEL.denied)
     assert.equal(stLabel('pending'), 'Awaiting verification')
   })
 })

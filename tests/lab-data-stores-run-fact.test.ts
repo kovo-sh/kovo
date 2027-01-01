@@ -98,7 +98,6 @@ async function promptsOf(
               ...facts,
               allowedOrigins: [target, ...others],
               personas: [],
-              repo: null,
               kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
               telemetry: { recordCounter: () => {} },
             },

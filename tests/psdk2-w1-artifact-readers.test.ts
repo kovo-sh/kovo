@@ -22,6 +22,7 @@ import type {
   PatchLabRetestContext,
 } from '../src/server/remediation/patch-workflow-types.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 // Loaded after the hook: a static import would link `prove-artifact.ts` before the hook is registered.
 const {
@@ -367,7 +368,7 @@ test('kovo retest CLI: a retired artifact file exits 2 with the re-prove reason 
         './tests/helpers/prove-artifact-v2-hook.ts',
         'scripts/cli.ts',
         'retest',
-        ...['--artifact', path, '--origin', origin, '--local-lab', '--json'],
+        ...['--artifact', path, '--origin', origin, '--repo', SOURCE_REPO_DIR, '--json'],
       ],
       {
         cwd: REPO_ROOT,

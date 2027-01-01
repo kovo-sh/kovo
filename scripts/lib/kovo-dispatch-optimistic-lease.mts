@@ -6,8 +6,8 @@
  * (`SOFT_LEASE_OVERLAP_HINT`). Hard serialization stays only for explicit ordering (`dependsOn`, `leaseWait`,
  * `afterBranches` / `--after-branch`) and for a job that opts in with `"exclusive": true` (rare destructive rewrites /
  * deletions): an overlapping pair with an exclusive side is chained in manifest order (`EXCLUSIVE_LEASE_SERIALIZED`),
- * and cross-process the exclusive node holds a per-node `.queue-claims` go-claim released the instant it terminates
- * (kovo-dispatch-lease-queue.mts `nodeExclusiveWaiter`).
+ * and cross-process the exclusive node holds a per-node `.queue-claims` go-claim that stands until nothing of it can land
+ * (kovo-dispatch-exclusive-gate.mts `nodeExclusiveWaiter`).
  *
  * Landing: a green branch that edited files outside its lease hint lands (`SOFT_LEASE_WIDENED`; the merge-train ticket's
  * lease is widened to the touched files). Exactly two fences fail closed:

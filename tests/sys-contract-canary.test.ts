@@ -181,7 +181,6 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const promptRuntime: WorkerPromptRuntime = {
   allowedOrigins: [promptOrigin],
   personas: [{ id: 'first', authenticated: true, tenant: 'tenant-a', role: 'member' }],
-  repo: null,
   kernel: { listOracles: () => oracleNames },
   telemetry: { recordCounter: () => {} },
 }
@@ -277,32 +276,25 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
 test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
   const overlap =
     /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
-  const modes = [
-    { kind: 'blackbox', liveBaseUrl: promptOrigin },
-    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: promptOrigin },
-  ] as const
-  for (const targetMode of modes) {
-    const brief = renderRootBrief({
-      ...{ target: promptOrigin, targetMode, maxChildren: 4 },
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.match(brief, overlap)
-    assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
-    // One frontier in every mode: warm workers pull operation rows whether or not source is mounted.
-    assert.match(
-      brief,
-      /Warm workers pull their own next row from it once their area is covered: keep them running/,
-    )
-    // Conditional timing only: the model still decides whether to delegate.
-    assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
-  }
+  const brief = renderRootBrief({
+    ...{ target: promptOrigin, maxChildren: 4 },
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+  })
+  assert.match(brief, overlap)
+  assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
+  // Warm workers pull operation rows themselves.
+  assert.match(
+    brief,
+    /Warm workers pull their own next row from it once their area is covered: keep them running/,
+  )
+  // Conditional timing only: the model still decides whether to delegate.
+  assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
   for (const kind of sessionKinds) assert.doesNotMatch(workerPrompt(kind), overlap)
 })
 
 test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
   const rootBrief = renderRootBrief({
     target: promptOrigin,
-    targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
     maxChildren: 1,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -419,7 +411,6 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   const otherRuntime: WorkerPromptRuntime = {
     ...promptRuntime,
     allowedOrigins: ['https://second.test'],
-    repo: { rootDir: '/repos', readSlice: async () => '' },
     personas: [
       ...promptRuntime.personas!,
       { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner', hasStepUpFactor: true },
@@ -427,8 +418,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'f8cafe24b5f5b0963980ea6b21519b47614362fb690e6f97c1b118baad46b9ad',
-    child_prover: 'd23f116ea07a9cb124695546543472696a25d28b5d79ce67942eb11df64d4920',
+    root: '59b51e50dcf8ff2a97ec1a4f9983f0bf23ef6197bfa1fead84ddb7ae69435fa8',
+    child_prover: '00621cfe26443d34eb3add75a013496f98644d297d551b69233ebc2b5b07a648',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

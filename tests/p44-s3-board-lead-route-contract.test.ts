@@ -25,8 +25,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
-const AUDITOR_LINE = workerDutyLine('auditor', 'mounted')
-const BLACK_BOX_LINE = workerDutyLine('prover', 'black_box')
+const AUDITOR_LINE = workerDutyLine('auditor')
 
 const ORIGIN = 'https://app-a.example'
 
@@ -141,17 +140,11 @@ describe('kovo-board lead --route is one exact endpoint', () => {
   it('the usage and the brief of each duty that posts leads from its area ask for it', () => {
     assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> [--route 'METHOD /path'] [--at"))
     assert.match(
-      BLACK_BOX_LINE,
-      /--route names the request that carries the input or causes the change/,
-    )
-    assert.match(
       AUDITOR_LINE,
       /a stored write and the read that serves it, the request that carries the input first/,
     )
-    for (const brief of [AUDITOR_LINE, BLACK_BOX_LINE]) {
-      assert.ok(brief.includes("--route 'METHOD /path'"))
-      assert.doesNotMatch(brief, /disclosure|unauthorized/)
-    }
+    assert.ok(AUDITOR_LINE.includes("--route 'METHOD /path'"))
+    assert.doesNotMatch(AUDITOR_LINE, /disclosure|unauthorized/)
   })
 })
 

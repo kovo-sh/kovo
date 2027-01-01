@@ -47,6 +47,7 @@ import { contentDigestOf } from './lab-fork-opaque-volumes.ts'
 import type { VolumeContents } from './lab-fork-opaque-volumes.ts'
 import { volatilityOf } from './lab-fork-volatile-siblings.ts'
 import type { SiblingVolatility } from './lab-fork-volatile-siblings.ts'
+import { isRootfsChanged } from './lab-fork-rootfs-diff.ts'
 import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import { frozenCopyOf, strayWriterOf } from './lab-fork-stack-closure.ts'
 import type {
@@ -205,6 +206,8 @@ interface LiveSibling {
   readonly run: ContainerRun
   readonly user: LiveUser
   readonly launch: ContainerLaunchSpec
+  /** The engine lets nothing write its rootfs (`--read-only`). */
+  readonly readonlyRootfs: boolean
   readonly labels: readonly string[]
   /** Those its clone gets a copy of. */
   readonly mounts: readonly CanonicalMount[]
@@ -276,6 +279,9 @@ async function unmappedRefusal(
   }
 }
 
+const hasReadonlyRootfs = (doc: Record<string, unknown>): boolean =>
+  asRecord(doc.HostConfig).ReadonlyRootfs === true
+
 /** The tcp ports an inspect document declares (`Config.ExposedPorts`: `6379/tcp`). */
 const declaredTcpPorts = (doc: Record<string, unknown>): number[] =>
   Object.keys(asRecord(asRecord(doc.Config).ExposedPorts)).flatMap(key => {
@@ -327,6 +333,7 @@ async function readSibling(
   return {
     ...{ id, name, run, launch: read.launch, mounts: member.mounts, user: users[0] },
     labels: Object.keys(member.labels),
+    readonlyRootfs: hasReadonlyRootfs(doc),
     netnsOwner: siblingNetnsOf(member, stack),
     ports: listening.filter(port => declared.has(port)),
   }
@@ -341,28 +348,23 @@ function liveUserOf(user: PrimaryUser): LiveUser {
   return { uid, gid }
 }
 
-/** Whether a `diff` line is only the mountpoint the engine itself made for one of `targets` (or a directory above it). */
-const isMountpointChange = (line: string, targets: readonly string[]): boolean => {
-  const [kind, path = ''] = [line.slice(0, 1), line.slice(2)]
-  return kind !== 'D' && targets.some(target => target === path || target.startsWith(`${path}/`))
-}
-
 interface RootfsImage {
   readonly image: string
   readonly imageId: string
 }
 
-/** The image holding a paused container's rootfs: its own when nothing in the rootfs changed, else a fresh commit. */
+/** The image holding a paused container's rootfs: its own when nothing in the rootfs changed or could, else a fresh commit. */
 async function freezeRootfs(
   io: FreezeIo,
   input: FreezeInput,
-  { id, launch }: Pick<LiveSibling, 'id' | 'launch'>,
+  { id, launch, readonlyRootfs }: Pick<LiveSibling, 'id' | 'launch' | 'readonlyRootfs'>,
   held: HeldOpaqueS0,
 ): Promise<RootfsImage> {
+  const own: RootfsImage = { image: launch.image, imageId: launch.image }
+  if (readonlyRootfs) return own
   const targets = [...launch.mounts, ...launch.tmpfs].map(mount => mount.target)
   const diff = await admitted(io.docker, ['diff', id], input.signal)
-  const changed = diff.split('\n').some(line => line !== '' && !isMountpointChange(line, targets))
-  if (!changed) return { image: launch.image, imageId: launch.image }
+  if (!isRootfsChanged(diff, targets)) return own
   input.signal.throwIfAborted()
   const image = mintS0ImageName()
   io.supervisor.claimArtifact(input.runId, { kind: 'image', name: image, scope: 'fork' })
@@ -377,7 +379,7 @@ async function freezeRootfs(
 type PlannedStack = Extract<StackMountPlan, { readonly kind: 'planned' }>
 
 /** The live app, as far as freezing its rootfs needs it. */
-type LiveApp = Pick<LiveSibling, 'id' | 'launch' | 'labels'>
+type LiveApp = Pick<LiveSibling, 'id' | 'launch' | 'labels' | 'readonlyRootfs'>
 
 /** Everything read and decided before the pause. */
 interface LiveStack {
@@ -650,8 +652,12 @@ export async function dropOpaqueS0(io: FreezeIo, runId: string, held: HeldOpaque
 async function readApp(io: FreezeIo, { id, labels }: ClosedStackMember, signal: AbortSignal) {
   const running = await readRunning(io.docker, id, signal)
   const read = containerLaunchSpec(running.doc)
+  const readonlyRootfs = hasReadonlyRootfs(running.doc)
   if (read.kind === 'launch')
-    return { running, live: { id, launch: read.launch, labels: Object.keys(labels) } }
+    return {
+      running,
+      live: { id, launch: read.launch, labels: Object.keys(labels), readonlyRootfs },
+    }
   const [{ type, target }] = read.mounts
   const detail = `${running.name} has a ${type} mount at ${target}`
   throw new FreezeRefusal('sibling_mount_unsupported', detail)

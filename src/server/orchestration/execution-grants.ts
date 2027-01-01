@@ -23,7 +23,6 @@ import {
   authorizeStateChange,
   isLocalLabAutoApprovalOrigin,
 } from '../boundary/transport/approval-judge.ts'
-import { consumeBurstInstance } from '../tier3-approval.ts'
 import type { DerivedCapabilityVault } from '../boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import type { ExecActiveJob, ExecCoordinatorTask } from './exec-exchange.ts'
@@ -96,7 +95,7 @@ export function projectReposMount(
 /** Why a run may not start. The message is for the user, whole. */
 export class RunIntakeRefusedError extends Error {
   override readonly name = 'RunIntakeRefusedError'
-  readonly code: 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
+  readonly code: 'target_missing' | 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
 
   constructor(code: RunIntakeRefusedError['code'], message: string) {
     super(message)
@@ -147,9 +146,19 @@ function requireScanTargets(origins: Iterable<string>): void {
   if (refusal !== null) throw new RunIntakeRefusedError('target_not_local_lab', refusal)
 }
 
-/** What a project needs before a run of it is created, so a refused one leaves no run behind: lab seeds and source. */
+/**
+ * What a project needs before a run of it is created, so a refused one leaves no run behind: at least one seed, readable
+ * source, and only lab addresses among its seeds and the hosts its default scope approves for every run.
+ */
 export function requireProjectIntake(storage: Store, projectId: string): void {
-  requireScanTargets(storage.project(projectId).seeds)
+  const { seeds, defaultScope } = storage.project(projectId)
+  if (seeds.length === 0)
+    throw new RunIntakeRefusedError(
+      'target_missing',
+      'Not started: this project has no address to scan. Start the app with `kovo lab boot`, add its address to the ' +
+        'project, then start a new scan.',
+    )
+  requireScanTargets([...seeds, ...defaultScope])
   requireRunSource(storage, projectId)
 }
 
@@ -282,31 +291,6 @@ export function grantStateChangeApprover(
     // `Execution` worker grants bind no lab fork universe, so the refusal never recommends `kovo.fork()`.
     if (verdict.refusal)
       return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, 'prove_only')
-    // A synchronized burst of identical requests registers one single-use instance per request
-    // under the same exact fingerprint; each retry consumes exactly one, never more.
-    if (
-      context &&
-      consumeBurstInstance(ctx.burstApprovalInstances, {
-        runId: run.id,
-        origin,
-        method,
-        pathAndQuery,
-        scopeRevision: fresh.scopeRevision,
-        personaHandle: context.personaHandle ?? null,
-        bodyHash: context.bodyHash,
-        body: context.body,
-        headers: context.headers,
-        headersDigest: context.headersDigest,
-        hasMultipart: context.hasMultipart,
-        multipartKind: context.multipartKind,
-        hasCompressedBody: context.hasCompressedBody,
-        hasMethodOverride: context.hasMethodOverride,
-        isRaceBurst: context.isRaceBurst,
-        isRceProof: context.isRceProof,
-        assignmentId: context.assignmentId,
-      })
-    )
-      return STATE_CHANGE_APPROVED
     return tier3ApprovalRequired(origin, method, pathAndQuery, context)
   }
 }

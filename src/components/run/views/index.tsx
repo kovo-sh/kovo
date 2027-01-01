@@ -9,14 +9,12 @@ import { ActivityView, activityInspectors } from './activity.tsx'
 import { ExchangesView, exchangesInspectors } from './exchanges.tsx'
 import { FindingsView, findingsInspectors } from './findings.tsx'
 import { OverviewView } from './overview.tsx'
-import { QueueView, queueInspectors } from './queue.tsx'
 import { ReportView, reportInspectors } from './report.tsx'
 import { SurfaceView, surfaceInspectors } from './surface.tsx'
 import { WorkflowView, workflowInspectors } from './workflow.tsx'
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
   overview: OverviewView,
-  queue: QueueView,
   findings: FindingsView,
   workflow: WorkflowView,
   surface: SurfaceView,
@@ -28,7 +26,6 @@ export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
 /** Selection kind → inspector. Later entries never override earlier ones silently: kinds must be unique. */
 export const INSPECTORS: InspectorMap = {
   evidence: EvidenceInspector,
-  ...queueInspectors,
   ...findingsInspectors,
   ...workflowInspectors,
   ...surfaceInspectors,

@@ -463,6 +463,6 @@ export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  /** The `$0` repo topology digest (`repo-tree.md`); `null`: this port serves none. */
   readonly repoTree: string | null
 }

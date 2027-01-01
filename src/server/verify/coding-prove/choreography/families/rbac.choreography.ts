@@ -100,6 +100,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { LIVE_UNIVERSE } from '../../prove-round-universe-machine.ts'
 import { crossTenantDenialPivotOf } from '../../prove-tenancy-reject-facts.ts'
 import { machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
@@ -586,7 +587,7 @@ export function queryRbacPremiseOnHost(
 ): RbacPremiseQueryResult {
   const { targetOrigin, allowedOrigins, uncoveredOrigins } = core
   const scope = { targetOrigin, allowedOrigins, uncoveredOrigins }
-  return queryRbacPremise(rbacRunScopedDeps(core, { universe: { kind: 'live' } }), scope, query)
+  return queryRbacPremise(rbacRunScopedDeps(core, { universe: LIVE_UNIVERSE }), scope, query)
 }
 
 /**

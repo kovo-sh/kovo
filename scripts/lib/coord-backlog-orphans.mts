@@ -39,7 +39,7 @@ export interface ClaimOwners {
 }
 /** One kind of owner could not be read, so no claim can be judged. */
 export interface OwnersUnread {
-  readonly source: 'processes' | 'runs' | 'branches' | 'tickets' | 'dispatch_logs'
+  readonly source: 'processes' | 'runs' | 'branches' | 'tickets' | 'dispatch_logs' | 'retry_waits'
   readonly why: string
 }
 export const readOwners = <T,>(
@@ -183,8 +183,11 @@ export function readOrphanEvidence(
   }
 }
 
+/** A claimed row, or a wave stream: nobody claims that one. */
+export type Worked = Pick<BacklogItem, 'id' | 'claimedBy'>
+
 /** The row's own stream, a follow-up of it (`<id>-r2`), or a claimer that names its stream. */
-function owns(streams: ReadonlySet<string>, item: BacklogItem): boolean {
+function owns(streams: ReadonlySet<string>, item: Worked): boolean {
   if (streams.has(item.id)) return true
   if (item.claimedBy !== undefined && streams.has(streamKeyOf(item.claimedBy))) return true
   return [...streams].some(s => s.startsWith(`${item.id}-`))
@@ -196,8 +199,8 @@ function holdReason(item: BacklogItem, e: OrphanEvidence, beforeMs: number): Hol
   return ownerOf(item, e)
 }
 
-/** What still works on a claimed row, or null. */
-export function ownerOf(item: BacklogItem, e: ClaimOwners): OwnerKind | null {
+/** What still works on it, or null. */
+export function ownerOf(item: Worked, e: ClaimOwners): OwnerKind | null {
   if (owns(e.processes, item)) return 'live_process'
   if (owns(e.branches, item)) return 'live_branch'
   if (owns(e.dagStreams, item)) return 'live_dag'
