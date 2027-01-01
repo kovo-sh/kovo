@@ -159,7 +159,8 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     const lost = gateHere('lost', readFileSync(rig.recordFile, 'utf8'), () => Infinity)
     const { frozen } = expectKind(await lost({ kind: 'freeze', lab: lab.name }), 'frozen')
     const { copy } = expectKind(await lost({ kind: 'copy', frozen }), 'copied')
-    const left = async () => [...(await named(frozen)), ...(await named(copy))]
+    // Sorted: Docker lists containers that started in the same second in no fixed order.
+    const left = async () => [...(await named(frozen)), ...(await named(copy))].sort()
     const before = await left()
     for (const suffix of ['data0', 'keeper', 'app', 'database'])
       assert.ok(before.includes(`kovo-copy-${frozen}-${suffix}`), before.join())
