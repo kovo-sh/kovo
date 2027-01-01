@@ -221,7 +221,6 @@ function buildFindingLocations(
           region: {
             startLine: Math.max(1, loc.startLine),
             ...(loc.endLine && loc.endLine >= loc.startLine ? { endLine: loc.endLine } : {}),
-            ...(loc.snippet ? { snippet: { text: redact(loc.snippet, secrets) } } : {}),
           },
         },
         logicalLocations,
