@@ -79,7 +79,14 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -452,6 +459,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3266,"child_auditor":506,"child_prover":2072/)
+    assert.match(r.stdout, /"root":3280,"child_auditor":506,"child_prover":2072/)
   })
 })
