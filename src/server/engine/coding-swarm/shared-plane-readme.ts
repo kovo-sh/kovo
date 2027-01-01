@@ -222,7 +222,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, ' +
-      'anonymousCarriers, personaCoverage, ' +
+      'anonymousCarriers, anonymousSplits: [{refused: {carriers, status}, served: {carriers, status}}], personaCoverage, ' +
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
@@ -284,6 +284,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'anonymousCarriers: what a signed-out request presented that the app could read as a key: bare, or the names of its ' +
       'headers and credential parameters (left out: signed in, or no record says); untested=anonymous and ' +
       'untestedPersonas=anonymous stay until a bare one is answered; ' +
+      'anonymousSplits (anon_split in [host facts]): a signed-out request was refused, and one that also sent the named ' +
+      'carriers was served; whose value that is, the source tells; ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema, form or kovo-board ' +

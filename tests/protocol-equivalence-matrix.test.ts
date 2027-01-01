@@ -237,7 +237,7 @@ async function proveOpenCell(
     const found = findKey(kis.read(row), 'sinkCustody')
     return found === undefined ? [] : [found as BrowserSinkCustody]
   })
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of kis.rows) {
     const snapshot = kis.read(row)
     if (snapshot !== null) leads.add({ id: row.id, snapshot })

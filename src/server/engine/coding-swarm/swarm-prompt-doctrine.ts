@@ -260,10 +260,10 @@ function runFactsOracleLine(
     .join('\n')
 }
 
-/** The persona roster's lead: no guessed sign-ins, while an account the source itself seeds is a checkable fact. */
+/** The persona roster's lead: no guessed sign-ins, while an account or token the source itself ships is a checkable fact. */
 const CONFIGURED_PERSONAS_LEAD =
-  'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos initialization code ' +
-  'may be checked): '
+  'Configured personas (never invent sign-in values; bootstrap accounts and default tokens declared in /repos ' +
+  'initialization code or config may be checked): '
 
 /** Run fact, rendered only when a configured persona has an enrolled factor: elsewhere the mint is always refused. */
 const STEP_UP_FACTOR_FACT =

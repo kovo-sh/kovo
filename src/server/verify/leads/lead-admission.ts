@@ -13,7 +13,7 @@
  *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, a sealed
  *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`),
  *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), it carried
- *      a forged credential where anonymous was refused the same object (`isForgedCredentialCrossing`), the kernel refused
+ *      a credential nobody was handed where anonymous was refused the same object (`presentedCredentialCrossingOf`), the kernel refused
  *      an exported file only on what its source must answer, or what the probe presented took over an account or opened
  *      another user's data where a request without it was refused (`AnonCrossingProof`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
@@ -49,6 +49,7 @@ import {
   type VerificationLead,
   type WitnessRef,
 } from '../../../lead.ts'
+import type { NamedSecret } from '../../redact.ts'
 import {
   canonicalLeadOperationKey,
   type LeadOperationKey,
@@ -103,7 +104,6 @@ import {
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
-import { isForgedCredentialCrossing } from './lead-forged-credential.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
@@ -412,7 +412,10 @@ export function probedOperationOf(s: KernelInputSnapshotV1): {
   return { op, probe, sameOp: s.facts.filter(f => f !== probe && operationOf(f, s) === op) }
 }
 
-function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
+function boundSummaryOf(
+  s: KernelInputSnapshotV1,
+  secrets: readonly NamedSecret[],
+): BoundRowSummary | null {
   const probed = probedOperationOf(s)
   if (probed === null) return null
   const { op, probe, sameOp } = probed
@@ -438,8 +441,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const anonCrossing = anonCrossingProofOf(s, probe, {
     hasAnonymousWriteEffect: anonymousWriteEffect,
     isWithheldElsewhere: refusalId !== null,
-    hasForgedCredential: isForgedCredentialCrossing(s, probe, refusals),
-    isAnonDeniedOnSameObject: witness.anonDeniedOnSameObject,
+    anonymousRefusals: refusals,
+    secrets,
   })
   // The probe's own serve is no public one beside its bare request, nor is a new empty record that request was given.
   const bareId = bareRefusalIdOf(anonCrossing)
@@ -505,13 +508,13 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   }
 }
 
-const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
+const summaryOf = (row: SealedKisRow, secrets: readonly NamedSecret[]): WireLeadRowSummary => ({
   id: row.id,
   outcome: row.snapshot.outcome,
   oracle: kisOracleIdentityOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
-  bound: boundSummaryOf(row.snapshot),
+  bound: boundSummaryOf(row.snapshot, secrets),
 })
 
 /** `every`: a refutation of the whole path; `some`: of at least one object on it; `args`: of that RPC object only. */
@@ -621,10 +624,11 @@ export interface WireLeadAccumulator {
   select(confirmed: readonly LedgerOperation[]): WireLeadSelection
 }
 
-export function createWireLeadAccumulator(): WireLeadAccumulator {
+/** `secrets`: every value the run holds for its personas, which no anonymous probe may be credited with. */
+export function createWireLeadAccumulator(secrets: readonly NamedSecret[]): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
   return {
-    add: row => void rows.push(summaryOf(row)),
+    add: row => void rows.push(summaryOf(row, secrets)),
     select: confirmed => selectFromSummaries(rows, confirmed),
   }
 }
@@ -783,9 +787,12 @@ function selectFromSummaries(
   })
 }
 
-/** The pure pre-close selector: one open lead per (operation, object selector, oracle) (every admitted lead, uncapped). */
+/**
+ * The selector over capsules alone, for a run that holds no persona secret: one open lead per (operation, object selector,
+ * oracle) (every admitted lead, uncapped).
+ */
 export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelection {
-  const acc = createWireLeadAccumulator()
+  const acc = createWireLeadAccumulator([])
   for (const row of input.rows) acc.add(row)
   return acc.select(input.confirmed)
 }
