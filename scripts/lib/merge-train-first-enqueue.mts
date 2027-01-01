@@ -248,10 +248,11 @@ export function queueAgeStart(e: QueueAged): string {
 function restartedAge(stops: readonly RequeueRow[]): string {
   const row = stops[stops.length - 1]
   const asked = row.checkAskedAt ?? null
-  if (asked === null) return row.at
-  const settled = stops.findLast(r => r.prevSettledAt !== null)?.prevSettledAt ?? null
+  const requeued = String(row.at) // a row without the stamp must not stop the claim of every other ticket
+  if (asked === null) return requeued
+  const settled = stops.findLast(r => typeof r.prevSettledAt === 'string')?.prevSettledAt ?? null
   if (settled === null || Date.parse(asked) >= Date.parse(settled)) return asked
-  return row.sha !== row.prevSha && Date.parse(settled) <= Date.parse(row.at) ? settled : row.at
+  return row.sha !== row.prevSha && Date.parse(settled) <= Date.parse(requeued) ? settled : requeued
 }
 
 /**
