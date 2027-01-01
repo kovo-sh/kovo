@@ -405,7 +405,11 @@ test('a checkout signs in only to an app in a lab', async t => {
   for (const origin of [LAB, ...PRIVATE, 'https://app-a.example']) {
     const ids = storedPersona(store, 'login', [origin])
     const routes = {
-      ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 3128 }, caPem: labCa.createLabCa('app-a', Date.now()).cert },
+      ...{
+        kind: 'gate',
+        proxy: { host: '127.0.0.1', port: 3128 },
+        caPem: labCa.createLabCa('app-a', Date.now()).cert,
+      },
       hosts: [{ host: 'checkout.stripe.com', vendor: 'stripe', label: 'Stripe' }],
     }
     registerLabVendorRoutes(

@@ -68,9 +68,8 @@ import { calibrationForRequest, detectSessionExpiry } from './session-liveness.t
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
 import { witnessPagesOn } from './signed-in-page-gets.ts'
-import { accountReadOf } from './account-answers.ts'
+import { accountReadOf, type AccountAnswer } from './account-answers.ts'
 import { notAtGateway } from './gateway-account-note.ts'
-import type { AccountAnswer } from './account-answers.ts'
 import type { AccountRead } from './account-read.ts'
 import type { AppSays } from './app-fact.ts'
 import { appSays } from './what-the-app-says.ts'
@@ -309,8 +308,7 @@ async function probePersonaAuth(
   check.undecidedBefore =
     storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
     check.key
-  // Before any sign-in, which goes out without `checkGrant`, to the first origin whatever the check asks. A sign-in
-  // provider outside the lab is none of the persona's origins (`loginConfig.idpOrigins`).
+  // Before any sign-in: it has no `checkGrant` and goes to the first origin; a provider outside is in `idpOrigins`.
   const signInAt = persona.authKind === 'login' ? (persona.originAllowlist[0] ?? origin) : origin
   const refusal =
     request.method === 'POST' && !allowsLocalLab(project)
