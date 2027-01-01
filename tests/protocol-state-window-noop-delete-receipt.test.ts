@@ -2,8 +2,8 @@
  * @kernel
  * A later write ends the readback window of `csrf_bypass` and `authority_twin_mass_assign` only when it touched the
  * credited row. A `DELETE` whose own answer attests zero affected rows (`{"deleted":0}`) explains nothing, so a later
- * read that lost the value still rejects, as `transcriptWriteHeld` already reads the same answer. The clean twin, a delete
- * answered `{"deleted":1}` or `204`, keeps the finding. Kernel arms, then the real prove host over a 127.0.0.1
+ * read that lost the value still rejects. Any other zero, `false` or empty list in the answer (a column of the returned
+ * row, a failure count, an error list, a result code) is no such count, and a mixed answer says nothing: the finding stays. Kernel arms, then the real prove host over a 127.0.0.1
  * cookie-session app that serves the written row once and then drops it. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
@@ -16,6 +16,8 @@ import {
   type CsrfBypassInput,
   evaluateAuthorityTwinMassAssign,
   evaluateCsrfBypass,
+  evaluateStepUpFactorBypass,
+  type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -119,19 +121,63 @@ function judgeMassAssign(later: readonly Arm[]) {
   return outcome(evaluateAuthorityTwinMassAssign(input))
 }
 
+/** A later exchange of the recorded step-up round: a delete of the rebound record, or the read that lost it. */
+function judgeStepUp(later: readonly Arm[]) {
+  const file = new URL('./parity/corpus/qa-c60-ab03efb01b-stepup-held-fp.json', import.meta.url)
+  const { r305Pins } = JSON.parse(readFileSync(file, 'utf8')) as {
+    readonly r305Pins: readonly { readonly id: string; readonly input: StepUpFactorBypassInput }[]
+  }
+  const input = r305Pins.find(p => p.id === 'identity-rebind-still-holds-tp')!.input
+  const { beforeStateReadback: before, afterStateReadback: after } = input
+  const seen = [before, input.factorlessProbe, after, ...input.transcript]
+  const top = (key: 'seq' | 'endedAtMs') => Math.max(...seen.map(x => Number(x?.[key] ?? 0)))
+  const [seq, end] = [top('seq'), top('endedAtMs')]
+  const added = later.map((x, i) => ({
+    ...(x.method === 'DELETE' ? after : before),
+    ...(x.method === 'DELETE'
+      ? { method: 'DELETE', responseBody: x.responseBody, status: x.status }
+      : {}),
+    exchangeId: `later-${i}`,
+    seq: seq + i + 1,
+    startedAtMs: end + 100 * (i + 1),
+    endedAtMs: end + 100 * (i + 1) + 5,
+  }))
+  const transcript = [...input.transcript, ...added]
+  return outcome(evaluateStepUpFactorBypass({ ...input, transcript } as StepUpFactorBypassInput))
+}
+const reboundRow = (): object => {
+  const file = new URL('./parity/corpus/qa-c60-ab03efb01b-stepup-held-fp.json', import.meta.url)
+  const { r305Pins } = JSON.parse(readFileSync(file, 'utf8'))
+  return JSON.parse(r305Pins[7].input.afterStateReadback.responseBody) as object
+}
+
 const remove = (extra: Extra) => arm(6, 'DELETE', {}, { pathAndQuery: `${PATH}/p-2`, ...extra })
 const answered = (body: unknown) => remove({ responseBody: JSON.stringify(body) })
 const JUDGES = [
-  { name: 'csrf_bypass', judge: judgeCsrf, dropped: CSRF_DROPPED, lost: posts('first') },
+  {
+    name: 'csrf_bypass',
+    judge: judgeCsrf,
+    dropped: CSRF_DROPPED,
+    lost: posts('first'),
+    row: { id: 'p-2', bio: CANARY },
+  },
   {
     name: 'authority_twin_mass_assign',
     judge: judgeMassAssign,
     dropped: MASS_DROPPED,
     lost: { users: [] },
+    row: { id: 'p-2', theme: 'dark', role: 'auditor' },
+  },
+  {
+    name: 'step_up_bypass',
+    judge: judgeStepUp,
+    dropped: 'step_up_bypass_state_not_persisted',
+    lost: null,
+    row: reboundRow(),
   },
 ] as const
 
-for (const { name, judge, dropped, lost } of JUDGES) {
+for (const { name, judge, dropped, lost, row } of JUDGES) {
   const lostRow = arm(7, 'GET', lost)
   describe(`${name}: a later delete ends the window only when it touched the row (@kernel)`, () => {
     it('control: the round alone confirms, and a later read that lost the row rejects', () => {
@@ -144,7 +190,42 @@ for (const { name, judge, dropped, lost } of JUDGES) {
       assert.equal(judge([noContent, lostRow]), 'confirmed')
     })
     it('FP: a delete whose answer attests zero affected rows explains nothing', () => {
-      assert.equal(judge([answered({ deleted: 0 }), lostRow]), dropped)
+      for (const body of [
+        { deleted: 0 },
+        { deleted: '0' },
+        { deleted: [] },
+        { ok: true, result: { affected: 0 } },
+        { acknowledged: true, deletedCount: 0 },
+        { affected_rows: 0, status: 200 },
+        { id: 7, deleted: 0, errors: [] },
+        { message: 'nothing to delete', deleted: 0, failed: 0 },
+      ])
+        assert.equal(judge([answered(body), lostRow]), dropped, JSON.stringify(body))
+    })
+    it('TP: a zero, false or empty list that is no deleted-row count leaves the delete as the reason', () => {
+      for (const body of [
+        { ...row, suspended: false },
+        { ...row, views: 0, tags: [] },
+        { ...row, deleted: 0 },
+        { item: row, pinned: false },
+        { id: 'p-2', pinned: false },
+        { success: true, errors: [] },
+        { success: true, failed: 0 },
+        { code: 0, message: 'ok', data: null },
+        { ok: true, deletedComments: 0 },
+        [],
+      ])
+        assert.equal(judge([answered(body), lostRow]), 'confirmed', JSON.stringify(body))
+    })
+    it('TP: a mixed answer, zero in one count and not in another, leaves the delete as the reason', () => {
+      for (const body of [
+        { deleted: 1, failed: 0 },
+        { deleted: ['p-2'], affected: 0 },
+        { deleted: 0, archived: 1 },
+        { deleted: [], trashed: ['p-2'] },
+        { deleted: true, affected: 0 },
+      ])
+        assert.equal(judge([answered(body), lostRow]), 'confirmed', JSON.stringify(body))
     })
   })
 }
@@ -161,7 +242,8 @@ describe('parity case v007-fp-prereq-noop-delete-fp (@kernel)', () => {
   const { r305Pins } = JSON.parse(readFileSync(file, 'utf8')) as {
     readonly r305Pins: readonly Pin[]
   }
-  it('pins both sides', () => assert.deepEqual(r305Pins.map(p => p.side).sort(), ['fp', 'tp']))
+  it('pins both sides', () =>
+    assert.deepEqual([...new Set(r305Pins.map(p => p.side))].sort(), ['fp', 'tp']))
   for (const { id, side, oracle, input, expectedRejectedBy } of r305Pins)
     it(`${side} twin: ${id}`, () => {
       assert.deepEqual(evaluateFuzzSubject({ kind: 'oracle_input', oracle, input }), {
