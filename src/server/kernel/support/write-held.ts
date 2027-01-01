@@ -55,7 +55,7 @@ import {
 } from './delete-held.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
-import { sealedResponseJsonReadings } from './principal-planes.ts'
+import { type SealedJsonReadings, sealedResponseJsonReadings } from './principal-planes.ts'
 import {
   credentialHeaderEntries,
   nonCredHeadersMatch,
@@ -498,13 +498,15 @@ const sameJson = (a: unknown, b: unknown): boolean => {
 }
 
 /**
- * The response body of the accepted write `w` may attest that it touched no row: any reading of it is an empty list, or `w`
+ * The `sealed` response body of the accepted write `w` may attest that it touched no row: any reading is an empty list, or `w`
  * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). A cut
  * body may hold one. An empty or non-JSON body attests nothing, nor does a `204` (RFC 9110 §15.3.5).
  */
-function attestsNoRow(w: FactExchange): boolean {
+export function attestsNoRow(
+  w: Pick<ProtocolStateSealExchange, 'method' | 'status'>,
+  sealed: SealedJsonReadings,
+): boolean {
   if (w.status === HTTP_NO_CONTENT) return false
-  const sealed = sealedResponseJsonReadings(w)
   if (sealed.kind === 'cut') return true
   const isEmptyList = (value: unknown): boolean => Array.isArray(value) && value.length === 0
   if (sealed.readings.some(isEmptyList)) return true
@@ -539,7 +541,7 @@ const acceptedBesideReadback = (
   [readback, probe].some(c => sameSelectorHeaders(w, c)) &&
   writeAccepted(w).kind !== 'not_accepted' &&
   !w.hasTypedDenialError &&
-  !attestsNoRow(w)
+  !attestsNoRow(w, sealedResponseJsonReadings(w))
 
 /**
  * `w` is an accepted REST `DELETE` of the leaked row `id`, at its item path ({@link itemIdBelow}) and under a query the

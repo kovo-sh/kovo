@@ -45,6 +45,7 @@ import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
 import {
+  attestsNoRow,
   protocolStateWriteHeld,
   selectorPlane,
   type ProtocolStateWriteHeldClaim,
@@ -745,6 +746,7 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
  *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
  *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
  * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
+ * A write whose own answer attests no effect on any row ({@link attestsNoRow}) or is unread explains nothing (`c60-8ae9a310a5`).
  */
 function writesCreditedObject<X extends ProtocolStateSealExchange>(
   x: X,
@@ -757,6 +759,10 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
   if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av, 'credit'))
     return false
+  const answer = av.response(x)
+  if (answer.kind === 'absent') return false
+  const readings = [answer.value.json]
+  if (attestsNoRow({ method: t.method, status: x.status }, { kind: 'read', readings })) return false
   const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)
