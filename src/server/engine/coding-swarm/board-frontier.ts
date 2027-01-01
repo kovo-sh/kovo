@@ -1,7 +1,7 @@
 /**
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
- * `unplaced_graphql_operations` and the object paths of `get_only_paths`, plus the unsent operations a page's `<form>`
+ * `unplaced_graphql_operations` and `get_only_paths`, plus the unsent operations a page's `<form>`
  * declared, which only this list names. Nothing is ranked, clipped, assigned or gated: each kind keeps the order the run
  * first saw its rows in.
  *
@@ -75,8 +75,8 @@ export type FrontierItem =
       readonly sibling2xxPersonas: readonly string[]
       /** The run's personas no request of this one was answered as. */
       readonly untestedPersonas: readonly string[]
-      /** The `GET` of an object path (a parameter in it) no state-changing method was sent to. */
-      readonly isGetOnlyObject: boolean
+      /** The `GET` of a path no state-changing method was sent to. */
+      readonly isGetOnly: boolean
       /** The served owners there whose declared rank is above the persona's that was served (`rankOf`). */
       readonly crossRankServed: readonly ProberOwnerPair[]
       /** The traced pairs this operation is the write or the read of. */
@@ -90,7 +90,7 @@ export type FrontierItem =
       /** What a form, spec or schema offers there. */
       readonly params: ParamKnowledge
     }
-  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or unnamed and `404` to every persona or failed). */
+  /** A path only `GET` was sent to, whose `GET` is no open operation (settled, or unnamed and `404` to every persona or failed). */
   | {
       readonly kind: 'get_only_path'
       readonly op: FrontierOperation
@@ -132,7 +132,7 @@ export function isTracedRow(row: OpenOperationRow, tracedSinks: readonly TracedS
 
 /**
  * The run's one work list over one read of the surface: the open operations, the ones an `Allow` header or a `<form>`
- * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the object paths only
+ * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the paths only
  * `GET` was sent to while no other row names the path's `GET` or a write there.
  */
 export function frontierItemsOf(f: {
@@ -156,8 +156,7 @@ export function frontierItemsOf(f: {
     const [low, high] = [f.rankOf(prober), f.rankOf(attestedOwner)]
     return low !== null && high !== null && low < high
   }
-  const getOnlyObjects = f.getOnlyPaths.filter(({ path }) => path.split('/').includes(':id'))
-  const getOnlyPlaces = new Set(getOnlyObjects.map(({ origin, path }) => `${origin} ${path}`))
+  const getOnlyPlaces = new Set(f.getOnlyPaths.map(({ origin, path }) => `${origin} ${path}`))
   const operations = f.open.flatMap((row): OperationItem[] => {
     const named = openOperationOf(row)
     if (named === null) return []
@@ -165,7 +164,7 @@ export function frontierItemsOf(f: {
     const sibling2xxPersonas = f.sibling2xxOf({ origin: op.origin, operation: at })
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
-    const isGetOnlyObject = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
+    const isGetOnly = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
     const crossRankServed = row.servedOwners
       .flatMap(({ prober, owner }) =>
         owner.kind === 'attested' ? [{ prober, attestedOwner: owner.persona }] : [],
@@ -173,7 +172,7 @@ export function frontierItemsOf(f: {
       .filter(isOutranked)
     const tracedSinks = tracedSinksOn(op, f.tracedSinks)
     const facts = {
-      ...{ sibling2xxPersonas, untestedPersonas, isGetOnlyObject },
+      ...{ sibling2xxPersonas, untestedPersonas, isGetOnly },
       ...{ crossRankServed, tracedSinks },
     }
     return [{ kind: 'operation', op, row, ...facts }]
@@ -209,7 +208,7 @@ export function frontierItemsOf(f: {
   const writePlaces = new Set(
     [...operations, ...siblings].flatMap(({ op }) => (isWriteOn(op) ? [placeOf(op)] : [])),
   )
-  const getOnly = getOnlyObjects.flatMap(({ origin, path, statuses }): FrontierItem[] => {
+  const getOnly = f.getOnlyPaths.flatMap(({ origin, path, statuses }): FrontierItem[] => {
     const route = parseCanonicalOperationKey(`GET ${path}`)
     if (route === null) return []
     const op = bareOperation(origin, route)
@@ -360,7 +359,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         ...(item.sibling2xxPersonas.length > 0
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
           : []),
-        ...(item.isGetOnlyObject ? [NO_WRITE_SENT] : []),
+        ...(item.isGetOnly ? [NO_WRITE_SENT] : []),
         ...paramCells(item.row.params),
       ]
       return ['OP', name, state, ...facts].join('\t')

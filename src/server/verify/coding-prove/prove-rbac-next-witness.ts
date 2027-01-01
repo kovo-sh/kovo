@@ -20,7 +20,7 @@ import {
 import type { ProveRbacPersona } from './choreography/families/rbac.choreography.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { settlementPersonaOrder, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
-import { isLoginBounce } from './prove-rbac-refusal-class.ts'
+import { writeRedirectOf } from './prove-rbac-hints.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -240,9 +240,12 @@ const readAround = (
 }
 
 /** The app accepted the write: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
-const wasWriteAccepted = (write: RecordedProveExchange): boolean =>
-  isHttp2xx(write.status) ||
-  ((write.status === 302 || write.status === 303) && !isLoginBounce(write))
+function wasWriteAccepted(write: RecordedProveExchange): boolean {
+  if (isHttp2xx(write.status)) return true
+  const { kind } = writeRedirectOf(write, [])
+  // Advice only: a `302` that names no target still earns the readback that would show the write.
+  return kind === 'prg_write' || kind === 'no_target'
+}
 
 const wasServed = (p: Reader, exchanges: readonly RecordedProveExchange[]): boolean =>
   exchanges.some(e => isSamePersona(e.actorPersona, p.id) && isHttp2xx(e.status))

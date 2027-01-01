@@ -58,6 +58,8 @@ export interface ExampleRun {
   readonly universe: 'live' | 'lab_forks'
   /** `stepped` stamps a tie one millisecond later; `wall` waits it out (a round read against file times). */
   readonly hopClock: 'stepped' | 'wall'
+  /** The sign-in routes the host itself used before the run. */
+  readonly loginPaths: readonly string[]
 }
 
 export interface ExampleOutcome {
@@ -82,7 +84,7 @@ export async function runAdvertisedExample(
   const armIdentityOf = bearerArmIdentityStamp()
   const factLog = new HostFactLog({
     authCustodyFacts: freezeObservedAuthCustodyFacts({
-      verifiedLoginTargets: [],
+      verifiedLoginTargets: run.loginPaths.map(path => ({ origin: ORIGIN, method: 'POST', path })),
       idpOrigins: [],
       attestedPrincipalValues: personas.map(p => attestPrincipalValue(`u_${p.id}`)),
       authLifecycleNamespaces: [],

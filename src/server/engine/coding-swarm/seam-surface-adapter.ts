@@ -27,6 +27,7 @@ import type {
   SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
 import {
   requireCanonicalOrigin,
@@ -611,12 +612,13 @@ export class RunSurfaceAdapter {
     }
     const facts: RouteLedgerFact[] = []
     const origin = { kind: 'round', workerId, roundId } as const
+    const mountsOn = signInMountsOf(this.ledger.observedMounts())
     for (const key of touched) {
       const record = this.ledger.operation(key)
       if (record === null) continue
       const { identity } = record
       const answers = liveAnswersOf(record)
-      for (const differential of differentialsOf(identity, answers, fold.personaCount)) {
+      for (const differential of differentialsOf(identity, answers, fold.personaCount, mountsOn)) {
         const { kind, sightings } = differential
         if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
