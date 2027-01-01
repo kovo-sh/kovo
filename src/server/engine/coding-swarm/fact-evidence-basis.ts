@@ -68,15 +68,6 @@ const BASIS_FORMS =
   'write --basis wire --exchange <id> (repeatable; an id from the ids: line of kovo-run) for what an exchange showed, or ' +
   '--basis source_only for what you only read in source, before the text'
 
-/** The flags that may open a fact beside its basis (`leadFlagsOf` reads them). */
-const SCOPE_FLAGS: ReadonlySet<string> = new Set([
-  '--route',
-  '--origin',
-  '--oracle',
-  '--at',
-  '--param',
-])
-
 interface FactFlags {
   /** The basis the flags name, or why they name none. */
   readonly basis: FactEvidenceBasis | string
@@ -84,7 +75,7 @@ interface FactFlags {
   readonly rest: readonly string[]
 }
 
-/** Take the leading `--basis` / `--exchange` flags out of a fact's words, in any order with its scope flags. */
+/** Take the leading `--basis` / `--exchange` flags out of a fact's words, in any order with its others (`leadFlagsOf` reads those). */
 export function factFlagsOf(words: readonly string[]): FactFlags {
   const kept: string[] = []
   const bases: string[] = []
@@ -94,7 +85,7 @@ export function factFlagsOf(words: readonly string[]): FactFlags {
     const [flag = '', value = ''] = words.slice(i, i + 2)
     if (flag === '--basis') bases.push(value.trim())
     else if (flag === '--exchange') exchangeIds.push(value.trim())
-    else if (SCOPE_FLAGS.has(flag)) kept.push(...words.slice(i, i + 2))
+    else if (flag.startsWith('--')) kept.push(...words.slice(i, i + 2))
     else break
   }
   return { basis: basisNamedBy(bases, exchangeIds), rest: [...kept, ...words.slice(i)] }
