@@ -42,7 +42,7 @@ import {
   type ClockArm,
 } from '../support/host-order.ts'
 import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
-import { partReadings, type UrlencodedPlusReading } from '../support/decoded-request-plane.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
 import {
@@ -183,6 +183,12 @@ function isHighEntropyCredentialValue(raw: string, minMixedLen = 16): boolean {
   return false
 }
 
+/** Every reading of one path segment: `&` is escaped first, as in a path it is text, never a separator to drop. */
+const segmentReadings = (seg: string): readonly string[] => [
+  seg,
+  ...partReadings(seg.replaceAll('&', '%26'), 'literal'),
+]
+
 function hasQueryCredential(e: HostTranscriptEntry): boolean {
   const { query } = splitPathQuery(entryPath(e))
   return (
@@ -196,8 +202,7 @@ function hasQueryCredential(e: HostTranscriptEntry): boolean {
 function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
   const { path, query } = splitPathQuery(entryPath(e))
   for (const seg of path.split('/')) {
-    if ([seg, ...partReadings(seg, 'literal')].some(r => isHighEntropyCredentialValue(r, 10)))
-      return true
+    if (segmentReadings(seg).some(r => isHighEntropyCredentialValue(r, 10))) return true
   }
   return (
     Boolean(query) &&
@@ -584,14 +589,13 @@ function collectUnauthRequestPrefixHashes(
       prefixHashes.add(sha256Prefix12(stripped))
     }
   }
-  const addPair = (s: string, plus: UrlencodedPlusReading): void =>
-    new Set([s, ...partReadings(s, plus)]).forEach(addRaw)
+  const addPair = (s: string): void => new Set([s, ...partReadings(s, 'form')]).forEach(addRaw)
   const { path, query } = splitPathQuery(entryPath(entry))
-  for (const seg of path.split('/')) addPair(seg, 'literal')
+  for (const seg of path.split('/')) segmentReadings(seg).forEach(addRaw)
   if (query)
     forEachKv(query, /[&?]/, (rk, rv) => {
-      addPair(rk, 'form')
-      addPair(rv, 'form')
+      addPair(rk)
+      addPair(rv)
     })
   const walk = (node: unknown, depth: number): void => {
     if (overflow || node == null) return
@@ -622,8 +626,8 @@ function collectUnauthRequestPrefixHashes(
     addRaw(rb)
     forEachKv(rb, /[&\r\n]+/, (rk, rv, hasEq) => {
       if (hasEq) {
-        addPair(rk.trim(), 'form')
-        addPair(rv.trim(), 'form')
+        addPair(rk.trim())
+        addPair(rv.trim())
       } else addRaw(rk.trim())
     })
   }

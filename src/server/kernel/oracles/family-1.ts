@@ -18,7 +18,7 @@ import {
   PROTO_KEY_RE,
   splitPq,
   stepPq,
-  targetReadings,
+  tryDecodeSeg,
   uwords,
 } from '../support/hydrated-entry-primitives.ts'
 import { readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
@@ -567,7 +567,15 @@ export function deriveRecordAuthzDimension(
   let responseTenants = tenantsClipped ? new Set<string>() : scan.markers
   const rawPq = rec.pathAndQuery ?? rec.route ?? ''
   if (opts?.stripUrlTokens && responseTenants.size > 0 && rawPq) {
-    const u = new Set(targetReadings(rawPq).map(normKey))
+    const [p, q] = splitPq(rawPq),
+      u = new Set<string>()
+    for (const s of p.split('/'))
+      if (s) {
+        u.add(s.toLowerCase())
+        u.add(tryDecodeSeg(s).toLowerCase())
+      }
+    if (q)
+      for (const v of new URLSearchParams(q).values()) if (v.trim()) u.add(v.trim().toLowerCase())
     responseTenants = new Set([...responseTenants].filter(t => !u.has(t)))
   }
   const personaTenant = normKey(opts?.personaTenant ?? rec.tenantId),

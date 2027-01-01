@@ -898,9 +898,12 @@ function pushJsonStringLiterals(raw: string, out: unknown[]): void {
 function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
   for (const seg of raw.split(sep)) {
     const eq = seg.indexOf('=')
-    for (const part of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)])
-      for (const r of partReadings(part.replaceAll('+', ' '), 'literal'))
+    for (const half of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)]) {
+      const part = half.replaceAll('+', ' ')
+      // `&` is escaped first: here it is text of the part (a `;` path parameter), never a separator to drop.
+      for (const r of [part, ...partReadings(part.replaceAll('&', '%26'), 'literal')])
         if (r.trim()) out.push(r.trim())
+    }
   }
 }
 /**
@@ -1043,7 +1046,8 @@ export function collectReflectedRequestTokens(
           if (k.trim()) addStr(k)
           if (v.trim()) addStr(v)
         }
-    if (hash && !hash.includes('=')) stack.push(...partReadings(hash, 'literal'))
+    if (hash && !hash.includes('='))
+      stack.push(hash, ...partReadings(hash.replaceAll('&', '%26'), 'literal'))
   }
   while (stack.length) {
     const node = stack.pop()

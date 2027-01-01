@@ -66,7 +66,8 @@ export function targetReadings(target: string): string[] {
   return [
     ...p
       .split('/')
-      .flatMap(s => [s, ...partReadings(s, 'literal')])
+      // `&` is escaped first: in a path it is text, never a separator to drop.
+      .flatMap(s => [s, ...partReadings(s.replaceAll('&', '%26'), 'literal')])
       .flatMap(r => [r, r.split(';', 1)[0]!]),
     ...new URLSearchParams(q).values(),
     ...q.split('&').flatMap(pair => {
