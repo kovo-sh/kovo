@@ -139,12 +139,7 @@ describe('a stored script on a public page whose signed-in viewer was voided', (
       scriptOf({ first: `await writer.fetch('/draft?q=' + encodeURIComponent(text))` }),
       'clean_twin_fired',
     ],
-    [
-      'the writer is nobody',
-      {},
-      scriptOf({ writer: 'anonymous' }),
-      'xss_stored_writer_undeclared',
-    ],
+    ['the writer is nobody', {}, scriptOf({ writer: 'anonymous' }), 'xss_stored_writer_undeclared'],
     [
       'the writer is an administrator',
       { isAdminOnly: true },
