@@ -4,7 +4,8 @@
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
- * Each resolved loader of the CLI is an edge to all it loads. The registry's keys are fresh and make no edge, and the one check whose rule folders make none runs in every gate.
+ * Each resolved loader of the CLI is an edge to all it loads. The registry's keys are fresh and make no
+ * edge, and the one check whose rule folders make none runs in every gate.
  * Also `.test.mjs` files (scripts/lib/mjs-suite-shards.mts): every one belongs to exactly one shard, those with a `@linux-only`
  * line to the Linux one, each ends with the process that runs it, one that fails, crashes
  * or runs no case fails it, and a change to one or to anything it imports selects its shard.
