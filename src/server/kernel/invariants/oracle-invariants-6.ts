@@ -329,12 +329,25 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         : afterView,
     )
   // c60-8f5b9c8bdc: the pair is picked in citation order, so host custody must also rank it strictly around the probe (as
-  // `findPersistence` does). A read ranked before, beside or across the probe never witnesses its write.
+  // `findPersistence` does). A read ranked before, beside or across the probe never witnesses its write by itself: the same
+  // reader's read of the same target that IS ranked on that side must serve the same probe view. The pick never moves (a
+  // moved pick could drop a contradicting baseline), so an extra poll overlapping the probe hides no bracketed pair.
+  const servedOnSide = (read: ImpactStep, onSide: (r: ImpactStep) => boolean): boolean =>
+    steps.some(w => {
+      if (!onSide(w)) return false
+      if (w === read) return true
+      if (!stepReadsState(w) || w.status !== read.status || !sameImpactTarget(w, read)) return false
+      if (!matchReaderBoundReadbackPair(steps, mutatingProbe, read, w, read)) return false
+      const [x, y] = [w, read].map(r => rawProbeView(steps, mutatingProbe, r))
+      if (x === undefined || y === undefined || !flattensWhole(x) || !flattensWhole(y)) return false
+      const drift = stateDelta(x, y, read.status, { excludeVolatile: true })
+      return drift.changed.length + drift.added.length + drift.removed.length === 0
+    })
   const bracketed =
     !!beforeRead &&
     !!afterRead &&
-    hostOrder(beforeRead, mutatingProbe) === 'before' &&
-    hostOrder(mutatingProbe, afterRead) === 'before'
+    servedOnSide(beforeRead, r => hostOrder(r, mutatingProbe) === 'before') &&
+    servedOnSide(afterRead, r => hostOrder(mutatingProbe, r) === 'before')
   const rawDelta =
     bracketed && pairBound && viewsWhole && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(rawBefore, afterView, afterRead.status, { excludeVolatile: true })

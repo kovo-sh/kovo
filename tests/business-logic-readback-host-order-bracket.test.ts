@@ -157,6 +157,58 @@ describe('assessBusinessLogicImpact: the readback pair must bracket the probe in
   })
 })
 
+describe('assessBusinessLogicImpact: an extra poll overlapping the probe never hides a bracketed pair', () => {
+  const [pending, shipped] = [
+    { id: 'o7', status: 'pending' },
+    { id: 'o7', status: 'shipped' },
+  ]
+  /** The clean B < P < A chain (A serves `late`) with one more read of the order cited right before or after the probe. */
+  const polled = (at: 'pre' | 'post', order: Order, json: unknown, late: unknown = shipped) => {
+    const steps = chain({ ...BASE, prb: span(5, 300, 310), after: span(9, 400, 410) })
+    const last: ImpactStep = { ...steps[4]!, json: late }
+    const poll: ImpactStep = { ...last, id: 'poll', json, ...order }
+    const cut = at === 'pre' ? 3 : 4
+    return [...steps.slice(0, cut), poll, ...steps.slice(cut, 4), last]
+  }
+
+  for (const [name, steps] of [
+    ['a later span overlap', polled('post', span(6, 305, 320), shipped)],
+    ['a shared host rank', polled('post', span(5, 320, 330), shipped)],
+    ['an earlier span overlap', polled('pre', span(4, 290, 305), pending)],
+    [
+      'a later overlap differing only in volatile metadata',
+      polled('post', span(6, 305, 320), { ...shipped, updatedAt: '2026-12-01T00:00:00Z' }),
+    ],
+  ] as const) {
+    it(`noisy TP, ${name}: confirms`, () => {
+      const r = assess(steps)
+      assert.equal(r.satisfied, true, r.reason)
+    })
+  }
+
+  for (const [name, steps] of [
+    [
+      'the baseline poll already served the probe value',
+      polled('pre', span(4, 290, 305), shipped),
+    ],
+    [
+      'the bracketed after-read no longer serves the polled value',
+      polled('post', span(6, 305, 320), shipped, pending),
+    ],
+    [
+      'the bracketed after-read belongs to another reader',
+      polled('post', span(6, 305, 320), shipped).map(s =>
+        s.id === 'after' ? { ...s, actor: C, requestHeaders: auth('member_c') } : s,
+      ),
+    ],
+  ] as const) {
+    it(`${name}: no confirmation`, () => {
+      const r = assess(steps)
+      assert.equal(r.satisfied, false, r.reason)
+    })
+  }
+})
+
 describe('assessBusinessLogicImpact: the single-step bound exit needs the same host-order bracket', () => {
   const WALLET = '/api/wallets/w7'
   const wallet = (order: Record<'before' | 'prb' | 'after', Order>): ImpactStep[] => {
