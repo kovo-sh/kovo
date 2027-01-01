@@ -7,10 +7,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
-import {
-  createProjectPersona,
-  type ResolvedPersona,
-} from '../src/server/boundary/custody/vault.ts'
+import { createProjectPersona, type ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import { err } from '../src/server/core/fx/result.ts'
 import { ExecutionPersonaCustody } from '../src/server/orchestration/execution-persona-custody.ts'

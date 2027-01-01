@@ -54,7 +54,11 @@ for (const [name, down, renewed] of [
     { status: 502, headers: { 'x-kovo-egress-denied': 'lab_not_running' } },
     'refreshed',
   ],
-  ['an app that answers the sign-in page with an error was reached', { status: 503 }, 'circuit-open'],
+  [
+    'an app that answers the sign-in page with an error was reached',
+    { status: 503 },
+    'circuit-open',
+  ],
 ] as const)
   test(name, async t => {
     const app = { isDown: false }
