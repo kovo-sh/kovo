@@ -41,7 +41,14 @@ function rootOn(source: 'mounted' | 'black_box') {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { policySealed: 0, notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

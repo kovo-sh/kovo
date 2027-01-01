@@ -579,7 +579,14 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     )
     assert.doesNotMatch(
       renderRootFooter(
-        footer({ policySealed: 0, notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 }),
+        footer({
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        }),
       ),
       /reject_split/,
     )

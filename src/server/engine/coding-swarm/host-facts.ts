@@ -64,7 +64,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys last settled by a transport failure',
   reject_split:
-    'all unconfirmed proves by kind; policy_sealed: live effects sealed for policy review, not failures; ' +
+    'all unconfirmed proves by kind; policy_sealed: live effects sealed for policy review; ' +
     'only kernel_open gaps reached the kernel',
   status_403: 'sends answered 403 / all sends',
   persona_exchanges: 'sends per persona as <id>:<n>,...',
