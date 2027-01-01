@@ -236,7 +236,7 @@ export async function attestRoundOobCustody(args: {
   // P2-2B-5: the causal `oob_custody` settlement is the round's ONE verdict (KIS-tapped on every evaluation).
   const causal = settleRoundOobCausal(
     {
-      ...{ custody, runId: args.runId, mints: args.mints, facts, settled },
+      ...{ custody, runId: args.runId, mints: args.mints, facts, settled, factLog },
       ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
       binaryCustody: args.binaryCustody,
       wireAuthCustody: id => wireAuthCustodyPlane(factLog, factLog.getExchange(id), args.onCounter),
