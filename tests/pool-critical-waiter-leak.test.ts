@@ -289,14 +289,15 @@ function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
       return { status: 0, stdout: JSON.stringify(d), stderr: '' }
     },
   }
+  const sleep = (ms: number) => {
+    between.push(board.list().length)
+    now += ms
+  }
   const clock = {
     now: () => now,
-    sleep: (ms: number) => {
-      between.push(board.list().length)
-      now += ms
-    },
+    sleep,
     mark: () => ({ path: null, offset: 0 }),
-    wake: () => 'journal_off' as const,
+    wake: (_since: unknown, ms: number) => (sleep(ms), 'journal_off' as const),
   }
   /** What another process's low-priority pre-queue Docker suite is told on a free node. */
   const lowSuite = () =>
@@ -305,7 +306,7 @@ function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
       { job: SUITE, priority: 'low', leasePid: process.ppid, noLease: true },
       { store: createMemoryLeaseStore(), board, env: {} },
     ).decision
-  const wait = () => offloadWithCapacityWait({ ...run, clock }, () => runOnPoolNodeAtRef(run))
+  const wait = () => offloadWithCapacityWait({ ...run, clock }, held => runOnPoolNodeAtRef({ ...run, wait: held }))
   return { run, board, between, lowSuite, wait }
 }
 
