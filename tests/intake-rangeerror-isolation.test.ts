@@ -7,6 +7,7 @@
  *      `JSON.stringify`, which throws this very error on a string the engine cannot hold.
  */
 import assert from 'node:assert/strict'
+import { basename } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { drained } from '../src/server/core/async/sliced-steps.ts'
 import {
@@ -289,7 +290,9 @@ describe('3. a lead whose own step throws', () => {
     const [parsed, long, bare] = eventsOf(TIER2_STREAM_FAULT_EVENT)
     assert.deepEqual([parsed!['errorMessage'], parsed!['errorMessageWithheld']], [null, true])
     assert.deepEqual([long!['truncated'], long!['detailChars']], [true, 5_000])
-    assert.match(String(long!['errorFrame']), /^tier2-intake-rangeerror-isolation\.test\.ts:\d+$/)
+    const [file, line, ...rest] = String(long!['errorFrame']).split(':')
+    assert.deepEqual([file, rest], [basename(import.meta.filename), []])
+    assert.match(line!, /^\d+$/)
     assert.deepEqual([bare!['errorMessage'], bare!['errorFrame']], ['no error at all', null])
   })
 })
