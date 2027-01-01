@@ -450,6 +450,7 @@ export function trainParityMain(
     worktree,
     baseRef,
     special: list,
+    env: process.env,
     ...(script ? { script } : {}),
   })
   io.out(`${JSON.stringify({ ok: verdict.ok, note: verdict.note, special: list })}\n`)
