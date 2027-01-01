@@ -1,6 +1,6 @@
 /**
  * The node lock of `scripts/flash-gauntlet.mts --mode live` (real processes, 127.0.0.1 only, `$0`; a stub `--kovo-cli`
- * stands in for the LLM scan). The merge scheduler reads `<node-locks>/*.lock/pid` to keep jobs off a scanning node.
+ * stands in for the LLM scan). Other tools read `<node-locks>/*.lock/pid` to see which nodes run scans.
  *
  * 1. Every scan child already sees the lock with the gauntlet's own PID; a finished or failed run leaves none.
  * 2. SIGINT / SIGTERM: the lock is held while the scans drain, the report still flushes, then it is gone. A process with no

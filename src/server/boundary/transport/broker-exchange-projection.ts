@@ -12,7 +12,6 @@ import {
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
-import { splitOmittedSetCookies } from './broker-host-cookie-custody.ts'
 import {
   companionRequestOf,
   isUnnamedAnswer,
@@ -92,9 +91,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     body: string | Buffer | undefined,
   ): void {
     // Asked with some of its cookies left out, the app may answer as to a new visitor: the jar keeps the session it has.
-    // A `401` to a hop that left cookies out by value is such an answer too.
-    const isUnkept = s.cookieOmission !== null && s.response.status === 401
-    if (isUnkept || isUnnamedAnswer(s.companionProof, s.response)) {
+    if (isUnnamedAnswer(s.companionProof, s.response)) {
       s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
       return
     }
@@ -139,11 +136,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       const { jar, url, vaultCookies } = s
       const { headers, status } = s.response
       const { stored, refused } =
-        only !== null
-          ? splitRenewalProofSetCookies(only, status, headers, url)
-          : s.cookieOmission !== null
-            ? splitOmittedSetCookies(s.cookieOmission, headers, url)
-            : splitResponseCookies(s.crossSite, headers, url)
+        only === null
+          ? splitResponseCookies(s.crossSite, headers, url)
+          : splitRenewalProofSetCookies(only, status, headers, url)
       s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
       const writes = vaultWritesOf(s)

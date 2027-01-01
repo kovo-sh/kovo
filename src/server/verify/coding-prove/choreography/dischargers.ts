@@ -26,22 +26,17 @@
  *     as a fresh pair; a pair that does not reproduce the first pair's statuses is undone (an unstable target).
  *   - `freshPersistenceRead` (`NeedFreshPersistenceRead`): the owner's anchor read re-sent after a served write probe as
  *     the round's ONE `afterRead`; the write itself is never re-sent.
- *   - `cookieOmissionReplay` (`NeedCookieOmissionReplay`): two personas that share a cookie value the target may not read as
- *     a credential. The owner's baseline, the prober's mask, the probe and the mask after it are re-sent in that order, all
- *     safe reads, without the shared values (`cookie-omission-plan.ts`). The first bracket stays on the transcript, so each
- *     of its vetoes still counts. An answer that changes is undone: the target needs the value, and the first reject stands.
  *   - `unauthPrivateWitness` (`NeedUnauthPrivateWitness`) / `siblingGuard` (`NeedSiblingGuardWitness`): the guard denials a
  *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
 import { roundRoleWitnessesOf } from '../prove-fork-round-ledger.ts'
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
-import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import type { HostGoal, SettlementBrokers, TacticDischarge, TacticRefusalCode } from './spine.ts'
 import { resetSandwichLedger } from './control-arm-builders.ts'
 import { probeDeltaMint } from '../prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { dispatchExchange, dispatchWithoutCookies } from '../prove-host-dispatch.ts'
+import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { roundMintApi } from '../prove-host-mints.ts'
 import type { ProveRoleWitnessPort } from '../prove-host-ports.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -67,26 +62,12 @@ import {
   liveTenantOf,
   ownerReadAnchorOf,
 } from '../support/prove-armer-helpers.ts'
-import {
-  type CookieOmissionFacts,
-  cookieOmissionFactsOf,
-  cookieOmissionPlanOf,
-  isReproducedWithoutCookies,
-} from './cookie-omission-plan.ts'
 import { armForeignTenantPeerControl, type ForeignPeerReplayPort } from './neg-controls.ts'
 
 /** The host seams the brokers send through (production: {@link liveSettlementBrokerPorts}). */
 export interface SettlementBrokerPorts {
   /** One host hop under its host-owned slot tag (a `probe` hop rides the probe pipeline's pre-probe host arms). */
   readonly sendHop: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
-  /** One host hop of a persona without every cookie whose value is one of `values`. */
-  readonly sendWithoutCookies: (
-    persona: string,
-    req: ProveHttpRequest,
-    values: readonly WireBindingHmac[],
-  ) => Promise<RecordedProveExchange>
-  /** The round's masked bracket and the credentials each of its hops sent, read when a broker asks. */
-  readonly cookieOmissionFacts: () => CookieOmissionFacts
   /** One fresh host delta mint (a slug `mutationCanary`): its self-substituting handle. */
   readonly mintDelta: () => string
   readonly roleWitnesses: ProveRoleWitnessPort
@@ -108,9 +89,6 @@ export function liveSettlementBrokerPorts(
 ): SettlementBrokerPorts {
   return {
     sendHop: (persona, req) => dispatchExchange(core, state, persona, req),
-    sendWithoutCookies: (persona, req, values) =>
-      dispatchWithoutCookies(core, state, persona, req, values),
-    cookieOmissionFacts: () => cookieOmissionFactsOf(core, state, call),
     mintDelta: () => {
       const handle = roundMintApi(
         core,
@@ -408,30 +386,6 @@ function freshPersistenceReadOf(state: RoundState, ports: SettlementBrokerPorts)
   }
 }
 
-/** The cookie omission replay broker (module doc). */
-function cookieOmissionReplayOf(
-  state: RoundState,
-  ports: SettlementBrokerPorts,
-  resend: ProbeResend,
-) {
-  return async (_goal: HostGoal): Promise<TacticDischarge> => {
-    if (resend.spent) return unavailable('probe_already_resent')
-    const facts = ports.cookieOmissionFacts()
-    const plan = cookieOmissionPlanOf(facts)
-    if (plan.kind === 'refused') return unavailable(plan.reason)
-    return rebracket(resend, state, ports, 'NeedCookieOmissionReplay', async (_send, untagged) => {
-      for (const first of plan.bracket) {
-        untagged(first)
-        const role = first.roleTag === undefined ? {} : { role: first.roleTag }
-        const req = { ...rawRequestOf(first), ...role }
-        const again = await ports.sendWithoutCookies(first.actorPersona, req, plan.values)
-        if (!isReproducedWithoutCookies(facts, first, again)) return 'shared_cookie_needed'
-      }
-      return null
-    })
-  }
-}
-
 /** A `missing_authentication` guard-witness broker over the round's one tagged probe (module doc). */
 function missingAuthWitnessOf(
   state: RoundState,
@@ -458,7 +412,6 @@ export function settlementBrokersOf(
     thirdTenantControl: () => thirdTenantControlOf(state, ports),
     secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports, resend),
     freshPersistenceRead: () => freshPersistenceReadOf(state, ports),
-    cookieOmissionReplay: () => cookieOmissionReplayOf(state, ports, resend),
     unauthPrivateWitness: () =>
       missingAuthWitnessOf(state, ports, 'NeedUnauthPrivateWitness', probe =>
         brokerUnauthPrivateWitness(ports, probe, state.exchanges),

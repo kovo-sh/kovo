@@ -2,11 +2,14 @@
  * Pre-queue test shards on tests-only machines, end to end over the real fan-out CLI (helpers/tests-only-fanout-rig.ts):
  * a file such a machine failed or skipped cases of runs again on another pool node, and only that run counts, also when
  * it skips cases too; what it learns is recorded and keeps the file off these machines while its content stays the same.
+ *
+ * Two fan-outs are real processes, with every `remote-gate` they start (`rig.fanout`): between them the gates pass, fail and
+ * give no verdict. The others call the same code here (`rig.fanoutHere`).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import {
   openFiles,
@@ -16,6 +19,7 @@ import {
   suiteCasesField,
   testsOnlyRules,
 } from '../scripts/lib/tests-only-failures.mts'
+import { ownEnv } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   FILES,
@@ -39,18 +43,30 @@ const SKIPPED_BLOCK = `describe('needs docker', { skip: true }, () => { test('bo
 const SKIPPED_TEST = `test('needs a browser', { skip: true }, () => {})\n`
 const KNOWN_GAP = `test('known gap', { todo: 'its ticket' }, () => { throw new Error('not built') })\n`
 
-/** The receipt row of a file with one passing case and `cases` (a skipped `describe` block), from the real suite runner. */
-async function runnerRow(t: TestContext, cases = SKIPPED_BLOCK): Promise<SuiteCases> {
+const SAME_NAME = `test('same', { skip: true }, () => {})\n`
+const TWICE = SAME_NAME.repeat(2)
+const RAN_TOO = `${SAME_NAME}test('same', () => {})\n`
+const BLOCK_RAN_TOO = `${SKIPPED_BLOCK}describe('needs docker', () => { test('other', () => {}) })\n`
+
+/** What the runner is asked about, each in a file of its own beside one passing case. */
+const ASKED = [
+  ...['', SKIPPED_BLOCK, SKIPPED_TEST, SKIPPED_BLOCK + SKIPPED_TEST, KNOWN_GAP],
+  ...[KNOWN_GAP + SKIPPED_BLOCK, SKIPPED_BLOCK + KNOWN_GAP, TWICE, RAN_TOO, BLOCK_RAN_TOO],
+]
+
+/** The receipt rows of `ASKED`, in its order, from one run of the real suite runner. */
+async function runnerRows(t: TestContext): Promise<readonly SuiteCases[]> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-skip-row-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const [root, tests] = [join(dir, 'root'), join(dir, 'tests')]
   mkdirSync(root)
   mkdirSync(tests)
   for (const sub of ['scripts', 'node_modules']) symlinkSync(join(ROOT, sub), join(root, sub))
-  writeFileSync(
-    join(tests, 'block.test.ts'),
-    `import { describe, test } from 'node:test'\ntest('ran', () => {})\n${cases}`,
-  )
+  for (const [i, cases] of ASKED.entries())
+    writeFileSync(
+      join(tests, `asked-${i}.test.ts`),
+      `import { describe, test } from 'node:test'\ntest('ran', () => {})\n${cases}`,
+    )
   const quarantine = join(dir, 'QUARANTINE.json')
   writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
   const runner = join(root, 'scripts/run-fast-tests.sh')
@@ -58,7 +74,7 @@ async function runnerRow(t: TestContext, cases = SKIPPED_BLOCK): Promise<SuiteCa
   const res = await spawnAsync(t, 'bash', [runner, ...args], {
     cwd: root,
     env: {
-      ...process.env,
+      ...ownEnv(),
       KOVO_FAST_TEST_JOBS: '1',
       KOVO_FAST_TEST_TIMINGS: '0',
       KOVO_FAST_TEST_COMPILE_CACHE: '0',
@@ -68,9 +84,42 @@ async function runnerRow(t: TestContext, cases = SKIPPED_BLOCK): Promise<SuiteCa
     signal: t.signal,
   })
   assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
-  const [row, ...more] = reportSuiteCases(JSON.parse(res.stdout)).suites ?? []
-  assert.ok(row && more.length === 0, res.stdout)
-  return row
+  const rows = reportSuiteCases(JSON.parse(res.stdout)).suites ?? []
+  assert.equal(rows.length, ASKED.length, res.stdout)
+  return ASKED.map((_, i) => {
+    const row = rows.find(r => basename(r.file) === `asked-${i}.test.ts`)
+    assert.ok(row, res.stdout)
+    return row
+  })
+}
+
+let askedRows: ReturnType<typeof runnerRows> | null = null
+/** The receipt row of a file with one passing case and `cases` (a skipped `describe` block), from the real suite runner. */
+async function runnerRow(t: TestContext, cases = SKIPPED_BLOCK): Promise<SuiteCases> {
+  const row = (await (askedRows ??= runnerRows(t)))[ASKED.indexOf(cases)]
+  assert.ok(row, 'the runner was asked about these cases')
+  return structuredClone(row)
+}
+
+const ALL_FREE = {}
+const NO_LINUX = { probes: { [LINUX]: null } } as const
+const firstFiles = new Map<object, Promise<string>>()
+/** The file the tests-only machine gets first in a new rig made with `o`. */
+function firstOnMac(
+  t: TestContext,
+  o: Parameters<typeof fanoutRig>[1] = ALL_FREE,
+): Promise<string> {
+  const known = firstFiles.get(o)
+  if (known) return known
+  const asked = fanoutRig(t, o)
+    .fanoutHere({})
+    .then(({ runs }) => {
+      const [file] = headOf(runs, MAC)
+      assert.ok(file, 'the tests-only node got a shard')
+      return file
+    })
+  firstFiles.set(o, asked)
+  return asked
 }
 
 type Rig = ReturnType<typeof fanoutRig>
@@ -119,7 +168,7 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
     assert.ok(!existsSync(join(String(rig.env.KOVO_STATE_DIR), 'flake-ledger.jsonl')))
 
     // The machine would fail it again: it never gets the file, neither at the start nor from the tail queue.
-    const b = await rig.fanout({ [MAC]: { fail: [file] } })
+    const b = await rig.fanoutHere({ [MAC]: { fail: [file] } })
     passed(b.out, b.stderr)
     assert.ok(headOf(b.runs, MAC).length > 0, 'the node still takes other files')
     assert.ok(!ranOn(b.runs, MAC).includes(file))
@@ -127,16 +176,15 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
     assert.equal(b.runs.filter(r => r.kind === 'retry').length, 0)
 
     rig.change({ [file]: '// changed\n' })
-    const c = await rig.fanout({})
+    const c = await rig.fanoutHere({})
     passed(c.out, c.stderr)
     assert.equal(headOf(c.runs, MAC)[0], file, 'its new content may run there again')
   })
 
   test('fails on both machines: the branch fails with the other machine output', async t => {
     const rig = fanoutRig(t)
-    const probe = await rig.fanout({})
-    const [file] = headOf(probe.runs, MAC)
-    const { out, stderr } = await rig.fanout({
+    const file = await firstOnMac(t)
+    const { out, stderr } = await rig.fanoutHere({
       [MAC]: { fail: [file] },
       [LINUX]: { fail: [file] },
     })
@@ -158,8 +206,8 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
   })
 
   test('no other machine is free and the primary is lost: no verdict, no row', async t => {
-    const rig = fanoutRig(t, { probes: { [LINUX]: null } })
-    const { out, runs, stderr } = await rig.fanout({
+    const rig = fanoutRig(t, NO_LINUX)
+    const { out, runs, stderr } = await rig.fanoutHere({
       [MAC]: { fail: 'first' },
       [PRIMARY]: { loseRetries: true },
     })
@@ -177,7 +225,7 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
   test('a sibling goes on while the second run is open', async t => {
     const rig = fanoutRig(t)
     // The primary's shard is still in its first files when the second run starts, and then empties the queue.
-    const { out, runs, stderr } = await rig.fanout({
+    const { out, runs, stderr } = await rig.fanoutHere({
       [MAC]: { fail: 'first' },
       [PRIMARY]: { holdFor: `${LINUX}:retry` },
     })
@@ -189,7 +237,7 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
 
   test('a file that skipped cases only there runs elsewhere and is kept off', async t => {
     const rig = fanoutRig(t)
-    const a = await rig.fanout({ [MAC]: { skip: 'first' } })
+    const a = await rig.fanoutHere({ [MAC]: { skip: 'first' } })
     passed(a.out, a.stderr)
     const [file] = headOf(a.runs, MAC)
     assert.ok(ranOn(a.runs, LINUX).includes(file))
@@ -202,9 +250,9 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
 
   test('a skipped describe block beside a passing case: the real runner row keeps the file open', async t => {
     const rig = fanoutRig(t)
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const file = await firstOnMac(t)
     const row = { ...(await runnerRow(t)), file }
-    const a = await rig.fanout({ [MAC]: { rows: { [file]: row } } })
+    const a = await rig.fanoutHere({ [MAC]: { rows: { [file]: row } } })
     passed(a.out, a.stderr)
     assert.ok(ranOn(a.runs, LINUX).includes(file), 'another machine ran it again')
     const [rec] = rig.record()
@@ -216,13 +264,13 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
 
   test('a file that skipped the same on both machines runs once the next time', async t => {
     const rig = fanoutRig(t)
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const file = await firstOnMac(t)
     const skips = { skip: [file] }
     const script = { [MAC]: skips, [LINUX]: skips, [PRIMARY]: skips }
-    const a = await rig.fanout(script)
+    const a = await rig.fanoutHere(script)
     passed(a.out, a.stderr)
     assert.equal(rig.record()[0]?.second.skipped, 1)
-    const b = await rig.fanout(script)
+    const b = await rig.fanoutHere(script)
     passed(b.out, b.stderr)
     const times = [PRIMARY, LINUX, MAC].flatMap(n => ranOn(b.runs, n)).filter(f => f === file)
     assert.equal(times.length, 1)
@@ -233,58 +281,59 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
 
   test('the same named skips on both machines: the next time the tests-only machine proves the file', async t => {
     const rig = fanoutRig(t)
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const file = await firstOnMac(t)
     const real = await Promise.all([runnerRow(t), runnerRow(t, SKIPPED_BLOCK + SKIPPED_TEST)])
     const [usual, more] = real.map(r => ({ rows: { [file]: { ...r, file } } }))
-    const a = await rig.fanout({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
+    const a = await rig.fanoutHere({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
     passed(a.out, a.stderr)
     const names = ['describe: needs docker']
     assert.deepEqual(rig.record()[0]?.names, { first: names, second: names })
 
-    const b = await rig.fanout({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
+    const b = await rig.fanoutHere({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
     passed(b.out, b.stderr)
     assert.ok(ranOn(b.runs, MAC).includes(file))
     assert.ok(![...ranOn(b.runs, LINUX), ...ranOn(b.runs, PRIMARY)].includes(file))
     assert.equal(rig.record().length, 1)
 
     // It skips one more case this time: the file is open again, and then kept off.
-    const c = await rig.fanout({ [MAC]: more, [LINUX]: usual, [PRIMARY]: usual })
+    const c = await rig.fanoutHere({ [MAC]: more, [LINUX]: usual, [PRIMARY]: usual })
     passed(c.out, c.stderr)
     assert.ok([...ranOn(c.runs, LINUX), ...ranOn(c.runs, PRIMARY)].includes(file))
     assert.equal(rig.record().length, 2)
-    const d = await rig.fanout({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
+    const d = await rig.fanoutHere({ [MAC]: usual, [LINUX]: usual, [PRIMARY]: usual })
     passed(d.out, d.stderr)
     assert.ok(!ranOn(d.runs, MAC).includes(file))
   })
 
   test('the primary decides a file with usual skips: it may skip them too', async t => {
-    const rig = fanoutRig(t, { probes: { [LINUX]: null } })
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const rig = fanoutRig(t, NO_LINUX)
+    const file = await firstOnMac(t, NO_LINUX)
     const row = { ...(await runnerRow(t)), file }
     recordRuns(rig, file, row, row)
     const usual = { rows: { [file]: row } }
-    const { out, stderr, runs } = await rig.fanout({ [MAC]: { fail: [file] }, [PRIMARY]: usual })
+    const { out, stderr, runs } = await rig.fanoutHere({
+      [MAC]: { fail: [file] },
+      [PRIMARY]: usual,
+    })
     passed(out, stderr)
     assert.ok(ranOn(runs, MAC).includes(file) && ranOn(runs, PRIMARY).includes(file))
   })
 
   // The second run on another pool node, and on the primary when no other node is free.
   for (const second of [LINUX, PRIMARY]) {
-    const rigFor = (t: TestContext) =>
-      fanoutRig(t, second === PRIMARY ? { probes: { [LINUX]: null } } : {})
+    const pool = second === PRIMARY ? NO_LINUX : ALL_FREE
     /** The file the tests-only machine gets first, and a row of it with every case skipped. */
-    const allSkipped = async (rig: Rig) => {
-      const [file = ''] = headOf((await rig.fanout({})).runs, MAC)
-      assert.ok(file, 'the tests-only node got a shard')
+    const allSkipped = async (t: TestContext) => {
+      const file = await firstOnMac(t, pool)
       const counts = { tests: 4, pass: 0, skipped: 4, todo: 0, skippedNames: null }
       const row: SuiteCases = { file, ok: true, ...counts, reason: '' }
       return { file, row, skips: { rows: { [file]: row } } }
     }
 
     test(`every case skipped there and on ${second}: the check passes, and the record holds the row`, async t => {
-      const rig = rigFor(t)
-      const { file, skips } = await allSkipped(rig)
-      const { out, runs, stderr } = await rig.fanout({ [MAC]: skips, [second]: skips })
+      const rig = fanoutRig(t, pool)
+      const { file, skips } = await allSkipped(t)
+      const { out, runs, stderr } = await rig.fanoutHere({ [MAC]: skips, [second]: skips })
       passed(out, stderr)
       assert.ok(ranOn(runs, MAC).includes(file) && ranOn(runs, second).includes(file))
       assert.deepEqual(
@@ -294,21 +343,21 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
     })
 
     test(`skipped there, failed on ${second}: the branch fails`, async t => {
-      const rig = rigFor(t)
-      const { file, skips } = await allSkipped(rig)
-      const { out, stderr } = await rig.fanout({ [MAC]: skips, [second]: { fail: [file] } })
+      const rig = fanoutRig(t, pool)
+      const { file, skips } = await allSkipped(t)
+      const { out, stderr } = await rig.fanoutHere({ [MAC]: skips, [second]: { fail: [file] } })
       assert.ok(out.kind === 'conclusive' && !out.value.result.ok, stderr)
       assert.deepEqual(out.value.result.failedFiles, [file])
       assert.equal(out.value.result.firstError, `boom on ${second}`)
     })
 
     test(`skipped there, no verdict or no row for it on ${second}: still open, no row`, async t => {
-      const rig = rigFor(t)
-      const { file, row, skips } = await allSkipped(rig)
-      const lost = await rig.fanout({ [MAC]: skips, [second]: { loseRetries: true } })
+      const rig = fanoutRig(t, pool)
+      const { file, row, skips } = await allSkipped(t)
+      const lost = await rig.fanoutHere({ [MAC]: skips, [second]: { loseRetries: true } })
       assert.equal(lost.out.kind, 'inconclusive', lost.stderr)
       const unnamed = { rows: { [file]: { ...row, file: 'tests/other.test.ts' } } }
-      const { out, stderr } = await rig.fanout({ [MAC]: skips, [second]: unnamed })
+      const { out, stderr } = await rig.fanoutHere({ [MAC]: skips, [second]: unnamed })
       assert.ok(out.kind === 'inconclusive' && out.detail.includes(file), stderr)
       assert.deepEqual(rig.record(), [])
     })
@@ -369,9 +418,6 @@ test('testsOnlyRules: no record keeps nothing off', t => {
 
 test('usual skips: one set of named cases on both machines, for this content only', async t => {
   const [file = ''] = FILES
-  const twoTests = `test('same', { skip: true }, () => {})\n`.repeat(2)
-  const ranToo = `test('same', { skip: true }, () => {})\ntest('same', () => {})\n`
-  const blockRanToo = `${SKIPPED_BLOCK}describe('needs docker', () => { test('other', () => {}) })\n`
   const [block, single, both, none, gap, twice, half, blocks] = await Promise.all(
     [
       SKIPPED_BLOCK,
@@ -379,9 +425,9 @@ test('usual skips: one set of named cases on both machines, for this content onl
       SKIPPED_BLOCK + SKIPPED_TEST,
       '',
       SKIPPED_BLOCK + KNOWN_GAP,
-      twoTests,
-      ranToo,
-      blockRanToo,
+      TWICE,
+      RAN_TOO,
+      BLOCK_RAN_TOO,
     ].map(cases => runnerRow(t, cases)),
   )
   assert.ok(block && single && both && none && gap && twice && half && blocks)
