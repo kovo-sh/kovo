@@ -13,8 +13,10 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
+import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { after, afterEach, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { CanaryListenerOptions } from '../src/server/boundary/transport/canary-broker-types.ts'
@@ -70,7 +72,7 @@ function get(target: { socketPath: string } | { port: number }, path: string): P
 }
 
 interface LifecycleHarness {
-  readonly lifecycle: { start(): Promise<void> }
+  readonly lifecycle: { start(): Promise<void>; stop(): Promise<void> }
   readonly broker: CanaryBroker
   readonly listenerCalls: CanaryListenerOptions[]
   /** The scheduler subscribed to the store's wake signal. */
@@ -210,5 +212,31 @@ describe('startExecution() relay socket wiring', () => {
       /local-lab OOB canary listener failed to bind: .*held by another live listener/,
     )
     assert.deepEqual(listenerCalls, [])
+  })
+
+  it('binds nothing once it was stopped, whether the stop comes before the bind or during it', async t => {
+    process.env[KEY] = join(scratchDir(t), 'relay.sock')
+    const early = lifecycleHarness(t)
+    const starting = early.lifecycle.start()
+    await Promise.all([early.lifecycle.stop(), starting])
+    assert.deepEqual(early.listenerCalls, [])
+
+    const late = lifecycleHarness(t)
+    const real = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server
+    const reached = Promise.withResolvers<() => void>()
+    const held = t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
+      reached.resolve(() => void real.call(this, ...args))
+      return this
+    })
+    const binding = late.lifecycle.start()
+    const go = await reached.promise
+    held.mock.restore()
+    const stopping = late.lifecycle.stop()
+    const isOver = await Promise.race([stopping.then(() => true), delay(100, false)])
+    go()
+    await Promise.all([binding, stopping])
+    assert.equal(isOver, false, 'the stop waits for the bind')
+    assert.equal(late.broker.listenerInfo().running, false)
+    assert.equal(late.schedulerStarted(), false)
   })
 })

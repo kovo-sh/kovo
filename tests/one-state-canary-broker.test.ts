@@ -43,7 +43,7 @@ function holdBinds(t: TestContext, ...held: number[]) {
   }
 }
 
-test('while the external TLS listener binds, the plain one is reported; a stop then leaves only the late TLS one', async t => {
+test('a stop while the external TLS listener binds waits for it, and leaves neither listener', async t => {
   const binds = holdBinds(t, 2)
   const broker = brokerFor(t)
   const starting = broker.startListener(LOOPBACK)
@@ -53,21 +53,24 @@ test('while the external TLS listener binds, the plain one is reported; a stop t
   assert.equal(during.localBaseUrl, `http://127.0.0.1:${during.port}`)
   assert.equal(broker.httpsBaseUrl(), null)
 
-  await broker.stopListener()
+  const stopping = broker.stopListener()
+  assert.equal(broker.listenerInfo().running, false)
   binds.release(2)
   const info = await starting
   assert.deepEqual(
     [info.running, info.host, info.port, info.localBaseUrl, info.imdsRunning],
     [false, null, null, null, false],
   )
-  assert.match(broker.httpsBaseUrl() ?? '', /^https:\/\/127\.0\.0\.1:\d+$/)
-
-  await broker.stopListener()
+  await stopping
   assert.equal(broker.httpsBaseUrl(), null)
-  assert.equal(binds.servers[1]?.listening, false)
+  assert.deepEqual(
+    binds.servers.map(server => server.listening),
+    [false, false],
+    'nothing else was bound after the stop',
+  )
 })
 
-test('an internal TLS bind that ends after a stop is not reported, and the next stop closes it', async t => {
+test('an internal TLS bind that ends after a stop is not reported, and nobody has to close it', async t => {
   const binds = holdBinds(t, 2)
   const broker = brokerFor(t)
   const starting = broker.startImdsListener(LOOPBACK)
@@ -78,39 +81,68 @@ test('an internal TLS bind that ends after a stop is not reported, and the next 
   assert.equal(during.internalSentinel.kind === 'bound' && during.internalSentinel.tls, false)
   assert.equal(broker.internalHttpsBaseUrl(), null)
 
-  await broker.stopImdsListener()
+  const stopping = broker.stopImdsListener()
   binds.release(2)
   const info = await starting
   assert.deepEqual([info.imdsRunning, info.imdsPort, info.imdsBaseUrl], [false, null, null])
   assert.deepEqual(info.internalSentinel, NOT_BOUND)
   assert.equal(broker.internalHttpsBaseUrl(), null)
-  assert.equal(binds.servers[1]?.listening, true)
-
-  await broker.stopImdsListener()
-  assert.equal(binds.servers[1]?.listening, false)
+  await stopping
+  assert.deepEqual(
+    binds.servers.map(server => server.listening),
+    [false, false],
+  )
 })
 
-test('a new internal listener reports the late TLS one of the last start until its own is bound', async t => {
-  const binds = holdBinds(t, 2, 5)
+test('a new internal listener waits for the one that is being stopped, and reports only its own TLS one', async t => {
+  const binds = holdBinds(t, 2, 4)
   const broker = brokerFor(t)
   const first = broker.startImdsListener(LOOPBACK)
   await binds.reached(2)
-  await broker.stopImdsListener()
-  binds.release(2)
-  await first
-  const late = binds.servers[1]!
-  t.after(() => void late.close())
-  const address = late.address()
-  assert.ok(address && typeof address !== 'string')
-
-  // Binds 1 to 3 were the first plain, TLS and TCP sentinel listeners.
+  const stopping = broker.stopImdsListener()
   const second = broker.startImdsListener(LOOPBACK)
-  await binds.reached(5)
-  assert.equal(broker.internalHttpsBaseUrl(), `https://127.0.0.1:${address.port}`)
-  binds.release(5)
-  await second
-  const own = broker.internalHttpsBaseUrl()
-  assert.ok(own && own !== `https://127.0.0.1:${address.port}`)
+  binds.release(2)
+  await Promise.all([first, stopping])
+
+  // Binds 1 and 2 were the first plain and TLS listeners; nothing of them is reported as the second one's.
+  await binds.reached(4)
+  assert.equal(broker.internalHttpsBaseUrl(), null)
+  assert.equal(binds.servers[1]?.listening, false)
+  binds.release(4)
+  assert.equal((await second).imdsRunning, true)
+  assert.ok(broker.internalHttpsBaseUrl())
+})
+
+test('two starts at once share one listener, and the stop leaves none', async t => {
+  const binds = holdBinds(t)
+  const broker = brokerFor(t)
+  const [one, two] = await Promise.all([
+    broker.startListener(LOOPBACK),
+    broker.startListener(LOOPBACK),
+  ])
+  assert.equal(one.port, two.port)
+  await broker.stopListener()
+  assert.deepEqual(
+    binds.servers.filter(server => server.listening),
+    [],
+  )
+})
+
+test('a listener whose bind failed can be started again', async t => {
+  const broker = brokerFor(t)
+  const taken = brokerFor(t)
+  await assert.rejects(broker.startDnsListener({ dnsHost: '203.0.113.1', dnsPort: 0 }), {
+    code: 'EADDRNOTAVAIL',
+  })
+  assert.equal(broker.listenerInfo().dnsRunning, false)
+  const { port } = await taken.startListener(LOOPBACK)
+  await assert.rejects(broker.startListener({ ...LOOPBACK, port: port! }), /EADDRINUSE/)
+  assert.equal(broker.listenerInfo().running, false)
+  assert.equal((await broker.startListener(LOOPBACK)).running, true)
+  assert.equal(
+    (await broker.startDnsListener({ dnsHost: '127.0.0.1', dnsPort: 0 })).dnsRunning,
+    true,
+  )
 })
 
 test('a refused co-bind stays reported over a stop, and a kept bind clears it', async t => {
