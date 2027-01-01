@@ -6,7 +6,7 @@
  * their rows (`put`), read them back on resume (`get`), and summarize the run (`scan` /
  * `count`). Rows are never evicted: reads page through SQLite by keyset.
  */
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { FRONTIER_LANES, type FrontierLane } from '../../../shared/coverage-summary.ts'
 import { DbContext } from '../db-context.ts'
 import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema-control-plane.ts'
@@ -34,7 +34,6 @@ export interface FrontierBacking<P = unknown> {
   scan(filter?: FrontierFilter): Generator<FrontierItem<P>>
   count(filter?: FrontierFilter): number
   transaction<T>(fn: () => T): T
-  close(): void
 }
 
 const KEYSET_PAGE_ROWS = 256
@@ -57,8 +56,8 @@ const frontierCodec: RowCodec<FrontierRow> = {
 }
 
 export interface FrontierStoreOptions {
-  /** An open `node:sqlite` handle (borrowed, never closed here) or a file path (owned: WAL, closed by `close()`). */
-  readonly db: DatabaseSync | string
+  /** The store's own connection, never a path: a second one could write past the owners of `interlock/owner.ts`. */
+  readonly db: DatabaseSync
   readonly runId: string
 }
 
@@ -79,23 +78,14 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   readonly runId: string
   private readonly db: DatabaseSync
   private readonly dbContext: DbContext
-  private readonly ownsDb: boolean
   private readonly stmts: ReturnType<FrontierStore['prepare']>
 
   constructor(opts: FrontierStoreOptions) {
     this.runId = opts.runId
-    this.ownsDb = typeof opts.db === 'string'
-    this.db = typeof opts.db === 'string' ? new DatabaseSync(opts.db) : opts.db
-    try {
-      this.dbContext = new DbContext(this.db)
-      if (this.ownsDb) this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
-      ensureFrontierDdl(this.db)
-      this.stmts = this.prepare()
-    } catch (err) {
-      // A failed init (locked/corrupt file, DDL error) must not leak the handle this store opened.
-      if (this.ownsDb) this.db.close()
-      throw err
-    }
+    this.db = opts.db
+    this.dbContext = new DbContext(this.db)
+    ensureFrontierDdl(this.db)
+    this.stmts = this.prepare()
   }
 
   private prepare() {
@@ -146,10 +136,6 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   /** Atomic write through the shared `DbContext`: outermost call = `BEGIN IMMEDIATE` with the bounded busy budget, nested calls = savepoints. */
   transaction<T>(fn: () => T): T {
     return this.dbContext.write(() => fn())
-  }
-
-  close(): void {
-    if (this.ownsDb && this.db.isOpen) this.db.close()
   }
 
   private fromRow(row: FrontierRow): FrontierItem<P> {

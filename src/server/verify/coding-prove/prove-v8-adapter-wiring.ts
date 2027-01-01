@@ -58,6 +58,7 @@ import { withSettledProbe } from './prove-receipt-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { arityRoleSlotGap, roleSlotGapReject } from './prove-role-arity.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
+import { adjudicateRoundProbe } from './prove-round-probe.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
@@ -156,7 +157,11 @@ export type PreparedPersonaBounded =
       readonly bound: SensitiveDisclosureBindResult
     }
 
-/** The claim a planted round makes, or the open / doubled slot (or missing `fieldPath`) that keeps it from making one. */
+/**
+ * The claim a planted round makes, or the open / doubled slot (or missing `fieldPath`) that keeps it from making one. A
+ * claim's probe is adjudicated on the round: no adapter probe slot anchors a round by its tag, and the host sends its own
+ * replays and refuters after the probe, so an open policy or a rejection would otherwise be sealed on one of those.
+ */
 export function personaBoundedClaimOf(
   core: ProveHostCore,
   state: RoundState,
@@ -201,6 +206,7 @@ export function personaBoundedClaimOf(
   }
   const probe = armAt(probeSlot)
   const plant = armAt(PLANT)
+  adjudicateRoundProbe(state, probe, slots.map(armAt))
   return {
     kind: 'claim',
     oracle,

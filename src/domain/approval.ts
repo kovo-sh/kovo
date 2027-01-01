@@ -401,22 +401,29 @@ const PRIVILEGE_OR_CREDENTIAL_SUBJECTS: readonly string[] = [
   ...HIGH_RISK_SUBJECT_GROUPS.credentials,
 ]
 
-/**
- * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
- * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
- * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
- * and credential routes are never disposable local-lab writes.
- */
-export function isPrivilegeOrCredentialPath(pathAndQuery: string): boolean {
+function pathAnchorsSubject(pathAndQuery: string, subjects: readonly string[]): boolean {
   const pathname = decodedPathname(pathAndQuery)
   if (pathname === null) return true
   return pathname.split('/').some(seg => {
     if (!seg) return false
     if (seg.includes('*')) return true
     const { text, boundaries } = carrierKeyWords(seg)
-    return anchorsSubject(text, boundaries, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+    return anchorsSubject(text, boundaries, subjects)
   })
 }
+
+/**
+ * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
+ * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
+ * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
+ * and credential routes are never disposable local-lab writes.
+ */
+export const isPrivilegeOrCredentialPath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+
+/** {@link isPrivilegeOrCredentialPath} for the privilege subjects alone: a minted `access-token` is none. */
+export const isPrivilegePath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, HIGH_RISK_SUBJECT_GROUPS.privilege)
 
 /**
  * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an
