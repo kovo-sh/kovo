@@ -330,9 +330,7 @@ function settledCoverageOf(
   )
   const unjudgedPersonas = personasDrawing(o.answers, a => isServedAnswer(a) && isOwed(a))
   const actedOwed =
-    operation === null
-      ? []
-      : acted.filter(a => hasActed(a, operation, observedMounts) && isOwed(a))
+    operation === null ? [] : acted.filter(a => hasActed(a, operation, observedMounts) && isOwed(a))
   const asked = askedProofFamiliesOf({
     ...{ answers: o.answers, operation, observedMounts },
     sources: record?.sources ?? [],
