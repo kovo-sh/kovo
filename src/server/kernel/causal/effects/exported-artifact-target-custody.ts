@@ -5,9 +5,14 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
+import { htmlDomTokens } from '../../../core/http/html-dom-codec.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from '../../support/carries-token.ts'
+import {
+  HOST_CSRF_DIGEST_MARK,
+  isHostCsrfScrubDigest,
+} from '../../support/host-csrf-placeholder.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -178,12 +183,79 @@ export function exportMintsTarget(
   )
 }
 
-/** The owner's re-read serves the identical document (canonical JSON, else byte-identical text). */
+/** The hex digest of one broker anti-forgery scrub placeholder, by its exact source span. */
+interface ScrubDigestSpan {
+  readonly start: number
+  readonly end: number
+  readonly digest: string
+}
+
+/** The response declares exactly one `Content-Type`, and it is `text/html`. */
+function isHtmlResponse(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const types = responseHeaders(p, arm, 'content-type')
+  return types?.length === 1 && types[0]!.split(';')[0]!.trim().toLowerCase() === 'text/html'
+}
+
+/**
+ * Every scrub digest that is the WHOLE value of a live named HTML field (`<input name value>`, `<meta name content>`),
+ * in document order. A placeholder anywhere else (text, script, comment, `<template>`, another attribute, part of a
+ * value) is not listed, so its bytes are compared; `null`: the markup is cut inside a tag.
+ */
+function fieldScrubDigests(html: string): readonly ScrubDigestSpan[] | null {
+  const { tokens, truncated } = htmlDomTokens(html)
+  if (truncated) return null
+  const spans: ScrubDigestSpan[] = []
+  for (const token of tokens) {
+    if (token.kind !== 'startTag' || token.inTemplate) continue
+    if (token.name !== 'input' && token.name !== 'meta') continue
+    const carrier = token.name === 'input' ? 'value' : 'content'
+    const field = token.attributes.find(a => a.name === 'name')
+    const held = token.attributes.find(a => a.name === carrier)
+    if (!field?.value || held === undefined || !isHostCsrfScrubDigest(held.value)) continue
+    const start =
+      held.at + held.value.lastIndexOf(HOST_CSRF_DIGEST_MARK) + HOST_CSRF_DIGEST_MARK.length
+    const end = held.at + held.value.length - 1
+    spans.push({ start, end, digest: html.slice(start, end) })
+  }
+  return spans
+}
+
+/**
+ * Two HTML reads differ only in the digests of anti-forgery tokens the app rotated in place. A digest has a fixed
+ * length, so both reads hold theirs at the same offsets and every other byte (the field name and the placeholder's own
+ * session and carrier label included) is compared as sent. A rotated digest that the other read holds in any field
+ * moved between fields: no rotation.
+ */
+function sameHtmlButRotatedTokens(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  const [before, after] = [fieldScrubDigests(a), fieldScrubDigests(b)]
+  if (before === null || after === null || before.length !== after.length) return false
+  const held = {
+    before: new Set(before.map(s => s.digest)),
+    after: new Set(after.map(s => s.digest)),
+  }
+  let from = 0
+  for (const [k, x] of before.entries()) {
+    const y = after[k]!
+    if (x.start !== y.start || a.slice(from, x.start) !== b.slice(from, y.start)) return false
+    if (x.digest !== y.digest && (held.after.has(x.digest) || held.before.has(y.digest)))
+      return false
+    from = x.end
+  }
+  return a.slice(from) === b.slice(from)
+}
+
+/**
+ * The owner's re-read serves the identical document: canonical JSON, else byte-identical text, where two HTML pages may
+ * also differ in the host-attested digest of an anti-forgery token rotated in the same named field.
+ */
 export function sourceInvariant(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
   const [da, db] = [documentOf(p, a), documentOf(p, b)]
   if (da.kind === 'json' && db.kind === 'json') return boundedCanonicalEqual(da.root, db.root)
   const [ta, tb] = [bodyText(p, a), bodyText(p, b)]
-  return ta !== null && ta === tb
+  if (ta === null || tb === null) return false
+  if (ta === tb) return true
+  return isHtmlResponse(p, a) && isHtmlResponse(p, b) && sameHtmlButRotatedTokens(ta, tb)
 }
 
 /** The exported-artifact claim never asserts a same-tenant peer: only a `cross_tenant` pair is admitted. */
