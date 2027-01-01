@@ -44,6 +44,7 @@ function childEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 const HOOKS = `
 import { registerHooks } from 'node:module'
+import { isMainThread } from 'node:worker_threads'
 const patches = JSON.parse(process.env.KOVO_MUSEUM_PATCHES)
 globalThis.kovoMuseumExhibit = process.env.KOVO_MUSEUM_EXHIBIT ?? null
 let applied = 0
@@ -64,7 +65,8 @@ registerHooks({
     return result
   },
 })
-process.on('exit', () => process.stderr.write('museum-applied:' + globalThis.kovoMuseumApplied() + '\\n'))
+// A thread of the run (the source parser) inherits this preloader but loads no patched module: only the process reports.
+if (isMainThread) process.on('exit', () => process.stderr.write('museum-applied:' + globalThis.kovoMuseumApplied() + '\\n'))
 `
 
 /** Runs the CLI's own `main` once per job, one after the other, and prints one result line per job. */
