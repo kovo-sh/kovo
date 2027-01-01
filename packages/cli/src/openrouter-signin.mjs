@@ -8,6 +8,8 @@
 //   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
 //   a fresh one, and the message says so.
 // Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
+// The code comes back in one of two ways (`SignInWay`): the browser calls the listener, or, where a browser cannot reach this computer
+// (SSH, a container), the page shows the code and the user brings it. Without the verifier nobody can use that code, and it works once.
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +17,7 @@ import { agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import {
-  isRemoteSession, keyPromptCommand, LINK_ENDED, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
+  isRemoteSession, keyPromptCommand, LINK_ENDED, OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
 } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
@@ -28,28 +30,28 @@ import { CliError, createContext } from './util.mjs'
 
 const STATE_FILE = 'openrouter-signin.json'
 const PID_FILE = 'openrouter-signin.pid'
+const CODE_FILE = 'openrouter-signin-code'
 /** How long setup waits for a fresh listener to publish its sign-in URL. */
 const LISTENER_START_MS = 10_000
 
 /**
  * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in
  *   `pendingKeyFile` until that runs
- * @typedef {{ sink: SignInSink, home: string, conn: {url: string, origin: string} | null,
+ * @typedef {'callback' | 'code'} SignInWay  how the code comes back: the browser calls the listener, or the user brings it
+ * @typedef {{ sink: SignInSink, way: SignInWay, home: string, conn: {url: string, origin: string} | null,
  *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
- * @typedef {{kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
+ * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
  *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
- *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)} ListenerState
+ *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay}} ListenerState
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
- *   | {kind:'needs_human', reason:string, action:string, url:string|null}
- *   | {kind:'retry', failure:SignInFailure, action:string, url:string} the previous listener failed (now recorded);
- *     a fresh one waits at `url`
- *   | {kind:'remote', reason:string, action:string, command:string} an SSH session: the localhost callback cannot reach the user's
- *     browser, so no listener is started and the key route leads
+ *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
+ *   | {kind:'retry', failure:SignInFailure, reason:string, action:string, url:string, way:SignInWay} the previous listener failed
+ *     (now recorded); a fresh one waits at `url`, and `reason` explains that link
  *   | {kind:'in_chat'} not signed in yet, and the user's coding agent is the one to explain it (`inChat`): no listener started
  *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
  */
@@ -105,7 +107,42 @@ export function readSignInState(home) {
   }
   const known = ['waiting', 'saved', 'staged', 'needs_human', 'blocked']
   if (!parsed || !known.includes(parsed.kind) || !Number.isSafeInteger(parsed.pid)) return null
-  return listenerFailure(parsed) === null && (parsed.kind === 'needs_human' || parsed.kind === 'blocked') ? null : parsed
+  if (listenerFailure(parsed) === null && (parsed.kind === 'needs_human' || parsed.kind === 'blocked')) return null
+  // A listener of an older Kovo does not say it.
+  return { ...parsed, way: parsed.way === 'code' ? 'code' : 'callback' }
+}
+
+const codePath = home => join(runDir(home), CODE_FILE)
+
+/** The code the user brought, for the listener `pid`. @returns {string} what {@link dropSignInCode} takes */
+export function giveSignInCode(home, pid, code) {
+  const record = JSON.stringify({ pid, code })
+  writePrivateFile(codePath(home), record)
+  return record
+}
+
+/** @returns {string | null} */
+function signInCodeRecord(home) {
+  try {
+    return readPrivateFile(codePath(home))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** The file with the code `record` goes, unless a newer one is in its place. @param {string} home @param {string} record */
+export function dropSignInCode(home, record) {
+  if (signInCodeRecord(home) === record) rmSync(codePath(home), { force: true })
+}
+
+/** The code for the listener `pid`, whose file goes at once. @returns {string | null} */
+function takeSignInCode(home, pid) {
+  const record = signInCodeRecord(home)
+  if (record === null) return null
+  rmSync(codePath(home), { force: true })
+  const given = JSON.parse(record)
+  return given.pid === pid ? given.code : null
 }
 
 /** The failure a finished listener published, else null. @returns {SignInFailure | null} */
@@ -127,9 +164,9 @@ export function signInNow(home, nowMs) {
   if (first?.kind !== 'waiting' || open(first)) return first
   const last = readSignInState(home)
   if (last?.kind !== 'waiting' || open(last)) return last
-  const { pid, sink, expiresAt } = last
+  const { pid, sink, way, expiresAt } = last
   const at = new Date(expiresAt).toISOString()
-  return { kind: 'needs_human', pid, sink, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
+  return { kind: 'needs_human', pid, sink, way, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
 }
 
 /**
@@ -159,6 +196,7 @@ export function stopSignInListener(home, port = osProcessPort) {
   }
   rmSync(signInStatePath(home), { force: true })
   rmSync(pidPath(home), { force: true })
+  rmSync(codePath(home), { force: true })
   forgetKeyLine(home)
 }
 
@@ -242,12 +280,12 @@ export async function readStagedModel(ctx, home) {
 }
 
 /**
- * The child half: wait for the browser callback, validate the key, then save or stage it. Never throws.
+ * The child half: wait for the code, validate the key, then save or stage it. Never throws.
  * @param {ReturnType<typeof createContext>} ctx @param {ListenerConfig} config @param {number} pid
  */
 export async function runSignInListener(ctx, config, pid = process.pid) {
-  const { home, sink } = config
-  const publish = state => writeState(home, { pid, sink, ...state })
+  const { home, sink, way } = config
+  const publish = state => writeState(home, { pid, sink, way, ...state })
   const at = () => new Date(ctx.now()).toISOString()
   /** @param {import('./openrouter-auth.mjs').ConnectNeedsHuman | import('./openrouter-auth.mjs').ConnectBlocked} r */
   const fail = r =>
@@ -263,6 +301,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     const prepared = await prepareOpenRouter(ctx, {
       openRouterOrigin: config.openRouterOrigin,
       timeoutMs: config.timeoutMs,
+      ...(way === 'code' ? { takeCode: () => takeSignInCode(home, pid) } : {}),
       publishUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
     })
     if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
@@ -288,7 +327,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
   } catch (error) {
     const reason = redactText(error?.message ?? error, { max: 500 })
     answer?.({ kind: 'failed', reason })
-    // Before a key exists only the callback can throw; after it, the key is being staged or saved.
+    // Before a key exists only the wait for the code can throw; after it, the key is being staged or saved.
     return publish({ kind: 'blocked', stage: answer ? 'key_save' : 'callback', at: at(), reason })
   }
 }
@@ -304,12 +343,26 @@ const WHY = 'Kovo needs access to an AI model to test your app. OpenRouter provi
   'setting up needs no credit (one test message, under a cent), only a scan does.'
 const REPLACED = 'This is a fresh link: the earlier one has ended.'
 
+/** The link of {@link waitingResult} whose page shows a code. */
+const codeResult = (ctx, url, fresh) => ({
+  kind: /** @type {const} */ ('needs_human'),
+  way: /** @type {const} */ ('code'),
+  reason: `${fresh ? '' : 'Waiting for the code of the OpenRouter sign-in. '}${WHY} ` +
+    `Open this link on any device, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later). ` +
+    'The page then shows a code: copy it and paste it here. The code may go into the chat; a key never may. ' +
+    `Or make a key at ${OPENROUTER_KEYS_URL} and type it in your own terminal with \`${keyPromptCommand(ctx)}\`. ${OTHER_PROVIDERS}`,
+  action: `Open ${url} on any device, approve Kovo, and paste the code here.`,
+  url,
+})
+
 /**
- * What the user reads about a waiting sign-in; an agent relays `reason` word for word. @param {string} url
+ * What the user reads about a waiting sign-in; an agent relays `reason` word for word.
+ * @param {Parameters<typeof keyPromptCommand>[0]} ctx @param {{ url: string, way: SignInWay }} link
  * @param {boolean} fresh this call made the link (else an earlier call did, and Kovo still waits)
  */
-export const waitingResult = (url, fresh) => ({
+export const waitingResult = (ctx, { url, way }, fresh) => (way === 'code' ? codeResult(ctx, url, fresh) : {
   kind: /** @type {const} */ ('needs_human'),
+  way,
   reason: fresh
     ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later). ${OTHER_PROVIDERS}`
     : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (sign up there if you ` +
@@ -321,25 +374,18 @@ export const waitingResult = (url, fresh) => ({
 /**
  * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
  * @param {ReturnType<typeof createContext>} ctx @param {string} home
- * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, forceBrowser: boolean, inChat: boolean,
- *   openRouterOrigin?: string, timeoutMs?: number,
- *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options `inChat`: nobody here can explain a link (the
- *   window after a Windows restart), so only a sign-in that is finished counts
+ * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, forceBrowser: boolean, forceCode: boolean,
+ *   inChat: boolean, openRouterOrigin?: string, timeoutMs?: number,
+ *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options `forceBrowser`, `forceCode`: the
+ *   way the user named; else a link keeps the way of the one before, and over SSH the user brings the code; `inChat`: nobody here can
+ *   explain a link (the window after a Windows restart), so only a sign-in that is finished counts
  * @returns {Promise<SignInResult>}
  */
 export async function browserSignIn(ctx, home, options) {
-  if (isRemoteSession(ctx.env) && !options.forceBrowser) {
-    stopSignInListener(home)
-    // The hidden-prompt line leads (never a key pasted into chat); OPENROUTER_API_KEY stays the fallback.
-    const steps = remoteKeySteps(ctx)
-    return {
-      kind: 'remote',
-      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${WHY} ${steps} ${OTHER_PROVIDERS}`,
-      action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
-      command: keyPromptCommand(ctx),
-    }
-  }
   const state = readSignInState(home)
+  const isCode = !options.forceBrowser && (options.forceCode || isRemoteSession(ctx.env) || state?.way === 'code')
+  /** @type {SignInWay} */
+  const way = isCode ? 'code' : 'callback'
   /** @type {SignInFailure | null} */
   let prior = null
   // A link from before the server ran still works: its key is kept, and saved by the call after it.
@@ -354,8 +400,8 @@ export async function browserSignIn(ctx, home, options) {
         stopSignInListener(home)
         return { kind: 'staged' }
       case 'waiting':
-        if (!options.inChat && isPidAlive(state.pid) && ctx.now() < state.expiresAt)
-          return waitingResult(state.url, false)
+        if (!options.inChat && state.way === way && isPidAlive(state.pid) && ctx.now() < state.expiresAt)
+          return waitingResult(ctx, state, false)
         break
       case 'needs_human':
       case 'blocked':
@@ -372,6 +418,7 @@ export async function browserSignIn(ctx, home, options) {
   stopSignInListener(home)
   const config = {
     sink: options.sink,
+    way,
     home,
     conn: options.conn,
     openRouterOrigin: options.openRouterOrigin,
@@ -386,15 +433,9 @@ export async function browserSignIn(ctx, home, options) {
     if (now?.pid === pid && now.kind === 'waiting') {
       // This newer sign-in supersedes a recorded failure (the `retry` result below still names it once).
       supersedeSignInFailure(home, ctx.now())
-      const waiting = waitingResult(now.url, true)
+      const waiting = waitingResult(ctx, { url: now.url, way }, true)
       if (replaced) return { ...waiting, reason: `${waiting.reason} ${REPLACED}` }
-      if (prior)
-        return {
-          kind: 'retry',
-          failure: prior,
-          action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run ${WAIT_COMMAND}.`,
-          url: now.url,
-        }
+      if (prior) return { ...waiting, kind: 'retry', failure: prior }
       return waiting
     }
     if (now?.pid === pid && now.kind === 'blocked')

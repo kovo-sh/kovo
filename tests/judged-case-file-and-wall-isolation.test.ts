@@ -10,6 +10,7 @@
  *   7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool;
  *   8. the pass wall is monotonic in the lead count within the registered ceiling.
  */
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -151,8 +152,11 @@ test('1. case file drops priorRunGrants-only siblings and keeps every claim-refe
     })
   const trimmed = docOf(bloated)
   assert.equal(trimmed.timeline.length, base.facts.length)
+  // Each is counted, and readable on request (`omitted-exchange-tools.ts`), apart from what the file shows.
+  const { omittedExchanges, omittedCatalogSha256: _named, ...shown } = trimmed
+  assert.equal(omittedExchanges.length, grants.length)
   assert.deepEqual(
-    trimmed,
+    { ...shown, ...NOTHING_OMITTED },
     docOf(base),
     'claim-referenced facts are byte-identical to the untrimmed claim',
   )

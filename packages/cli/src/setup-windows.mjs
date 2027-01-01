@@ -355,13 +355,14 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
 /**
  * `kovo status --json` before Kovo runs: the browser sign-in that is still waiting (live listener, link not expired), so a
  * resumed agent can share its link again without running setup.
- * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {number} nowMs
+ * @param {{ now: () => number } & Parameters<typeof waitingResult>[0]} ctx @param {string} home
+ * @param {import('./setup-state.mjs').SetupState} state
  * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
  */
-export function waitingSignInAhead(home, state, nowMs) {
+export function waitingSignInAhead(ctx, home, state) {
   if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
   const listener = readSignInState(home)
-  if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || nowMs >= listener.expiresAt)
+  if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || ctx.now() >= listener.expiresAt)
     return { kind: 'none' }
-  return { kind: 'waiting', reason: waitingResult(listener.url, false).reason, url: listener.url }
+  return { kind: 'waiting', reason: waitingResult(ctx, listener, false).reason, url: listener.url }
 }

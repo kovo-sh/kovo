@@ -25,6 +25,7 @@ import { deriveVerifiedCvss31 } from '../verify/cvss-v31.ts'
 import type { AttorneyBrief, BriefedCase } from '../verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../verify/policy-corroboration/case-file.ts'
 import type { CaseFunding } from '../verify/policy-corroboration/case-funding.ts'
+import { omittedExchangeToolsOf } from '../verify/policy-corroboration/omitted-exchange-tools.ts'
 import { attorneyPoolOf, type ReviewerSession } from './pinned-repo-reviewer.ts'
 
 /**
@@ -44,7 +45,7 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     case 'credential_takeover':
       return scoreOf('POST', true)
     case 'minted_credential_reach':
-      return scoreOf('GET', true)
+      return scoreOf(effect.counterparty.kind === 'record_changed' ? 'POST' : 'GET', true)
     case 'disclosure': {
       const { bearing } = effect
       return scoreOf('GET', bearing.kind === 'principal' && bearing.mint === 'counterparty')
@@ -65,8 +66,12 @@ export const judgingRequestBytes = ({
   system,
   caseFile,
   verdictTool,
-}: Pick<AttorneyBrief, 'system' | 'caseFile' | 'verdictTool'>): number =>
-  estimatedRequestBytes([system, caseFile, verdictTool, ATTORNEY_BASH_TOOL])
+  omittedExchanges,
+}: Pick<AttorneyBrief, 'system' | 'caseFile' | 'verdictTool' | 'omittedExchanges'>): number =>
+  estimatedRequestBytes([
+    ...[system, caseFile, verdictTool, ATTORNEY_BASH_TOOL],
+    ...omittedExchangeToolsOf({ omittedExchanges }),
+  ])
 
 /**
  * The prices of the run's reviewer, from the first profile of its pool: a dearer failover is still set aside at its own

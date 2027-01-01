@@ -1,5 +1,5 @@
 /**
- * What the gate made and what it paused, on its own disk (`layer: runtime`), written before each step happens. A gate
+ * What the gate made, what it paused and which lab it works on, on its own disk (`layer: runtime`), written before each step happens. A gate
  * that was killed finds here what it left: containers of a lab to let go on, and things of its own to remove. It holds
  * names only, never a setting or a password.
  *
@@ -28,7 +28,16 @@ export interface Made extends Thing {
   readonly owner: FrozenId | CopyId
 }
 
+/** The request a gate is at work on. */
+export interface Work {
+  readonly lab: LabName
+  /** When it began, in seconds as the engine counts them. */
+  readonly since: number
+}
+
 interface JournalFile {
+  /** Null between two requests. */
+  readonly work: Work | null
   /** Containers the gate is about to pause, has paused, or has not yet seen running again. */
   readonly paused: readonly string[]
   readonly made: readonly Made[]
@@ -59,6 +68,13 @@ function madeOf(raw: unknown): Made[] {
   return [{ kind, name, lab, owner }]
 }
 
+/** Undefined when `raw` is not in the form of a {@link Work}. A journal from before there was such an entry has none. */
+function workOf(raw: unknown): Work | null | undefined {
+  if (raw === undefined || raw === null) return null
+  const { lab, since } = asRecord(raw)
+  return isLabName(lab) && typeof since === 'number' ? { lab, since } : undefined
+}
+
 /** The journal in `file`, null when there is none or it is not in its form. */
 function journalIn(file: string): JournalFile | null {
   let raw: unknown
@@ -67,12 +83,13 @@ function journalIn(file: string): JournalFile | null {
   } catch {
     return null
   }
-  const { paused, made } = asRecord(raw)
-  if (!Array.isArray(paused) || !Array.isArray(made)) return null
+  const { paused, made, work: rawWork } = asRecord(raw)
+  const work = workOf(rawWork)
+  if (work === undefined || !Array.isArray(paused) || !Array.isArray(made)) return null
   const ids = paused.filter(isPausable)
   const things = made.flatMap(madeOf)
   return ids.length === paused.length && things.length === made.length
-    ? { paused: ids, made: things }
+    ? { work, paused: ids, made: things }
     : null
 }
 
@@ -86,7 +103,7 @@ export class Journal {
     this.#file = join(stateDir, 'journal.json')
     const found = journalIn(this.#file)
     this.whole = found !== null
-    this.#now = found ?? { paused: [], made: [] }
+    this.#now = found ?? { work: null, paused: [], made: [] }
   }
 
   get paused(): readonly string[] {
@@ -95,6 +112,19 @@ export class Journal {
 
   get made(): readonly Made[] {
     return this.#now.made
+  }
+
+  /** What the gate is at work on, or an earlier one was when it was killed. */
+  get work(): Work | null {
+    return this.#now.work
+  }
+
+  working(lab: LabName): void {
+    this.#write({ ...this.#now, work: { lab, since: Date.now() / 1000 } })
+  }
+
+  idle(): void {
+    if (this.work !== null) this.#write({ ...this.#now, work: null })
   }
 
   pausing(containers: readonly string[]): void {

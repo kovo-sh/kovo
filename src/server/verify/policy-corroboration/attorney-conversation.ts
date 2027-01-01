@@ -15,6 +15,7 @@ import {
   type ReviewLimitEnd,
 } from './host-review-fault.ts'
 import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-evidence-followup.ts'
+import type { OmittedExchangeId } from './omitted-exchange-tools.ts'
 import {
   disclaimerAfterCheck,
   disclaimerClaimOf,
@@ -23,9 +24,10 @@ import {
   type DisclaimerClaim,
   type HeldDisclaimer,
 } from './policy-disclaimer-claim.ts'
+import { ceilingCorrectionOf, checkPrivilegeCeilingClaim } from './privilege-ceiling-check.ts'
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans, verifyPolicyDisclaimerSpans } from './span-attestor.ts'
-import type { SpanClaimOutcome } from './span-claim-check.ts'
+import { withRetrievedExchanges, type SpanClaimOutcome } from './span-claim-check.ts'
 import {
   checkPolicyDisclaimer,
   checkSpanClaims,
@@ -51,21 +53,36 @@ export interface ReviewTally {
   readonly retried: () => void
 }
 
-export type Adjudication = AdjudicatedOutcome | ReviewLimitEnd | HostReviewFault
+export type Adjudication =
+  | Exclude<AdjudicatedOutcome, { kind: 'replied' }>
+  | (Extract<AdjudicatedOutcome, { kind: 'replied' }> & {
+      /** The omitted exchanges the conversation had read when it gave this verdict: its check was shown them too. */
+      readonly retrievedExchangeIds: readonly OmittedExchangeId[]
+    })
+  | ReviewLimitEnd
+  | HostReviewFault
 
 /** What one review keeps across its conversations: the policy text its acquittals answer for. */
 interface ReviewMemory {
   disclaimer: HeldDisclaimer
 }
 
+/** One verdict call, and what its reviewer had read of the exchanges its case file leaves out. */
+interface Submission {
+  readonly args: unknown
+  readonly retrievedExchangeIds: readonly OmittedExchangeId[]
+}
+
 /**
  * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
- * requires; the check is asked only about a conviction nothing else refuses, or an acquittal that rests on policy text.
+ * requires; the check is asked only about a conviction nothing else refuses, or an acquittal that rests on policy text or
+ * answers for an observed increase in access. One that needs both is asked about its text first: refused text stays refused,
+ * so its ceiling is checked only once the text holds.
  */
 async function assess(
   pass: ConversationPass,
-  { brief, review, packetSha256, leadId }: BriefedCase,
-  args: unknown,
+  { brief, review: shownReview, packetSha256, leadId }: BriefedCase,
+  { args, retrievedExchangeIds }: Submission,
   count: CountSpanClaim,
   memory: ReviewMemory,
 ): Promise<Adjudication> {
@@ -83,13 +100,16 @@ async function assess(
       return assertNever(parse, 'SubmitVerdictDecode')
   }
   const { reply } = parse
+  const probe = withRetrievedExchanges(shownReview.probe, brief, retrievedExchangeIds)
+  const review = { ...shownReview, probe }
   const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
-  const outcome = { kind: 'replied', reply, checks } as const
+  const outcome = { kind: 'replied', reply, checks, retrievedExchangeIds } as const
   const { liveness, repo } = pass
   const policyChecks = verifyPolicyDisclaimerSpans(liveness, repo, reply.policyDisclaimerCitations)
   pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks, policyChecks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
+  const ceilingOf = () => checkPrivilegeCeilingClaim(pass, { packet, review, reply, checks })
   let spanClaim: SpanClaimOutcome
   if (argued.kind === 'convicted') {
     spanClaim = await checkSpanClaims(pass, { packet, review, reply, verified: argued.spans })
@@ -101,7 +121,13 @@ async function assess(
     switch (disclaimed.kind) {
       case 'none':
         // The mint reports this same gap first, so no check ran and there is no report to read.
-        return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
+        if (
+          argued.reason !== 'label_intentionally_open' ||
+          brief.acquittalObligation !== 'privilege_ceiling'
+        )
+          return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
+        spanClaim = await ceilingOf()
+        break
       case 'held': {
         memory.disclaimer = disclaimed.held
         const { finding, policyDisclaimerCitations } = disclaimed.held
@@ -113,7 +139,21 @@ async function assess(
       }
       case 'to_check': {
         const claim = { packet, review, reply, checks, policySpans: disclaimed.spans }
-        spanClaim = await checkPolicyDisclaimer(pass, claim)
+        const text = await checkPolicyDisclaimer(pass, claim)
+        spanClaim = text
+        if (
+          text.kind === 'host_fault' ||
+          text.kind === 'wall_exhausted' ||
+          text.kind === 'not_paid'
+        )
+          break
+        memory.disclaimer = disclaimerAfterCheck(reply, text)
+        if (memory.disclaimer.kind !== 'none' || brief.acquittalObligation !== 'privilege_ceiling')
+          break
+        count(text)
+        const ceiling = await ceilingOf()
+        // Both hold: the one finding the mint reads carries the text's quote and the ceiling.
+        spanClaim = ceiling.kind === 'consistent' ? { ...text, ...ceiling } : ceiling
         break
       }
       default:
@@ -130,7 +170,6 @@ async function assess(
     case 'not_established':
     case 'decode_failed':
       count(spanClaim)
-      if (argued.kind === 'gap') memory.disclaimer = disclaimerAfterCheck(reply, spanClaim)
       return { ...outcome, spanClaim }
     default:
       return assertNever(spanClaim, 'SpanClaimOutcome')
@@ -139,13 +178,13 @@ async function assess(
 
 /** One submission assessed inside a conversation. */
 interface Assessed {
-  readonly args: string
+  readonly submission: string
   readonly end: Adjudication
 }
 
 /**
- * Where one conversation stands. `open`: the submissions assessed so far, in order, and which of its two corrections it has
- * used; each is given once, in either order. `refuted`: the check withheld a conviction for good, and nothing submitted
+ * Where one conversation stands. `open`: the submissions assessed so far, in order, and which of its corrections it has
+ * used (`ceilingAsked`: an acquittal was told its cited lines set no ceiling); each is given once, in either order. `refuted`: the check withheld a conviction for good, and nothing submitted
  * later replaces it.
  */
 type Conversation =
@@ -154,23 +193,26 @@ type Conversation =
       readonly assessed: readonly Assessed[]
       readonly sentBack: boolean
       readonly clarified: boolean
+      readonly ceilingAsked: boolean
     }
   | { readonly kind: 'refuted'; readonly end: Adjudication }
 
+/** A verdict repeated after a further exchange was read is another submission: its check has more to read. */
+const keyOf = ({ args, retrievedExchangeIds }: Submission): string =>
+  JSON.stringify([args, retrievedExchangeIds])
+
 /** What the same call already settled in this conversation. */
-const endOf = (assessed: readonly Assessed[], args: unknown): Adjudication | undefined => {
-  const text = JSON.stringify(args)
-  return assessed.find(a => a.args === text)?.end
-}
+const endOf = (assessed: readonly Assessed[], submission: Submission): Adjudication | undefined =>
+  assessed.find(a => a.submission === keyOf(submission))?.end
 
 /**
  * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction with a claim
  * the check contradicted or found not established goes back once with the exact finding, and the call that follows is
  * assessed whole, from scratch. A second such finding settles the conversation whatever follows. A reviewer that
- * repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
+ * repeats an assessed call with nothing more read, or ends without another, keeps what that call settled: the same claims are never checked
  * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, also
  * after a conviction was sent back, whatever the finding. An acquittal whose policy text does not hold goes back too
- * (`policy-disclaimer-claim.ts`).
+ * (`policy-disclaimer-claim.ts`), and so does, once, one whose cited lines set no ceiling on an observed increase in access.
  */
 async function converse(
   pass: ConversationPass,
@@ -178,10 +220,15 @@ async function converse(
   tally: ReviewTally,
   memory: ReviewMemory,
 ): Promise<Adjudication> {
-  let state: Conversation = { kind: 'open', assessed: [], sentBack: false, clarified: false }
+  let state: Conversation = {
+    ...{ kind: 'open', assessed: [] },
+    ...{ sentBack: false, clarified: false, ceilingAsked: false },
+  }
+  const read = new Set<OmittedExchangeId>()
+  const submissionOf = (args: unknown): Submission => ({ args, retrievedExchangeIds: [...read] })
   /** Moves the conversation on by one assessed submission; it reads the state only after the check has ended. */
   const correctionAfter = (
-    args: unknown,
+    submission: Submission,
     before: HeldDisclaimer,
     end: Adjudication,
   ): string | null => {
@@ -193,12 +240,19 @@ async function converse(
       default:
         return assertNever(state, 'Conversation')
     }
-    const open = { ...state, assessed: [...state.assessed, { args: JSON.stringify(args), end }] }
+    const open = { ...state, assessed: [...state.assessed, { submission: keyOf(submission), end }] }
     state = open
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
-    if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
-      return disclaimerCorrectionOf(before, memory.disclaimer)
+    if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') {
+      // While policy text is held, the finding is about that text, never about a ceiling.
+      if (memory.disclaimer.kind !== 'none')
+        return disclaimerCorrectionOf(before, memory.disclaimer)
+      const refused = spanClaim.kind === 'contradicted' || spanClaim.kind === 'not_established'
+      if (!refused || open.ceilingAsked) return null
+      state = { ...open, ceilingAsked: true }
+      return ceilingCorrectionOf(spanClaim.detail)
+    }
     switch (spanClaim.kind) {
       case 'contradicted':
       case 'not_established':
@@ -223,9 +277,11 @@ async function converse(
     return MISSING_FACT_QUESTION
   }
   const correctionOf: VerdictCorrection = async args => {
-    if (state.kind === 'refuted' || endOf(state.assessed, args) !== undefined) return null
+    const submission = submissionOf(args)
+    if (state.kind === 'refuted' || endOf(state.assessed, submission) !== undefined) return null
     const before = memory.disclaimer
-    return correctionAfter(args, before, await assess(pass, sealed, args, tally.checked, memory))
+    const end = await assess(pass, sealed, submission, tally.checked, memory)
+    return correctionAfter(submission, before, end)
   }
   /** What a conversation that reached no limit settles with. */
   const settledBy = async (
@@ -234,18 +290,24 @@ async function converse(
     switch (state.kind) {
       case 'refuted':
         return state.end
-      case 'open':
-        return last.kind === 'no_verdict'
-          ? (state.assessed.at(-1)?.end ?? { kind: 'failed', detail: last.detail })
-          : (endOf(state.assessed, last.args) ??
-              (await assess(pass, sealed, last.args, tally.checked, memory)))
+      case 'open': {
+        if (last.kind === 'no_verdict')
+          return state.assessed.at(-1)?.end ?? { kind: 'failed', detail: last.detail }
+        const submission = submissionOf(last.args)
+        return (
+          endOf(state.assessed, submission) ??
+          (await assess(pass, sealed, submission, tally.checked, memory))
+        )
+      }
       default:
         return assertNever(state, 'Conversation')
     }
   }
   let invocation: AttorneyInvocation
   try {
-    invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
+    invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf, id =>
+      read.add(id),
+    )
   } catch (err) {
     pass.timeline.threw(sealed, err)
     return hostReviewFaultOf('attorney', err)

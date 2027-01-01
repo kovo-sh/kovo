@@ -157,7 +157,7 @@ test('--key-prompt is refused together with --key-stdin or --skip-model-key', as
   assert.equal(skip.envelope?.status, 'usage')
 })
 
-test('the remote envelope leads with the keys page and the key-prompt line, with the Windows path on win32', () => {
+test('the answer that asks for a typed key leads with the keys page and the key-prompt line, with the Windows path on win32', () => {
   for (const [platform, command] of [
     ['linux', '~/.kovo/bin/kovo setup --key-prompt'],
     ['win32', '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt'],
@@ -173,7 +173,7 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
     assert.ok(steps.split('\n').includes(`  ${command}`), steps)
     assert.match(steps, /Your agent notices when it is done\. Fallback: .*OPENROUTER_API_KEY/)
     const outcome = recovery.modelOutcome(
-      { kind: 'remote', reason: steps, action: steps, command },
+      { kind: 'key_line', remote: true, reason: steps, action: steps, command },
       null,
     )
     assert.equal(outcome.fixes[0].command, command)

@@ -5,8 +5,7 @@
  * handle, under that exchange's persona) and the run's auth custody (`HostFactLog.authCustody()`: digests of the vault
  * custody identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self), handed over
  * only when one of them exactly matches an identity value the self-read carries. C80: a call
- * reaches it only through the registry's explicit `identity_binding` mode (or its `identity_binding` /
- * `password_recovery` route aliases), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
+ * reaches it only through the registry's explicit `identity_binding` mode (or its route alias of that name), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
  * round; a mode-selected round without a canary minted by another persona than the self-read's fails closed.
  * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures`
  * `oidc` plane) and counts a captured read as `coding_prove.identity_binding.idp_issuance.<label>`; a run with no
@@ -47,10 +46,12 @@ import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
  * self-read (`afterRead`) return the owner's canary.
  */
 export const IDENTITY_BINDING_MODE = 'identity_binding'
-/** Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). */
+/**
+ * Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). A
+ * password recovery binds no identity to its sender: it hands over an account (`prove-auth-jar-takeover.ts`).
+ */
 export const IDENTITY_BINDING_ORACLE_NAMES: readonly string[] = Object.freeze([
   IDENTITY_BINDING_MODE,
-  'password_recovery',
 ])
 
 /**

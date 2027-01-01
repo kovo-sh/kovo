@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
@@ -497,7 +498,7 @@ describe('write-side guard basis', () => {
   const READ = offerOf(LABELS, {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
-    authorityRaised: false,
+    acquittalObligation: 'operation_grant',
     conflictingDenials: [],
   })
   const reasonOf = (args: object, offer = WRITE): string => {
@@ -562,6 +563,7 @@ describe('write-side guard basis', () => {
       system: '',
       caseFile: '',
       priorBodies: [],
+      ...NOTHING_OMITTED,
       verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
       ...WRITE,
     }

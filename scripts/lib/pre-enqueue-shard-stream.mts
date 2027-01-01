@@ -40,6 +40,8 @@ interface StreamedHead {
   readonly main: string
   readonly head: readonly string[]
   readonly token: string
+  /** One receipt line per finished list as well (fast-test-batch-receipts.mts). */
+  readonly batchReceipts: boolean
 }
 
 export const INCONCLUSIVE_TAG = 'PRE_ENQUEUE_INCONCLUSIVE '
@@ -111,12 +113,12 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
 
 /** The one runner child. It stays in this shard's process group, so a cancelled remote gate takes it down too. */
 async function runStreamedRunner(
-  { main, head, token }: StreamedHead,
+  { main, head, token, batchReceipts }: StreamedHead,
   io: ShardIo,
 ): Promise<{ readonly exit: ChildExit; readonly stdout: string; readonly diagnostics: string }> {
   // A parent `node --test` context would make the suites report into it (exit 0) instead of failing.
   const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(io.env)
-  const child = spawn('bash', streamRunnerArgs(io.cwd, head, token), {
+  const child = spawn('bash', streamRunnerArgs(io.cwd, head, token, batchReceipts), {
     cwd: io.cwd,
     env: { ...env, KOVO_AFFECTED_BASE: main },
     stdio: ['ignore', 'pipe', 'pipe'],

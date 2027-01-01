@@ -167,7 +167,7 @@ function formValuesOf(f: KisFact): Pick<Presented, 'values' | 'files'> | null {
     const parsed = parseJsonSafe(value)
     const scalars = parsed.ok ? jsonScalarsOf(parsed.value) : []
     if (scalars === null) return null
-    values.push(...scalars)
+    for (const scalar of scalars) values.push(scalar)
   }
   return {
     values: new Set([...form.fields, ...values]),
@@ -236,7 +236,7 @@ const presentedBesidePathOf = perFact((f): Presented | null => {
     const plane = hostFilled.has(name.trim().toLowerCase())
       ? 'vault_auth_header'
       : 'request_non_vault'
-    headers[plane].push(...headerValuesOf(String(value)))
+    for (const shown of headerValuesOf(String(value))) headers[plane].push(shown)
   }
   const query = queryValuesOf(f)
   // The decoded arguments repeat the query: such a leaf is read as the query value it is.

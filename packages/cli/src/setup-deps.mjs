@@ -7,7 +7,7 @@ import { stopLabJob } from './lab-lock.mjs'
 import { restLab } from './lab-stop.mjs'
 import { crlfScripts } from './line-endings.mjs'
 import { askLabVendors } from './lab-vendors.mjs'
-import { prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
+import { prepareOpenRouter, promptOpenRouterKey, readHiddenLine, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
   readStagedModel,
@@ -149,6 +149,7 @@ export const setupDeps = {
   stopSignInListener,
   recordListenerFailure,
   promptKey: place => promptOpenRouterKey({ input: process.stdin, output: process.stderr, place }),
+  promptCode: signal => readHiddenLine({ input: process.stdin, output: process.stderr, prompt: 'Code (stays hidden): ', signal }),
   allowWslUp,
   wslNews,
   appDriveNote,

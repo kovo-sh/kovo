@@ -7,6 +7,7 @@
  * Everything is read off the capsule's own facts (the round, and the run's earlier exchanges beside it). Nothing is sent.
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { erasedRoute } from '../../core/url/route-shape.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { isSessionUnattested } from '../../kernel/fact-graph/types.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
@@ -34,6 +35,13 @@ export interface RecordedRefusal {
   readonly path: string
   readonly servedTo: string
   readonly servedStatus: number
+}
+
+/** A refused read that bears on the probe, and the same read as another persona was served it. */
+interface EligibleRefusal {
+  readonly refused: KisFact
+  readonly served: KisFact
+  readonly servedTo: string
 }
 
 /** A signed-in read answered `403` / `404`. A hop whose session the broker doubts refuses nobody. */
@@ -81,10 +89,26 @@ const namesStating = (f: KisFact, id: string): Set<string> =>
     ),
   )
 
+/** The read addresses one record (`/items/42`), not a collection or a page (`/items`, `/items?workspace=3`). */
+const isEntryRead = (f: KisFact): boolean => erasedRoute(routeOf(f)).endsWith('/{id}')
+
+const isUnder = (inner: KisFact, outer: KisFact): boolean =>
+  pathnameOf(inner).startsWith(`${pathnameOf(outer)}/`)
+
+/**
+ * The refusal closest to the disclosed record: one of an entry before one of a collection, and of two nested ones the
+ * inner (`/workspaces/3/items/42` before `/workspaces/3`). Recorded order decides the rest.
+ */
+function closestOf(eligible: readonly EligibleRefusal[]): EligibleRefusal | null {
+  const entries = eligible.filter(e => isEntryRead(e.refused))
+  const pool = entries.length > 0 ? entries : eligible
+  return pool.find(e => !pool.some(other => isUnder(other.refused, e.refused))) ?? null
+}
+
 const landed = (f: KisFact): boolean =>
   !decodedRequestOf(f).isReadOperation && statusMayHaveLanded(f.status)
 
-/** Reads the capsule's best recorded refusal; `null`: the run recorded none that bears on the probe. */
+/** Reads the recorded refusal closest to the disclosed record ({@link closestOf}); `null`: the run recorded none that bears on the probe. */
 export function recordedRefusalOf(snapshot: KernelInputSnapshotV1): RecordedRefusal | null {
   const probe = personaProbeOf(snapshot)
   if (probe === null) return null
@@ -144,29 +168,33 @@ export function recordedRefusalOf(snapshot: KernelInputSnapshotV1): RecordedRefu
     })
   }
 
-  for (const refused of refusals) {
+  const eligibleOf = (refused: KisFact): EligibleRefusal[] => {
     const same = facts.filter(
       s => isSameRequest(s, refused) && outcomeIsOk(foldStatus(s.status)) && s !== refused,
     )
     // Served to the actor too, at any time: the refusal was a passing one.
-    if (same.some(s => s.actorPersona === probe.actorPersona)) continue
+    if (same.some(s => s.actorPersona === probe.actorPersona)) return []
     const object = objectOf(refused)
-    if (!sharesState(refused, object)) continue
+    if (!sharesState(refused, object)) return []
     for (const served of same) {
       const { actorPersona: servedTo } = served
       if (servedTo === null || isAnonymousKisFact(snapshot, served)) continue
       if (!isComparable(refused, served) || !isSettledBetween(refused, served)) continue
-      if (!bearsOnProbe(refused, object, served)) continue
-      return {
-        refusedExchangeId: refused.exchangeId,
-        actor: probe.actorPersona,
-        status: refused.status,
-        method: refused.method,
-        path: targetOf(refused),
-        servedTo,
-        servedStatus: served.status,
-      }
+      if (bearsOnProbe(refused, object, served)) return [{ refused, served, servedTo }]
     }
+    return []
   }
-  return null
+
+  const closest = closestOf(refusals.flatMap(eligibleOf))
+  if (closest === null) return null
+  const { refused, served, servedTo } = closest
+  return {
+    refusedExchangeId: refused.exchangeId,
+    actor: probe.actorPersona,
+    status: refused.status,
+    method: refused.method,
+    path: targetOf(refused),
+    servedTo,
+    servedStatus: served.status,
+  }
 }

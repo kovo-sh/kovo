@@ -7,9 +7,11 @@
 
 ## Remote machine (SSH) key
 
-- [openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, and the agent notices. «then run this in your own terminal (not through the agent):» «It asks for the key without showing it and saves it to Kovo. » «Your agent notices when it is done.»
+- [openrouter-auth.mjs] A typed key: create it, run one line in their own terminal, and the agent notices. «then run this in your own terminal (not through the agent):» «It asks for the key without showing it and saves it to Kovo. » «Your agent notices when it is done.»
 - [openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «=<key> to your shell profile»
-- [openrouter-signin.mjs] A user who forwards the sign-in port can force the browser sign-in. «To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.»
+- [openrouter-signin.mjs] The link that shows a code: open it anywhere, paste the code; a key never goes into the chat. «Open this link on any device, sign in or sign up, and approve Kovo: » «copy it and paste it here. The code may go into the chat; a key never may. »
+- [signin-code.mjs] A key in place of a code is not used, and the user should delete it. «Kovo does not use keys from the chat, and sent it nowhere. » «others may have read it.»
+- [cli.mjs] A user who forwards the sign-in port can force the other link. «when you forward the sign-in port yourself»
 
 ## Step 2: setup loop
 

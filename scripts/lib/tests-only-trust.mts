@@ -3,8 +3,8 @@
  *
  * A tests-only machine may also run the CI jobs of a public repository, so code nobody here controls runs on it. Its
  * word counts for two things:
- *   - test files, in the pre-queue check and in a merge gate: a file whose every case it says ran and passed
- *     (tests-only-failures.mts `openFiles`) is not run again;
+ *   - test files, in the pre-queue check and in a merge gate: a file whose every case it says ran and passed,
+ *     but for those the same file content skips on Linux too (tests-only-failures.mts `openFiles`), is not run again;
  *   - the checks step of a pre-queue check (type check and static checks, pre-enqueue-mac-checks.mts): its pass counts,
  *     and its red counts once a second machine finds the same. With that pass its plan stands too, as far as
  *     `planRefusal` can check it: no worker selects again. The merge gate trusts neither: it runs its own type check,

@@ -10,57 +10,26 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a host-owned fixture.
  */
-import { randomUUID } from 'node:crypto'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
 import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
   createV9BrokerTransport,
-  type V9EgressCtx,
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
-
-const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
-const { id: brokerProjectId } = brokerStore.createProject({
-  requestId: randomUUID(),
-  name: 'Page bundles',
-  seeds: ['https://app-a.example'],
-  environment: 'public',
-})
-/** Real run row: the broker's custody events key on the run id (`events.run_id` foreign key). */
-const { id: RUN_ID } = brokerStore.createRun({
-  ...{
-    requestId: randomUUID(),
-    projectId: brokerProjectId,
-    goal: 'page bundles',
-    sourceMode: 'public',
-  },
-  ...{ capabilityTier: 3, budgetUsd: 5, budgetRequests: 1_000, maxRpsPerOrigin: 300 },
-  ...{ workerConcurrency: 1, workerMaxTurns: 1 },
-})
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -133,70 +102,23 @@ interface RuntimeUnderTest {
 }
 
 /** The live seam over a real `RequestBroker` (the production `createV9BrokerTransport` egress). */
-function seamRuntime(): RuntimeUnderTest {
-  const persona = {
-    id: 'persona-principal_a',
-    handle: 'principal_a',
-    roleLabel: 'member',
-    privilege: 'member',
-    tenantRef: 'tenant-a',
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: TOKEN.slice('Bearer '.length),
-    canaryMarkers: [],
-  } as unknown as ResolvedPersona
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([['principal_a', persona]]),
-  }
-  let n = 0
-  // The run's ONE host fact log: the transport records into it and the prove host reads it.
-  const factLog = new HostFactLog()
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: RUN_ID, scopeRevision: 1 },
-    assignmentId: 'asg-page-bundles',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 120_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+function seamRuntime(t: TestContext): RuntimeUnderTest {
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 300 },
+    personas: [
+      {
+        ...{ handle: 'principal_a', roleLabel: 'member', tenantRef: 'tenant-a' },
+        ...{ authKind: 'bearer', secret: TOKEN.slice('Bearer '.length) },
+      },
+    ],
+  })
+  const egress = realEgressContext(run)
   const transport = createV9BrokerTransport(egress)
   const sent: EngineHttpRequest[] = []
   const dir = mkdtempSync(join(tmpdir(), 'page-bundles-'))
   dirs.push(dir)
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    storage: {
-      event: () => {},
-      listEndpoints: () => [],
-      run: (id: string) => ({ id, approvedPersonaIds: ['principal_a'], budgetUsd: 5, spentUsd: 0 }),
-    },
-    frontierStore: NO_FRONTIER_STORE,
+  const seam = createTestExecutionSeam({
+    storage: run.stored.store,
     v9Transport: (req: V9EngineHttpRequest) => {
       sent.push(req)
       return transport(req)
@@ -214,15 +136,11 @@ function seamRuntime(): RuntimeUnderTest {
     ],
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog,
-      personas: new Map([['principal_a', {}]]),
-      hostBreaker: { check: () => ({ quarantined: false }) },
-      closeWorkerShellPool: async () => {},
+      ...{ factLog: egress.factLog, personas: run.personas, hostBreaker: egress.breaker },
     },
     transcript: { directory: dir, sessionId: 'session-page-bundles' },
-    getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),
-  } as unknown as V9Option7ExecutionSeam
-  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: RUN_ID })
+  })
+  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: run.run.id })
   return { runtime: bridge.runtime, sent, close: async () => void (await bridge.close()) }
 }
 
@@ -235,15 +153,15 @@ const DISCOVERY_SCRIPT = `
   return { anon: anon.status, anonTruncated: anon.bodyTruncated, found, viaRegex }
 `
 
-const RUNTIMES: readonly [string, () => RuntimeUnderTest][] = [
+const RUNTIMES: readonly [string, (t: TestContext) => RuntimeUnderTest][] = [
   ['live seam (RequestBroker + createV9BrokerTransport)', seamRuntime],
 ]
 
 for (const [label, make] of RUNTIMES) {
   describe(`kovo.fetchPageBundles omitted-from-phase-0 discovery: ${label}`, () => {
-    test('resolves the unmapped page, its lazy chunk marker near byte 400K, and never leaves the origin', async () => {
+    test('resolves the unmapped page, its lazy chunk marker near byte 400K, and never leaves the origin', async t => {
       hits.length = 0
-      const rt = make()
+      const rt = make(t)
       const started = Date.now()
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
@@ -320,8 +238,8 @@ for (const [label, make] of RUNTIMES) {
       }
     })
 
-    test('a regex finds the reference id; oversized bundles come back marked bodyTruncated', async () => {
-      const rt = make()
+    test('a regex finds the reference id; oversized bundles come back marked bodyTruncated', async t => {
+      const rt = make(t)
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
           script: `
@@ -349,8 +267,8 @@ for (const [label, make] of RUNTIMES) {
       }
     })
 
-    test('misuse fails closed with the usage signature', async () => {
-      const rt = make()
+    test('misuse fails closed with the usage signature', async t => {
+      const rt = make(t)
       try {
         const out = await rt.runtime.kernel.runExploreScript!({
           script: `return kovo.fetchPageBundles('principal_a', '${PAGE}', { match: 42 })`,

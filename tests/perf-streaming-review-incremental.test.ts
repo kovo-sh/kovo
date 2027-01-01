@@ -431,7 +431,9 @@ test('5. settling by operation equals settling all at once, down to the briefs',
   assert.ok(whole.duplicates.length > 0, 'some leads fold')
   assert.ok(whole.leads.length > 1)
 
-  const steps = reviewChoicesByOperation(session, facts, open, HEAD_SHA)
+  const steps = reviewChoicesByOperation(session, facts, open, HEAD_SHA, (_lead, error) => {
+    throw error
+  })
   let turns = 0
   let step = steps.next()
   for (; step.done !== true; step = steps.next()) turns += 1

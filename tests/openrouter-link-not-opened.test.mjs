@@ -199,14 +199,14 @@ test('without an agent, the window and the terminal print the explanation and th
   assert.deepEqual(seen.opened, [])
 })
 
-test('a remote session keeps its own way: no listener, no link, the key prompt line', async t => {
+test('a remote session gets the link and brings a code back; nothing is opened', async t => {
   const h = harness(t)
   const seen = signIn(h)
   const out = await h.cli(['setup', '--json'], { env: { SSH_TTY: '/dev/pts/1' } })
-  assert.equal(out.data.remote, true)
-  assert.equal(out.data.signInUrl, null)
-  assert.match(out.envelope.remediation[0].command, /setup --key-prompt/)
-  assert.deepEqual(seen, { opened: [], links: 0 })
+  assert.equal(out.data.signInUrl, link(1))
+  assertExplains(out.data.message, link(1))
+  assert.match(out.data.message, /shows a code: copy it and paste it here/)
+  assert.deepEqual(seen, { opened: [], links: 1 })
 })
 
 test('skipping the key goes on without a sign-in', async t => {

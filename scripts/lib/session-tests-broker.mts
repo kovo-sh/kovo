@@ -1,0 +1,416 @@
+/**
+ * The coordinator's half of "a coding session's test files run on a free tests-only machine" (session: session-tests-run.mts).
+ *
+ * Dispatcher (`serveSessionTests`): follow the job logs, where `worker-exec` announces the requests of its session, and run
+ * each request in a process of its own (this file as a CLI). That process gets the request on its stdin, and the pipe stays
+ * open for as long as the request counts: it ends when the session withdraws the request, the job ends, or the dispatcher
+ * dies. Nobody waits for the process, and its faults are one line in the dispatch log: the job never notices.
+ *
+ * Run (`serveRequest`):
+ *   1. fetch the snapshot commit from the worker's worktree into a ref of its own, deleted at the end;
+ *   2. lease one tests-only machine, once no merge gate and no pre-queue check waits for one (`machinesWanted`);
+ *   3. run the files there as the pre-queue check's test-only shard (tests-only-gate.mts `runOnMachine`), one batch of as
+ *      many files as the machine has free cores after the other, last file first: the session starts with the first one.
+ *      When a gate or a check waits by the next batch, the rest goes back to the session;
+ *   4. tell the session what `openFiles` proves, and what it does not: of each batch as soon as it is done, by its own
+ *      receipt, and at the end of the files no such receipt settled. A file gets one verdict, the first.
+ *
+ * Trust: the machine gets what a pre-queue shard gets, a commit and a file list, and its text passes `untrustedText` and
+ * `quoteUntrusted` before a word of it reaches the session. The job log is a worker's word, so a request names its node
+ * only, and the ssh host is the one of our own registry.
+ */
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
+import type { Socket } from 'node:net'
+import { isAbsolute, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { StringDecoder } from 'node:string_decoder'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
+import { parseShardTestList } from './gate-batch-dispatch.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { execFilePromise, sshConnectArgs } from './pool-remote-run.mts'
+import { SSH_KEEPALIVE_OPTS } from './pool-remote-ship.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
+import { preEnqueuePoolLibs } from './pre-enqueue-shard-run.mts'
+import { spawnShardProcess } from './remote-sharded-gate.mts'
+import {
+  type AnswerLine,
+  answerPath,
+  parseSessionTestsNotice,
+  requestPath,
+  type SessionTestsNotice,
+  type SessionTestsRequest,
+} from './session-tests-run.mts'
+import { shellQuote } from './shell-quote.mts'
+import {
+  machinesWanted,
+  openTestsOnlySide,
+  runOnMachine,
+  type TestsOnlyNode,
+  type TestsOnlySide,
+} from './tests-only-gate.mts'
+import type { OpenFile } from './tests-only-failures.mts'
+import { findJobLog } from './worker-inbox.mts'
+
+const CLI = fileURLToPath(import.meta.url)
+type Env = NodeJS.ProcessEnv
+type Say = (line: string) => void
+const errText = (err: unknown) => String((err as Error)?.message ?? err).split('\n')[0]
+
+/** What the run's process reads from its stdin. */
+interface BrokerJob {
+  readonly repo: string
+  /** ssh host of the worker; null: the worktree is on this node. */
+  readonly host: string | null
+  readonly worktree: string
+  readonly request: SessionTestsRequest
+}
+
+// --- the dispatcher -------------------------------------------------------------------------------------------
+
+const LOG_POLL_MS = 250
+/** A job log appears once the job is placed, long before its session can ask for anything. */
+const LOG_LOOK_MS = 2_000
+
+interface Tail {
+  readonly stream: string
+  /** The newest log of this stream before this run. */
+  readonly old: string | null
+  path: string | null
+  offset: number
+  partial: string
+  readonly decoder: StringDecoder
+}
+
+function newLines(t: Tail): string[] {
+  if (t.path === null) return []
+  const fd = openSync(t.path, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(0, fstatSync(fd).size - t.offset))
+    const got = readSync(fd, buf, 0, buf.length, t.offset)
+    t.offset += got
+    const lines = (t.partial + t.decoder.write(buf.subarray(0, got))).split('\n')
+    t.partial = lines.pop() ?? ''
+    return lines
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Serve the test requests of the sessions of `streams` until the returned stop. Never throws. */
+export function serveSessionTests(o: {
+  readonly streams: readonly string[]
+  readonly jobLogDir: string
+  readonly repo: string
+  readonly env: Env
+  /** The ssh host of a pool node; null: no such node. */
+  readonly hostOf: (node: string) => string | null
+  readonly say: Say
+}): () => void {
+  /** Requests -> what ends their run. */
+  const runs = new Map<string, () => void>()
+  const fault = (stream: string, err: unknown) =>
+    o.say(
+      `[kovo-dispatch] SESSION_TESTS_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`,
+    )
+
+  const start = (n: Extract<SessionTestsNotice, { state: 'asked' }>, logPath: string) => {
+    const { request, worktree, stream } = n
+    if (runs.has(request.id)) return
+    const host = n.node === 'local' ? null : o.hostOf(n.node)
+    if (host === null && n.node !== 'local') throw new Error(`no pool node ${n.node}`)
+    if (!isAbsolute(worktree)) throw new Error(`worktree ${worktree} is no absolute path`)
+    const log = openSync(`${logPath}.session-tests`, 'a', 0o600)
+    try {
+      const child = spawn(process.execPath, [CLI], {
+        cwd: o.repo,
+        env: withPlacementLane(o.env, 'low'),
+        stdio: ['pipe', log, log],
+      })
+      const stdin = child.stdin as Socket
+      child.on('error', err => fault(stream, err))
+      stdin.on('error', () => {}) // it ended first: its exit says why
+      child.on('exit', code => {
+        if (code !== 0) fault(stream, `run of request ${request.id} exited ${code}`)
+      })
+      const job: BrokerJob = { repo: o.repo, host, worktree, request }
+      stdin.write(`${JSON.stringify(job)}\n`)
+      child.unref()
+      stdin.unref()
+      runs.set(request.id, () => stdin.end())
+    } finally {
+      closeSync(log)
+    }
+    o.say(
+      `[kovo-dispatch] SESSION_TESTS job=${stream} id=${request.id} files=${request.files.length}`,
+    )
+  }
+  const follow = (t: Tail) => {
+    for (const line of newLines(t)) {
+      const n = parseSessionTestsNotice(line)
+      if (n?.stream !== t.stream) continue
+      if (n.state === 'over') runs.get(n.id)?.()
+      else start(n, t.path as string)
+    }
+  }
+
+  const tails: Tail[] = []
+  const guarded = (stream: string, run: () => void) => {
+    try {
+      run()
+    } catch (err) {
+      fault(stream, err)
+    }
+  }
+  const find = (stream: string) => findJobLog(o.jobLogDir, process.pid, stream)
+  for (const stream of o.streams)
+    guarded(stream, () =>
+      tails.push({
+        ...{ stream, old: find(stream), path: null, offset: 0, partial: '' },
+        decoder: new StringDecoder('utf8'),
+      }),
+    )
+  const look = setInterval(() => {
+    for (const t of tails)
+      if (t.path === null)
+        guarded(t.stream, () => {
+          const path = find(t.stream)
+          if (path !== t.old) t.path = path
+        })
+  }, LOG_LOOK_MS)
+  const read = setInterval(() => {
+    for (const t of tails) guarded(t.stream, () => follow(t))
+  }, LOG_POLL_MS)
+  look.unref()
+  read.unref()
+  return () => {
+    clearInterval(look)
+    clearInterval(read)
+    for (const end of runs.values()) end()
+  }
+}
+
+// --- one request ----------------------------------------------------------------------------------------------
+
+const SSH_CONNECT_MS = 15_000
+const REFS = 'refs/kovo/session-tests/'
+
+const sshBin = (env: Env) => env.KOVO_SSH_BIN || 'ssh'
+const sshOpts = [...sshConnectArgs(SSH_CONNECT_MS), ...SSH_KEEPALIVE_OPTS, '--']
+
+async function git(repo: string, args: readonly string[], env: Env): Promise<string> {
+  const r = await execFilePromise('git', ['-C', repo, ...args], { env })
+  if (r.code !== 0) throw new Error(`git ${args[0]}: ${r.stderr.trim() || r.error}`)
+  return r.stdout
+}
+
+/** Delete the refs of runs that were killed: their name starts with the pid of their process. */
+async function dropDeadRefs(repo: string, env: Env): Promise<void> {
+  const refs = await git(repo, ['for-each-ref', '--format=%(refname)', REFS], env)
+  for (const ref of refs.split('\n').filter(Boolean))
+    if (!legacyPidOnlyAlive(Number(ref.slice(REFS.length).split('-')[0])))
+      await git(repo, ['update-ref', '-d', ref], env)
+}
+
+/** Fetch the snapshot, which no ref of the worker's repo names, and its history into `ref`. */
+async function fetchSnapshot(job: BrokerJob, ref: string, env: Env): Promise<void> {
+  const { repo, host, worktree, request } = job
+  const ssh = [sshBin(env), ...sshOpts].map(shellQuote).join(' ')
+  await git(
+    repo,
+    [
+      ...['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance'],
+      '--no-recurse-submodules',
+      '--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack',
+      ...['--', host === null ? worktree : `${host}:${worktree}`, `${request.sha}:${ref}`],
+    ],
+    { ...env, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' }, // `simple`: git adds no option after our `--`
+  )
+  await git(repo, ['merge-base', '--is-ancestor', request.base, request.sha], env)
+}
+
+interface Answer {
+  say(line: AnswerLine): void
+  /** Settles when nothing more can be written. */
+  readonly closed: Promise<void>
+  end(): Promise<void>
+}
+
+/**
+ * The one write into the answer file, open for as long as the run lasts. The shell on the worker adds the last line itself
+ * once its input ends, so the session hears of the end also when this process, its ssh or this whole node is gone.
+ */
+function openAnswer(job: BrokerJob, env: Env): Answer {
+  const { host, worktree, request } = job
+  const [asked, answer] = [requestPath, answerPath].map(p => shellQuote(p(worktree, request.id)))
+  const script = `umask 077; [ -e ${asked} ] && { cat; printf '\\n{"kind":"end"}\\n'; } >> ${answer}`
+  const [cmd, args] =
+    host === null ? ['sh', ['-c', script]] : [sshBin(env), [...sshOpts, host, script]]
+  // Its own process group: a signal to this process must not cut the last line off.
+  const child = spawn(cmd, args, { env, detached: true, stdio: ['pipe', 'ignore', 'inherit'] })
+  child.stdin.on('error', () => {}) // the worker is gone: `closed` says so
+  const closed = new Promise<void>(resolve => {
+    child.once('error', () => resolve())
+    child.once('close', () => resolve())
+  })
+  return {
+    closed,
+    say: line => void child.stdin.write(`${JSON.stringify(line)}\n`),
+    end: () => (child.stdin.end(), closed),
+  }
+}
+
+/** One machine, as soon as one is free and nobody else waits for one; null: `stop` came first. */
+async function placeOne(
+  side: TestsOnlySide,
+  env: Env,
+  stop: AbortSignal,
+): Promise<TestsOnlyNode | null> {
+  const pollMs = (await preEnqueuePoolLibs()).placementTunables().pollSec * 1000
+  while (!stop.aborted) {
+    const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
+    if (node && !stop.aborted) return node
+    await node?.release()
+    await delay(pollMs, undefined, { signal: stop }).catch((err: unknown) => {
+      if (!stop.aborted) throw err
+    })
+  }
+  return null
+}
+
+async function runThere(
+  job: BrokerJob,
+  side: TestsOnlySide,
+  node: TestsOnlyNode,
+  files: readonly string[],
+  env: Env,
+  withdrawn: AbortSignal,
+  say: Say,
+): Promise<void> {
+  const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-session-tests-run-'))
+  const answer = openAnswer(job, env)
+  const gone = new AbortController()
+  void answer.closed.then(() => gone.abort())
+  const stop = AbortSignal.any([withdrawn, gone.signal])
+  const queue = [...files].reverse()
+  const batch = () => queue.splice(0, Math.max(1, Math.floor(node.capacity)))
+  const wanted = () => {
+    try {
+      return machinesWanted(env)
+    } catch (err) {
+      say(`the waiting gates and checks cannot be read (${errText(err)}): the machine goes back`)
+      return true
+    }
+  }
+  const back = () => {
+    if (queue.length > 0 && !stop.aborted) answer.say({ kind: 'back', files: queue.splice(0) })
+  }
+  const logPath = join(tmp, 'machine.log')
+  const t0 = performance.now()
+  const ms = () => Math.round(performance.now() - t0)
+  const told = new Set<string>()
+  let firstMs: number | null = null
+  const tell = (ran: readonly string[], open: readonly OpenFile[]) => {
+    if (stop.aborted) return // nobody waits for it: what was told stands, the rest gets no verdict
+    const fresh = ran.filter(f => !told.has(f))
+    for (const f of fresh) told.add(f)
+    const why = new Map(open.map(f => [f.file, `${f.why} on ${node.name}: ${f.reason}`]))
+    const proven = fresh.filter(f => !why.has(f))
+    const rest = fresh.flatMap(file => {
+      const reason = why.get(file)
+      return reason === undefined ? [] : [{ file, reason }]
+    })
+    if (proven.length > 0) answer.say({ kind: 'proven', files: proven })
+    if (rest.length > 0) answer.say({ kind: 'open', files: rest })
+    if (fresh.length > 0) firstMs ??= ms()
+  }
+  try {
+    answer.say({ kind: 'taken', node: node.name, files })
+    const { handed, open } = await runOnMachine({
+      ...{ side, node, head: batch(), logPath },
+      onList: tell,
+      token: `st-${randomBytes(6).toString('hex')}`,
+      more: () => {
+        if (queue.length > 0 && !stop.aborted && !wanted()) return batch()
+        back()
+        return null
+      },
+      spawn: argv => {
+        if (stop.aborted) throw new Error('the request was withdrawn')
+        const handle = spawnShardProcess(argv, logPath, { cwd: job.repo, env })
+        const cancel = () => handle.cancel()
+        stop.addEventListener('abort', cancel)
+        void handle.done.then(() => stop.removeEventListener('abort', cancel))
+        return handle
+      },
+    })
+    back() // the run ended before it asked for them
+    tell(handed, open)
+    say(
+      `node=${node.name} asked=${files.length} handed=${handed.length} open=${open.length} ` +
+        `first_ms=${firstMs ?? '-'} wall_ms=${ms()}`,
+    )
+  } finally {
+    await answer.end()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+async function serveRequest(job: BrokerJob, env: Env, stop: AbortSignal, say: Say): Promise<void> {
+  const { repo, request } = job
+  await dropDeadRefs(repo, env)
+  const ref = `${REFS}${process.pid}-${request.id}`
+  try {
+    await fetchSnapshot(job, ref, env)
+    const tests = request.files.filter(f => parseShardTestList(JSON.stringify([f])) !== null)
+    const range = { repo, baseSha: request.base, tipSha: request.sha, baseRef: 'main' }
+    const side = await openTestsOnlySide(range, { files: tests }, say)
+    const files = side ? tests.filter(side.may) : []
+    if (!side || files.length === 0) return say('no machine may run any of these files')
+    const node = await placeOne(side, env, stop)
+    if (!node) return say('withdrawn before a machine was free')
+    await runThere(job, side, node, files, env, stop, say)
+  } finally {
+    await git(repo, ['update-ref', '-d', ref], env)
+  }
+}
+
+async function main(): Promise<void> {
+  const say: Say = line => console.log(`[session-tests] ${line}`)
+  const over = new AbortController()
+  process.on('SIGTERM', () => over.abort())
+  process.on('SIGINT', () => over.abort())
+  const input = createInterface({ input: process.stdin })
+  input.once('close', () => over.abort())
+  const first = new Promise<string | null>(resolve => {
+    input.once('line', resolve)
+    input.once('close', () => resolve(null))
+  })
+  const text = await first
+  if (text === null) return
+  try {
+    await serveRequest(JSON.parse(text) as BrokerJob, process.env, over.signal, say)
+  } finally {
+    input.close()
+    process.stdin.destroy()
+  }
+}
+
+const invokedAs = process.argv[1]
+if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI)
+  main().catch((err: unknown) => {
+    console.error(`[session-tests] failed: ${errText(err)}`)
+    process.exitCode = 1
+  })

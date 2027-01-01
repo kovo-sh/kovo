@@ -13,6 +13,10 @@ import { assertNever } from '../../run-status.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import {
+  attestsPostRead,
+  type KisZeroMutationPostPlane,
+} from '../replay/kis-zero-mutation-post-codec.ts'
 import type { ProveRbacPersona } from './choreography/families/rbac.choreography.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { settlementPersonaOrder, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
@@ -137,6 +141,9 @@ export type ReadbackAdvice =
   | { readonly kind: 'recipe'; readonly text: string }
   | { readonly kind: 'none'; readonly reason: NoReadbackReason }
 
+/** The `POST` reads the host attested in the round whose probe is `probeId` (`zeroMutationPostPlaneOf`). */
+export type AttestedPostReads = (probeId: string) => KisZeroMutationPostPlane
+
 type Reader = Pick<ProveRbacPersona, 'id' | 'role' | 'tenant'>
 
 /**
@@ -202,20 +209,23 @@ const showsWrite = (
 
 /**
  * Whether a persona other than the prober read the written object before the write and again after it. A pair that
- * neither addresses the probe's own path nor shows the write is some other page read twice: it witnesses nothing.
+ * neither addresses the probe's own path nor shows the write is some other page read twice: it witnesses nothing. A `POST`
+ * the host attested is a read too, but one path may serve every operation of such an app, so it has to show the write.
  */
 const readAround = (
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
+  { zeroMutationPostReads = [] }: KisZeroMutationPostPlane,
 ): boolean => {
   const reads = exchanges.flatMap(ex => {
     if (!isAuthenticatedActor(ex) || ex.origin !== probe.origin) return []
     if (isSamePersona(ex.actorPersona, probe.actorPersona)) return []
     const { isReadOperation, transport } = decodedRequestOf(ex)
-    return isReadOperation ? [{ ex, transport }] : []
+    const isAttested = zeroMutationPostReads.some(read => attestsPostRead(read, ex))
+    return isReadOperation || isAttested ? [{ ex, transport, isReadOperation }] : []
   })
   return reads.some(
-    ({ ex: before, transport }) =>
+    ({ ex: before, transport, isReadOperation }) =>
       before.seq < probe.seq &&
       isHttp2xx(before.status) &&
       reads.some(
@@ -223,7 +233,8 @@ const readAround = (
           after.seq > probe.seq &&
           (isHttp2xx(after.status) || isGone(after.status)) &&
           isSameRead(before, after) &&
-          (readsProbedPath(before, probe, transport) || showsWrite(before, after, probe)),
+          ((isReadOperation && readsProbedPath(before, probe, transport)) ||
+            showsWrite(before, after, probe)),
       ),
   )
 }
@@ -244,10 +255,12 @@ export function readbackAdviceOf(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
   choice: ReaderChoice,
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
   if (!wasWriteAccepted(probe)) return { kind: 'none', reason: 'probe_unserved' }
   if (decodedRequestOf(probe).isReadOperation) return { kind: 'none', reason: 'read_operation' }
-  if (readAround(probe, exchanges)) return { kind: 'none', reason: 'readback_already_recorded' }
+  if (readAround(probe, exchanges, postReads(probe.exchangeId)))
+    return { kind: 'none', reason: 'readback_already_recorded' }
   if (choice.kind === 'none') return choice
   const { personas, relation } = choice
   const chosen = personas.find(p => wasServed(p, exchanges)) ?? personas[0]
@@ -273,11 +286,12 @@ export function readbackAdviceOf(
 /** The advice of the round's tagged probes: the first one a readback would still witness, else why the first has none. */
 function roundReadbackAdvice(
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
   readersOf: (probe: RecordedProveExchange) => ReaderChoice,
 ): ReadbackAdvice {
   const advices = exchanges
     .filter(e => e.roleTag === 'probe')
-    .map(probe => readbackAdviceOf(probe, exchanges, readersOf(probe)))
+    .map(probe => readbackAdviceOf(probe, exchanges, readersOf(probe), postReads))
   return (
     advices.find(a => a.kind === 'recipe') ?? advices[0] ?? { kind: 'none', reason: 'no_probe' }
   )
@@ -299,11 +313,12 @@ const readersOrNone = (
 export function rbacReadbackAdvice(
   deps: RbacPremiseQueryDeps,
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
   const order = settlementPersonaOrder(deps)
   const rankOf = (p: ProveRbacPersona): number => rankRole(declaredPersonaRole(p))
   const setups = exchanges.filter(e => e.roleTag === 'victimSetup' && wasWriteAccepted(e))
-  return roundReadbackAdvice(exchanges, probe => {
+  return roundReadbackAdvice(exchanges, postReads, probe => {
     const { actorPersona: prober, actorTenant: tenant } = probe
     const own = rankOf(deps.personaInfoOf(prober))
     const mates = othersThan(probe, deps.personas).filter(p => norm(p.tenant) === norm(tenant))
@@ -328,9 +343,10 @@ export function rbacReadbackAdvice(
 export function tenancyReadbackAdvice(
   personas: readonly Reader[],
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
   const setups = exchanges.filter(e => e.roleTag === 'victimSetup')
-  return roundReadbackAdvice(exchanges, probe => {
+  return roundReadbackAdvice(exchanges, postReads, probe => {
     const others = othersThan(probe, personas)
     const foreign = others.filter(p => norm(p.tenant) !== norm(probe.actorTenant))
     const tiers = [

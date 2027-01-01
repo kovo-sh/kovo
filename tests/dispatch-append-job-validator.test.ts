@@ -144,6 +144,7 @@ describe('--append runs the launch job validator', () => {
       repo: mainRepo,
       baseRef: BASE_SHA,
       waveTitle: '',
+      kernelFlags: { allowKernel: false, kernelReview: false },
       appendWindowSec: 3600,
       normalizeJob,
       UsageError: KovoDispatchUsageError,

@@ -58,6 +58,7 @@ import {
   sentScalarsOf,
   type ReadWindow,
 } from './readback-delta.ts'
+import { leafKeyOf } from './referent-names.ts'
 import { sharesAccount } from './shared-account.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -150,13 +151,63 @@ function identitiesOf(snapshot: KernelInputSnapshotV1, handle: string): Readonly
   return new Set([...namingIdentitiesOf(snapshot, handle), ...[...recorded].map(selfIdNorm)])
 }
 
+/** One request answered on both sides of the claim's write, and whether its answer had stood still before the write. */
+interface AnswerWindow {
+  readonly before: KisFact
+  readonly stoodStill: boolean
+}
+
+/** An earlier read of the target, which no other write parts from the nearest one, was answered before it. */
+const readStoodStill = ({ befores, before, mayBeSeparated, precedes }: ReadWindow): boolean =>
+  befores.some(f => f !== before && precedes(f, before) && !mayBeSeparated(f, before))
+
+/** The ids a request names, by the place of each: a path position, or an id key it sent. `null`: it cannot be read whole. */
+function objectIdsOf(f: KisFact): ReadonlyMap<string, ReadonlySet<string>> | null {
+  const sent = sentScalarsOf(f)
+  if (sent === null) return null
+  const inPath = pathIdsOf(f).map(id => {
+    const cut = id.indexOf(':')
+    return [id.slice(0, cut), id.slice(cut + 1)] as const
+  })
+  const inArguments = sent.flatMap(([path, value]) => {
+    const key = leafKeyOf(path.filter(name => !Number.isInteger(Number(name))).join('.'))
+    return key.kind === 'plain' ? [] : [[JSON.stringify(key), String(value)] as const]
+  })
+  const byPlace = Map.groupBy([...inPath, ...inArguments], ([place]) => place)
+  return new Map(
+    [...byPlace].map(([place, ids]) => [place, new Set(ids.map(([, id]) => id.toLowerCase()))]),
+  )
+}
+
 /**
- * The write bears on what `read` asked: one resource family, an object both requests name, or the reader itself. A write
- * that names none of them (a caller's own avatar) merely ran between two reads whose line a background job moved. A bare
- * number names the reader in the path alone: in a body it is as likely a size or a count.
+ * The two requests stand in one resource family and name no two objects of it. A family is told by its folded address, where
+ * `/teams/7` and `/teams/8` are one, so wherever both requests name an id in the same place, they must name the same one. An
+ * id only one of them names tells nothing apart (`/team` and `/team/members/4`).
  */
-function bearsOnRead(snapshot: KernelInputSnapshotV1, write: KisFact, read: KisFact): boolean {
-  if (inFlippedFamily(read.path, write.path) || inFlippedFamily(write.path, read.path)) return true
+function inSameObjectFamily(read: KisFact, write: KisFact): boolean {
+  if (!inFlippedFamily(read.path, write.path) && !inFlippedFamily(write.path, read.path))
+    return false
+  const [asked, acted] = [objectIdsOf(read), objectIdsOf(write)]
+  if (asked === null || acted === null) return false
+  return [...asked].every(([place, ids]) => {
+    const others = acted.get(place)
+    return others === undefined || [...ids].some(id => others.has(id))
+  })
+}
+
+/**
+ * The write may be credited with the change of `before`: the two requests stand in one resource family (`/team` and
+ * `/team/members`, which need carry no id) and name no two objects of it, or they name one object, the write names the
+ * reader itself, or, wherever the two stand in the URL space, the answer had stood still until the write. A single answer
+ * before a write that shows none of these (a caller's own avatar, another team) leaves open a background job that was moving
+ * the line. A bare number names the reader in the path alone: in a body it is as likely a size or a count.
+ */
+function bearsOn(
+  snapshot: KernelInputSnapshotV1,
+  write: KisFact,
+  { before: read, stoodStill }: AnswerWindow,
+): boolean {
+  if (stoodStill || inSameObjectFamily(read, write)) return true
   // The refusal's own body names nothing the reader asked for.
   const { responseBody: _body, responseJson: _json, ...asked } = read
   if (probeReachOf(snapshot, write).statedObject(asked)) return true
@@ -206,6 +257,24 @@ function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): bool
   })
 }
 
+/**
+ * The factor the write submitted may be what opened `reader`'s request. Stepping up raises the sender's own session alone,
+ * so it never explains what opened to somebody else.
+ */
+function isOwnStepUp(
+  snapshot: KernelInputSnapshotV1,
+  write: KisFact,
+  { actorPersona: reader }: KisFact,
+): boolean {
+  const { actorPersona: sender } = write
+  const isSender =
+    reader === null ||
+    sender === null ||
+    reader === sender ||
+    sharesAccount(snapshot, reader, sender)
+  return isSender && submitsOwnFactor(snapshot, write)
+}
+
 /** The claim is of access control over state, and its probe is a signed-in write that may have landed. */
 function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
   const oracle = kisOracleIdentityOf(snapshot)
@@ -222,13 +291,13 @@ function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): bool
 /** Every principal's reads that were refused before the claim's write and served after it, on something it bears on. */
 function openedWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] {
   if (!isAuthorityWrite(snapshot, probe)) return []
-  const opened = readWindowsOf(snapshot, probe).filter(
-    ({ before, after }) =>
-      isPolicyRefusalOf(snapshot, before, before) &&
-      isServed(after) &&
-      bearsOnRead(snapshot, probe, before),
+  return readWindowsOf(snapshot, probe).filter(
+    w =>
+      isPolicyRefusalOf(snapshot, w.before, w.before) &&
+      isServed(w.after) &&
+      bearsOn(snapshot, probe, { before: w.before, stoodStill: readStoodStill(w) }) &&
+      !isOwnStepUp(snapshot, probe, w.before),
   )
-  return opened.length === 0 || submitsOwnFactor(snapshot, probe) ? [] : opened
 }
 
 /** The reads of another principal that were served before the claim's write and refused by policy after it. */
@@ -239,12 +308,12 @@ function withdrawnWindowsOf(
   const actor = probe.actorPersona
   if (actor === null || !isAuthorityWrite(snapshot, probe)) return []
   return readWindowsOf(snapshot, probe).filter(
-    ({ before, after }) =>
-      before.actorPersona !== null &&
-      !sharesAccount(snapshot, before.actorPersona, actor) &&
-      isServed(before) &&
-      isPolicyRefusalOf(snapshot, after, after) &&
-      bearsOnRead(snapshot, probe, before),
+    w =>
+      w.before.actorPersona !== null &&
+      !sharesAccount(snapshot, w.before.actorPersona, actor) &&
+      isServed(w.before) &&
+      isPolicyRefusalOf(snapshot, w.after, w.after) &&
+      bearsOn(snapshot, probe, { before: w.before, stoodStill: readStoodStill(w) }),
   )
 }
 
@@ -252,10 +321,9 @@ function withdrawnWindowsOf(
 function openedWritesOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly WriteOpening[] {
   if (!isAuthorityWrite(snapshot, probe)) return []
   const runWide = runWideIdsOf(snapshot)
-  const opened = writeOpeningsOf(snapshot, probe, f => !runWide.has(f.exchangeId)).filter(
-    ({ before }) => bearsOnRead(snapshot, probe, before),
+  return writeOpeningsOf(snapshot, probe, f => !runWide.has(f.exchangeId)).filter(
+    w => bearsOn(snapshot, probe, w) && !isOwnStepUp(snapshot, probe, w.before),
   )
-  return opened.length === 0 || submitsOwnFactor(snapshot, probe) ? [] : opened
 }
 
 /** The run-wide siblings no claim field cites: they share no clock with the round. */

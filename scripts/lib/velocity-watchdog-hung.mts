@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import { pidStartTime } from './file-lock.mts'
 import {
   NODE_TEST_HANG_CEILING_MS,
   hasHangCeiling,
@@ -49,11 +50,11 @@ export interface HungEscalation {
   pids: number[]
 }
 
-/** /proc reads + signal delivery the escalation needs (real by default; tests inject a clock). */
+/** `/proc` reads + signal delivery the escalation needs (real by default; tests inject a clock). */
 export interface EscalationDeps {
   now: () => number
   /** NUL-separated `/proc/<pid>/<file>` contents, or null when the process is gone / unreadable. */
-  readProc: (pid: number, file: 'cmdline' | 'environ' | 'stat') => string | null
+  readProc: (pid: number, file: 'cmdline' | 'environ') => string | null
   kill: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void
 }
 
@@ -127,12 +128,12 @@ function selfAndAncestors(rows: PsRow[], selfPid: number): Set<number> {
 
 /** Grace between the SIGTERM and SIGKILL of one escalated tree. */
 const ESCALATE_GRACE_MS = 10_000
-/** First-SIGTERM time per escalated runner (`<pid>@<start ticks>`); pruned to the live ps snapshot on every scan. */
+/** First-SIGTERM time per escalated runner (`<pid>@<start time>`); pruned to the live ps snapshot on every scan. */
 const termSentAt = new Map<string, number>()
 
 const READ_PROC_ABSENT = new Set(['ENOENT', 'ESRCH', 'EACCES', 'EPERM'])
 
-function realReadProc(pid: number, file: 'cmdline' | 'environ' | 'stat'): string | null {
+function realReadProc(pid: number, file: 'cmdline' | 'environ'): string | null {
   try {
     return readFileSync(`/proc/${pid}/${file}`, 'utf8')
   } catch (err) {
@@ -154,11 +155,6 @@ const REAL_ESCALATION: EscalationDeps = { now: Date.now, readProc: realReadProc,
 function envVar(environ: string, name: string): string | undefined {
   const hit = environ.split('\0').find(e => e.startsWith(`${name}=`))
   return hit === undefined ? undefined : hit.slice(name.length + 1)
-}
-
-/** `/proc/<pid>/stat` start time (field 22), the PID-reuse-proof identity of a runner. */
-function startTicks(stat: string): string | undefined {
-  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
 }
 
 /** Runner + every descendant (ps ppid links) whose environ carries the same run tag. */
@@ -184,9 +180,8 @@ function escalate(row: PsRow, rows: PsRow[], deps: EscalationDeps): HungEscalati
   if (environ === null || !runTag) return undefined
   const poolKind = envVar(environ, 'KOVO_POOL_JOB_KIND')
   if (poolKind && !hasHangCeiling(poolKind)) return undefined // long-lived by design (warm-farm, kvm-cert)
-  const stat = deps.readProc(row.pid, 'stat')
-  const ticks = stat === null ? undefined : startTicks(stat)
-  if (ticks === undefined) return undefined
+  const start = pidStartTime(row.pid)
+  if (start === null) return undefined
   const t = deps.now()
   const outputs = [1, 2].map(fd => outputMtimeMs(`/proc/${row.pid}/fd/${fd}`))
   const seen = outputs.filter((m): m is number => m !== null)
@@ -197,7 +192,7 @@ function escalate(row: PsRow, rows: PsRow[], deps: EscalationDeps): HungEscalati
     lastOutputMs: seen.length > 0 ? Math.max(...seen) : null,
   })
   if (!verdict.hung) return undefined
-  const key = `${row.pid}@${ticks}`
+  const key = `${row.pid}@${start}`
   const sentAt = termSentAt.get(key)
   const pids = taggedTree(rows, row.pid, runTag, deps)
   const idleSec = Math.round(verdict.idleMs / 1000)

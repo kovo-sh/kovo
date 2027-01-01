@@ -30,6 +30,7 @@ import {
 import { readWireBody } from '../src/server/boundary/egress/wire-body-reader.ts'
 import {
   collectH2Body,
+  watchH2EndStream,
   normalizeH2ResponseHeaders,
 } from '../src/server/boundary/transport/transport-h2.ts'
 import type { WireBodyCapture } from '../src/server/core/http/wire-contracts.ts'
@@ -112,11 +113,13 @@ async function serve(t: TestContext, served: Served) {
 
   const openH2 = async (method: string) => {
     const stream = session.request({ ':path': '/', ':method': method })
+    const endStreamSeen = watchH2EndStream(stream)
     const [raw] = (await once(stream, 'response')) as [
       Parameters<typeof normalizeH2ResponseHeaders>[0],
     ]
     return {
       stream,
+      endStreamSeen,
       exchange: { method, status: Number(raw[':status']) },
       headers: normalizeH2ResponseHeaders(raw),
     }
@@ -166,8 +169,8 @@ async function serve(t: TestContext, served: Served) {
         { method, readBody: true, maxBodyBytes: CAP, signal: AbortSignal.timeout(10_000) },
       ),
     dialH2: async (method = 'GET') => {
-      const { stream, exchange, headers } = await openH2(method)
-      return collectH2Body(stream, exchange, headers, CAP, null)
+      const { stream, endStreamSeen, exchange, headers } = await openH2(method)
+      return collectH2Body(stream, endStreamSeen, exchange, headers, CAP, null)
     },
   }
 }

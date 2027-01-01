@@ -39,6 +39,7 @@ import {
   writeAtomic,
   writeState,
 } from '../packages/cli/src/stack-files.mjs'
+import { LAB_COPY_GATE_MEMORY_BYTES } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { isLabName } from '../src/domain/lab-copies.ts'
 import { recordedLab } from '../src/server/runtime/lab-copy-gate/lab-record.ts'
 import { readSettings } from '../src/server/runtime/lab-copy-gate/settings.ts'
@@ -173,6 +174,8 @@ for (const engine of ['wsl-kovo', 'kovo-vm', 'Kovo Colima profile'])
     const { up, said, config } = await k.run(UP, ON)
     assert.equal(said, '')
     const { [GATE]: gate, ...services } = up.model.services
+    // The engine ends the gate at the one registered number, without swap, and Node never ends itself before that.
+    const memory = LAB_COPY_GATE_MEMORY_BYTES / 2 ** 20
     const { KOVO_COPIES_GIVEN, ...env } = gate.environment
     assert.match(KOVO_COPIES_GIVEN, /^[0-9a-f]{64}$/)
     assert.deepEqual(env, {})
@@ -181,8 +184,10 @@ for (const engine of ['wsl-kovo', 'kovo-vm', 'Kovo Colima profile'])
       {
         image: config.kovoImage,
         command: [
-          ...['node', '/app/src/server/runtime/lab-copy-gate/main.ts', '/given/settings.json'],
+          ...['node', `--max-old-space-size=${memory}`],
+          ...['/app/src/server/runtime/lab-copy-gate/main.ts', '/given/settings.json'],
         ],
+        ...{ mem_limit: `${memory}m`, memswap_limit: `${memory}m` },
         ...{ restart: 'unless-stopped', init: true, user: '0:0', read_only: true },
         ...{ cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] },
         ...{ environment: undefined, healthcheck: { disable: true } },

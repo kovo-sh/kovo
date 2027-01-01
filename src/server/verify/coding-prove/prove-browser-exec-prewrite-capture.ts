@@ -9,6 +9,7 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import type { BrowserExecRenderSweep } from './prove-browser-exec-settlement.ts'
 import type { RoundPrewriteTwins } from './prove-browser-exec-twin-controls.ts'
+import { siblingTwinsOf } from './prove-browser-exec-sibling-pass.ts'
 import {
   capturePrewriteTwins,
   type PrewriteTwinSet,
@@ -28,8 +29,11 @@ export const sweepHostOf = (
   attestationNonce: mint.nonce,
 })
 
-/** What a capture ran before: a state change that carried no nonce, or the planting write (the round's last capture). */
-type CapturedBefore = 'state_change' | 'planting_write'
+/**
+ * What a capture ran before: a state change that carried no nonce, or the planting write (the round's last capture).
+ * `harmless_sibling`: the harmless pass of a sibling replay rendered it, so the round's own captures all still run over it.
+ */
+type CapturedBefore = 'harmless_sibling' | 'state_change' | 'planting_write'
 
 interface CapturedTwins {
   readonly kind: 'captured'
@@ -119,13 +123,15 @@ async function captureTwinsBeforeWrite(
     body: hop.resolvedBody,
   })
   if (decoded.isReadOperation) return
-  const before: CapturedBefore = planted === undefined ? 'state_change' : 'planting_write'
+  const before = planted === undefined ? 'state_change' : 'planting_write'
   let held = prewriteTwinsByRound.get(state)
   while (held?.kind === 'capturing') {
     await held.done
     held = prewriteTwinsByRound.get(state)
   }
-  if (held !== undefined && (held.before === 'planting_write' || before === 'state_change')) return
+  const sibling = held === undefined ? siblingTwinsOf(state) : null
+  if (sibling !== null) held = { kind: 'captured', before: 'harmless_sibling', prewrite: sibling }
+  if (held?.before === 'planting_write' || held?.before === before) return
   const sweep = sweepOf()
   // No browser: no twin to capture (the settlement sweep is unavailable too and settles the manual path).
   if (sweep.kind === 'unavailable') return

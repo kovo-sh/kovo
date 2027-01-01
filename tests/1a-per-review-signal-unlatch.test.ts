@@ -20,6 +20,7 @@ import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { TIER2_STREAM_FAULT_EVENT } from '../src/server/orchestration/streaming-tier2-coordinator.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { releaseRepoIntake } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -156,6 +157,7 @@ describe('one bound reviewer', () => {
       bound.review<'verdict' | 'unfinished'>(
         {
           ...{ leadId, system: 'Review the source.', caseFile: `Case ${leadId}.`, priorBodies: [] },
+          ...NOTHING_OMITTED,
           verdictTool: {
             ...{ name: 'submit_verdict', description: 'Submit.' },
             parameters: { type: 'object', properties: {} },
@@ -164,6 +166,7 @@ describe('one bound reviewer', () => {
         {
           submit: () => ({ kind: 'accepted', end: 'verdict' }),
           turnEnded: () => undefined,
+          exchangeRead: () => undefined,
           unfinished: () => 'unfinished',
         },
         AbortSignal.any([pass.signal, own]),

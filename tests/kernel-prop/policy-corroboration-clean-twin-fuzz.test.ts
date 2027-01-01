@@ -684,7 +684,7 @@ function runChain(
   const premise = {
     operation: reviewedOperationOf(snapshot, gate),
     effectPlane: 'state',
-    authorityRaised: false,
+    acquittalObligation: 'operation_grant',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))

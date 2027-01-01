@@ -26,7 +26,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, uptime } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +34,17 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NODE = 'kovo-test-a'
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
-const BOOT = readFileSync(BOOT_ID_PATH, 'utf8').trim()
+/** This boot's id as the scripts tell it. */
+const BOOT = spawnSync(
+  process.execPath,
+  ['-p', `require(${JSON.stringify(join(ROOT, 'scripts/lib/file-lock.mts'))}).currentBootId()`],
+  { encoding: 'utf8' },
+).stdout.trim()
+assert.match(
+  BOOT,
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  'this host has a readable boot id',
+)
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const HOURS = 3600 * 1000
 const BRANCH = 'agents/p1-job'
@@ -174,7 +184,7 @@ test('G1 real process: a node that rebooted under the job reports node_lost exit
 test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktrees and keeps every live one', async t => {
   const { remote, kt, run } = sandbox(t)
   mkdirSync(kt)
-  const btimeMs = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]) * 1000
+  const bootMs = Date.now() - uptime() * 1000
   const make = (
     name: string,
     owner: string | null,
@@ -192,7 +202,7 @@ test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktr
   const dead = {
     PRIOR1: make('PRIOR1', `${OTHER_BOOT} 4242`),
     DEAD01: make('DEAD01', `${BOOT} ${deadPid()}`),
-    LEGACY: make('LEGACY', null, { mtimeMs: btimeMs - 3 * HOURS }), // written before owner records existed
+    LEGACY: make('LEGACY', null, { mtimeMs: bootMs - 3 * HOURS }), // written before owner records existed
   }
   const kept = {
     LIVE01: make('LIVE01', `${BOOT} ${process.pid}`),

@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import { LIVE_EGRESS_STAMP_EVENT } from '../src/server/engine/live-egress-witness-fields.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant, type RealGrant } from './helpers/real-grant.ts'
@@ -81,6 +83,60 @@ test('a request through the egress context is sent as the account and recorded b
   assert.deepEqual([status, arrived], [200, ['sid=helperSession42']])
   assert.equal(run.stored.store.getExchange(run.run.id, exchangeId).pathAndQuery, '/items')
   assert.equal(egress.factLog.getExchange(exchangeId)?.actor, 'viewer')
+})
+
+test('the run stamps each request, and keeps what one account is served and another refused, in their order', async t => {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    if (req.url === '/dropped') return void res.destroy()
+    const served = req.headers.authorization === 'Bearer tokenOfAdmin42'
+    res.writeHead(served ? 200 : 403, { 'content-type': 'application/json' })
+    res.end(served ? '{"total":1200}' : '{"error":"forbidden"}')
+  })
+  const run = realGrant(t, {
+    origins: [origin],
+    personas: [
+      { handle: 'admin', tenantRef: 'org-a', authKind: 'bearer', secret: 'tokenOfAdmin42' },
+      { handle: 'viewer', tenantRef: 'org-a', authKind: 'bearer', secret: 'tokenOfViewer42' },
+    ],
+  })
+  const egress = realEgressContext(run)
+  const send = createV9BrokerTransport(egress)
+  const ask = async (principalId?: string, method = 'GET', path = '/invoices/7') => {
+    const { exchangeId } = await send({
+      ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
+      ...{ origin, method, path, headers: {}, ...(principalId ? { principalId } : {}) },
+    })
+    return exchangeId
+  }
+  const ids = [await ask('admin'), await ask('viewer'), await ask()]
+  const stamps = run.stored.events(LIVE_EGRESS_STAMP_EVENT)
+  assert.deepEqual(
+    stamps.map(({ detail }) => detail.exchangeId),
+    ids,
+  )
+  const { ledger } = egress.liveRoleDenial
+  const [denial, ...others] = ledger.witnesses()
+  assert.ok(denial)
+  const { ownerExchange, memberExchange } = denial
+  assert.deepEqual(
+    [ownerExchange.exchangeId, memberExchange.exchangeId, others],
+    [...ids.slice(0, 2), []],
+  )
+  const [served, refused] = [ownerExchange, memberExchange].map(one => ledger.dispatchOrderOf(one))
+  assert.ok(
+    served && refused && refused.sentAfter >= served.seq,
+    'refused after the other was served',
+  )
+  for (const gap of ['broker.ephemeral_tokens.truncated', 'broker.jar_lineage.unattested'])
+    assert.deepEqual(run.stored.events(gap), [], 'nothing was cut or left without an account')
+  // A write that nobody answered may have changed the app: the run knows of it without a record.
+  const dispatches = originDispatchLedgerOf(egress.factLog)
+  assert.deepEqual(dispatches.unrecorded(), [])
+  await assert.rejects(ask('admin', 'POST', '/dropped'))
+  assert.deepEqual(
+    dispatches.unrecorded().map(one => [one.origin, one.method]),
+    [[origin, 'POST']],
+  )
 })
 
 test('a member of the stand-in browser without a script throws and names itself', async () => {

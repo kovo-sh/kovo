@@ -54,6 +54,8 @@ export {
   servesWithoutCredential,
   publicServeRefutes,
   objectExposureOf,
+  anonymousServesOf,
+  bareRefusalOf,
   probedObjectServedAnonymously,
   servesProbeAnonymously,
 } from './wire-public-serving.ts'

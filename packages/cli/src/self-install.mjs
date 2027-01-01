@@ -3,6 +3,10 @@
 // running is copied to where the installers put a release, and that copy does the setup: a process of its own, so every path
 // Kovo records from it is one that stays. The copy may also be a Kovo that was there before and is kept; its answer is an
 // envelope of any version, so what npx did is added to it here.
+//
+// `bin/install.mjs` puts Kovo in place with the same code, for an installer that has Node.js and the package already
+// ({@link installForScript}). install/install.sh does not call it yet: it can only when a release has that file, and until then it
+// does this part itself.
 import { spawn } from 'node:child_process'
 import {
   chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync,
@@ -13,15 +17,15 @@ import { pathToFileURL } from 'node:url'
 import { emitAgentEnvelope } from './agent-envelope.mjs'
 import { guideFor, hasGuide } from './guide.mjs'
 import { reinstallCommand } from './install-behind.mjs'
-import { addToPath, launcherFile, writeLauncher } from './install-layout.mjs'
+import { addToPath, isTaken, launcherFile, writeLauncher } from './install-layout.mjs'
 import { MUST_LAND_MS, retryWhileOpen } from './private-file.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { takeTurn } from './setup-lock.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { compareReleaseTags } from './stack-release.mjs'
 import { fullPathKovo, MARK_BEGIN, MARK_END } from './user-command.mjs'
-import { assertNever, CliError } from './util.mjs'
-import { CLI_VERSION, compareVersions, INSTALL_DIR, installSource, isNpxRun, MIN_NODE_VERSION } from './version.mjs'
+import { assertNever, CliError, createContext } from './util.mjs'
+import { CLI_VERSION, compareVersions, docsAddress, INSTALL_DIR, installSource, isNpxRun, MIN_NODE_VERSION } from './version.mjs'
 
 /**
  * @typedef {{ kind: 'none' } | { kind: 'release', version: string } | { kind: 'git', ref: string, commit: string | null }} Present
@@ -76,16 +80,17 @@ function placeCopy(from, kovoDir, cliDir) {
   let holdsOnlyCopy = false
   try {
     for (const file of filesOf(from)) {
-      mkdirSync(dirname(join(next, file)), { recursive: true })
+      // The mode of the package's folders, also where the umask would leave them open to a group.
+      mkdirSync(dirname(join(next, file)), { recursive: true, mode: 0o755 })
       copyFileSync(join(from, file), join(next, file))
     }
-    const replaces = existsSync(cliDir)
+    const replaces = isTaken(cliDir)
     try {
       if (replaces) retryWhileOpen(() => renameSync(cliDir, old))
       retryWhileOpen(() => renameSync(next, cliDir))
     } catch (error) {
       const why = `Kovo could not replace ${cliDir}: ${/** @type {any} */ (error)?.message ?? error}.`
-      if (replaces && !existsSync(cliDir)) {
+      if (replaces && !isTaken(cliDir)) {
         try {
           retryWhileOpen(() => renameSync(old, cliDir), undefined, MUST_LAND_MS)
         } catch (again) {
@@ -196,14 +201,128 @@ async function install(ctx, kovoDir, cliDir) {
     return { kind: 'ready', done, node: node.path, notOnPath: await addToPath(ctx, kovoDir), launcher }
   }
 
-  chmodSync(kovoDir, 0o700)
-  for (const dir of [binDir, join(kovoDir, 'runtime')]) mkdirSync(dir, { recursive: true })
-  if (done.kind !== 'unchanged') placeCopy(INSTALL_DIR, kovoDir, cliDir)
-  // The launcher prefers Kovo's own Node.js, so one that is too old or does not run has to go.
-  if (node.path !== privateNode(ctx.platform, kovoDir)) rmSync(join(kovoDir, 'runtime', 'node'), { recursive: true, force: true })
-  writeLauncher(ctx, binDir, { systemNode: node.saved, version: CLI_VERSION })
+  putInPlace(ctx, kovoDir, { systemNode: node.saved, version: CLI_VERSION }, node.path === privateNode(ctx.platform, kovoDir), () => {
+    if (done.kind !== 'unchanged') placeCopy(INSTALL_DIR, kovoDir, cliDir)
+  })
   return { kind: 'ready', done, node: node.path, notOnPath: await addToPath(ctx, kovoDir), launcher: { kind: 'there' } }
 }
+
+/**
+ * The files of an install, in an order in which `kovo` works after each step.
+ * @param {object} ctx @param {string} kovoDir @param {import('./install-layout.mjs').Launcher} launcher
+ * @param {boolean} ownNode whether this Kovo runs on a Node.js of its own @param {() => void} placeFiles
+ */
+function putInPlace(ctx, kovoDir, launcher, ownNode, placeFiles) {
+  const binDir = join(kovoDir, 'bin')
+  chmodSync(kovoDir, 0o700)
+  for (const dir of [binDir, join(kovoDir, 'runtime')]) mkdirSync(dir, { recursive: true })
+  placeFiles()
+  writeLauncher(ctx, binDir, launcher)
+  // The launcher prefers Kovo's own Node.js, so one that this Kovo does not run on has to go.
+  if (!ownNode) rmSync(join(kovoDir, 'runtime', 'node'), { recursive: true, force: true })
+}
+
+/**
+ * Move the Node.js in the folder `from` to `~/.kovo/runtime/node`, then do `rest`. When that fails, the one from before comes back;
+ * else it stays at `<from>.before`, among the downloads that the caller removes.
+ * @param {string} from @param {string} kovoDir @param {() => void} rest
+ */
+function withOwnNode(from, kovoDir, rest) {
+  const place = join(kovoDir, 'runtime', 'node')
+  const before = `${from}.before`
+  const replaces = isTaken(place)
+  if (replaces) renameSync(place, before)
+  try {
+    renameSync(from, place)
+    rest()
+  } catch (error) {
+    if (isTaken(place)) renameSync(place, from)
+    if (replaces) renameSync(before, place)
+    throw error
+  }
+}
+
+/** The two forms of `bin/install.mjs`. @param {string[]} argv @returns {{ kind: 'system' | 'own', path: string }} */
+function scriptNode([option, path]) {
+  if (path && option === '--system-node') return { kind: 'system', path }
+  if (path && option === '--own-node') return { kind: 'own', path }
+  throw new CliError('bin/install.mjs is a part of the Kovo installer. To install Kovo yourself, run `npx @kovo-sh/cli setup`.')
+}
+
+/**
+ * What `bin/install.mjs` does: put the running package in place, whatever Kovo was there before. The installer script that calls it
+ * has downloaded and checked the package, and removes its downloads and starts the setup afterwards.
+ * @param {string[]} argv @param {object} [ctx] CLI context @returns {Promise<number>} the exit code
+ */
+export async function installForScript(argv, ctx = createContext()) {
+  const say = (/** @type {string} */ text) => ctx.err(`kovo-install: ${text}`)
+  // A signal waits until the files are in place; the script, which gets it too, stops then.
+  const signals = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])
+  const wait = () => {}
+  try {
+    const node = scriptNode(argv)
+    const kovoDir = join(ctx.homedir, '.kovo')
+    const cliDir = join(kovoDir, 'cli')
+    const source = installSource()
+    const systemNode = node.kind === 'system' ? node.path : ''
+    const launcher = source.kind === 'installed' ? { systemNode, ref: source.ref } : { systemNode, version: CLI_VERSION }
+    const endTurn = await takeTurn(join(kovoDir, 'run', 'install.lock'), ctx.sleep, () => {})
+    for (const signal of signals) process.on(signal, wait)
+    let notOnPath
+    try {
+      const placeCli = () => placeCopy(INSTALL_DIR, kovoDir, cliDir)
+      const placeFiles = node.kind === 'own' ? () => withOwnNode(node.path, kovoDir, placeCli) : placeCli
+      putInPlace(ctx, kovoDir, launcher, node.kind === 'own', placeFiles)
+      // Also when its text was right already.
+      chmodSync(launcherFile(ctx, join(kovoDir, 'bin')), 0o755)
+      notOnPath = await addToPath(ctx, kovoDir, (file, change) => say(change === 'added'
+        ? `added ~/.kovo/bin to PATH in ${file}`
+        : `${file} has the Kovo PATH entry of an earlier install (left unchanged)`))
+    } finally {
+      endTurn()
+    }
+    sayInstalled(ctx, say, node.kind, source, notOnPath)
+    return 0
+  } catch (error) {
+    const { message, hint } = /** @type {any} */ (error)
+    say(`error: ${message ?? error}${hint ? ` ${hint}` : ''}`)
+    return 1
+  } finally {
+    for (const signal of signals) process.off(signal, wait)
+  }
+}
+
+/**
+ * What the user and their agent read at the end of an install by script.
+ * @param {object} ctx CLI context @param {(text: string) => void} say @param {'system' | 'own'} node
+ * @param {import('./version.mjs').InstallSource} source @param {NotOnPath[]} notOnPath
+ */
+function sayInstalled(ctx, say, node, source, notOnPath) {
+  const kovoDir = join(ctx.homedir, '.kovo')
+  const binDir = join(kovoDir, 'bin')
+  if (notOnPath.length > 0) {
+    say(`warning: Kovo is not on the PATH of every new terminal. To have it there, ${byHandText(binDir, notOnPath)}`)
+  }
+  const label = source.kind === 'installed' ? gitLabel(source) : `@kovo-sh/cli@${CLI_VERSION}`
+  const version = process.versions.node
+  say(node === 'system'
+    ? `installed Kovo CLI (${label}) into ${kovoDir}, running on your Node.js v${version}`
+    : `installed Kovo CLI (${label}) with Node.js v${version} into ${kovoDir}`)
+  if (hasGuide(join(kovoDir, 'cli'))) {
+    say('coding agents: go on with the guide of this Kovo, unless you have read it already (then do not open it again):')
+    say('    ~/.kovo/bin/kovo guide')
+  } else {
+    say('coding agents: go on with the guide for this version:')
+    say(`    ${docsAddress('llms-install', source)}`)
+  }
+  say('to use kovo in this terminal right now, run:')
+  say('    export PATH="$HOME/.kovo/bin:$PATH"')
+  if (notOnPath.length === 0) say('(new terminals know it)')
+  say(`kovo is installed at: ${launcherFile(ctx, binDir)} (agents and scripts can call that absolute path right away)`)
+}
+
+/** @param {{ ref: string, commit: string | null }} source an old installer recorded no commit */
+const gitLabel = ({ ref, commit }) => (commit === null ? ref : `${ref} @ ${commit.slice(0, 12)}`)
 
 /** What this call did, for the user. Null: nothing. @param {object} ctx @param {Done} done @returns {string | null} */
 function doneText(ctx, done) {
@@ -220,10 +339,9 @@ function doneText(ctx, done) {
       return `Kovo ${done.version} is already installed in ~/.kovo and is newer than the ${done.offered} that npx ran, so it was kept ` +
         `and did this setup. To go back to ${done.offered}, run \`kovo uninstall\` (it keeps your data), then the npx line again.`
     case 'kept_git': {
-      const from = `${done.ref}${done.commit === null ? '' : ` @ ${done.commit.slice(0, 12)}`}`
       const release = done.offered.includes('-') ? `v${done.offered}` : null
-      return `The Kovo in ~/.kovo was installed from git (${from}), so it was kept and did this setup, not the ${done.offered} that ` +
-        `npx ran. To replace it with ${release ?? 'the newest release'}: \`${reinstallCommand(ctx, release)}\``
+      return `The Kovo in ~/.kovo was installed from git (${gitLabel(done)}), so it was kept and did this setup, not the ` +
+        `${done.offered} that npx ran. To replace it with ${release ?? 'the newest release'}: \`${reinstallCommand(ctx, release)}\``
     }
     default:
       return assertNever(done, 'install result')

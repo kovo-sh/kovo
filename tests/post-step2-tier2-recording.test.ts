@@ -26,6 +26,7 @@ import {
   runTier2JudgedPass,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   pinRepoIntake,
@@ -450,6 +451,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
     const brief = {
       ...{ leadId: 'lead-1', system: 'Review the source.', caseFile: 'One case.' },
       priorBodies: [],
+      ...NOTHING_OMITTED,
       verdictTool: {
         ...{ name: 'submit_verdict', description: 'Submit.' },
         parameters: { type: 'object', properties: {} },
@@ -460,6 +462,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
         turnEnded: () => undefined,
+        exchangeRead: () => undefined,
         unfinished: () => 'unfinished',
       },
       new AbortController().signal,

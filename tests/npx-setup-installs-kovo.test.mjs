@@ -3,7 +3,8 @@
  * run by the real npx from that file, offline, in temp homes whose name has a space, an accent and an apostrophe.
  *
  * What it leaves is compared, file by file, with what the real install/install.sh leaves for the same release (from a 127.0.0.1
- * registry); the Windows launcher is compared with the one in install/install.ps1.
+ * registry), and so is what the package's own `bin/install.mjs` leaves, which no installer calls yet; the Windows launcher is
+ * compared with the one in install/install.ps1.
  *
  * The real npx costs far more than Kovo, so it runs once to fill one npm cache, then only where a case is about npx itself
  * ({@link realNpx}). The other cases run Kovo as that npx did: started from their own copy of the cache ({@link npx}), or, as
@@ -335,7 +336,24 @@ const HOMES = {
     shell: '/usr/bin/fish',
     files: { '.bashrc': '# mine\n# >>> kovo >>>\nold line\n' },
   },
+  'an older Kovo with data, and a Node.js of its own that does not run': {
+    shell: '/bin/sh',
+    files: {
+      '.profile': `export A=1\n\n${BLOCK}\n`,
+      '.kovo/.env': 'B=2\n',
+      '.kovo/bin/kovo': '#!/bin/sh\necho old\n',
+      '.kovo/cli/package.json': '{"version":"0.0.5"}\n',
+      '.kovo/cli/bin/kovo.mjs': '',
+      '.kovo/cli/src/cli.mjs': '',
+      '.kovo/cli/src/gone-since.mjs': '',
+      '.kovo/runtime/node/bin/node': 'not a program',
+    },
+  },
 }
+/** What an installer says to a coding agent at its end, and how to use `kovo` in this terminal. */
+const lastWords = res =>
+  /kovo-install: coding agents:[\s\S]*export PATH=.*\n/.exec(res.stderr)?.[0] ??
+  assert.fail(res.stderr)
 
 describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
   const stops = []
@@ -419,20 +437,21 @@ esac
     return start()
   }
   for (const [name, { shell, zdotdir, files }] of Object.entries(HOMES)) {
-    test(`leaves the same files as install.sh: ${name}`, async t => {
-      const [byNpx, byInstaller] = [newHome(), newHome()]
+    test(`leaves the same files as install.sh, and so does bin/install.mjs: ${name}`, async t => {
+      const [byNpx, byInstaller, byPackage] = [newHome(), newHome(), newHome()]
       const shellEnv = home => ({
         SHELL: shell,
         ...(zdotdir === undefined ? {} : { ZDOTDIR: join(home, zdotdir) }),
       })
-      for (const home of [byNpx, byInstaller]) {
+      for (const home of [byNpx, byInstaller, byPackage]) {
         for (const [file, text] of Object.entries(files)) {
           mkdirSync(dirname(join(home, file)), { recursive: true })
           writeFileSync(join(home, file), text, 'latin1')
         }
       }
       const tools = join(dir, 'installer-bin')
-      const [, installer] = await Promise.all([
+      const ownInstaller = join(cachedCli(warm.home, RELEASE), 'bin', 'install.mjs')
+      const [, installer, own] = await Promise.all([
         refusedSetup(t, byNpx, RELEASE, shellEnv(byNpx)),
         afterFirstInstaller(() =>
           spawnAsync(t, 'sh', [INSTALL_SH, '--no-setup'], {
@@ -445,16 +464,41 @@ esac
             signal: t.signal,
           }),
         ),
+        spawnAsync(t, NODE, [ownInstaller, '--system-node', NODE], {
+          cwd: byPackage,
+          env: env(byPackage, shellEnv(byPackage)),
+          signal: t.signal,
+        }),
       ])
       assert.equal(installer.status, 0, installer.stderr)
+      assert.equal(own.status, 0, own.stderr)
+      assert.equal(lastWords(own), lastWords(installer))
       const expected = snapshot(byInstaller, {
         [byInstaller]: '<home>',
         [join(tools, 'node')]: NODE,
       })
       assert.ok(expected['.kovo/bin/kovo']?.includes(NODE), 'the installer took the same Node.js')
       assert.deepEqual(snapshot(byNpx, { [byNpx]: '<home>' }), expected)
+      assert.deepEqual(snapshot(byPackage, { [byPackage]: '<home>' }), expected)
     })
   }
+
+  test('no folder of Kovo is open to a group, and a link that leads nowhere in the place of Kovo is replaced', async t => {
+    const home = newHome()
+    mkdirSync(join(home, '.kovo'))
+    symlinkSync('nowhere', join(home, '.kovo', 'cli'))
+    cachedCli(home, RELEASE)
+    const command = join(npxFolder(home, RELEASE), 'node_modules', '.bin', 'kovo')
+    const umask = ['-c', 'umask 002; exec "$0" "$@"', command, ...SETUP]
+    const options = { ...npxOptions(home, RELEASE, {}), signal: t.signal }
+    assert.equal(refused(await spawnAsync(t, '/bin/sh', umask, options)).data.cli.kind, 'installed')
+    const folders = Object.entries(snapshot(join(home, '.kovo', 'cli'))).filter(([, entry]) =>
+      entry.startsWith('dir '),
+    )
+    assert.ok(folders.length > 0)
+    for (const [folder, mode] of folders) assert.equal(mode, 'dir 755', folder)
+    assert.ok(lstatSync(join(home, '.kovo', 'cli')).isDirectory())
+  })
 
   test('one call installs Kovo, sets it up with the same options, and answers with one envelope', async t => {
     const home = newHome()

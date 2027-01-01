@@ -26,6 +26,7 @@
  */
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { assertNever } from '../../run-status.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type {
   KisJarTakeoverPlane,
@@ -35,7 +36,6 @@ import type {
 } from '../replay/kis-takeover-db-codecs.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
 import type { RouteSettlementContext } from './oracle-module-contract.ts'
-import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import {
   openHostReplayJar,
   roundAuthJarIdOf,
@@ -54,6 +54,7 @@ import {
   type LoginTemplate,
 } from './prove-login-template.ts'
 import { principalLeafPathsOf, resolveElevatedPrincipal } from './prove-jar-principal-binding.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { replayableReadOf } from './prove-replayable-read.ts'
@@ -75,10 +76,34 @@ import { isServedOrPrg, isWireOk } from './support/wire-reading.ts'
 
 const TAKEOVER_COUNTER = 'coding_prove.jar_takeover'
 
-/** Whether the prober and the target account share a tenant: which family's edge settles the takeover. */
-type TenantEdge = 'cross_tenant' | 'same_tenant'
-/** What the write crossed. An `unauthenticated` sender has no tenant, so either family's edge settles it. */
-type TakeoverBoundary = TenantEdge | 'unauthenticated'
+/** What the write crossed: whether its sender and the target account share a tenant, or that nobody signed in sent it. */
+type TakeoverBoundary = 'cross_tenant' | 'same_tenant' | 'unauthenticated'
+
+/**
+ * Whether the arm's claim is the one a takeover across `boundary` leaves open. A sender nobody signed in has no tenant, so
+ * its takeover is the claim of the route that asks what a request without a session may do. The policy review reads a tenancy
+ * claim of such a sender as a public object, so a tenancy or role arm holds one only where the script named that oracle.
+ */
+function opensClaimOf(
+  { plan, state }: RouteSettlementContext,
+  boundary: TakeoverBoundary,
+): boolean {
+  const { canonical } = plan.route
+  const preProbeIntent = resolveOracleRoute(canonical)?.preProbeIntent ?? 'none'
+  switch (boundary) {
+    case 'cross_tenant':
+      return preProbeIntent === 'tenancy'
+    case 'same_tenant':
+      return preProbeIntent === 'intra_tenant_rbac'
+    case 'unauthenticated':
+      return (
+        canonical === 'missing_authentication' ||
+        (preProbeIntent !== 'none' && state.settlementIntent.kind !== 'universal')
+      )
+    default:
+      return assertNever(boundary, 'TakeoverBoundary')
+  }
+}
 
 /** The arm a takeover lacks, and what the script can do about it. */
 const GAPS = {
@@ -97,8 +122,12 @@ const GAPS = {
   token_control_not_refused:
     'the target did not refuse the same reset without its token or with another one, so the token gates nothing',
   token_not_shown_to_sender:
-    'the reset token was minted for the target user itself or on a kovo.jar(), so using it may be that user resetting its ' +
-    'own password; have another user, or nobody signed in, send the request that mints it',
+    'the reset token was minted for the target user itself, or on a kovo.jar() that was let into the account, so using it ' +
+    'may be that user resetting its own password; have another user, or nobody signed in, send the request that mints it, ' +
+    'or take the token of a login that stopped at its first factor',
+  first_factor_account_read_missing:
+    'the kovo.jar() that was answered with the token also holds a cookie or bearer, which may be a full session: before ' +
+    "the probe, read the target user's account address on that same jar; the target must refuse it",
   token_account_read_missing:
     "before the probe, read the target user's account address with the token alone: kovo.jar({ bearer: '/token', from: " +
     'mintResponse }).fetch(accountUrl), where mintResponse is the answer that held the token; the target must refuse it',
@@ -196,12 +225,8 @@ function newPasswordOf(
     : { target, handle: issued.spelling, origin: 'server_issued' }
 }
 
-/** The round's password probe as the family of `edge` settles it (`null`: the round claims no takeover there). */
-function passwordProbeOf(
-  core: ProveHostCore,
-  state: RoundState,
-  edge: TenantEdge,
-): PasswordProbe | null {
+/** The round's password probe (`null`: the round claims no takeover). */
+function passwordProbeOf(core: ProveHostCore, state: RoundState): PasswordProbe | null {
   const slot = probeSlotOf(state.exchanges)
   if (slot.kind !== 'one' || roundDbUniverseOf(state.fork).kind !== 'probe_fork') return null
   const { probe } = slot
@@ -209,8 +234,7 @@ function passwordProbeOf(
   const set = newPasswordOf(core, state, probe)
   if (set === null || set.target === probe.actorPersona) return null
   const boundary = boundaryOf(core, state, probe, set.target)
-  if (boundary === null || (boundary !== 'unauthenticated' && boundary !== edge)) return null
-  return { probe, boundary, ...set }
+  return boundary === null ? null : { probe, boundary, ...set }
 }
 
 /** `e` presents the claim's new password. */
@@ -398,6 +422,7 @@ async function proveTakeover(
   const arms = scriptArmsOf(state, factLog, claim)
   if (typeof arms === 'string') return unsealed(arms)
   const { login, loginBefore, ownerMe, oldLogin, token } = arms
+  if (token !== null) core.onCounter?.(`${TAKEOVER_COUNTER}.token_origin.${token.origin}`)
 
   const controls = await senderControlsOf(ctx, claim, arms)
   if (typeof controls === 'string') return unsealed(controls)
@@ -473,20 +498,19 @@ export function jarTakeoverPlaneOf(state: RoundState): KisJarTakeoverPlane {
 }
 
 /**
- * Settle the round through `settle`, its family's own settlement, beside the takeover its probe may show across the
- * family's `edge`, or from nobody signed in. The takeover's arms are sent first and once per probe, so every capsule of the round holds its fact. A sealed
- * takeover leaves the round `effect_policy_open`, unless the family's own kernels confirm the write on evidence of their
- * own; an unsealed one only adds what it lacks to the family's rejection.
+ * Settle one arm of the round through `settle`, beside the takeover its probe may show. The one place a takeover settles,
+ * whatever oracle the round named (`prepared-arm-settlement.ts`): the arm whose claim the crossed boundary opens
+ * ({@link opensClaimOf}). The takeover's arms are sent first and once per probe, so every capsule the arm seals holds its
+ * fact. A sealed takeover leaves the arm `effect_policy_open`, unless its own kernels confirm the write on evidence of their
+ * own; an unsealed one only adds what it lacks to the arm's rejection.
  */
 export async function settleBesideJarTakeover(
-  buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
-  edge: TenantEdge,
   settle: () => Promise<RoundExecutionResult>,
 ): Promise<RoundExecutionResult> {
   const { core, state, input } = ctx
-  const claim = passwordProbeOf(core, state, edge)
-  if (claim === null) return settle()
+  const claim = passwordProbeOf(core, state)
+  if (claim === null || !opensClaimOf(ctx, claim.boundary)) return settle()
   const { jarTakeovers } = nonAuthzMintLedgerOf(state)
   const { exchangeId } = claim.probe
   let outcome = jarTakeovers.get(exchangeId)
@@ -500,17 +524,12 @@ export async function settleBesideJarTakeover(
   if (standing.confirmed) return standing
   if (outcome.kind === 'unsealed') {
     const lacks = `The write set ${claim.target}'s password, but no account takeover is sealed: ${GAPS[outcome.gap]}.`
-    return buffer.relay(standing, was => ({
-      ...was,
-      hint: was.hint ? `${was.hint}\n${lacks}` : lacks,
-    }))
+    return { ...standing, hint: standing.hint ? `${standing.hint}\n${lacks}` : lacks }
   }
-  return buffer.relay(standing, () =>
-    rejectedSettlement(
-      inferPathTemplate(input, state),
-      EFFECT_POLICY_OPEN,
-      `${EFFECT_POLICY_OPEN}: ${claim.probe.actorPersona} set ${claim.target}'s password, and a fresh sign-in with it ` +
-        `was shown ${claim.target}'s identity at the account address; the source decides who may do this.`,
-    ),
+  return rejectedSettlement(
+    inferPathTemplate(input, state),
+    EFFECT_POLICY_OPEN,
+    `${EFFECT_POLICY_OPEN}: ${claim.probe.actorPersona} set ${claim.target}'s password, and a fresh sign-in with it ` +
+      `was shown ${claim.target}'s identity at the account address; the source decides who may do this.`,
   )
 }

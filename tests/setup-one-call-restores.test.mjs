@@ -267,9 +267,10 @@ test('every way to check the key again after `--model-key` keeps `--model-key`; 
   const h = harness(t)
   await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   const WITH_KEY = `${SETUP} --model-key`
-  const remote = {
-    kind: 'remote',
-    reason: 'No browser here.',
+  const keyLine = {
+    kind: 'key_line',
+    remote: true,
+    reason: 'No sign-in here.',
     action: 'Run it.',
     command: 'kovo setup --key-prompt',
   }
@@ -281,7 +282,7 @@ test('every way to check the key again after `--model-key` keeps `--model-key`; 
   for (const signIn of [
     await waitingSignIn(),
     { ...(await waitingSignIn()), url: signInUrl },
-    remote,
+    keyLine,
     blocked,
   ]) {
     h.setup.browserSignIn = async () => signIn

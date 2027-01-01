@@ -13,7 +13,6 @@ export const PERSON_WORDS = Object.freeze([
 
   // A line to type
   ['The user (not the agent) runs this in their own terminal: relay it in full, then wait', 'Run this in a terminal'],
-  ['Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', 'Then check again'],
   ['Check again after the user ran it', 'Then check again'],
   ['The user (not the agent) runs this in their own terminal', 'Run this in a terminal'],
   ['The user runs this in their own terminal and types both of their own Clerk development keys',
@@ -27,6 +26,9 @@ export const PERSON_WORDS = Object.freeze([
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
   [': say so if you prefer one.', ', for example: `kovo setup --model-provider deepinfra`.'],
+
+  [' The code may go into the chat; a key never may.', ''],
+  ['type it in your own terminal with', 'type it in another terminal with'],
 
   // What `kovo wait` waits for
   [', in the background if your tool can do that and tells you when it ends (Claude Code: `run_in_background`)', ''],

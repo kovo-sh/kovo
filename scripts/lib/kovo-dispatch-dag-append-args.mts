@@ -41,6 +41,11 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--mode': 'mode',
   ...REPEAT_PATCH_FLAG_KEYS,
 }
+/** The appended job's own kernel opt-in; without one it takes the live run's. */
+const KERNEL_FLAGS: Record<string, string> = {
+  '--kernel-review': 'kernelReview',
+  '--allow-kernel': 'allowKernel',
+}
 const LIST_FLAGS: Record<string, string> = {
   '--lease': 'lease',
   '--depends-on': 'dependsOn',
@@ -79,6 +84,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
     if (flag === APPEND_FLAG) out.target = take()
     else if (flag === '--dag') out.dagFile = take()
     else if (SINGLE_APPEND_FLAGS[flag]) out.single[SINGLE_APPEND_FLAGS[flag]] = take()
+    else if (KERNEL_FLAGS[flag]) out.single[KERNEL_FLAGS[flag]] = bool()
     else if (LIST_FLAGS[flag]) {
       const key = LIST_FLAGS[flag]
       const prev = (out.single[key] as string[] | undefined) ?? []

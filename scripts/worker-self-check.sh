@@ -15,8 +15,9 @@
 #      $KOVO_FAST_TEST_JOBS at a time when set. Must-run tests (changed tests, pinned invariants, this branch's own
 #      recorded gate failures, failures on 2+ other branches from the history the dispatcher sends) always run.
 #      Budgeted ones stop being started once KOVO_SELF_CHECK_TEST_BUDGET_MS (default 15000) has really been spent;
-#      those not started are listed as DEFERRED to the pre-enqueue check: no pass, no failure. A selector error, or no
-#      affected test for a change that fast tests reach, fails the step;
+#      those not run are listed as DEFERRED to the pre-enqueue check: no pass, no failure. A free tests-only machine may
+#      prove budgeted ones meanwhile (they count as run). A selector error, or no affected test for a change that fast
+#      tests reach, fails the step;
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
@@ -50,9 +51,9 @@
 # fields are only ever appended):
 #   worker-self-check: COST wall_s=<int> cpu_s=<n.n> tests_run=<n> tests_deferred=<n> tests_chosen=<n> status=<status>
 # status = OK, FAILED or INCONCLUSIVE.
-# chosen = selected tests, run = those started, deferred = affected tests left to the pre-enqueue check, by the clock
-# (chosen - run) or by the selector's estimate. The three read `unknown` when the selection failed. Wall and CPU cover the
-# whole self-check with its child processes.
+# chosen = selected tests, run = those run here or proven on a tests-only machine, deferred = affected tests left to the
+# pre-enqueue check, by the clock (chosen - run) or by the selector's estimate. The three read `unknown` when the
+# selection failed. Wall and CPU cover the whole self-check with its child processes.
 #
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
 # `worker-self-check: FAILED_STEPS=<step>; ...`, then `worker-self-check: FAILED_TEST_FILES=<n>` with one `   - <file>`
@@ -70,7 +71,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,61p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,63p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift

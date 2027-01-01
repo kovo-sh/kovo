@@ -1,7 +1,7 @@
 /**
- * `kovo runs export` must hand on code as code: the server keeps the inserted text of an approved patch byte-identical in
- * SARIF `fixes[]`, so the copy in the user's repo must too, and a cited snippet must stay readable. Real server SARIF
- * builder -> real CLI export into a temp dir.
+ * What `kovo runs export` says of the app's code: a patch is code that somebody applies, so the copy in the user's repo is
+ * byte-identical to the one the server verified. A cited line is named by its place and never quoted: it can hold a password.
+ * Real server SARIF builder -> real CLI export into a temp dir.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -11,11 +11,12 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { SarifFindingInput } from '../src/server/app/export/sarif-export-types.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
+import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 
 const CLI_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const load = (name: string): Promise<any> => import(pathToFileURL(join(CLI_SRC, name)).href)
 const { exportRunToRepo } = await load('run-export.mjs')
-const { findingDetail, formatFixPrompt, redactCode, redactSnippet } = await load('fix-prompt.mjs')
+const { findingDetail, formatFixPrompt, redactCode } = await load('fix-prompt.mjs')
 
 const ORIGIN = 'http://app.test'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
@@ -42,7 +43,7 @@ const finding = {
 }
 
 /** The SARIF the server emits for an approved patch that inserts `line`. */
-function serverSarif(line: string) {
+function serverSarif(line: string, found: object = finding) {
   return buildSarifLog({
     runId: RUN_ID,
     reportVersion: 1,
@@ -51,7 +52,7 @@ function serverSarif(line: string) {
     scopeRevision: 1,
     goalRevision: 1,
     approvedOrigins: [ORIGIN],
-    findings: [finding as unknown as SarifFindingInput],
+    findings: [found as unknown as SarifFindingInput],
     patches: [
       {
         id: 'patch-0001',
@@ -102,6 +103,7 @@ for (const line of [
   '  session: await getSession(req),',
   '  key: user.id,',
   '  token: await issueToken(user),',
+  `  const password = 'kovo test:pw'`,
 ]) {
   test(`findings.sarif keeps the verified patch line \`${line.trim()}\` byte-identical`, async t => {
     const log = serverSarif(line)
@@ -109,6 +111,15 @@ for (const line of [
     assert.equal(insertedText(log), verified, 'the server emits the verified code unchanged')
     const sarif = await exportedSarif(t, JSON.stringify(log))
     assert.equal(insertedText(JSON.parse(sarif)), verified)
+    const [{ deletedRegion, insertedContent }] =
+      JSON.parse(sarif).runs[0].results[0].fixes[0].artifactChanges[0].replacements
+    const source = ['const ctx = {', '}', 'next()', '']
+    source.splice(
+      deletedRegion.startLine - 1,
+      deletedRegion.endLine - deletedRegion.startLine + 1,
+      ...insertedContent.text.split('\n').slice(0, -1),
+    )
+    assert.equal(source.join('\n'), `${verified}next()\n`, 'the patch applies to the file')
   })
 }
 
@@ -116,13 +127,6 @@ test('a credential in the prose of the exported SARIF is still masked', async t 
   const log: any = serverSarif('  owner: await getOwner(req),')
   log.runs[0].results[0].message.text = `Cookie: sid=${HEADER_SECRET}`
   assert.ok(!(await exportedSarif(t, JSON.stringify(log))).includes(HEADER_SECRET))
-})
-
-test('a cited source snippet keeps an expression under a property named `key`', () => {
-  const snippet = 'db.invoice.find({ key: user.id })'
-  const codeLocations = [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 1, snippet }]
-  const detail = findingDetail({ ...finding, projection: PROJECTION, codeLocations }, {}, RUN_ID)
-  assert.equal(detail.codeLocations[0].snippet, snippet)
 })
 
 // Assembled at run time, so no secret scanner sees a credential in this file.
@@ -146,47 +150,6 @@ test('findings.sarif masks a private key and a known token in the code of a patc
     insertedText(JSON.parse(await exportedSarif(t, JSON.stringify(log)))),
     code('[redacted]', '[redacted]'),
   )
-})
-
-test('the snippets of findings.sarif are code, and a message beside them is prose', async t => {
-  const log: any = serverSarif('  owner: await getOwner(req),')
-  const text = 'load({ key: user.id, token=next() })'
-  const physicalLocation = {
-    artifactLocation: { uri: 'src/a.ts' },
-    region: { startLine: 2, snippet: { text } },
-    contextRegion: { startLine: 1, snippet: { text } },
-  }
-  log.runs[0].results[0].locations = [
-    { physicalLocation, message: { text: `Cookie: sid=${HEADER_SECRET}` } },
-  ]
-  const [location] = JSON.parse(await exportedSarif(t, JSON.stringify(log))).runs[0].results[0]
-    .locations
-  assert.deepEqual(location, { physicalLocation, message: { text: 'Cookie: [redacted]' } })
-})
-
-test('findings.json and the fix prompt keep a cited snippet, and mask a header in the prose around it', async t => {
-  const snippet = 'const ctx = {\n  session: await getSession(req),\n  key: user.id,\n}'
-  const label = `Cookie: sid=${HEADER_SECRET}`
-  const found = {
-    ...finding,
-    codeLocations: [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 4, snippet, label }],
-  }
-  const read = await exported(t, JSON.stringify(serverSarif('  owner: 1,')), found)
-  assert.equal(JSON.parse(read('findings.json')).findings[0].codeLocations[0].snippet, snippet)
-  const prompt: string = formatFixPrompt(
-    findingDetail({ ...found, projection: PROJECTION }, {}, RUN_ID),
-  )
-  assert.ok(prompt.includes(`\n\`\`\`\n${snippet}\n\`\`\``), prompt)
-  for (const text of [read('findings.json'), read('report.md'), prompt])
-    assert.ok(!text.includes(HEADER_SECRET))
-  // The prompt masks by itself too: a detail that no one has redacted.
-  const [location] = found.codeLocations
-  const raw = formatFixPrompt({
-    ...finding,
-    codeLocations: [{ ...location, snippet: `key: '${STRIPE}'` }],
-  })
-  assert.ok(raw.includes("\n```\nkey: '[redacted]'\n```"), raw)
-  assert.ok(!raw.includes(HEADER_SECRET))
 })
 
 test('in code only the shape of a value makes it a secret', () => {
@@ -230,49 +193,120 @@ const hardCoded = (value: string): string =>
     `send("{\\"password\\":\\"${value}\\"}")`,
   ].join('\n')
 
-test('a hard-coded password in a cited line is masked in every file and the fix brief, and a patch keeps it', async t => {
-  const snippet = hardCoded(PASSWORD)
-  const masked = hardCoded('[redacted]')
-  const codeLocations = [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 18, snippet }]
-  const log: any = serverSarif('  owner: await getOwner(req),')
-  const [result] = log.runs[0].results
-  const region = { startLine: 1, snippet: { text: snippet } }
-  result.locations = [{ physicalLocation: { region, contextRegion: region } }]
-  result.fixes[0].artifactChanges[0].replacements[0].insertedContent.text = snippet
-  const read = await exported(t, JSON.stringify(log), { ...finding, codeLocations })
+const SETTINGS: ((value: string) => string)[] = [
+  v => `PORT=3000\nexport DB_PASSWORD=${v} # local\r\n# API_KEY=${v}\nTOKEN=${v}`,
+  v => `DB_PASSWORD=${v}`,
+  v => `DB_PASSWORD=${v}`,
+  v => `DB_PASSWORD="${v}" A='b'`,
+  v => `db:\n  user: app\n  password: ${v} # local\n  port: 1`,
+  v => `env:\n  - DB_PASSWORD=${v}\n  - "API_KEY=${v}"\n  - 'TOKEN=${v}'`,
+  v => `db: { user: app, password: ${v}, port: 1 }`,
+  v => `- password: |\n    ${v}\n  user: app`,
+  v => `[db]\npassword = ${v} ; local\nuser = app`,
+  v => `password: ${v}`,
+  v => `password = ${v}`,
+  v => `spring.datasource.password=${v}`,
+  v => `password = ${v}\nauth = "${v}" # local`,
+  v => `FROM node\nENV PORT=1 DB_PASSWORD="${v}" \\\n  API_KEY='${v}' A=b\nRUN x`,
+  v => `ENV DB_PASSWORD ${v}\nENV A b`,
+]
 
-  assert.equal(JSON.parse(read('findings.json')).findings[0].codeLocations[0].snippet, masked)
-  const sarif = JSON.parse(read('findings.sarif'))
-  const { physicalLocation } = sarif.runs[0].results[0].locations[0]
-  assert.equal(physicalLocation.region.snippet.text, masked)
-  assert.equal(physicalLocation.contextRegion.snippet.text, masked)
-  assert.equal(insertedText(sarif), snippet, 'a patch is applied, so it stays as it was verified')
-  // The brief masks by itself too: this detail is one that no one has redacted.
-  const brief: string = formatFixPrompt({ ...finding, codeLocations })
-  assert.ok(brief.includes(`\n\`\`\`\n${masked}\n\`\`\``), brief)
-})
+const fallbacks = (value: string): string =>
+  [
+    `const a = process.env.API_KEY || '${value}'`,
+    `const b = { password: options.pw ?? "${value}" }`,
+    `c = os.environ.get("DB_PASSWORD", "${value}")`,
+    `d = ENV.fetch('TOKEN', '${value}')`,
+    `e = System.getenv().getOrDefault("API_KEY", "${value}")`,
+    `const f = process.env['API_KEY'] ?? '${value}'`,
+    `$g = getenv('DB_PASSWORD') ?: '${value}';`,
+    `password = os.getenv("DB_PW", "${value}")`,
+    `const password = process.env["DB_PW"] || fallback || '${value}'`,
+    `'password' => env('DB_PW', '${value}'),`,
+    `config.secret ??= '${value}'`,
+    `const token = process.env.X ||\n  '${value}'`,
+  ].join('\n')
 
-test('a cited line keeps all that is not a quoted literal under the name of a credential', () => {
-  for (const code of [
-    'load({ key: user.id, session: await getSession(req), token=next() })',
-    'function login(password: string, token?: Token) {}',
-    'const password = \'\'; const secret = ""; const token = ``',
-    'const token = 12345',
-    'const authorization = `Bearer ${token}`',
-    'API_KEY="$OTHER_KEY" password: "${DB_PASSWORD}"',
-    'authorization = f"Bearer {token}"',
-    `password: '[redacted]', secret: "<your secret>"`,
-    "if (key === 'Enter' || token == 'x') return",
-    'fetch("/reset?token=" + token + "&next=" + next)',
-    "log('password: ' + reason + ' for ' + name)",
-    "const passwordLabel = 'Your password', api_key_id = 'main'",
-    'session:\n  "user": "anna"',
-  ])
-    assert.equal(redactSnippet(code), code)
-})
+const headers = (value: string): string =>
+  [
+    `Authorization: Bearer ${value}`,
+    `Cookie: sid=${value}`,
+    `fetch(url, { headers: { 'X-Api-Key': '${value}', Authorization: 'Basic ${value}' } })`,
+    `curl -H "Authorization: Token ${value}" -b 'sid=${value}'`,
+    `req.setHeader('Cookie', 'sid=${value}')`,
+  ].join('\n')
 
-test('a literal that the cited lines cut off is masked up to where they end', () => {
-  assert.equal(redactSnippet(`const secret = \`${PASSWORD}\nmore`), 'const secret = `[redacted]')
-  assert.equal(redactSnippet(`password = "${PASSWORD}\nnext()`), 'password = "[redacted]\nnext()')
-  assert.equal(redactSnippet('password = "a\\"b" + c'), 'password = "[redacted]" + c')
+test('no file of an export and no fix brief quotes a cited line, and each names its place', async t => {
+  const cited = [
+    { file: 'src/a.ts', snippet: hardCoded(PASSWORD) },
+    { file: 'src/b.ts', snippet: fallbacks(PASSWORD) },
+    { file: 'src/c.ts', snippet: headers(PASSWORD) },
+    { file: 'src/d.ts', snippet: [PEM, STRIPE, JWT].join('\n') },
+    // `findings.json` holds the first ten places, so each of these has the lines of several.
+    ...[0, 1, 2, 3, 4].map(n => ({
+      file: `config/${n}.yml`,
+      snippet: SETTINGS.filter((_, i) => i % 5 === n)
+        .map(lines => lines(PASSWORD))
+        .join('\n'),
+    })),
+  ]
+  const label = `Cookie: sid=${HEADER_SECRET}`
+  const codeLocations = cited.map((c, i) => ({
+    repo: 'app-b',
+    startLine: i + 2,
+    endLine: i + 9,
+    ...c,
+    label,
+  }))
+  const found = { ...finding, codeLocations }
+  const current: any = serverSarif('  owner: 1,', found)
+  assert.ok(!JSON.stringify(current).includes('"snippet"'), 'the server quotes no line')
+
+  // A server of before sends the lines, in each region that SARIF has.
+  const old = structuredClone(current)
+  const [result] = old.runs[0].results
+  result.locations.forEach(({ physicalLocation }: any, i: number) => {
+    const snippet = { text: cited[i].snippet }
+    physicalLocation.region.snippet = snippet
+    physicalLocation.contextRegion = { startLine: 1, endLine: 99, snippet }
+  })
+  result.relatedLocations = structuredClone(result.locations)
+  result.fixes[0].artifactChanges[0].replacements[0].deletedRegion.snippet = {
+    text: hardCoded(PASSWORD),
+  }
+
+  const places = codeLocations.map(({ file, startLine, endLine }) => ({ file, startLine, endLine }))
+  for (const log of [current, old]) {
+    const read = await exported(t, JSON.stringify(log), found)
+    // The brief leaves the lines out by itself too: this detail is one that no one has redacted.
+    const brief: string = formatFixPrompt(found)
+    const fromDetail: string = formatFixPrompt(
+      findingDetail({ ...found, projection: PROJECTION }, {}, RUN_ID),
+    )
+    const files = ['report.md', 'findings.json', 'findings.sarif', 'run.json'].map(read)
+    for (const text of [...files, brief, fromDetail])
+      for (const value of [PASSWORD, HEADER_SECRET, STRIPE, JWT, 'MIIEkovoTEST', 'snippet'])
+        assert.ok(!text.includes(value), `${value} in ${text}`)
+
+    const [inJson] = JSON.parse(read('findings.json')).findings
+    assert.deepEqual(
+      inJson.codeLocations,
+      places.map(place => ({ repo: 'app-b', ...place, label: 'Cookie: [redacted]' })),
+    )
+    const sarif = JSON.parse(read('findings.sarif'))
+    assert.deepEqual(validateSarif21(sarif), [])
+    assert.deepEqual(
+      sarif.runs[0].results[0].locations.map(({ physicalLocation: at }: any) => ({
+        file: at.artifactLocation.uri,
+        region: at.region,
+      })),
+      places.map(({ file, ...region }) => ({ file: `app-b/${file}`, region })),
+    )
+    for (const { file, startLine, endLine } of places) {
+      assert.ok(read('report.md').includes(`\`${file}:${startLine}\``))
+      for (const text of [brief, fromDetail])
+        assert.ok(text.includes(`- \`${file}:${startLine}-${endLine}\` (app-b)`), text)
+    }
+    assert.match(brief, /Open these lines/)
+  }
 })

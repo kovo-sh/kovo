@@ -24,6 +24,7 @@ import type {
   WitnessedAuthzOutcome,
 } from '../../../kernel/index.ts'
 import { foldHostMarkers } from '../../../core/url/host-marker-path.ts'
+import { sanitizeErrorText } from '../../../boundary/auth/auth-credential-codec.ts'
 import { redact } from '../../../redact.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
@@ -176,6 +177,24 @@ export type LiveIntake =
   /** No effect: the round attests an account takeover, but not whose account the fresh sign-in opened. */
   | { readonly kind: 'takeover_open' }
 
+/**
+ * Why no capsule was read: the error's name, its first message line without host markers, credentials or a long body, and
+ * the innermost stack frame that names a file (its base name: no host path is shown).
+ */
+function unreadCauseOf(err: unknown): string {
+  if (!(err instanceof Error)) return typeof err
+  const [line = ''] = err.message.split('\n', 1)
+  const message = sanitizeErrorText(line.split(' ').map(foldHostMarkers).join(' '), [])
+  // The stack opens with the message, whose own lines are no frames.
+  const stack = err.stack ?? ''
+  const opening = stack.indexOf(err.message)
+  const frames = stack.slice(opening === -1 ? 0 : opening + err.message.length).split('\n')
+  const frame = frames.find(l => l.trim().startsWith('at ') && l.includes('/'))
+  const at =
+    frame === undefined ? '' : ` at ${frame.slice(frame.lastIndexOf('/') + 1).replace(')', '')}`
+  return `${err.name}: ${message}${at}`
+}
+
 /** Reads the capsule `capture` seals. It only words a hint, so a capsule that cannot be sealed or read is `unread`. */
 export function liveIntakeOf(
   capture: () => KernelInputSnapshotV1,
@@ -191,10 +210,9 @@ export function liveIntakeOf(
     const { reason } = wire
     return reason === 'intervening_state_pollution' ? { ...wire, reason, pollution } : wire
   } catch (err) {
-    process.emitWarning(
-      `live intake of an open policy unread (${err instanceof Error ? err.name : typeof err})`,
-      { code: 'KOVO_LIVE_INTAKE' },
-    )
+    process.emitWarning(`live intake of an open policy unread (${unreadCauseOf(err)})`, {
+      code: 'KOVO_LIVE_INTAKE',
+    })
     return { kind: 'unread' }
   }
 }
@@ -313,12 +331,19 @@ const REVIEW_STANDING = 'for Tier 2 policy review'
 /** Whether `hint` already says how the review reads the round: a second reading would repeat or contradict it. */
 export const namesReviewStanding = (hint: string): boolean => hint.includes(REVIEW_STANDING)
 
-/** A sealed effect whose Tier 1 control is already on the run's wire: one round may pair the two. */
+/**
+ * A sealed effect whose Tier 1 control is already on the run's wire: one round may pair the two. The refused read is never
+ * of the probed path (`recordedRefusalOf`), and the oracle that pairs two paths, `field_scope_rls`, runs only when the
+ * round names its witness: the hint spells that contract out.
+ */
 const refusedReadHintOf = (r: RecordedRefusal): string =>
   `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}. The run already recorded ${r.actor} ` +
   `getting ${r.status} on ${r.method} ${r.path} (while ${r.servedTo} got ${r.servedStatus}): you may include that ` +
-  `refused read in one follow-up round to confirm at Tier 1; otherwise leave it ${REVIEW_STANDING} and move on to ` +
-  'untested sibling parameters or routes.'
+  `refused read in one follow-up round to confirm at Tier 1. There, have ${r.servedTo} plant a ` +
+  "`kovo.mint('victimCanary')` in the object and send that same read in `kovo.control`, then pass `kovo.probe` the " +
+  `options \`observe\` (${r.actor} sending the refused read), \`params: { objectId, fieldPath }\` (the object, and its ` +
+  "field holding the canary the probe discloses) and `witness: 'field_scope'`. " +
+  `Otherwise leave it ${REVIEW_STANDING} and move on to untested sibling parameters or routes.`
 
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {

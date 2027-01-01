@@ -311,7 +311,10 @@ export function parseDispatchArgs(
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
   // The one per-job validator --append also runs (agent-docs leases, repeat-patch tripwire, sign-off origin).
   validateDispatchJobs(opts.dag ?? opts.jobs.map(job => ({ job, lease: job.lease })), {
-    origin: { kind: 'launch', allowKernel: opts.allowKernel, kernelReview: opts.kernelReview },
+    origin: {
+      kind: 'launch',
+      runFlags: { allowKernel: opts.allowKernel, kernelReview: opts.kernelReview },
+    },
     readFile,
     UsageError: KovoDispatchUsageError,
     notice: line => notice?.(line),

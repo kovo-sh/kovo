@@ -181,9 +181,12 @@ test('(d) no reviewer route in the env: refused up front (real process), ledger 
   const f = fixture(t, false)
   appendLedger(f.ledger, errored(KERNEL_ID, [PENDING], '2026-12-20T09:00:00.000Z'))
   const before = readFileSync(f.ledger, 'utf8')
+  // A Linux host: a Mac keeps its login in the keychain, so there nobody can say that the local route is missing.
+  const linux = join(f.dir, 'linux.cjs')
+  writeFileSync(linux, `Object.defineProperty(process, 'platform', { value: 'linux' })\n`)
   const r = spawnSync(
     process.execPath,
-    [CHECK, '--replay-errors', '--state-dir', f.gate, '--queue', f.queue],
+    ['-r', linux, CHECK, '--replay-errors', '--state-dir', f.gate, '--queue', f.queue],
     {
       cwd: f.dir,
       env: f.env,

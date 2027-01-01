@@ -60,10 +60,12 @@ const TAKE_NAMED = `${IS_THERE}set -e; cd "$1"; while IFS= read -r f; do if is_t
 
 /**
  * Remove from the Kovo home `$2` the files `$3...` and what starts of labs and killed commands left, only where the drive `$1` is surely
- * not attached: with it, that is the real folder. All else stays: Docker makes the folder of a mount in the user's
- * `compose.override.yml` there too, and what its container wrote is nowhere else. A folder goes only when that leaves it empty.
+ * not attached, nor a folder below it: with it, that is the real folder. WSL's own `/mnt/wsl` is not the drive `/mnt/w`.
+ * All else stays: Docker makes the folder of a mount in the user's `compose.override.yml` there too, and what its container wrote is
+ * nowhere else. A folder goes only when that leaves it empty.
  */
-const TAKE_HOME = `${IS_THERE}if grep -qF " $1" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; `
+const TAKE_HOME = IS_THERE
+  + 'if grep -qF -e " $1 " -e " $1/" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; '
   + 'set -e; [ -e "$2" ] || exit 0; cd "$2"; home=$2; shift 2; for f; do if is_there "$f" && [ ! -d "$f" ]; then rm -f "$f"; fi; done; '
   + `for f in ${OF_STARTS.join(' ')}; do if is_there "$f"; then rm -rf "$f"; fi; done; `
   + `for d in ${OWN_FOLDERS.join(' ')} "$home"; do rmdir "$d" 2>/dev/null || :; done`
