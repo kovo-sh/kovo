@@ -17,10 +17,11 @@
  *   that finding is still unverified (`needs_review` / `pending` / `inconclusive`): confirmed or
  *   static-advisory findings are triaged from the finding inspector, never through the leads path.
  * - `reverifyLead` enqueues a host-composed `inject_hint` run command (the command the Queue's
- *   follow-ups send) and wakes execution. For a stored lead the hint and target asset are composed
+ *   follow-ups send) and wakes execution. For a stored lead the hint is composed
  *   from the server-side row (client lead strings are ignored) and the `reverify_requested`
  *   disposition commits in the same transaction as the command, so a rejected command leaves it open.
- *   A stored lead whose host left the approved scope is refused before either write.
+ *   The target asset is always looked up here from the lead's own origin: a lead, stored or finding-backed, whose host
+ *   left the approved scope is refused before either write. A finding-backed lead without an origin targets no host.
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
@@ -80,7 +81,6 @@ interface ReverifyLeadInput {
   leadId?: string
   title: string
   origin?: string
-  targetAssetId?: string
   missingFact?: string
   rejectCode?: string
   note?: string
@@ -126,14 +126,15 @@ function reverifiableStoredLead(db: Store, runId: string, leadId: string): Store
   return lead
 }
 
-/** The approved asset on the lead's own host. Throws without one: an untargeted hint would run on another host. */
-function approvedAssetIdOf(run: Run, lead: StoredVerificationLead): string {
+/** The approved asset on the lead's own host. Throws without one: no other host stands in for it. */
+function approvedAssetIdOf(run: Run, leadOrigin: string): string {
+  const origin = normalizeOrigin(leadOrigin)
   const asset = run.candidates.find(
-    c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === lead.origin,
+    c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === origin,
   )
   if (!asset) {
     throw new Error(
-      `This lead's host (${originHost(lead.origin) ?? lead.origin}) is no longer in the approved scope; ` +
+      `This lead's host (${originHost(origin) ?? origin}) is no longer in the approved scope; ` +
         'approve it again before re-verifying the lead.',
     )
   }
@@ -280,9 +281,10 @@ function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyL
   const result = db.transaction(
     () => {
       const lead = data.leadId ? reverifiableStoredLead(db, data.runId, data.leadId) : null
-      // Stored leads: hint and target come from the server row, never from client-echoed lead strings.
-      const run = db.run(data.runId)
-      const targetAssetId = lead ? approvedAssetIdOf(run, lead) : data.targetAssetId
+      // Stored leads: hint and origin come from the server row, never from client-echoed lead strings.
+      const origin = lead ? lead.origin : data.origin
+      const targetAssetId =
+        origin === undefined ? null : approvedAssetIdOf(db.run(data.runId), origin)
       const queued = runs().command(
         {
           requestId: data.requestId ?? randomUUID(),
