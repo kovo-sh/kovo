@@ -586,10 +586,24 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       const lines: string[] = []
       const got = runSuiteOnTwoNodes(
         's',
+        'pool',
         avoid => runs[asked.push(avoid) - 1] ?? assert.fail('a third run'),
         l => lines.push(l.replace(/^.*CROSS_HOST_/, '').replace(/ (?:lost|reason)=".*"$/, '')),
       )
       assert.deepEqual([got.kind, asked, lines], [kind, avoided, said ? [said] : []])
+    }
+    // First on a tests-only Mac: its failure needs a worker that finds the same.
+    for (const [second, kind] of [
+      [never, 'no_verdict'],
+      [lost('b'), 'no_verdict'],
+      [infra('b'), 'no_verdict'],
+      [cutOff, 'no_verdict'],
+      [hung('b'), 'no_verdict'],
+      [exited(1, 'b'), 'failed'],
+      [passed('b'), 'passed'],
+    ] as [RowToolOutcome, string][]) {
+      const run = (avoid: string | null) => (avoid === null ? exited(1, 'mac') : second)
+      assert.equal(runSuiteOnTwoNodes('s', 'tests_only', run, () => {}).kind, kind)
     }
   })
 

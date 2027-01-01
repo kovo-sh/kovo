@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { giveMacAnswer } from '../scripts/lib/mac-docker-answer.mts'
 import { plainDockerSuites } from '../scripts/lib/mac-docker-suites.mts'
+import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { loadPoolConfig, PoolConfigError } from '../scripts/lib/pool-registry.mts'
 import { fakeTool } from './helpers/fake-tool.ts'
@@ -25,6 +26,7 @@ import {
   VM,
   WORKER,
 } from './helpers/mac-docker-rig.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 type Decision = { action: string; node?: string; reason?: string; rejected?: unknown[] }
 const { pickWithLeases } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
@@ -130,6 +132,38 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
       assert.match(got.stderr, new RegExp(`from=${MAC} to=${WORKER} first=suite_timed_out`))
     }
   })
+
+  for (const [what, cmd, said] of [
+    [
+      'the worker has no verdict',
+      `exit ${INFRA_FAULT_EXIT}`,
+      / outcome=no_verdict decides=no_verdict /,
+    ],
+    [
+      'it ran out of time there',
+      `exit ${SUITE_TIMED_OUT_EXIT}`,
+      / outcome=suite_timed_out decides=no_verdict$/m,
+    ],
+  ] as const)
+    test(`rule 3: a failure there that no Linux worker confirms is no verdict: ${what}`, async t => {
+      const r = macRig(t, { [A]: FAILS })
+      const answers = mkdtempSync(r.at('answers-'))
+      giveMacAnswer(answers, A, { kind: 'failed', node: MAC, why: 'broken here', output: '' })
+      const args = ['--lane', 'landing', '--root', r.local, '--images', 'x:1', '--test', A]
+      const mac = ['--mac-answers', answers, '--mac-group', String(process.pid)]
+      const script = join(ROOT, 'scripts/lib/merge-docker-suite.mts')
+      const got = await spawnAsync(t, process.execPath, [script, ...args, ...mac], {
+        cwd: r.local,
+        env: {
+          ...r.env,
+          KOVO_MERGE_DOCKER_SUITE_CMD: JSON.stringify(['sh', '-c', cmd]),
+        },
+        signal: t.signal,
+      })
+      assert.equal(got.status, INFRA_FAULT_EXIT, got.stderr)
+      assert.match(got.stderr, said)
+      assert.match(got.stderr, /^merge-docker-suite: \S+ no verdict: failed on mac-a only, /m)
+    })
 
   for (const [what, name, why] of [
     [
