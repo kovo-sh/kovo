@@ -108,8 +108,8 @@ async function stopHalf(ctx, engine, home, project, off, next) {
 }
 
 /**
- * A start of Kovo: each lab that runs by halves has to come back from here on (`labsComingBack`, which also says
- * of which ones the folder is another one now). Not one that the user stopped or moved on from, and not one whose last start failed: of
+ * A start of Kovo: each lab that runs by halves has to come back from here on (`labsComingBack`, which also says of which ones the folder
+ * is another one now). Not one that the user stopped or moved on from, and not one whose last start failed: of
  * those nothing stays on. The lab of `chosen` is brought back by the caller, and only stops here when Kovo may not start it.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
  * @param {{ chosen: string | null, left: string[] }} apps app folders. `left`: those that setup still has to stop

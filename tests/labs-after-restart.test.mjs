@@ -90,9 +90,10 @@ for (const [name, run] of Object.entries({ 'kovo setup': setup, 'kovo up': up })
 
   test(`${name} leaves a lab off of which nothing runs, and brings back those that kovo down stopped`, async t => {
     const pc = await computer(t)
+    // Without a restart policy, no start of Docker starts any of it.
+    const ids = pc.labs.look(pc.project(pc.zoo)).map(({ id }) => id)
+    await pc.labs.engine.docker(['update', '--restart', 'no', ...ids])
     pc.labs.restart()
-    // By hand, so no command of Kovo's knows of it.
-    pc.labs.stop(pc.project(pc.zoo))
     const before = pc.labs.look(pc.project(pc.zoo))
     assert.deepEqual(await pc.stands(), ['part_off', 'part_off', 'off'])
     const isLeftAlone = async () => {
