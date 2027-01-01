@@ -590,7 +590,7 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
       h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams`, 200])
     for (const site of ['/api', '/site-b']) h.disclaim(site, '/reports/7')
     const lead = ['lead', 'src', '--route', 'GET /reports/:id', '--oracle'] as const
-    h.ok(...lead, 'access_control', 'any member reads it')
+    h.ok(...lead, 'intra_tenant_rbac', 'any member reads it')
     h.ok(...lead, 'tenancy_canary', 'any workspace reads it')
     for (const seq of ['1', '2']) h.ok('claim', seq)
     const round = h.explore(['GET /site-b/reports/7', 403])

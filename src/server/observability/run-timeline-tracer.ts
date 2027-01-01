@@ -145,6 +145,7 @@ const stepDetailSchema = z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('not_recorded') }),
     ]),
   }),
+  /** No longer recorded: runs from before subdomain discovery was removed still carry it. */
   surfaceStep('subdomains_found', {
     queriedDomainCount: count,
     discoveredCount: count,

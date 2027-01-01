@@ -190,6 +190,20 @@ function harness(t: TestContext, target = TARGET) {
         ...(oracle === null ? [] : ['--oracle', oracle]),
         text,
       ),
+    /** A lead already on the board under a name `kovo-board lead --oracle` refuses: a sealed claim, or one no route owns. */
+    labelled: (
+      workerId: string,
+      route: string,
+      oracle: string | null,
+      text = `${route} ${oracle}`,
+    ) =>
+      void board.postLead(
+        workerId,
+        'src',
+        text,
+        { kind: 'model_authored' },
+        { origin: null, route: operationKey(route), oracle },
+      ),
     states: () => board.leads.rows().map(r => r.state.kind),
     stop: (workerId: string) =>
       void board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause: FINISHED }),
@@ -281,7 +295,7 @@ function withClaims(out: ProofScriptOutcome, sealedClaims: readonly string[] | n
 function settledBy(t: TestContext, out: ProofScriptOutcome, oracles: readonly (string | null)[]) {
   const h = harness(t)
   for (const [i, oracle] of oracles.entries()) {
-    h.lead('w1', REPORT, oracle)
+    h.labelled('w1', REPORT, oracle)
     h.ok('w2', 'claim', String(i + 1))
   }
   h.board.leads.observeProof('w2', ['p1'], out)
@@ -365,7 +379,7 @@ describe('(b) the claims a sealed proof settles', () => {
   it('a refusal rules out a lead that names the sealed claim, cited from an explore round or a proof', async t => {
     const h = harness(t)
     for (const seq of ['1', '2', '3']) {
-      h.lead('w1', REPORT, seq === '3' ? 'tenancy_canary' : 'access_control', seq)
+      h.labelled('w1', REPORT, seq === '3' ? 'tenancy_canary' : 'access_control', seq)
       h.ok('w2', 'claim', seq)
     }
     h.explore('w2', 'r1', ['mia', 'GET /api/reports/7', 403])
@@ -393,7 +407,7 @@ describe('(b) the claims a sealed proof settles', () => {
     assert.ok(subject !== null && origin !== null && receiptId, why)
     const h = harness(t, origin)
     const oracles = ['access_control', 'intra_tenant_rbac', 'tenancy_canary', 'nobody_knows_it']
-    for (const oracle of oracles) h.lead('w1', subject, oracle)
+    for (const oracle of oracles) h.labelled('w1', subject, oracle)
     const settles = settledOracleRefsOf('intra_tenant_rbac', null, out)
     const input = agenticConfirmationOf(
       ...([h.board, 'w2'] as const),
@@ -426,7 +440,9 @@ describe('(b) the claims a sealed proof settles', () => {
       usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
     })
     const turns = [
-      bash(`kovo-board lead src --route '${REPORT}' --oracle access_control any member reads it`),
+      bash(
+        `kovo-board lead src --route '${REPORT}' --oracle intra_tenant_rbac any member reads it`,
+      ),
       bash('kovo-board claim 1'),
       bash("kovo-run --prove -e 'await kovo.probe(async () => {})'"),
       bash('kovo-board leads'),
@@ -582,7 +598,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
     const h = harness(t)
     showMount(h, MOUNT)
     disclaim(h, '/ctx/api', '/v1/records/7')
-    h.lead('w1', RECORD, 'access_control')
+    h.lead('w1', RECORD, 'intra_tenant_rbac')
     h.ok('w2', 'claim', '1')
     const boundary = freshTurnBoundary()
     const deps = sessionOf(t, h, 'w2')
@@ -611,7 +627,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
 
   /** Whether a refusal on `sent` is one on `route`, after `h` recorded what it did. */
   const matches = (h: Harness, route: string, sent: string): boolean => {
-    h.lead('w1', route, 'access_control')
+    h.lead('w1', route, 'intra_tenant_rbac')
     h.explore('w4', 'r8', ['mia', sent, 403])
     const [{ lead } = assert.fail('no lead')] = h.board.leads.rows()
     const rows = h.readWire(0).rows.filter(r => r.roundId === 'r8')

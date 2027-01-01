@@ -433,8 +433,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'bd453e6cd7a076fa6bf91ff6639ed10829de352f00f5dbee33b3ad387f49ecbf',
-    child_prover: 'a32695bd3f1730494476c0891b1ba79f9079216dc328d8af2eadab1451b6bc0f',
+    root: 'b3df84d01a7be7b3d37ac14930adacb8160ef25a269f5f382f877ce332cb473e',
+    child_prover: '734bfc406b46834f3cd554876fd3c1a4eb4f744ffaf4ed659971ceafd60d8511',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -461,7 +461,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
     auditor,
   )
-  assert.equal(sha256(auditor), '145787b5d14e16aafdc73b07b9bbd7ef8dd983e7392a59a952e1a13ccc13ebfe')
+  assert.equal(sha256(auditor), 'df0d6f3cd0da3b596267b0d246bb0fecb5627932c08f1999789d5a59c821d44a')
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),

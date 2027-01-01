@@ -531,7 +531,7 @@ export function sealCrossSiteMessageDelivery(
         ...built,
         path,
         reasonFacts: () => null,
-        twinFired: null,
+        twinGap: null,
         nonceReflection: 'unattested',
       }
     default:

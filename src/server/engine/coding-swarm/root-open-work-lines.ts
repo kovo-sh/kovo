@@ -8,7 +8,7 @@
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { isTracedRow, type TracedSink } from './board-frontier.ts'
+import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -18,8 +18,6 @@ import {
   opNamesOf,
   openActedOf,
   openActedWritesOf,
-  owesAnswerFamily,
-  type OpenOperationRow,
 } from './unproved-operations.ts'
 
 /** One proof whose live effect is sealed for policy review: a base a second step may build on, never a confirmation. */
@@ -100,28 +98,12 @@ export const unsentNamesOf = (
 
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
-/** Two personas were answered `2xx` there in one state universe, or one was served an object the host attests is another's. */
-const isServedAcrossPersonas = (r: OpenOperationRow): boolean =>
-  r.personaCoverage === 'cross_persona_2xx' || r.servedOwners.some(s => s.owner.kind === 'attested')
-
 /**
- * Every acted write, then each acted read that is more than a plain read of one persona: a redirect that issued a cookie, a
- * read served across personas, and one that owes a credential's own rules or holds a marker that crossed personas. A row
- * shows all its claim classes still open, and a verdict on one hides no other. Plain reads are left to the counts and
- * `route-coverage.json`.
+ * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
+ * was sent with, and shows all its claim classes still open: a verdict on one hides no other.
  */
-function unprovedServedClaimsOf({
-  open,
-  tracedSinks,
-}: Pick<RouteLedgerTally, 'open' | 'tracedSinks'>): NamedRows {
-  const reads = openActedOf(open).filter(
-    r =>
-      !isStateChangingMethod(r.method) &&
-      (r.actedBasis.kind === 'credential_issuing_3xx' ||
-        isServedAcrossPersonas(r) ||
-        owesAnswerFamily(r) ||
-        isTracedRow(r, tracedSinks)),
-  )
+function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
+  const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
   return new Map(
     opNamesOf(rows).map((name, i) => [name, `(${rows[i]!.outstandingProofFamilies.join(',')})`]),
@@ -162,7 +144,7 @@ export const rootOpenWorkOf = (
   }: Pick<RouteLedgerTally, 'open' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'>,
   unvisitedDirs: readonly string[] | null,
 ): RootOpenWork => ({
-  unproved_served_claims: unprovedServedClaimsOf({ open, tracedSinks }),
+  unproved_served_claims: unprovedServedClaimsOf(open),
   traced_sinks: tracedSinkRowsOf(tracedSinks),
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),

@@ -89,6 +89,9 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     execution_delivery_mismatch: 'script_defect',
     // The twin channel never delivered its inert token: the control is vacuous, never a refutation.
     message_twin_vacuous: 'inconclusive',
+    // The clean twin rendered another page (route / method) than the one the payload executed in. The kernel judges this
+    // last, so the execution and its delivery held: the control is missing, and the sink is never refuted.
+    clean_twin_not_same_page: 'inconclusive',
   },
   host: HOST,
   refuted: {
@@ -103,8 +106,6 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     clean_twin_fired: 'attempt_defect',
     clean_twin_injected: 'attempt_defect',
     clean_twin_load_carries_payload: 'attempt_defect',
-    // The clean twin rendered another page (origin / operation) than the one the variant input executed in.
-    clean_twin_not_same_page: 'attempt_defect',
     // C55-K5: opaque (`CSP: sandbox` / sandboxed iframe) or foreign executing context; frame of another page.
     executing_context_origin_mismatch: 'target_safe',
     executing_frame_off_page: 'attempt_defect',

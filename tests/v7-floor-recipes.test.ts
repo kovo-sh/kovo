@@ -7,12 +7,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'https://app.example.invalid'
 
-test('legacy floor race_burst recipe is retired from registries and persisted replay/retest', async () => {
+test('legacy floor race_burst recipe is retired from registries and persisted replay/retest', async t => {
   let transportCalls = 0
   const broker = new RequestBroker({
     transport: async () => {
@@ -20,12 +22,7 @@ test('legacy floor race_burst recipe is retired from registries and persisted re
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"balance":0}' }
     },
   })
-  const grant: Grant = {
-    tier: 3,
-    allowLocalLab: true,
-    canRead: (origin: string) => origin === ORIGIN,
-    audit: () => {},
-  } as unknown as Grant
+  const { grant } = realGrant(t, { origins: [ORIGIN] })
   const legacyEnvelope = {
     recipeId: 'race_burst' as const,
     args: {

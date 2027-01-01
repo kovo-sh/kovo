@@ -152,7 +152,14 @@ const fullFacts: RootFooterFacts = {
   confirmed: { authz: 1, nonAuthz: 0 },
   policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
-  rejectSplit: { notApplicable: 1, noRound: 0, hostUnarmed: 1, kernelOpen: 1, transient: 0 },
+  rejectSplit: {
+    policySealed: 0,
+    notApplicable: 1,
+    noRound: 0,
+    hostUnarmed: 1,
+    kernelOpen: 1,
+    transient: 0,
+  },
   forbidden: { forbidden: 3, sends: 10 },
   personaExchanges: [
     { persona: 'alice', sends: 3 },

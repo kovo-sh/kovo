@@ -13,7 +13,7 @@ import { judgedAttemptOf } from '../../../orchestration/judged-attempt.ts'
 import { TIER2_JUDGED_EVENT } from '../../../orchestration/run-session-judged.ts'
 import type { RedactionPolicy } from '../../../redact.ts'
 import type { StandingPolicyCorroboratedAssessment } from '../../../storage/repos/policy-corroborated-assessments.ts'
-import { judgedCasesOf, type JudgedCase } from '../../../storage/repos/proof-evidence-reads.ts'
+import { judgedCaseOf, judgedCasesOf } from '../../../storage/repos/proof-evidence-reads.ts'
 import type { StoredVerificationLead } from '../../../storage/repos/verification-leads.ts'
 import type { Store } from '../../../store.ts'
 import { cweOfJudgedClass } from '../../../verify/judged-lead-class.ts'
@@ -100,9 +100,7 @@ export function liveVerifiedWriteUpsOf(
   const leads = new Map(store.listVerificationLeadsForRun(runId).map(l => [l.id, l]))
   const cases = judgedCasesOf(store.db, runId, TIER2_JUDGED_EVENT.leadJudged)
   return rows.map((row): LiveVerifiedWriteUp => {
-    const isOfRow = (c: JudgedCase): boolean =>
-      c.leadId === row.leadId && c.packetSha256 === row.packetSha256
-    const argued = cases.find(isOfRow)
+    const argued = judgedCaseOf(cases, row)
     const lead = leads.get(row.leadId)
     const judged =
       argued === undefined || lead === undefined

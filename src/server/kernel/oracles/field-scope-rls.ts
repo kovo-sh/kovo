@@ -585,14 +585,13 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
-/** A `2xx` renews the session cookie. A safe read's `403` / `404` may hand out a visitor's; a `401` ended the session. */
+/** A `2xx` renews the session cookie. A safe read's `401` / `403` / `404` may hand out a visitor's: only a proof links it. */
 export function renewalBasisOf({
   method,
   status,
 }: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
   if (isHttp2xx(status)) return 'renewed'
-  const outcome = foldStatus(status)
-  const refused = outcomeIsDeniedOrNotFound(outcome) && outcome.kind !== 'unauthenticated'
+  const refused = outcomeIsDeniedOrNotFound(foldStatus(status))
   return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
 }
 /**

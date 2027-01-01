@@ -44,8 +44,6 @@ const REPO_ROOT = resolve(import.meta.dirname, '../..')
 function rpcContext(storage: Store): { ctx: ActionContext; wakes: () => number } {
   let wakes = 0
   const execution = {
-    // Background subdomain discovery is never launched in this hermetic test (zero network).
-    runSupervisedBackgroundTask: async () => {},
     wake: () => { wakes += 1 },
     storage,
     serverPlace: { kind: 'computer' },

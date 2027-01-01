@@ -72,7 +72,14 @@ function soloRoot(t: TestContext) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -217,6 +224,9 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     const s = soloRoot(t)
     s.send('GET /notes', 200)
     s.adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes' }])
-    assert.equal(s.turn()[0], '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_2xx=mia)]')
+    assert.deepEqual(s.turn().slice(0, 2), [
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract)]',
+      '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_2xx=mia)]',
+    ])
   })
 })

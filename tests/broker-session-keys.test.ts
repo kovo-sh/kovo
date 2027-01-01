@@ -56,6 +56,7 @@ test('ephemeral jar keys and their handles are pinned per class', () => {
     unarmed: 'jar-unarmed-b3f5ae465cd82be38005',
     closure: 'jar-closure-c414cd99ba6fe7d56e0c',
     absent: 'jar-absent-c209a47351f96d6b7f59',
+    guest: 'jar-guest-fcf93723c2728d27dfef',
   }
   assert.deepEqual(ROUND_EPHEMERAL_JAR_CLASSES, Object.keys(handles))
   for (const jarClass of ROUND_EPHEMERAL_JAR_CLASSES) {

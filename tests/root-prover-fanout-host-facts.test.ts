@@ -163,7 +163,14 @@ describe('the unproved facts', () => {
       confirmed: { authz: 0, nonAuthz: 0 },
       policySealedFootholds: null,
       transportErrorUnresolved: 0,
-      rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      rejectSplit: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
       forbidden: { forbidden: 0, sends: 0 },
       ...{ personaExchanges: [], authenticatedSends: [], surfaceCollapse: '', boardLeads: 0 },
       ...{

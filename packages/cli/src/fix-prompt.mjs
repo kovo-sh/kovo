@@ -51,7 +51,7 @@ const FIELD_VALUE_RE = /"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n"'<>)\]}]+/y
 // Kept: a value that starts with a placeholder (`[redacted]`, `[persona:…]`), so a second pass is a no-op, and no value at all.
 const KEPT_VALUE_RE = /["']?\[|(?:null|true|false)\b/y
 // These names are also words of a sentence: in "Kovo could not save the key: HTTP 500" a reason follows, not a key.
-const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?)$/i
+const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?|auth)$/i
 // The first word after such a noun; it is masked when it looks like a token.
 const SENTENCE_VALUE_RE = /["']?([A-Za-z0-9._~+/=-]{6,})[^\s"'<>)\]},;]*/y
 const AUTH_SCHEME_RE = /\b((?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{6,})/gi

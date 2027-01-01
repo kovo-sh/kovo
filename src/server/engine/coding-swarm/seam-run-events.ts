@@ -42,7 +42,7 @@ export function madeUpTwinRecorder(st: SeamKernelState): (report: MadeUpTwinRepo
       answer.kind === 'http_status'
         ? [`was answered HTTP ${answer.status}`, { status: answer.status }]
         : [`got no answer (${answer.reason})`, { noResponse: answer.reason }]
-    const message = `Not judged: ${at}. The host's read of the page with made-up credentials ${got}.`
+    const message = `Not judged: ${at}. The host's read of the page as a visitor without an account ${got}.`
     recordSeamEvent(st, 'coding_prove.page_not_judged', message, { ...detail, ...fact })
   }
 }

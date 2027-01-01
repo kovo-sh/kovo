@@ -308,8 +308,8 @@ describe('stored browser_exec twins under client-side routing (in process)', () 
       [{ manualProbe, twin: 'fired' }, 'clean_twin_fired'],
       [{ manualProbe, twinAt: LOGIN }, 'browser_exec_clean_twin_missing'],
       [{ manualProbe, twin: 'missing' }, 'browser_exec_clean_twin_missing'],
-      [{ manualProbe, twin: 'missing', manualTwin: login }, 'browser_exec_twin_parity_drift'],
-      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'browser_exec_twin_parity_drift'],
+      [{ manualProbe, twin: 'missing', manualTwin: login }, 'clean_twin_not_same_page'],
+      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'clean_twin_not_same_page'],
     ] as const) {
       const out = await settle(null, round)
       assert.deepEqual([out.confirmed, out.reasonCode], [false, reason], out.hint ?? '')

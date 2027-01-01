@@ -88,7 +88,8 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 **Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the answer
 has `data.job.kind` = `running` and the progress in `data.message`. With `ok`, do not ask the user anything, and never
 promise a link for later. With `needs_human`, the same answer asks for the model key (below). Run its `next.command`,
-`kovo wait --json`. On Windows, when the progress says "Windows is installing updates first; this can take a while",
+`kovo wait --json`. Once the sandbox is ready, Kovo downloads its server and starts it without another call; the steps after that
+wait for your next `kovo setup --json`. On Windows, when the progress says "Windows is installing updates first; this can take a while",
 tell the user once, in plain words, that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
 
 **`install_behind` in `warnings`.** The installer may take an older commit while the newest one's server images are still
@@ -122,7 +123,8 @@ case not listed here.
   the chat anyway. Every answer of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
   soon as it runs) or `saved`, tell the user at once, and only once, that their key arrived.
 - **A sign-in link that shows a code (`remediation[0].command` has `--signin-code <code>`).** Kovo gives one in a remote session. Relay
-  `data.message` in full and end your turn: do not wait, the user answers in the chat. Once they have pasted the code, run
+  `data.message` in full and end your turn: do not wait, the user answers in the chat, and Kovo works on meanwhile until its server
+  runs. `kovo status --json` has the same link and command while the code is awaited, also with `ok`. Once they have pasted the code, run
   `kovo setup --json --signin-code <code>` with it at once; the code works once, for 10 minutes. The answer says that the key is there,
   or why not, with a new link. When the user says that a normal link leads nowhere (a container, a remote desktop), run
   `kovo setup --json --signin-code` without a code for such a link.
