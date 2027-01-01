@@ -882,14 +882,22 @@ function shownValues(
     .filter(v => v !== '')
 }
 
+/** The request's own framing headers declare a body (RFC 9112 section 6), whatever the record kept of it. */
+const framesRequestBody = (arm: CustodyArm): boolean =>
+  Object.entries(arm.fact.requestHeaders).some(([k, v]) => {
+    const name = k.trim().toLowerCase()
+    return name === 'transfer-encoding' || (name === 'content-length' && v.trim() !== '0')
+  })
+
 /**
  * The create's request mentions `value` (target, body, or a header that is no credential or negotiation). The host's own
  * random secret names nobody: a digit run inside it is no account id.
  */
 function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: string): boolean {
   const { plant, mint } = e
-  const body = p.view.rawBodyText(plant.ref, 'request')
-  if ('kind' in body) return true
+  // No body sent reads as `''` and names nobody; one not shown whole, or only framed by its headers, may name anyone.
+  const body = sealedBodyText(p.view, plant.ref, 'request')
+  if (body === null || (body === '' && framesRequestBody(plant))) return true
   const credentials = new Set(
     credentialHeaderEntries(plant.fact).map(([k]) => k.trim().toLowerCase()),
   )
@@ -901,11 +909,9 @@ function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: s
       isContentNegotiationHeader(name)
     )
   })
-  const [text = '', ...planes] = [
-    p.view.read(body),
-    plant.fact.pathAndQuery,
-    ...headers.map(([, v]) => v),
-  ].map(t => t.replaceAll(mint.value, ' '))
+  const [text = '', ...planes] = [body, plant.fact.pathAndQuery, ...headers.map(([, v]) => v)].map(
+    t => t.replaceAll(mint.value, ' '),
+  )
   if (isDecimalIntKey(value))
     return bodyMayNameDecimal(text, value) || planes.some(t => mayNameDecimal(t, value))
   const needle = value.toLowerCase()
