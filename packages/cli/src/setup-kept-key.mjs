@@ -13,8 +13,8 @@ import { creditWarning } from './model-credit.mjs'
 import { hasLostKey, lostKeys, lostKeysOfAll, savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import {
-  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
-  recordedPlace, regionOf, untestedNote, wantedPlace,
+  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeArgs, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
+  recordedPlace, regionOf, untestedNote, wantedPlace, withoutMetWish,
 } from './model-providers.mjs'
 import { lostRegion, modelAt, modelInUse, notedLimit, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
@@ -73,6 +73,26 @@ async function savedModelsIfSaid(ctx, home, deps) {
     if (error instanceof CliError) return null
     throw error
   }
+}
+
+/**
+ * What becomes of the region the user asked for once the saved key goes on: the wish ends when the server's model runs there, whatever setup
+ * has noted, as the user can have moved it in the dashboard. Until then it holds for the next key, and the answer says so.
+ * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {Pick<import('./model-in-use.mjs').ModelPorts, 'listSavedModels'>} deps
+ * @returns {Promise<{ state: import('./setup-state.mjs').SetupState, warnings: { code: string, message: string }[] }>}
+ */
+export async function settleRegionWish(ctx, home, state, deps) {
+  const wish = state.modelProvider
+  const isRegionAsked = wish?.region === 'us' || wish?.isAsked
+  if (!isRegionAsked || placeInUse(state)?.provider !== wish?.provider) return { state: withoutMetWish(state), warnings: [] }
+  const saved = await savedModelsIfSaid(ctx, home, deps)
+  const used = saved === null ? undefined : modelAt(saved, wish, state)
+  if (used === undefined) return { state, warnings: [] }
+  if (regionOf(used) === wish.region) return { state: withoutMetWish(state), warnings: [] }
+  const where = wish.region === 'us' ? 'only on hosts in the United States' : 'on hosts in any region'
+  const message = `You asked that the AI model runs ${where}. That does not hold yet: \`${kovoCommand(['setup', ...placeArgs(wish)])}\`.`
+  return { state, warnings: [{ code: 'model_region_waits', message }] }
 }
 
 /**

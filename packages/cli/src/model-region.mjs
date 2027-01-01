@@ -117,12 +117,16 @@ export function nextRegion(saved, there, place, state) {
   const limits = [...notedLimit(saved, state), ...regions.filter(region => region !== 'any')]
   const kept = limits.find(region => offersRegion(place, region)) ?? 'any'
   const region = place.isAsked ? place.region : kept
-  const hosts = place.isAsked ? null : lostRegion(limits[0], region)
-  const lost = hosts === null ? [] : [hosts]
+  const hosts = lostRegion(limits[0], region)
+  const lost = hosts === null || place.isAsked ? [] : [hosts]
   if (used?.providerRouting && placeOfModel(used)?.provider === 'openrouter' && !isOpenRouter(place)) lost.push('single hosts')
   const { name } = providerAt(place)
-  const said = `${name} has no choice of ${lost.join(' or of ')}, so what you set for the AI model does not hold there.`
-  return { region, said: lost.length === 0 ? null : said }
+  const said = [
+    // The user can have asked in an earlier call, and set the limit in the dashboard since.
+    ...(hosts !== null && place.isAsked && region === 'any' ? [`The AI model is not limited to ${hosts} any more, as you asked.`] : []),
+    ...(lost.length === 0 ? [] : [`${name} has no choice of ${lost.join(' or of ')}, so what you set for the AI model does not hold there.`]),
+  ]
+  return { region, said: said.length === 0 ? null : said.join(' ') }
 }
 
 /**

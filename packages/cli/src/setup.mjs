@@ -8,7 +8,7 @@ import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
 import {
-  aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish, withoutMetWish,
+  aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish,
 } from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
@@ -62,7 +62,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import {
   declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, keyStanding, lostKeyWarnings, modelKeyStep,
-  wantsOtherKey,
+  settleRegionWish, wantsOtherKey,
 } from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
@@ -770,7 +770,11 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
-  } else if (withoutMetWish(state) !== state) saveSetupState(home, (state = withoutMetWish(state)))
+  } else if (state.modelProvider !== undefined) {
+    const settled = await settleRegionWish(ctx, home, state, deps)
+    if (settled.state !== state) saveSetupState(home, (state = settled.state))
+    tellLabWarnings(settled.warnings)
+  }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
     return emitKeySaved(emit, flags, home, state, dataOf(state))

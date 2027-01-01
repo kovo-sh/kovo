@@ -1571,6 +1571,67 @@ test('a region asked for while no key worked is no wish any more once the key wo
   assert.equal(h.state().modelProvider, undefined)
 })
 
+for (const [asked, moved] of [
+  ['us', 'any'],
+  ['any', 'us'],
+]) {
+  /** Setup noted `asked`, the dashboard moved the model, its key is refused, and the user asks for `asked` again. */
+  const waitsForKey = async t => {
+    const h = await withModelServer(t, [...TOGETHER, '--model-region', asked])
+    await h.edit(h.own, { region: moved })
+    h.loseKey(h.own)
+    const asks = await h.run([...TOGETHER, '--model-region', asked])
+    assert.equal(asks.envelope.status, 'needs_human', asks.stdout)
+    return h
+  }
+  const worksAgain = h => {
+    const { listProviders } = h.answers
+    h.answers.listProviders = data =>
+      listProviders(data).map(({ keyHealth: _, ...rest }) => rest)
+  }
+  const waits = ({ envelope }) => envelope.warnings.find(({ code }) => code === 'model_region_waits')
+
+  test(`${asked} was asked for and the old key works again: setup says that it does not hold yet, and its command makes it hold`, async t => {
+    const h = await waitsForKey(t)
+    worksAgain(h)
+    const plain = await h.run([])
+    done(plain)
+    assert.deepEqual(regionsOn(h), [moved])
+    const command = `kovo setup --model-provider together --model-region ${asked}`
+    assert.ok(waits(plain)?.message.includes(`\`${command}\``), plain.stdout)
+    const moves = await h.run([...TOGETHER, '--model-region', asked])
+    done(moves)
+    assert.deepEqual(regionsOn(h), [asked])
+    assert.equal(h.state().modelProvider, undefined)
+    assert.equal(waits(await h.run([])), undefined)
+  })
+
+  test(`${asked} was asked for, and the dashboard has moved the model there: nothing waits any more`, async t => {
+    const h = await waitsForKey(t)
+    worksAgain(h)
+    await h.edit(h.own, { region: asked })
+    const plain = await h.run([])
+    done(plain)
+    assert.equal(waits(plain), undefined)
+    assert.equal(h.state().modelProvider, undefined)
+  })
+
+  for (const mute of ['testModel', 'listModels'])
+    test(`${asked} was asked for, and ${mute} gives no answer in a plain call: the next key still runs there`, async t => {
+      const h = await waitsForKey(t)
+      const real = h.answers[mute]
+      h.answers[mute] = () => assert.fail('HTTP 503: try later')
+      await h.run([])
+      h.answers[mute] = real
+      const out = await h.pipe(THIRD)
+      assert.equal(out.data.modelKey.kind, 'saved', out.stdout)
+      assert.deepEqual(regionsOn(h), [asked], out.data.message)
+      assert.equal(h.state().modelProvider, undefined)
+      const says = out.data.message.includes('not limited to hosts in the United States any more')
+      assert.equal(says, asked === 'any', out.data.message)
+    })
+}
+
 test('any region was asked for, the key put off, and a US model added in the dashboard: finishing the key step keeps the limit', async t => {
   const h = await withModelServer(t)
   h.remove(h.own)
