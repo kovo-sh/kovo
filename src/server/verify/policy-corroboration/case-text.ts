@@ -349,6 +349,8 @@ function reachRefusalText({ when }: ReachRefusal): string {
       return 'to the same sender before the probe'
     case 'refused_without_credential':
       return 'without any credential after the probe'
+    case 'refused_decoy_handle':
+      return 'to the same sender after the probe with another value of the same form in place of the issued one'
     default:
       return assertNever(when, 'MintedReachControl')
   }
@@ -372,13 +374,26 @@ function reachLine(reached: ReachedDoc): string {
   )
 }
 
+function issuedText(carrier: ReachedDoc['carrier']): string {
+  switch (carrier) {
+    case 'bearer_token':
+      return 'a bearer token, withheld here'
+    case 'session_cookie':
+      return 'a session cookie, withheld here'
+    case 'request_handle':
+      return 'a value that no earlier exchange held, and that the later request names'
+    default:
+      return assertNever(carrier, 'MintedReachCarrier')
+  }
+}
+
 /** What the issued credential opened: whether this sender may be issued it, and whose data it may read, is the reviewer's question. */
 const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly string[] =>
   reached === undefined
     ? []
     : [
-        `credential the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
-          `issued a ${reached.carrier === 'bearer_token' ? 'bearer token' : 'session cookie'}, withheld here;`,
+        `${reached.carrier === 'request_handle' ? 'value' : 'credential'} the probe was issued (host-recorded): ` +
+          `the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) issued ${issuedText(reached.carrier)};`,
         `  ${reachLine(reached)};`,
         `  the same ${reached.changedRecord === undefined ? 'read' : 'write'} was refused ${reachRefusalText(reached.refused)} ` +
           `(${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +

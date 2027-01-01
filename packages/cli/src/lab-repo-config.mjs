@@ -502,13 +502,18 @@ export function isHostName(host) {
 }
 
 /**
- * Replace every secret value in a lab boot result's hint and log tails with `[NAME from <from>]`.
- * @template {{ kind: string }} R @param {R} result @param {LabSecret[]} secrets
- * @param {string} from where the values live: `LAB_ENV_FILE`, or where the lab's Clerk keys come from (`lab-clerk.mjs`) @returns {R}
+ * All that a boot or restore hides, each with where it lives.
+ * @param {import('./lab-boot-result.mjs').LabBootSecrets} secrets @returns {import('./lab-secret-scrub.mjs').NamedSecret[]}
  */
-export function scrubLabSecrets(result, secrets, from) {
+export const bootSecrets = ({ lab, clerk }) => [...lab.map(secret => ({ ...secret, from: LAB_ENV_FILE })), ...clerk]
+
+/**
+ * Replace every secret value in a lab boot result's hint and log tails with `[NAME from <from>]`.
+ * @template {{ kind: string }} R @param {R} result @param {import('./lab-secret-scrub.mjs').NamedSecret[]} secrets @returns {R}
+ */
+export function scrubLabSecrets(result, secrets) {
   if (secrets.length === 0 || result.kind !== 'failed') return result
-  const scrub = labSecretScrub(secrets.map(secret => ({ ...secret, from })))
+  const scrub = labSecretScrub(secrets)
   const failed = /** @type {any} */ (result)
   return /** @type {R} */ ({
     ...failed,

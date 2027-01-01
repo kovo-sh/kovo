@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import {
   landedOnReadback,
   readbackDeltaOf,
@@ -96,7 +96,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
     assert.ok(landedOnReadback(own, probeIn(own)), 'the round does record a changed own view')
     assert.equal(readbackDeltaOf(own, probeIn(own)), null)
     assert.equal(settledOf(own), 'source_only')
-    assert.deepEqual(controlGapEffectOf(own, probeIn(own)), { kind: 'none' })
+    assert.equal(admissibleKindOf(own, probeIn(own)), 'none')
   })
 
   test('CLEAN: the owner of the named id reads back an unchanged row', async t => {
@@ -108,7 +108,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
   test("TP twin: a write that reached the owner's row is a live state delta on its readback", async t => {
     const owner = await sealedRound(t, 'by_id', 'ada')
     assert.equal(settledOf(owner), 'state_delta')
-    assert.deepEqual(controlGapEffectOf(owner, probeIn(owner)), { kind: 'state_delta' })
+    assert.equal(admissibleKindOf(owner, probeIn(owner)), 'state_delta')
   })
 })
 

@@ -4,7 +4,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import { discardJob, readJob, runningJobs } from './background-job.mjs'
+import { clockOf, discardJob, readJob, runningJobs } from './background-job.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { leaveDocker, leaveMachineOff } from './lab-without-record.mjs'
@@ -195,11 +195,11 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
  * install of the old sandbox would count as one of the new. @param {object} ctx @param {string} home
  */
 async function endJobsOfOldSandbox(ctx, home) {
-  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
+  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) }
   const end = async (/** @type {string} */ name) => {
     const left = readJob(home, name)
     if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
-    if ((await discardJob(home, name, port)) === 'outlived')
+    if ((await discardJob(home, name, port, 'The start was stopped: Kovo moves to another sandbox.')) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
       })

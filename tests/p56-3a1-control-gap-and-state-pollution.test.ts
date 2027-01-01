@@ -7,10 +7,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LeadRejectClass } from '../src/lead.ts'
-import {
-  controlGapEffectOf,
-  selectionClassOf,
-} from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
@@ -150,7 +148,7 @@ describe('1. the class a rejected attempt is selected under', () => {
   for (const [kind, round] of EFFECTS) {
     test(`TP: a sealed ${kind} promotes every class that only fell short`, () => {
       const s = roundOf(round)
-      assert.equal(controlGapEffectOf(s, probeOf(s)).kind, kind)
+      assert.equal(admissibleKindOf(s, probeOf(s)), kind)
       for (const cls of PROMOTED) assert.equal(classOf(round, cls), 'control_gap', cls)
     })
 
@@ -223,7 +221,7 @@ describe('1. the class a rejected attempt is selected under', () => {
       return [leads.length, wireVetoes.length]
     }
     const noOp = judged({ mutationCanary: 'kovo-absent-marker' })
-    assert.equal(controlGapEffectOf(noOp, probeOf(noOp)).kind, 'counterparty_mint')
+    assert.equal(admissibleKindOf(noOp, probeOf(noOp)), 'counterparty_mint')
     assert.deepEqual(countsOf(noOp), [0, 0])
     assert.deepEqual(countsOf(judged({})), [1, 0], 'without a marker Stage E has nothing to refute')
   })

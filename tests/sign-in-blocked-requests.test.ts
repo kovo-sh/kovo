@@ -7,13 +7,13 @@ import { blockedSignInReason } from './helpers/sign-in-cause.ts'
 
 function pageAnnouncing(
   requests: ReadonlyArray<{ url: string; resourceType: string }>,
-): AuthBrowserPage {
+): Pick<AuthBrowserPage, 'on'> {
   return {
     on(event: string, listener: (raw: unknown) => void) {
       if (event !== 'request') return
       for (const r of requests) listener({ url: () => r.url, resourceType: () => r.resourceType })
     },
-  } as unknown as AuthBrowserPage
+  }
 }
 
 test('of refused changes in Firestore each place is told, and one tried again after the sign-in is not told anew', () => {

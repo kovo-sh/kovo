@@ -7,6 +7,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { ProviderProtocol } from '../../../domain.ts'
 import { modelProviders } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
+import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
 
 export type ModelProviderRow = typeof modelProviders.$inferSelect
 type ModelProviderValues = Omit<typeof modelProviders.$inferInsert, 'id' | 'workspaceId'>
@@ -17,12 +18,15 @@ export type ModelProviderKeyHealth = Pick<
 
 export class ModelProvidersRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
-  private readonly source: { readonly db: StoreDb }
+  private readonly source: RowsSource
   private readonly workspaceId: string
+  /** Every workspace row, in list order. */
+  private readonly rows: WriteInvalidatedRows<ModelProviderRow>
 
-  constructor(source: { readonly db: StoreDb }, workspaceId: string) {
+  constructor(source: RowsSource, workspaceId: string) {
     this.source = source
     this.workspaceId = workspaceId
+    this.rows = new WriteInvalidatedRows(source, 'model_providers', () => this.load())
   }
 
   private get db(): StoreDb {
@@ -31,6 +35,10 @@ export class ModelProvidersRepository {
 
   /** Workspace providers by name. */
   list(): ModelProviderRow[] {
+    return this.rows.read()
+  }
+
+  private load(): ModelProviderRow[] {
     return this.db
       .select()
       .from(modelProviders)

@@ -128,7 +128,8 @@ test('a refused lab rests like any other: no restart policy, both locks, the sam
 })
 
 const inOrder = {
-  'kovo lab stop, or setup moving on': (engine, home) => restLab(clock, engine, home, LAB, 'end'),
+  'kovo lab stop, or setup moving on': (engine, home) =>
+    restLab(clock, engine, home, LAB, { stopped: 'by the test' }),
   'a path that leads elsewhere': (engine, home) => restLab(clock, engine, home, LAB, 'ours'),
   'kovo down': (engine, home) => stopLab(clock, engine, home, LAB),
   'an uninstall that keeps the lab': async (engine, home) => {

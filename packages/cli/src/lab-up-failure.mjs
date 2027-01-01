@@ -29,8 +29,7 @@ import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
   completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill, statesOfStart, withHandedOnWaits,
 } from './lab-oneshot.mjs'
-import { scrubLabSecrets } from './lab-repo-config.mjs'
-import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { bootSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { leadsOut, mountMarks, savedMeanwhile } from './lab-saved-files.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { createApart, emptyAgain } from './lab-shared-volumes.mjs'
@@ -263,8 +262,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   }
   const states = await serviceStates(lab)
   const logTailOf = await logsOfStart(engine, boot, lab)
-  const hidden = [...secrets.lab.map(s => ({ ...s, from: LAB_ENV_FILE })), ...secrets.clerk.map(s => ({ ...s, from: secrets.clerkFrom }))]
-  const checkOf = (/** @type {string} */ id) => lastHealthAnswer(engine, id, labSecretScrub(hidden))
+  const checkOf = (/** @type {string} */ id) => lastHealthAnswer(engine, id, labSecretScrub(bootSecrets(secrets)))
   const services = await failedServices(logTailOf, checkOf, model, states, up)
   /** The log of a service only Kovo's override defines. */
   const ownLogTail = name => logTailOf(name, Buffer.from(override))
@@ -437,7 +435,7 @@ async function cpuLimitsRefused(engine, model) {
 /** Keep the whole output in Kovo's log, without the lab's secrets. @param {FailedUp} failure */
 function logFailedUp({ attempt, home, up, secrets }) {
   const said = { kind: 'failed', hint: output(up).trim(), services: [] }
-  const { hint } = scrubLabSecrets(scrubLabSecrets(said, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  const { hint } = scrubLabSecrets(said, bootSecrets(secrets))
   const text = redactText(hint, { max: Number.POSITIVE_INFINITY })
   appendSetupLog(home, `lab ${attempt}: \`docker compose up\` failed (exit ${up.code}):\n${text}`)
 }

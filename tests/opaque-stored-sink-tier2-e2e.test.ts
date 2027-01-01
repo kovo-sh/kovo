@@ -21,7 +21,11 @@ import {
   TIER2_STREAM_FAULT_EVENT,
 } from '../src/server/orchestration/streaming-tier2-coordinator.ts'
 import { crossPrincipalStoredExecutionOf } from '../src/server/verify/leads/stored-sink-outranked-writer.ts'
-import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
+import {
+  acquittedReviewIn,
+  sealedAcquittalKeyOf,
+  withoutAcquitted,
+} from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { declaredRouteReaderOf } from '../src/server/verify/policy-corroboration/declared-route-words.ts'
@@ -193,7 +197,11 @@ const plantedIn = (s: Capsule, bodyOf: (script: string) => object): Capsule => (
   }),
 })
 
-function intakeOver(capsules: readonly Capsule[], templates: readonly string[]) {
+function intakeOver(
+  capsules: readonly Capsule[],
+  templates: readonly string[],
+  acquitted: ReadonlySet<string> = new Set(),
+) {
   const origin = capsules[0]!.facts[0]!.origin
   const cases = new Map(
     capsules.map((s, i) => {
@@ -216,7 +224,7 @@ function intakeOver(capsules: readonly Capsule[], templates: readonly string[]) 
   }
   const leads = [...cases.keys()]
   const folded = oneReviewPerProbeExchange(
-    { ...input, isAcquitted: () => false, isConvicted: () => false },
+    { ...input, isAcquitted: acquittedReviewIn('head', acquitted), isConvicted: () => false },
     leads,
   )
   const reviews = selectUnifiedReviewCandidates(
@@ -282,6 +290,29 @@ describe('one review per upload handler', () => {
     const titles = [await uploadUnder('alpha', 1, 'title'), await uploadUnder('beta', 2, 'title')]
     const same = intakeOver(titles, [ROUTE.pathTemplate])
     assert.equal(same.folded.leads.length, 1, 'the same other field still folds')
+  })
+
+  test('TP twin: on a resumed run an acquitted field never settles another field of the same write', async () => {
+    const markup = await uploadUnder('alpha', 1, 'html')
+    const { reviews: earlier } = intakeOver([markup], [ROUTE.pathTemplate])
+    const acquitted = new Set(earlier.map(r => sealedAcquittalKeyOf('head', r)))
+    const decisionsOn = (capsules: readonly Capsule[]) => {
+      const { folded, reviews } = intakeOver(capsules, [ROUTE.pathTemplate], acquitted)
+      assert.deepEqual(folded.duplicates, [], 'an acquitted lead stands for no other')
+      return withoutAcquitted(reviews, 'head', { acquitted }).map(r =>
+        r.kind === 'excluded' ? r.reason : r.kind,
+      )
+    }
+    assert.deepEqual(
+      decisionsOn([markup, await uploadUnder('beta', 2, 'title')]),
+      ['already_acquitted', 'review'],
+      'a new lead on another page',
+    )
+    assert.deepEqual(
+      decisionsOn([await uploadUnder('alpha', 2, 'title')]),
+      ['review'],
+      'the same operation on a later capsule',
+    )
   })
 
   test('the case file names both pages and the writer in neutral tokens', async () => {

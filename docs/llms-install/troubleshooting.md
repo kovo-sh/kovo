@@ -428,6 +428,8 @@ Never ask for the key in the chat. The dashboard can add one too: Settings, Mode
 - After setup is complete, the same command changes the provider. Until the new key is saved, Kovo goes on with the old one. Then
   only the new one is used; the others stay in Kovo with their keys, switched off. Going back
   (`kovo setup --json --model-provider openrouter`) needs no new key.
+- A new key for the same provider, also after `kovo setup --reset`, takes the place of the one before: the model with the old key is
+  switched off, and the answer says so. Models the user added stay on.
 - A key that is there already: with `--model-provider`, Kovo uses the one in `DEEPINFRA_API_KEY` (or `DEEPINFRA_TOKEN`),
   `FIREWORKS_API_KEY`, `TOGETHER_API_KEY` or `PARASAIL_API_KEY` without a question. Without it, Kovo first looks for an OpenRouter key;
   when only one of these four providers has a key, it asks whether to use it (`--found-key yes` or `no`). When two have one, it asks

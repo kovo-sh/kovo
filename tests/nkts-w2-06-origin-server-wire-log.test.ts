@@ -4,7 +4,7 @@
  * attestor. The real `openCrossSiteOriginPage` runs over a fake browser that stands at the Chromium process edge.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   openCrossSiteOriginPage,
@@ -12,7 +12,6 @@ import {
   type PageWitness,
 } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   mergeCrossSiteWireLogs,
   type BrowserWitnessGap,
@@ -33,6 +32,7 @@ import {
 import { trustedCrossSiteCallbackArtifacts } from '../src/server/verify/coding-prove/prove-cross-site-sso.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { losslessWire, rootWitness, witnessedAs } from './helpers/cross-site-session-fake.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const CANARY = 'http://kovo-xs-0123456789abcdef.invalid'
 const TARGET = 'https://app-a.example'
@@ -86,7 +86,7 @@ const refusedBy =
     (fault === 'wire' && method === 'Network.enable')
 
 /** A page session over a fake browser; `popup(fault)` has Chromium create one popup. */
-async function openPage() {
+async function openPage(t: TestContext) {
   const root = cdpTarget('root', () => false)
   const popups = new Map<string, { readonly fault: PopupFault; readonly cdp: CdpTarget }>()
   const browserCdp = cdpTarget('browser', () => false)
@@ -137,7 +137,7 @@ async function openPage() {
       origin: CANARY,
       proxy: { proxyConfig: { server: 'http://127.0.0.1:1' }, lookupWsHandshake: () => null },
     } as unknown as CrossSiteOriginServer,
-    grant: { secrets: [], canRead: () => true, audit: () => undefined } as unknown as Grant,
+    grant: realGrant(t, { environment: 'public', origins: [CANARY] }).grant,
     ...{ persona: null, seeds: [], sessionCookies: [], sessionKey: Buffer.alloc(32, 1) },
     ...{ originSignal: signal, pageSignal: signal },
     forbidRouting: () => undefined,
@@ -215,8 +215,8 @@ const witnessOf = (msg: unknown) => ({
 })
 
 describe('openCrossSiteOriginPage: every popup is on the record', () => {
-  test('a witnessed popup joins the root page, the log stays whole, and no bare accessor is left', async () => {
-    const { session, popup } = await openPage()
+  test('a witnessed popup joins the root page, the log stays whole, and no bare accessor is left', async t => {
+    const { session, popup } = await openPage(t)
     popup('none')
     assert.deepEqual(await session.drain(), { kind: 'settled' })
     assert.deepEqual(session.witnesses().map(shapeOf), [
@@ -234,8 +234,8 @@ describe('openCrossSiteOriginPage: every popup is on the record', () => {
     // Its wire was recorded whole; only the executions and messages are unknown.
     ['attestor', 'lossless'],
   ] as const)
-    test(`a popup whose ${fault} step fails is unwitnessed, never dropped (log ${log})`, async () => {
-      const { session, popup } = await openPage()
+    test(`a popup whose ${fault} step fails is unwitnessed, never dropped (log ${log})`, async t => {
+      const { session, popup } = await openPage(t)
       popup(fault)
       await session.drain()
       const [, second, ...rest] = session.witnesses()
@@ -245,8 +245,8 @@ describe('openCrossSiteOriginPage: every popup is on the record', () => {
       await session.close()
     })
 
-  test('a callback posted into a witnessed popup reaches SSO 3A through the real session', async () => {
-    const { session, popup } = await openPage()
+  test('a callback posted into a witnessed popup reaches SSO 3A through the real session', async t => {
+    const { session, popup } = await openPage(t)
     const { targetId, emit } = popup('none')
     await session.drain()
     emit('Runtime.executionContextCreated', {
@@ -268,8 +268,8 @@ describe('openCrossSiteOriginPage: every popup is on the record', () => {
     await session.close()
   })
 
-  test('drain waits for the attestor to judge a call that arrived, and names it when the signal ends first', async () => {
-    const { session, root } = await openPage()
+  test('drain waits for the attestor to judge a call that arrived, and names it when the signal ends first', async t => {
+    const { session, root } = await openPage(t)
     root.emit('Runtime.executionContextCreated', {
       context: { id: 3, auxData: { frameId: 'root', isDefault: true } },
     })

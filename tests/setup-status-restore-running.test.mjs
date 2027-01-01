@@ -319,6 +319,7 @@ test('setup and status tell an update that is still at work on the database from
     const ok = (stdout, stderr = '') => ({ code: 0, stdout, stderr })
     if (args.includes('{{json .State}}'))
       return ok(`{"Running":${server.isOn},"Restarting":false,"StartedAt":"2026-12-31T00:00:00Z"}`)
+    if (args.includes('{{json .RestartCount}}')) return ok('0\n')
     if (args.includes('logs')) return ok('', server.log)
     if (args.includes('stop')) server.isOn = false
     if (args.at(-1) === 'look') return ok('{"kind":"database","form":8,"copy":null,"refusal":null}')

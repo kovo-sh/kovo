@@ -11,10 +11,7 @@
  *   (a real `RequestBroker` against a `127.0.0.1` loopback app).
  */
 import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
-import type {
-  AuthBrowserDriver,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -286,7 +283,7 @@ async function signInDroppingCookie(
     frames: () => [],
     evaluate: async <T>() => [] as T,
     async close() {},
-  } as unknown as AuthBrowserPage
+  }
   const browser = asAuthBrowserDriver({
     async newContext() {
       return {

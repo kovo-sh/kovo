@@ -18,7 +18,7 @@ import { after, before, describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   authorityFlipReader,
@@ -280,7 +280,7 @@ describe('1. a member that adds itself to a team', () => {
   test('TP: is selected and reviewed, with its own write as the only cause', async () => {
     const wire = await wireOf(ROUND)
     const snapshot = capsuleOf(wire)
-    assert.deepEqual(controlGapEffectOf(snapshot, probeOf(snapshot)), { kind: 'authority_gain' })
+    assert.equal(admissibleKindOf(snapshot, probeOf(snapshot)), 'authority_gain')
     assert.deepEqual(settledOf(snapshot, wire), GAINED)
     const intake = intakeOf(snapshot, wire)
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
@@ -513,7 +513,7 @@ describe('3b. one answer before a write nested under what it opens, neither nami
     const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
     const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
     return {
-      admitted: controlGapEffectOf(snapshot, probeOf(snapshot)).kind,
+      admitted: admissibleKindOf(snapshot, probeOf(snapshot)),
       change: isGain ? settled.effect.change : settled.kind,
     }
   }
@@ -563,7 +563,7 @@ describe('3c. one answer before a write on another object of the same collection
     const snapshot = capsuleOf(wire)
     const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
     const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
-    const { kind } = controlGapEffectOf(snapshot, probeOf(snapshot))
+    const kind = admissibleKindOf(snapshot, probeOf(snapshot))
     return [kind, isGain ? settled.effect.change : settled.kind]
   }
   const opening = (read: string, [method, path, sent]: Write) =>

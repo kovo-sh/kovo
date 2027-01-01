@@ -145,7 +145,8 @@ export async function stopLeftLabs(ctx, home, state, deps, say) {
   let next = state
   for (const path of state.leftLabs ?? []) {
     const project = labProjectName(path)
-    const stop = await deps.restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+    const stopped = 'The lab was stopped: `kovo setup` goes on with another app.'
+    const stop = await deps.restLab(ctx, deps.labEngine(ctx, home), home, project, { stopped })
     if (stop.kind === 'failed') {
       say(`Kovo could not stop the lab of ${path} (${redactText(stop.reason)}); the next \`kovo setup --json\` tries again.`)
       continue

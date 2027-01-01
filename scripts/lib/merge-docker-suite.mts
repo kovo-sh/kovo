@@ -18,14 +18,16 @@
  * suite that is ended runs no cleanup: once its processes are gone, the node removes what a gone process owns
  * (docker-owner-sweep.mts). It does so before each suite as well, which then finds free addresses whatever an earlier run
  * left. A sweep that fails is said and changes no verdict. No sweep runs while another suite does (`docker-suites.lock`): a
- * case that kills an owner on purpose still needs what it left.
+ * case that kills an owner on purpose still needs what it left. Only a suite that is told to end, as for a landing whose
+ * suites come next, removes beside others what its own processes owned.
  *
  * The node passes the suite's output on while it runs, so what it printed is here whatever ends it; all of it goes to
  * stderr for a run without a pass, above the line that sums it up, and the check that asked keeps it (`keepLaneLog`).
  *
  * `--lane` says who asks. A landing holds the merge lock, so its pick is `critical`; a pre-queue check's is `low` and yields
- * to a landing's that waits (pool-scheduler-priority.mts), whatever lane that check's own job has. Each routing line of the
- * suite ends with `caller=<lane> suite=<file>`.
+ * to a landing's that waits (pool-scheduler-priority.mts), whatever lane that check's own job has. While it runs or waits, a
+ * landing's suite also stands on a board (docker-landing-stand.mts): a pre-queue check then stops its own suites and is
+ * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
@@ -43,6 +45,7 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
+import { standDockerLanding } from './docker-landing-stand.mts'
 import { redact } from './log-redact.mts'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
@@ -148,10 +151,10 @@ export const RUN_SUITE = [
   `end_sweep() { sweep timeout --signal=TERM --kill-after=1 ${END_SWEEP_SEC}; }`,
   // Held shared while a suite runs, alone for a sweep; no process of a suite keeps it.
   'mkdir -p ~/.cache/kovo && exec 8>>~/.cache/kovo/docker-suites.lock',
+  'engines=(docker); [ "$podman" = 0 ] || engines+=(podman)',
+  // Returns 1 when it did not sweep because another suite runs.
   'sweep() {',
-  '  flock --exclusive --nonblock 8 || return 0',
-  '  local engines=(docker)',
-  '  [ "$podman" = 0 ] || engines+=(podman)',
+  '  flock --exclusive --nonblock 8 || return 1',
   '  "$@" node scripts/lib/docker-owner-sweep.mts "${engines[@]}" >&2 8>&- || echo "the owner sweep failed on $(hostname)" >&2',
   '}',
   'sweep; flock --shared 8',
@@ -161,12 +164,24 @@ export const RUN_SUITE = [
   `log="$(mktemp)" || exit ${INFRA_FAULT_EXIT}`,
   `trap 'rm -f "$log"' EXIT`,
   'mark="KOVO_DOCKER_SUITE_RUN=$$-$EPOCHREALTIME"',
+  // The pids of the suite's processes, as far as they were seen: `marked` adds those that run now.
+  'own=()',
+  'marked() {',
+  '  local at; seen=()',
+  '  for at in $(grep -lszxF -e "$mark" /proc/[0-9]*/environ); do at="${at%/environ}"; seen+=("${at#/proc/}"); done',
+  '  own+=("${seen[@]}")',
+  '}',
+  // What the suite's own processes owned goes even while another suite runs, which a full sweep waits for.
+  'own_sweep() {',
+  `  timeout --signal=TERM --kill-after=1 ${END_SWEEP_SEC} \\`,
+  '    node scripts/lib/docker-owner-sweep.mts --pids "${own[*]}" "${engines[@]}" >&2 8>&- ||',
+  '    echo "the owner sweep failed on $(hostname)" >&2',
+  '}',
   // A process that left the group `timeout` ends (setsid, a daemon) still carries the mark in its environment.
   'end_strays() {',
   '  local at',
-  '  for at in $(grep -lszxF -e "$mark" /proc/[0-9]*/environ); do',
-  '    at="${at%/environ}"; kill -s KILL "${at#/proc/}" 2>/dev/null',
-  '  done',
+  '  marked',
+  '  for at in "${seen[@]}"; do kill -s KILL "$at" 2>/dev/null; done',
   // A killed process owns its containers until it is gone.
   `  for (( at = SECONDS + ${STRAYS_GONE_SEC}; SECONDS < at; )); do`,
   '    grep -qszxF -e "$mark" /proc/[0-9]*/environ || return 0',
@@ -182,7 +197,7 @@ export const RUN_SUITE = [
   'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 8>&- &',
   'shown=$!',
   // The dispatcher's abort reaches this shell's group; `timeout` leads one of its own and passes the signal on.
-  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; wait "$shown"; end_sweep; exit 143' TERM`,
+  `trap 'marked; kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; wait "$shown"; end_sweep || own_sweep; exit 143' TERM`,
   'wait "$pid"; rc=$?',
   'wait "$shown"',
   'out="$(<"$log")"',
@@ -383,8 +398,10 @@ function main(argv: readonly string[]): number {
       ? out
       : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
   }
+  const leave = lane === 'landing' ? standDockerLanding(test, process.env) : null
   // Its reason may quote the suite's output.
   const got = runSuiteOnTwoNodes(test, run, line => log(redact(line)))
+  leave?.()
   switch (got.kind) {
     case 'passed':
       return 0

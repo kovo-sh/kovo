@@ -88,6 +88,11 @@ export interface CredentialUse extends CustodyTuple {
   place: CredentialPlace
 }
 
+/** A static `GET` page that stored a cookie before the sign-in was sent, and the scopes of its cookies (never a value). */
+export interface GuestEntryRoute extends CustodyTuple {
+  cookieDomains: string[]
+}
+
 /** Login-capture custody manifest (`observed-custody-manifest.ts`); holds no credential values. */
 export interface ObservedCustodyManifest {
   v: 1
@@ -100,6 +105,8 @@ export interface ObservedCustodyManifest {
   sessionEndRoutes: CustodyTuple[]
   /** Where the capture's `3xx` answers sent the client on their own origin; absent: none, or captured before the field. */
   redirectTargets?: CustodyTuple[] | undefined
+  /** Where the capture saw a visitor get a cookie before the sign-in was sent; absent: nowhere, or captured before the field. */
+  guestEntryRoutes?: GuestEntryRoute[] | undefined
   /** Where the signed-in page sent its bearer token and where it did not (`pageCredentialUses`); absent: it sent none. */
   credentialUses?: CredentialUse[] | undefined
   /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */

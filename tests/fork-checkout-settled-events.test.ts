@@ -104,12 +104,14 @@ test('a standby hit, a cold launch and a refusal are read back with their wait, 
   assert.deepEqual(hitFacts, {
     ...{ purpose: 'explore', outcome: 'delivered', forkId: 'f1', servedFrom: 'ready_standby' },
     forkGrade: 'independent_boot',
+    ...{ vitalityMs: 0, readmitMs: 0 }, // the scripted engine's clock stands still
   })
   const { waitMs: coldMs, ...coldFacts } = cold
   assert.deepEqual(coldFacts, {
     ...{ purpose: 'prove', outcome: 'delivered', servedFrom: 'cold_launch' },
     forkId: `f${launched + 1}`,
     forkGrade: 'independent_boot',
+    ...{ vitalityMs: 0, readmitMs: 0 }, // the scripted engine's clock stands still
   })
   assert.ok(Number(hitMs) >= 0 && Number(coldMs) >= 25, `${hitMs} / ${coldMs}`)
   const refused = rest.filter(d => d['outcome'] === 'refused')

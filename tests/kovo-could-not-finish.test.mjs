@@ -54,7 +54,10 @@ test('a reset that cannot stop the machine: a lab that was held before stays hel
     if (word === 'stopped with Kovo') markStoppedByDown(pc.home, pc.shopProject, pc.shop)
     if (word === 'stopped by the user')
       await pc.cli('lab', 'stop', '--app-folder', pc.shop, '--json')
-    else await restLab(contextOf(pc), pc.labs.engine, pc.home, pc.shopProject, 'end')
+    else
+      await restLab(contextOf(pc), pc.labs.engine, pc.home, pc.shopProject, {
+        stopped: 'by the test',
+      })
     const before = pc.labs.look(pc.shopProject)
     pc.world.stops = false
     assert.equal((await reset(pc)).envelope.status, 'error')
@@ -254,7 +257,7 @@ async function serverRuns(t) {
   const pc = await labComputer(t, SYSTEMS.macOS.make)
   recordStart(pc.home, pc.deskProject, pc.desk, LAB_COMPOSE_FILE)
   const jobs = withJobs(pc)
-  await restLab(contextOf(pc), pc.labs.engine, pc.home, pc.shopProject, 'end')
+  await restLab(contextOf(pc), pc.labs.engine, pc.home, pc.shopProject, { stopped: 'by the test' })
   return { ...pc, jobs: () => jobs.filter(({ kind }) => kind === 'lab_restore') }
 }
 const NEXT = { 'kovo up': up, 'kovo setup': pc => pc.cli('setup', '--json') }

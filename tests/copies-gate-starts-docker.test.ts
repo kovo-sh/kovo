@@ -40,6 +40,7 @@ import {
   stateNow,
   whileNoCheckpoint,
 } from './helpers/lab-copy-gate-rig.ts'
+import { readAnswer } from './helpers/lab-copy-lines.ts'
 
 const REPO = join(import.meta.dirname, '..')
 const POSTGRES = 'postgres:16-alpine'
@@ -84,7 +85,7 @@ async function freePort(): Promise<number> {
 const ask = async (server: string, request: unknown): Promise<LabCopyAnswer> => {
   const js = `fetch(process.env.KOVO_LAB_COPY_GATE_URL, { method: 'POST', body: process.argv[1] })
     .then(r => r.text()).then(t => process.stdout.write(t))`
-  return JSON.parse(await docker('exec', server, 'node', '-e', js, JSON.stringify(request)))
+  return readAnswer(await docker('exec', server, 'node', '-e', js, JSON.stringify(request))).answer
 }
 
 describe('the lab copy gate as kovo starts it', { skip }, () => {

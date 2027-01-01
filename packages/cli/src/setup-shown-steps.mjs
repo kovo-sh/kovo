@@ -24,8 +24,8 @@ export const STEP_TITLES = Object.freeze({
 })
 
 /**
- * @param {{ lines: Pick<ReturnType<typeof import('./terminal-progress.mjs').stepLines>, 'begin' | 'progress' | 'hasJob' | 'end'>,
- *   headOf: (step: SetupStep) => string, keyTitle: () => string, plainLine: (head: string, title: string) => string,
+ * @param {{ lines: Pick<ReturnType<typeof import('./terminal-progress.mjs').stepLines>, 'begin' | 'progress' | 'hasJob' | 'jobTook'
+ *   | 'end'>, headOf: (step: SetupStep) => string, keyTitle: () => string, plainLine: (head: string, title: string) => string,
  *   isOpen: (step: SetupStep) => boolean, now: () => number }} port `headOf`: what stands before the title; `keyTitle`: the title of
  *   `model_key`; `plainLine`: a step where lines are plain; `isOpen`: setup has not passed this step yet
  */
@@ -89,6 +89,13 @@ export function shownSteps({ lines, headOf, keyTitle, plainLine, isOpen, now }) 
     over(step) {
       if (running === step) end('done')
       else if (again?.step === step) doneAgain()
+    },
+    /**
+     * The background job of the step has ended, and worked for `ms`. That of an earlier step is not what the running one is about.
+     * @param {number} ms
+     */
+    jobTook(ms) {
+      if (again === null) lines.jobTook(ms)
     },
     /** What the background job of the step reports. @param {{ progress: any, startedAt: number }} job */
     job({ progress, startedAt }) {
