@@ -25,6 +25,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
@@ -40,8 +41,13 @@ import { compareForkToLive } from '../src/server/runtime/lab/lab-fork-parity.ts'
 import type { ParityAnswer, ParityUniverse } from '../src/server/runtime/lab/lab-fork-parity.ts'
 import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { volatileSiblingsOf } from '../src/server/runtime/lab/lab-fork-volatile-siblings.ts'
-import { attestS0Forkability, ContainerSpawnMeter } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import {
+  attestS0Forkability,
+  ContainerSpawnMeter,
+} from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
@@ -160,61 +166,69 @@ describe('the root file system of an app whose database is on a server', () => {
 
   const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
   const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1'
-  test('real engine: an installed app is installed in its fork, and volatile siblings are named', { skip }, async t => {
-    const IMAGE = 'node:24-bookworm-slim'
-    const raw: DockerRunner = async (argv, signal) =>
-      (await promisify(execFile)('docker', [...argv], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
-    const tag = randomBytes(4).toString('hex')
-    const network = `ca-s1-${tag}`
-    const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
-    const names: string[] = []
-    await raw(['network', 'create', '--internal', ...strangerOwned, network])
-    t.after(async () => {
-      if (names.length > 0) await raw(['rm', '--force', '--volumes', ...names])
-      await raw(['network', 'rm', network])
-    })
-    const start = async (service: string, ...flags: readonly string[]) => {
-      const name = `ca-s1-${service}-${tag}`
-      names.push(name)
-      const run = ['run', '--detach', ...strangerOwned, '--name', name, ...hardened]
-      const where = ['--user', '1000:1000', '--network', network, ...flags]
-      const id = (await raw([...run, ...where, IMAGE, 'sleep', '600'])).trim()
-      return { id, name }
-    }
-    const web = await start('web')
-    const db = await start('db')
-    const memory = await start('memory', '--volume', '/home/node')
-    // What its image left in the volume.
-    await raw(['exec', memory.id, 'sh', '-c', 'rm -rf /home/node/.[!.]*'])
-    const scratch = await start('scratch', '--tmpfs', '/sessions:mode=1777')
-    const kept = await start('kept')
-    const write = (id: string, file: string) =>
-      raw(['exec', id, 'sh', '-c', `printf installed > ${file}`])
-    await write(web.id, '/home/node/config.json')
-    await write(scratch.id, '/home/node/data')
-    await write(kept.id, '/home/node/data')
+  test(
+    'real engine: an installed app is installed in its fork, and volatile siblings are named',
+    { skip },
+    async t => {
+      const IMAGE = 'node:24-bookworm-slim'
+      const raw: DockerRunner = async (argv, signal) =>
+        (await promisify(execFile)('docker', [...argv], { signal, maxBuffer: 64 * 1024 * 1024 }))
+          .stdout
+      const tag = randomBytes(4).toString('hex')
+      const network = `ca-s1-${tag}`
+      const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
+      const names: string[] = []
+      await raw(['network', 'create', '--internal', ...strangerOwned, network])
+      t.after(async () => {
+        if (names.length > 0) await raw(['rm', '--force', '--volumes', ...names])
+        await raw(['network', 'rm', network])
+      })
+      const start = async (service: string, ...flags: readonly string[]) => {
+        const name = `ca-s1-${service}-${tag}`
+        names.push(name)
+        const run = ['run', '--detach', ...strangerOwned, '--name', name, ...hardened]
+        const where = ['--user', '1000:1000', '--network', network, ...flags]
+        const id = (await raw([...run, ...where, IMAGE, 'sleep', '600'])).trim()
+        return { id, name }
+      }
+      const web = await start('web')
+      const db = await start('db')
+      const memory = await start('memory', '--volume', '/home/node')
+      // What its image left in the volume.
+      await raw(['exec', memory.id, 'sh', '-c', 'rm -rf /home/node/.[!.]*'])
+      const scratch = await start('scratch', '--tmpfs', '/sessions:mode=1777')
+      const kept = await start('kept')
+      const write = (id: string, file: string) =>
+        raw(['exec', id, 'sh', '-c', `printf installed > ${file}`])
+      await write(web.id, '/home/node/config.json')
+      await write(scratch.id, '/home/node/data')
+      await write(kept.id, '/home/node/data')
 
-    const real = { web, db: db.id, host: LOCAL_CONTAINER_HOST }
-    const { s0, drop } = await freezeBesideServer(t, raw, {
-      ...real,
-      listSqliteFiles: listDockerSqliteFiles,
-    })
-    try {
-      const { rootfs } = s0.app
-      assert.ok(rootfs.kind === 'committed', JSON.stringify(rootfs))
-      const clone = ['run', '--rm', ...hardened, '--network', 'none', '--user', s0.app.user]
-      assert.equal(await raw([...clone, rootfs.image, 'cat', '/home/node/config.json']), 'installed')
-      assert.deepEqual(
-        [...volatileSiblingsOf(s0.siblings)].sort((a, b) => a.name.localeCompare(b.name)),
-        [
-          { name: memory.name, tmpfs: [], disk: 'empty' },
-          { name: scratch.name, tmpfs: ['/sessions'], disk: 'holds_state' },
-        ],
-      )
-    } finally {
-      await drop()
-    }
-  })
+      const real = { web, db: db.id, host: LOCAL_CONTAINER_HOST }
+      const { s0, drop } = await freezeBesideServer(t, raw, {
+        ...real,
+        listSqliteFiles: listDockerSqliteFiles,
+      })
+      try {
+        const { rootfs } = s0.app
+        assert.ok(rootfs.kind === 'committed', JSON.stringify(rootfs))
+        const clone = ['run', '--rm', ...hardened, '--network', 'none', '--user', s0.app.user]
+        assert.equal(
+          await raw([...clone, rootfs.image, 'cat', '/home/node/config.json']),
+          'installed',
+        )
+        assert.deepEqual(
+          [...volatileSiblingsOf(s0.siblings)].sort((a, b) => a.name.localeCompare(b.name)),
+          [
+            { name: memory.name, tmpfs: [], disk: 'empty' },
+            { name: scratch.name, tmpfs: ['/sessions'], disk: 'holds_state' },
+          ],
+        )
+      } finally {
+        await drop()
+      }
+    },
+  )
 })
 
 test('the attestation of a target carries its volatile siblings', async t => {
@@ -296,7 +310,14 @@ test('each signed-in persona is asked for its check page, else a page it read, e
   const persona = (over: Partial<ResolvedPersona> = {}) =>
     ({ originAllowlist: [origin], ...over }) as ResolvedPersona
   const frame = (pathAndQuery: string, status: number, method = 'GET') =>
-    ({ persona: 'bob', method, status, origin, pathAndQuery, pathTruncated: false }) as CapturedWireFrame
+    ({
+      persona: 'bob',
+      method,
+      status,
+      origin,
+      pathAndQuery,
+      pathTruncated: false,
+    }) as CapturedWireFrame
   const personas = new Map([
     ['alice', persona({ verifyPath: '/me' })],
     ['bob', persona()],
@@ -417,13 +438,12 @@ describe('the forks of a run', () => {
     assert.equal((await r.port.prewarm(t.signal)).kind, 'unavailable')
 
     // A proof round asks once, and never runs on the live target instead.
-    const core = { forkUniverse: r.universe, onCounter: undefined, targetOrigin: r.target.origin }
-    const state = {
-      ...{ signal: t.signal, explore: false, round: 1, mints: [], oobMints: [] },
-      ...{ clock: { holdForForkWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) } },
-      fork: { boot: { kind: 'any' }, served: [] },
-    } as unknown as Parameters<typeof checkoutFork>[1]
-    const checkout = await checkoutFork(core as never, state)
+    const core = { forkUniverse: r.universe, targetOrigin: r.target.origin, onCounter: undefined }
+    const checkout = await checkoutFork(core, {
+      ...{ signal: t.signal, explore: false, round: 1, mints: new Map(), oobMints: [] },
+      clock: new ProveRoundClock(liveHostRuntime),
+      fork: newSharedRoundForkLedger(),
+    })
     assert.ok(checkout.kind === 'failed' && checkout.failure.kind === 'refused')
     assert.equal(checkout.failure.refusal, 'fork_state_diverged')
   })

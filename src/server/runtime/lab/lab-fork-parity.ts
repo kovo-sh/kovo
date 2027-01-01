@@ -63,10 +63,14 @@ const TOO_MANY_REQUESTS = 429
 const classOf = ({ status }: ParityAnswer): number => Math.floor(status / 100)
 
 /** Where a redirect leads without its query, which may carry a token: this text is logged. */
-const shown = (answer: ParityAnswer): string =>
-  answer.redirect === null
-    ? `${answer.status}`
-    : `${answer.status} -> ${answer.redirect.split(/[?#]/, 1)[0]}`
+const shown = ({ status, redirect }: ParityAnswer): string =>
+  redirect === null ? `${status}` : `${status} -> ${pathOf(redirect)}`
+
+/** An address without its query and fragment. */
+const pathOf = (address: string): string => {
+  const [bare = ''] = address.split('#', 1)
+  return bare.split('?', 1)[0] ?? bare
+}
 
 function answersAlike(a: ParityAnswer, b: ParityAnswer): boolean {
   if (classOf(a) !== classOf(b) || a.redirect !== b.redirect) return false
@@ -130,7 +134,7 @@ const differencesOf = (
 ): ParityDifference[] =>
   [null, ...page.personas].flatMap(persona => {
     const found = differenceOf(persona, live, clone)
-    return found === null ? [] : [{ path: page.path.split('?', 1)[0] ?? '/', ...found }]
+    return found === null ? [] : [{ path: pathOf(page.path), ...found }]
   })
 
 /** Ask both universes for `pages` and compare. Rejects only when `ask` does: an abort, or a run that was stopped. */

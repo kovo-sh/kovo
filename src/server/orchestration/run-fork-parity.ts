@@ -51,7 +51,8 @@ export function parityPagesOf(
         !frame.pathTruncated &&
         frame.origin.toLowerCase() === target,
     )?.pathAndQuery
-  const byPath = new Map<string, string[]>([['/', []]])
+  const byPath = new Map<string, string[]>()
+  byPath.set('/', [])
   for (const [handle, persona] of personas) {
     // A disposable account is signed in by the round that owns it.
     if (isUnauthenticatedPersonaId(handle) || persona.lifecycle === 'round_owned_disposable')
@@ -160,7 +161,9 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
     } finally {
       // What it could not remove stays with the lab, whose teardown of the run tries again.
       await fork.dispose().catch((error: unknown) => {
-        console.warn(`[run-fork-parity] compared fork ${fork.forkId} was retained: ${String(error)}`)
+        console.warn(
+          `[run-fork-parity] compared fork ${fork.forkId} was retained: ${String(error)}`,
+        )
       })
     }
   }
