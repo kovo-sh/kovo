@@ -84,7 +84,10 @@ const BAKE =
 const lines = (path: string): string[] => readFileSync(path, 'utf8').trimEnd().split('\n')
 
 test('the script parses', async t => {
-  const { status, stderr } = await spawnAsync(t, 'bash', ['-n', SCRIPT], { cwd: REPO_ROOT, signal: t.signal })
+  const { status, stderr } = await spawnAsync(t, 'bash', ['-n', SCRIPT], {
+    cwd: REPO_ROOT,
+    signal: t.signal,
+  })
   assert.equal(status, 0, stderr)
 })
 
