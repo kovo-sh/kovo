@@ -514,29 +514,12 @@ export function parsePersonaPrivilegeProfile(
 }
 const normMatrixSeg = (raw: string): string => tl(strictSeg(raw).split(';', 1)[0])
 /**
- * Every name a server may read in a segment, its `;` parameters cut before or after decoding. A decoded slash separates
- * names only above another segment: in the last one it is part of a file name (an export called `50%/acme`).
+ * The tenants a route names, as sent: an admin tenant found here also allows a prime hop, so a second spelling of a broken
+ * escape never adds one.
  */
-const matrixSegNames = (raw: string, last: boolean): readonly string[] =>
-  [raw, raw.split(';', 1)[0]!]
-    .flatMap(s => segmentReadings(s, 'veto'))
-    .flatMap(r => (last ? [r] : r.split('/')))
-    .map(r => tl(r.split(';', 1)[0]))
-/** Veto polarity: the route's markers, and every `known` tenant a segment names in any reading of a broken escape. */
 export function extractRouteTenantMarkers(
   rawPathOrRoute: string | null | undefined,
   known?: StrSet,
-): Set<string> {
-  const out = routeTenantMarkers(rawPathOrRoute, known),
-    segs = pathOnly((rawPathOrRoute ?? '').trim()).split('/')
-  for (const [i, s] of segs.entries())
-    if (segmentReadings(s, 'veto').length > 1)
-      for (const n of matrixSegNames(s, i === segs.length - 1)) if (known?.has(n)) out.add(n)
-  return out
-}
-function routeTenantMarkers(
-  rawPathOrRoute: string | null | undefined,
-  known: StrSet | undefined,
 ): Set<string> {
   const out = new Set<string>(),
     raw = (rawPathOrRoute ?? '').trim()
@@ -572,8 +555,7 @@ export const withTextTokens = (known: StrSet, e: Entry): StrSet =>
     : known
 /**
  * Scan host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. `walk` stays the
- * response's own; `respKnown` widens only the response text scan. A caller may credit these markers, so the route reads
- * strictly: a broken escape never names a second tenant.
+ * response's own; `respKnown` widens only the response text scan.
  */
 export function scanEntryTenantMarkers(
   entry: Entry,
@@ -583,7 +565,7 @@ export function scanEntryTenantMarkers(
   const resp = respTenants(entry, respKnown)
   return resp.markers.size > 0
     ? resp
-    : { ...resp, markers: routeTenantMarkers(rawPath(entry), knownTenants) }
+    : { ...resp, markers: extractRouteTenantMarkers(rawPath(entry), knownTenants) }
 }
 export interface ExchangeTenantPrivilegeResult {
   forbidden: boolean

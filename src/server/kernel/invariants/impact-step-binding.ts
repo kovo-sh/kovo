@@ -683,14 +683,15 @@ export function readsCreatedObject<S extends BindingStep & { readonly json?: unk
   const ids = [...idsOf(probe.json)].filter(
     id =>
       pathAddressesResource(read.pathAndQuery ?? read.route, id, 'credit') &&
-      !requestMayNameId(probe, id, idsOf),
+      !requestMayNameId(probe, id, idsOf, 'credit'),
   )
   if (ids.length === 0) return false
   // R3-05 (C78-W3E): this feeds nominations (`anyBaseline`, `readBindsProbe`), so pre-probe stays the citation split
   // (`citedBefore`); narrowing it by host order would move a pick. The host-order freshness veto is `unseenBeforeProbe`.
+  // A second spelling of a broken escape moves a pick the same way, so ids compare as sent here and every way there.
   const { citedBefore } = chainHostOrder(steps),
     prior = steps.filter(s => citedBefore(s, probe))
-  return ids.some(id => !prior.some(s => stepMayNameId(s, id, idsOf)))
+  return ids.some(id => !prior.some(s => stepMayNameId(s, id, idsOf, 'credit')))
 }
 
 /** Last key of a flattened JSON path (`a.b[0].owner_id` -> `owner_id`). */

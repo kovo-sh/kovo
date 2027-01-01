@@ -235,16 +235,17 @@ function freshRecordId<S extends RecordStep & { readonly method: string }>(
   if (
     rec === null ||
     !carriesWrite(probe, rec, foreign) ||
-    pathAddressesResource(where(probe), id, 'veto')
+    pathAddressesResource(where(probe), id, 'credit')
   )
     return null
   // R3-05 (C78-W3E): a null here drops `rec.fresh` and with it the created-id veto (`unseenBeforeProbe`), so pre-probe
-  // stays the citation split (`citedBefore`), never a host-order narrowing.
+  // stays the citation split (`citedBefore`), never a host-order narrowing. For the same reason a path match lifts a veto
+  // (`credit`): a broken escape read a second way is judged by that veto, which reads every spelling.
   const { citedBefore } = chainHostOrder(steps)
   return steps.some(
     s =>
       citedBefore(s, probe) &&
-      (servesScalarValue(s.json, id) || pathAddressesResource(where(s), id, 'veto')),
+      (servesScalarValue(s.json, id) || pathAddressesResource(where(s), id, 'credit')),
   )
     ? null
     : id
@@ -309,22 +310,28 @@ export function baselineObserves<S extends RecordStep & { readonly method: strin
  * a malformed escape). R3-05: a JSON integer past 2^53 (a 64-bit id the one reading
  * rounds) carries every value that rounds to it. BH73: the host fact log projects a non-JSON body as a raw
  * `requestJson` string, so that string is raw body text too. C60 (a veto: fail closed): a body the view cannot read one
- * way (kept only pre-parsed, a repeated JSON key, cut) may carry any value.
+ * way (kept only pre-parsed, a repeated JSON key, cut) may carry any value. A caller that lifts a veto on `true` passes
+ * `credit`: a part with a malformed escape is then read only as sent.
  */
-export function requestCarriesValue(control: RequestStep, values: readonly string[]): boolean {
+export function requestCarriesValue(
+  control: RequestStep,
+  values: readonly string[],
+  polarity: MatchPolarity = 'veto',
+): boolean {
   const plane = sealedRequestPlane(control)
   if (plane.kind === 'unseen') return values.length > 0
   const text = plane.kind === 'text' ? plane.text : ''
   const leaves = plane.kind === 'json' ? jsonLeaves(plane.value) : []
   const fields = (part: string) => part.split('&').flatMap(f => f.split('='))
+  const readings = (part: string): readonly string[] => {
+    const all = segmentReadings(part.replaceAll('+', ' '), 'veto')
+    return polarity === 'veto' || all.length === 1 ? all : []
+  }
   const hay = [
     text,
     normalizedReadTarget(control).split('?')[1] ?? '',
     ...leaves.filter(l => typeof l === 'string'),
-  ].flatMap(part => [
-    part,
-    ...[part, ...fields(part)].flatMap(p => segmentReadings(p.replaceAll('+', ' '), 'veto')),
-  ])
+  ].flatMap(part => [part, ...[part, ...fields(part)].flatMap(readings)])
   const lossy = leaves.filter(l => typeof l === 'number')
   return values.some(
     v =>
@@ -360,30 +367,37 @@ function jsonLeaves(json: unknown): (string | number)[] {
  * A control write may touch the probe object: it targets the probe path or a route below it (`/c/<id>/approve`, any
  * query), or its request carries the probe target's last segment (a bulk id list) or one of the changed `values`.
  */
-function touchesProbe(control: RequestStep, probe: RecordStep, values: readonly string[]): boolean {
+function touchesProbe(
+  control: RequestStep,
+  probe: RecordStep,
+  values: readonly string[],
+  polarity: MatchPolarity,
+): boolean {
   const [c, p] = [control, probe].map(s => normalizedReadTarget(s).split('?')[0] ?? '')
   const last = p?.split('/').at(-1) ?? ''
   return (
     !!p &&
     (c === p ||
       !!c?.startsWith(`${p}/`) ||
-      requestCarriesValue(control, last ? [...values, last] : values))
+      requestCarriesValue(control, last ? [...values, last] : values, polarity))
   )
 }
 
 /**
  * R3-05 review 16: `touchesProbe` against the probe target and, when `read` binds the probe as the item an action acts on,
  * also against that item (a control write to a sibling action route under it touches the object the read serves).
+ * `credit`: the caller lifts a veto on `true` (a later write that excuses a reverted readback).
  */
 export function touchesProbeObject(
   control: RequestStep,
   probe: RecordStep,
   read: RecordStep,
   values: readonly string[],
+  polarity: MatchPolarity = 'veto',
 ): boolean {
   return (
-    touchesProbe(control, probe, values) ||
-    touchesProbe(control, actedOnTarget(probe, read) ?? probe, values)
+    touchesProbe(control, probe, values, polarity) ||
+    touchesProbe(control, actedOnTarget(probe, read) ?? probe, values, polarity)
   )
 }
 

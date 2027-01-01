@@ -200,7 +200,8 @@ function laterReadbackReverts(
           committed(w) &&
           hostOrder(read, w) === 'before' &&
           hostOrder(w, later) === 'before' &&
-          (touchesProbeObject(w, probe, read, []) || (itemRead && sameReadTarget(w, read))),
+          (touchesProbeObject(w, probe, read, [], 'credit') ||
+            (itemRead && sameReadTarget(w, read))),
       ),
     laters = log.filter(
       s =>

@@ -132,9 +132,10 @@ describe('the tenant an address names beside a broken escape (@kernel)', () => {
     assert.deepEqual(named('/api/exports/50%%2Facme/'), [])
   })
 
-  it('a whole segment, or one above another segment, still does', () => {
-    assert.deepEqual(named('/api/exports/%61cme;v=50%'), ['acme'])
-    assert.deepEqual(named('/api/50%%2Facme/exports'), ['acme'])
+  it('nor does one above another segment, or a second spelling of a whole segment', () => {
+    assert.deepEqual(named('/api/50%%2Facme/exports'), [])
+    assert.deepEqual(named('/api/exports/%61cme%3Bv=50%'), [])
+    assert.deepEqual(named('/api/exports/%61cme%3Bv=50'), ['acme'])
     assert.deepEqual(named('/api/acme&/50%'), [], 'another name')
   })
 })

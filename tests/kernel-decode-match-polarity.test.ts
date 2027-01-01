@@ -61,11 +61,11 @@ describe('composite route readers (@kernel)', () => {
   const known = new Set(['acme', 'beta'])
   const markers = (path: string): string[] => [...extractRouteTenantMarkers(path, known)]
 
-  it('veto: a broken escape never hides the tenant a route names', () => {
-    assert.deepEqual(markers('/orgs/%61cme;v=50%/users'), ['acme'])
-    assert.deepEqual(markers('/orgs/%61cme%3Bv=50%/users'), ['acme'])
-    assert.deepEqual(markers('/x/50%%2F%61cme/users'), ['acme'])
-    assert.deepEqual(markers('/orgs/50%/users'), [], 'no tenant is invented')
+  // An admin tenant in the route refuses a last hop, but it also allows a first one, so it is never read a second way.
+  it('a route names its tenant as sent: a broken escape names none', () => {
+    assert.deepEqual(markers('/orgs/%61cme%3Bv=50%/users'), [])
+    assert.deepEqual(markers('/x/50%%2F%61cme/users'), [])
+    assert.deepEqual(markers('/orgs/%61cme;v=50%/users'), ['acme'], 'the `;` part is cut first')
   })
 
   it('credit: an exchange resolves no tenant from a broken escape, and one from a good one', () => {

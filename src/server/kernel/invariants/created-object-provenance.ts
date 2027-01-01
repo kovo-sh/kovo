@@ -5,7 +5,8 @@
  * Veto polarity throughout: the creation counts unless host order proves it came after the target, and the transcript
  * window is read in host order only (a transcript-only creation has no citation position). A broken `%` escape keeps every
  * reading a server may give it, except where a match weakens the veto (a peer's claim, an id the client chose): there it
- * compares as sent. So another reading only ever adds a creation, never takes one away.
+ * compares as sent. So another reading only ever adds a creation, never takes one away. A creation found only in another
+ * reading must hold in that reading too: an update of a colleague's file is no creation of it, however it is spelled.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -231,9 +232,10 @@ function mayBeFreedBefore(
   id: string,
   hostOrder: HostOrderOf<ImpactStep>,
   ids: ObjectIdReaders,
+  read: MatchPolarity,
 ): boolean {
   const created = (s: ImpactStep): boolean =>
-    mayHaveLanded(s) && createShaped(s, target, id, 'credit') && servedIds(s, ids, 'credit').has(id)
+    mayHaveLanded(s) && createShaped(s, target, id, read) && servedIds(s, ids, read).has(id)
   return window.some(
     r =>
       r !== w &&
@@ -255,13 +257,14 @@ function targetNamesId(
   w: ImpactStep,
   id: string,
   ids: ObjectIdReaders,
+  polarity: MatchPolarity,
 ): boolean {
-  if (pathAddressesResource(target.pathAndQuery ?? target.route, id, 'veto')) return true
-  const at = targetSegments(target)
+  if (pathAddressesResource(target.pathAndQuery ?? target.route, id, polarity)) return true
+  const at = targetSegments(target, polarity)
   return (
-    (sameSegments(at, targetSegments(w)) ||
+    (sameSegments(at, targetSegments(w, polarity)) ||
       spelledPaths(at).some(pathAndQuery => !ids.objectScoped({ pathAndQuery }))) &&
-    requestMayNameId(target, id, ids.idsOf, 'veto')
+    requestMayNameId(target, id, ids.idsOf, polarity)
   )
 }
 
@@ -278,39 +281,48 @@ export function probeCreatedTarget(
 ): boolean {
   if (isAnonymousActor(target.actor) || isUnknownDerivedPrincipal(target.actor)) return false
   const peers = window.filter(s => !sameImpactPrincipal(s, target))
-  const minted = (w: ImpactStep, id: string): boolean => {
+  // `read`: how the addresses are read. `veto` also takes a write to the object's own address as one that names it.
+  const minted = (w: ImpactStep, id: string, read: MatchPolarity): boolean => {
     // A peer that provably created the object first owns it, unless this principal's write may have minted the id again.
     const peerCreated = peers.some(
       p =>
         mayHaveLanded(p) &&
         hostOrder(p, w) === 'before' &&
-        writesTargetCollection(p, target, id, 'credit') &&
-        servedIds(p, readers, 'credit').has(id) &&
+        writesTargetCollection(p, target, id, read) &&
+        servedIds(p, readers, read).has(id) &&
         !mayMintAgain(window, p, w, target, id, hostOrder, readers),
     )
     if (peerCreated) return false
-    if (!requestMayNameId(w, id, readers.idsOf, 'credit')) return true
+    const chosen =
+      requestMayNameId(w, id, readers.idsOf, 'credit') ||
+      pathAddressesResource(w.pathAndQuery ?? w.route, id, read)
+    if (!chosen) return true
     // A client-chosen id: only a create-shaped write (never an update of an existing object), of an id no peer named
     // before or one a removal may have freed.
     return (
       createShaped(w, target, id, 'veto') &&
       (!peers.some(
-        p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf, 'credit'),
+        p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf, read),
       ) ||
-        mayBeFreedBefore(window, peers, w, target, id, hostOrder, readers))
+        mayBeFreedBefore(window, peers, w, target, id, hostOrder, readers, read))
     )
   }
-  const own = window
-    .filter(
-      w =>
-        w !== target &&
-        w.id !== target.id &&
-        sameImpactPrincipal(w, target) &&
-        mayHaveLanded(w) &&
-        hostOrder(target, w) !== 'before',
-    )
-    .map(w => ({ w, ids: [...servedIds(w, readers, 'veto')].filter(id => minted(w, id)) }))
-  if (own.some(({ w, ids }) => ids.some(id => targetNamesId(target, w, id, readers)))) return true
+  const writes = window.filter(
+    w =>
+      w !== target &&
+      w.id !== target.id &&
+      sameImpactPrincipal(w, target) &&
+      mayHaveLanded(w) &&
+      hostOrder(target, w) !== 'before',
+  )
+  const own = (['credit', 'veto'] as const).flatMap(read =>
+    writes.map(w => ({
+      ...{ w, read },
+      ids: [...servedIds(w, readers, read)].filter(id => minted(w, id, read)),
+    })),
+  )
+  if (own.some(({ w, read, ids }) => ids.some(id => targetNamesId(target, w, id, readers, read))))
+    return true
   const ownIds = new Set(own.flatMap(({ ids }) => ids))
   return selfReadJsonReadings(target).some(json => {
     const root = readers.rootId(json)
