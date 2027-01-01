@@ -73,3 +73,4 @@ Before merging or proposing a harness change:
 3. **Spine parity check:** are arena and production exercising the exact same workspace, tool, codec, and `kovo-run --prove` wiring?
 4. **Root-cause check:** is this fixing the earliest structural layer rather than masking a metric symptom?
 5. **Scaling check:** do Rungs 1–3 ([`.agents/rules/test-ladder.md`](../../rules/test-ladder.md)) confirm `0.0%` clean-twin FP and preserve or steepen monotonic compute scaling?
+6. **Settlement check:** if the diff changes an open-work, frontier or settlement rule, does a test show one real prover verdict closing its operation ([`test-assertion-integrity.md`](../../rules/test-assertion-integrity.md) item 6)?

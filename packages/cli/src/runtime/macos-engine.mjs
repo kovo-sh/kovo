@@ -106,8 +106,9 @@ const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code 
 
 /**
  * @typedef {{ kind: 'needs_program', program: keyof typeof import('./macos-programs.mjs').CLIENT_PROGRAMS, endpoint: Endpoint,
- *   why: string }} NeedsProgram
- *   Not the engine is the problem but a program on this Mac: no client has a `program` that runs (`why`: what it said).
+ *   cli: DockerCli, why: string }} NeedsProgram
+ *   Not the engine is the problem but a program on this Mac: no client has a `program` that runs (`why`: what it said). `cli`: the
+ *   client that got furthest. Where `program` is a plugin, Docker answers it.
  * @typedef {Ready | NeedsProgram | { kind: 'none' }} EngineProbe `none`: no engine answers
  */
 
@@ -126,10 +127,10 @@ export async function probeEngine(ctx, paths, clis, last) {
     /** @type {NeedsProgram | null} what is missing for the client that got furthest */
     let lacks = null
     let asked = false
-    const needs = (program, res) => {
-      lacks = { kind: 'needs_program', program, endpoint, why: said(res) }
-    }
     for (const cli of clis) {
+      const needs = (program, res) => {
+        lacks = { kind: 'needs_program', program, endpoint, cli, why: said(res) }
+      }
       const [cmd, ...base] = cliArgv(cli, endpoint.host)
       const info = await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS])
       const engine = engineAnswer(info)

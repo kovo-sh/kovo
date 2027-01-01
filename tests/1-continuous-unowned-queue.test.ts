@@ -137,7 +137,7 @@ describe('the open operations', () => {
       proveAttempts: 0,
       proberOwnerPairs: [],
       servedOwners: [],
-      ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
       untestedPersonas: ['max'],
       outstandingProofFamilies: ALL,
       untriedProofFamilies: ALL,

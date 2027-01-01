@@ -155,7 +155,7 @@ function rootOver(dirs: readonly string[] = []) {
       cross: crossPersonaOps(c.open_operations),
       single: singlePersonaOps(c.open_operations),
       redirect: redirectOnlyOps(c.open_operations),
-      unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
+      unsent: c.unsent_mutating_ops.map(r => [r.op, r.siblingActedPersonas]),
     }
   }
   return { ledger, answer, prove, source, servedAt, root, launched, call, openWork, ops }
