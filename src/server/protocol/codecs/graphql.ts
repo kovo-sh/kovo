@@ -404,7 +404,12 @@ export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequ
       (merged || isBatch || someCarrierRunsGraphql(req, raws))
     : urlOnlyCarrierConflicts(req)
   const slots = envs.map(env => {
-    if (env === null) return null
+    // systemic-33468ae29f: the last copy of a conflicting URL `?extensions=` may be no envelope (empty, `{}`, not JSON)
+    // while a first-wins server runs an earlier persisted query: the URL-only conflict fails closed, never a REST read.
+    if (env === null)
+      return conflict && !bodyCarrier
+        ? { pair: TRUNCATED_PAIR, runsGraphql: true, decoded: true }
+        : null
     const s = selectOperation(env)
     // Judged before the conflict relabel: a URL conflict never turns a REST array item into the batch's GraphQL anchor.
     const runsGraphql = s.op !== null || env.persisted.kind !== 'none'
@@ -461,6 +466,9 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
     : null
 }
 
+/** The one persisted segment that names no operation (`persistedQuery` without a usable hash). */
+const HASHLESS_SEGMENT = persistedSegment({ kind: 'hashless' })
+
 /** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
   slots: readonly GraphqlSlotInfo[],
@@ -488,10 +496,14 @@ export function graphqlOverlapSets(
           anyField.add(sel.field)
         }
       }
-      if (slot.rootSelections.length === 0) {
-        for (const k of dataSubsKeys) anyField.add(k)
-        if (persistedToken !== null) persisted.add(persistedToken)
-      }
+      if (slot.rootSelections.length === 0) for (const k of dataSubsKeys) anyField.add(k)
+      // systemic-24cc60a9db: an APQ registration sends the document AND its hash, so a hash-only probe runs that document.
+      // A hashless extension beside a document names no operation: its shared marker must not join unrelated documents.
+      if (
+        persistedToken !== null &&
+        (slot.rootSelections.length === 0 || persistedToken !== HASHLESS_SEGMENT)
+      )
+        persisted.add(persistedToken)
     } else {
       let addedData = false
       if (data) {
