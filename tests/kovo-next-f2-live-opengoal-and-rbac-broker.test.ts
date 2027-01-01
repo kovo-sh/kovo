@@ -195,7 +195,6 @@ describe('(2) OpenGoal goals of typed reject facts', () => {
       secondMetamorphicPair: () => async () => assert.fail('not this goal'),
       freshPersistenceRead: () => async () => assert.fail('not this goal'),
       unauthPrivateWitness: () => async () => assert.fail('not this goal'),
-      cookieOmissionReplay: () => async () => assert.fail('not this goal'),
       siblingGuard: () => async () => assert.fail('not this goal'),
     }
     for (const [initial, p, tactic] of [
@@ -535,8 +534,6 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(core, state),
     replayAs: async () => assert.fail('not this goal'),
-    sendWithoutCookies: async () => assert.fail('not this goal'),
-    cookieOmissionFacts: () => assert.fail('not this goal'),
     onCounter: name => void counters.push(name),
   }
   const p = {

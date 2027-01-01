@@ -30,6 +30,15 @@ const RETURNS = [
   'get-frame-200',
 ] as const
 
+/**
+ * The cookies an answer of the app at `host` sets. On a lab's plain `http:` the scan browser keeps a `Secure` cookie that
+ * Chromium drops, on purpose (`secureCookieRidesTo`), unless its name requires `Secure`: there the two must agree.
+ */
+const issuedAt = (host: string, name: string): string[] =>
+  setCookieLines(name).map(line =>
+    host === PLAIN_HTTP_HOST && line.endsWith('; Secure') ? `__Secure-${line}` : line,
+  )
+
 async function apps(t: TestContext, host: string) {
   const arrivals: string[] = []
   const app = await serveApp(t, (req, res) => {
@@ -40,13 +49,13 @@ async function apps(t: TestContext, host: string) {
     const type = { 'content-type': 'text/html' }
     if (step === 'back' && status !== 200)
       return void res
-        .writeHead(status, { location: `/home/${name}`, 'set-cookie': setCookieLines(name) })
+        .writeHead(status, { location: `/home/${name}`, 'set-cookie': issuedAt(host, name) })
         .end()
     const own = `fetch('/own/${name}').then(() => {
       document.body.append(Object.assign(document.createElement('p'), { id: 'landed' }))
       top?.postMessage('landed', '*'); opener?.postMessage('landed', '*')
     })`
-    const sets = step === 'back' ? { 'set-cookie': setCookieLines(name) } : {}
+    const sets = step === 'back' ? { 'set-cookie': issuedAt(host, name) } : {}
     res.writeHead(200, { ...type, ...sets }).end(`<body><script>${own}</script>`)
   })
   const origin = `http://${host}:${app.port}`

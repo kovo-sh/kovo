@@ -35,7 +35,6 @@ import { committedHostHopOf } from './prove-host-hop.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
-import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
@@ -157,22 +156,6 @@ export async function dispatchExchange(
 ): Promise<RecordedRoundExchange> {
   const prepared = await prepareExchange(core, state, requestedPersona, rawReq, followRedirects)
   return dispatchPreparedExchange(core, state, prepared)
-}
-
-/** {@link dispatchExchange} without every cookie whose value is one of `values` (`omit_cookie_values`); never signs in again. */
-export async function dispatchWithoutCookies(
-  core: ProveHostCore,
-  state: RoundState,
-  persona: string,
-  req: ProveHttpRequest,
-  values: readonly WireBindingHmac[],
-): Promise<RecordedRoundExchange> {
-  const prepared = await prepareExchange(core, state, persona, req, false)
-  const hostCookieCustody = { kind: 'omit_cookie_values', values } as const
-  return dispatchPreparedExchange(core, state, {
-    ...prepared,
-    ...{ disableAutoReauth: true, hostCookieCustody },
-  })
 }
 
 /** The wire + record legs of one prepared hop under its round's quiesce admission (`kovo.http`). */
