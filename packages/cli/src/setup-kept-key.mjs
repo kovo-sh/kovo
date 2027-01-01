@@ -10,8 +10,8 @@ import { creditWarning } from './model-credit.mjs'
 import { savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import {
-  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
-  untestedNote, wantedPlace,
+  aKey, changesPlace, isOpenRouter, keyName, nextLimits, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt,
+  recordedPlace, untestedNote, wantedPlace,
 } from './model-providers.mjs'
 import { typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
@@ -124,6 +124,12 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   if (step.status === 'skipped') return Boolean(flags['model-key'] || flags['found-key'] || flags['model-provider'])
   if (step.status !== 'done') return false
   const declined = flags['found-key'] === 'no'
+  // The user may have moved the model to another region in the dashboard since.
+  if (flags['model-region'] !== undefined) {
+    const used = (await savedModels(ctx, home, deps)).find(({ enabled }) => enabled)
+    const at = used && placeOfModel(used)
+    if (at?.provider === wantedPlace(state).provider && at.region !== flags['model-region']) return true
+  }
   if (changesPlace(state)) {
     const asks = ['model-provider', 'model-region', 'model-key', 'found-key'].some(flag => flags[flag] !== undefined)
     return asks || (isOpenRouter(wantedPlace(state)) && readSignInState(home)?.kind === 'saved')
@@ -202,6 +208,7 @@ export async function modelKeyStep(ctx, home, state, flags, deps, how) {
 /** The key of {@link modelKeyStep}; `mark`: of the key it has saved, when Kovo has seen that one. */
 async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say }) {
   const place = wantedPlace(state)
+  const limited = { asked: flags['model-region'], say }
   const ends = (result, at = place) => ({
     kind: /** @type {const} */ ('outcome'),
     outcome: modelOutcome(result, liveSignInUrl(ctx, home, flags), command, at),
@@ -210,7 +217,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     show(modelKeySource(home, flags, { kind: 'none' }))
     // It can be of another provider: the user typed it while a setup was at work.
     const at = pendingKeyPlace(home)
-    const saved = await saveKeptKey(ctx, home, deps)
+    const saved = await saveKeptKey(ctx, home, deps, limited)
     return { ...ends(saved, at), mark: saved.mark }
   }
   // A sign-in that is finished is newer than all that was there before.
@@ -221,8 +228,8 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   let kept = state.keptKey !== undefined && !chosen && !flags['model-key'] && !declines
   // Only a server with data of before can have a model there.
   const hasModels = isPassed(state.steps.model_key) || state.keptKey !== undefined
-  if (chosen && hasModels && sink === 'save' && !signedIn && !another) {
-    const switched = await switchToSaved(ctx, home, place, deps)
+  if ((chosen || limited.asked !== undefined) && hasModels && sink === 'save' && !signedIn && !another) {
+    const switched = await switchToSaved(ctx, home, place, deps, limited)
     if (switched !== null) return { kind: 'outcome', outcome: switched }
   }
   /** @returns {Promise<import('./found-model-key.mjs').FoundKey>} */
@@ -286,7 +293,8 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
       continue
     }
     if (prepared.kind !== 'prepared') return ends(prepared, at)
-    const saved = sink === 'stage' ? null : await deps.saveOpenRouter(ctx, localConnection(ctx, home), { ...prepared, place: at })
+    const given = { ...prepared, place: at, ...limited }
+    const saved = sink === 'stage' ? null : await deps.saveOpenRouter(ctx, localConnection(ctx, home), given)
     if (saved?.kind === 'blocked' && saved.answered && !isOpenRouter(at)) {
       // Only its test call shows what else is wrong with such a key, and setup would find it again each time.
       passOver(ctx, home, found.key)
@@ -309,6 +317,11 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     if (inChat) return ends({ kind: 'in_chat' })
     noteKeyLine(home, ctx.now())
     return ends(typedKeyRequest(ctx, place))
+  }
+  // The sign-in saves its key in the background, where nobody reads what ends. Without the list of models it saves none.
+  if (sink === 'save' && hasModels && !signedIn) {
+    const { lost } = nextLimits(await savedModels(ctx, home, deps).catch(() => []), place, undefined)
+    if (lost !== null) say(lost)
   }
   const { url, origin } = localConnection(ctx, home)
   const signed = await deps.browserSignIn(ctx, home, {

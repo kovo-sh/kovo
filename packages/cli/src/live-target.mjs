@@ -98,6 +98,28 @@ export function unscannableLiveMessage(origin) {
   )
 }
 
+/** How a name ends that is only known on this computer or in its own network. The server does not look at that. */
+const OWN_NAMES = Object.freeze(['.localhost', '.local', '.internal', '.home.arpa'])
+/**
+ * Why setup does not take `raw` as the address of an app that runs, and what to do; null when nothing speaks against it.
+ * @param {string} raw
+ * @returns {import('./folder-place.mjs').FolderRefusal | null}
+ */
+export function appUrlRefusal(raw) {
+  const refused = (reason, hint) => ({ kind: /** @type {const} */ ('refused'), reason, hint })
+  const url = URL.canParse(raw) ? new URL(raw) : null
+  const example = 'Use e.g. https://staging.example.com.'
+  if (url === null) return refused('Not a URL.', example)
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password)
+    return refused('The URL must be http(s) without credentials.', example)
+  if (serverAcceptsLiveOrigin(url.origin) && !OWN_NAMES.some(end => url.hostname.endsWith(end))) return null
+  return refused(
+    'Kovo can test an app that already runs only at a public HTTPS name without a port, such as https://staging.example.com, ' +
+      `and not at ${url.origin}.`,
+    'For an app on this computer, run `kovo setup --json --app-folder <path>` with the folder of the app: Kovo starts it itself.',
+  )
+}
+
 const targetPath = home => join(home, LIVE_TARGET_FILE)
 
 /**

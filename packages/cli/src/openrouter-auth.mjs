@@ -21,7 +21,7 @@ import { createServer } from 'node:http'
 import { AGENT_GOES_ON } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
-  aKey, isOpenRouter, keyName, modelProfile, OPENROUTER_PLACE, placeArgs, placeRecord, providerAt,
+  aKey, isOpenRouter, keyName, modelProfile, nextLimits, OPENROUTER_PLACE, placeArgs, placeRecord, providerAt,
 } from './model-providers.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
@@ -498,24 +498,31 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
 }
 
 /**
- * Save a validated key through the authenticated Kovo server.
+ * Save a validated key through the authenticated Kovo server, with the limits of `nextLimits`; nothing is saved when these are not known.
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
- * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace}} prepared
+ * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace, asked?:unknown, say?:(text: string) => void}} prepared
+ *   `asked`: the `--model-region` of this call; `say`: takes a limit that ends, before the save
  * @returns {Promise<ConnectReady | SaveBlocked>}
  */
-export async function saveOpenRouter(ctx, conn, { key, source, credit, place = OPENROUTER_PLACE }) {
+export async function saveOpenRouter(ctx, conn, { key, source, credit, place = OPENROUTER_PLACE, asked, say = () => {} }) {
   const profile = modelProfile(place)
   const { name } = providerAt(place)
+  let sends = false
   let saved
   try {
-    saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
+    const models = await rpcCall(ctx, conn, 'listModels', undefined)
+    if (!Array.isArray(models)) throw new CliError('Kovo did not say which AI models it has.')
+    const { limits, lost } = nextLimits(models, place, asked)
+    if (lost !== null) say(lost)
+    sends = true
+    saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, ...limits, key, enabled: true })
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null
     const signIn = failure?.kind === 'signed_out' || (failure?.kind === 'gate' && failure.status === 401)
     const failed = blocked('key_save', `Kovo could not save the ${name} profile: ${scrub(error?.message ?? error, key)}`, [
       signIn ? { title: 'Sign the CLI in to Kovo', command: 'kovo login' } : { title: 'Check the Kovo stack', command: 'kovo status' },
     ])
-    return { ...failed, answered: error instanceof RpcServerError }
+    return { ...failed, answered: sends && error instanceof RpcServerError }
   }
   if (typeof saved?.id !== 'string') {
     const fixes = [{ title: 'Check the Kovo stack', command: 'kovo status' }]

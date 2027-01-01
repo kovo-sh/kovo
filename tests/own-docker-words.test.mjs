@@ -169,7 +169,7 @@ async function setUp(t, world) {
   const plain = args => readPlain(args, world, homedir)
   const first = await run([
     ...['setup', '--json', '--runtime', 'native', '--skip-model-key'],
-    ...['--app-url', 'http://127.0.0.1:3000'],
+    ...['--app-url', 'https://app.example.com'],
   ])
   assert.equal(first.data.complete, true, first.stdout)
   return { ...h, homedir, run, plain, first }

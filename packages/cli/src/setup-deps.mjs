@@ -64,7 +64,7 @@ export async function pickApp(ctx, flags, deps, interactive) {
       : []),
     remediation('Use another folder on this computer', 'kovo setup --json --app-folder <path>'),
     remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>'),
-    remediation('Use an app that already runs', 'kovo setup --json --app-url <url>'),
+    remediation('Use an app that already runs at a public HTTPS address', 'kovo setup --json --app-url <url>'),
   ]
   if (!choice && interactive) choice = await askApp(deps, current)
   if (!choice)
@@ -72,7 +72,7 @@ export async function pickApp(ctx, flags, deps, interactive) {
       kind: 'needs_human',
       reason: current
         ? `Which app should Kovo test? The current ${currentIs} is ${current.pick.name}.`
-        : 'Which app should Kovo test? Choose a folder, a GitHub repository or a running URL.',
+        : 'Which app should Kovo test? Choose a folder, a GitHub repository or a public HTTPS address.',
       fixes,
       candidates,
     }

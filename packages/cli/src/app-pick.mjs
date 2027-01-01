@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
 import { folderPlace, placeRefusal } from './folder-place.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
+import { appUrlRefusal } from './live-target.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { resolveHome } from './rpc.mjs'
 
@@ -240,14 +241,9 @@ export async function resolveChoice(ctx, choice) {
       return { kind: 'resolved', app: { kind: 'repo', path: dest, name: parsed.name } }
     }
     case 'running_url': {
-      if (!URL.canParse(choice.url)) {
-        return { kind: 'invalid', reason: 'Not a URL.', hint: 'Use e.g. http://localhost:3000.' }
-      }
-      const url = new URL(choice.url)
-      if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
-        return { kind: 'invalid', reason: 'The URL must be http(s) without credentials.', hint: 'Use e.g. http://localhost:3000.' }
-      }
-      return { kind: 'resolved', app: { kind: 'url', origin: url.origin } }
+      const refusal = appUrlRefusal(choice.url)
+      if (refusal !== null) return { kind: 'invalid', reason: refusal.reason, hint: refusal.hint }
+      return { kind: 'resolved', app: { kind: 'url', origin: new URL(choice.url).origin } }
     }
     case 'pick':
       return choice.pick.kind === 'url'
