@@ -72,7 +72,8 @@ export async function drawOrders(t, pc, seed, steps) {
         .join(' & '),
     )
     const before = stands
-    const isHalfOff = !(pc.world.on && pc.world.engine) && !isMarkedOff({ homedir: pc.homedir })
+    const { on, engine } = pc.world
+    const isHalfOff = on ? !engine : !isMarkedOff({ homedir: pc.homedir })
     const pause = Math.floor(next() * 250)
     const answers = await Promise.all(
       commands.map(async (command, i) => {
@@ -102,6 +103,12 @@ export async function drawOrders(t, pc, seed, steps) {
       failed.includes(command) ? either(from, after(command, from)) : after(command, from)
     const ends = orders.map(order => order.reduce((from, command) => tried(command, from), before))
     stands = ends.reduce(either)
+    // Of a first boot that `kovo down` ended there can be nothing to bring back yet, and then it says so.
+    const isGivenUp = repo =>
+      answers.some(({ said }) =>
+        said.includes(`lab of ${repo}. Its containers and data were kept. To start it again, run`),
+      )
+    for (const repo of repos.filter(isGivenUp)) stands.get(repo).push('gone')
     for (const repo of repos) {
       const isOn = pc.labs.runs(labProjectName(repo))
       const fits = stands.get(repo).filter(stand => (stand === 'on') === isOn)
@@ -121,14 +128,19 @@ export async function drawOrders(t, pc, seed, steps) {
       const promised = kind === 'up' ? envelope.data.labs : kind === 'lab boot' ? [repo] : []
       for (const lab of promised.filter(isFree))
         assert.deepEqual(stands.get(lab), ['on'], `${lab} was promised\n${why}`)
-      if (commands.length === 1 && kind === 'up')
-        assert.deepEqual(
-          promised.toSorted(),
-          repos
-            .filter(lab => before.get(lab).includes('waits') && before.get(lab).length === 1)
-            .toSorted(),
-          why,
-        )
+      if (kind !== 'up' || other) continue
+      const waited = repos.filter(lab => before.get(lab).includes('waits'))
+      assert.deepEqual(
+        promised.filter(lab => !waited.includes(lab)),
+        [],
+        why,
+      )
+      const surely = waited.filter(lab => before.get(lab).length === 1)
+      assert.deepEqual(
+        surely.filter(lab => !promised.includes(lab)),
+        [],
+        why,
+      )
     }
   }
 }
