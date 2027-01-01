@@ -296,9 +296,11 @@ export function removeCredentialArtifacts(directory: string, credentialId: strin
   })
 }
 
-/** What the dashboard and a refused scan say of a key that is not in its file any more. */
+/** What the dashboard and a refused scan say of a key whose file is there without it, and of one whose file is not there. */
 const LOST_KEY =
   'The saved API key is gone, as after a power cut. Enter it again in Settings > Providers.'
+const NO_KEY_FILE =
+  'The saved API key is gone (ENOENT: no such file). Enter it again in Settings > Providers.'
 
 /** The key in a credential file. Throws {@link LOST_KEY} when a power cut left the file without one. */
 export function readCredentialKey(credDir: string, credentialId: string): string {
@@ -316,7 +318,7 @@ export function credentialPathInDir(credDir: string, credentialId: string): stri
   }
   const path = join(credDir, safeId)
   const file = assertNotSymlinkIfExists(path, 'credential')
-  if (!file) throw new Error(LOST_KEY)
+  if (!file) throw new Error(NO_KEY_FILE)
   if ((file.mode & 0o077) !== 0)
     throw new Error('The workspace credential must have owner-only permissions.')
   if (!file.isFile()) throw new Error('The workspace credential is not a regular file.')
