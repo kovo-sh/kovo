@@ -125,6 +125,32 @@ export function decodePartLenient(raw: string, plus: UrlencodedPlusReading): str
   return out
 }
 
+/** `%uXXXX` units (IIS / ASP.NET, JS `unescape`) decoded; every other character is kept. */
+function decodeUnicodeUnits(s: string): string {
+  const [head, ...rest] = s.split('%u')
+  const unit = (p: string): string => {
+    const hex = [0, 1, 2, 3].map(i => hexNibble(p.charCodeAt(i)))
+    return hex.every(h => h >= 0)
+      ? String.fromCharCode(hex.reduce((n, h) => n * 16 + h, 0)) + p.slice(4)
+      : `%u${p}`
+  }
+  return head! + rest.map(unit).join('')
+}
+
+/**
+ * Every reading a server may give one URL part, for a check that must find a second spelling: one when all its escapes
+ * decode; else the good escapes alone, the raw text (a server that falls back whole), and `%uXXXX` units decoded too.
+ */
+export function partReadings(
+  raw: string,
+  plus: UrlencodedPlusReading,
+): readonly [kept: string, ...others: string[]] {
+  const kept = decodePartLenient(raw, plus)
+  return decodeUrlencodedPlane(raw, plus).kind === 'pairs'
+    ? [kept]
+    : [kept, raw, decodeUnicodeUnits(kept)]
+}
+
 /**
  * Urlencoded text (query string without its `?` delimiter, or form body) decoded through the shared `DecodedParamPlane`
  * under `plus`. A leading `?` in the text stays part of the first key (never stripped as a delimiter).

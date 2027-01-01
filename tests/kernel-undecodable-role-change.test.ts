@@ -95,11 +95,11 @@ describe('A3 a role change that ends on an undecodable key page (@kernel)', () =
   const KEY = { id: 'tok_5b2e81c4', name: 'my key', scopes: ['users:write'] }
   const AUDIT = { tenantId: 'tenant-a', entries: [{ id: 'aud_40917', action: 'billing.export' }] }
   /** `used`: the new role also opens the audit page that was denied before. */
-  function judge(keyPage: string, used: boolean) {
-    const change = read('change', RECORD, 3, user('admin'), { ...PATCH, emitted: [CAP] })
+  function judge(keyPage: string, used: boolean, record = RECORD, vault = VAULT) {
+    const change = read('change', record, 3, user('admin'), { ...PATCH, emitted: [CAP] })
     const page = read('page', keyPage, 4, KEY, { consumed: [CAP] })
-    const entries = [denied('vault_ctl', VAULT, 1), denied('key_ctl', keyPage, 2), change, page]
-    if (used) entries.push(read('vault_rb', VAULT, 5, AUDIT))
+    const entries = [denied('vault_ctl', vault, 1), denied('key_ctl', keyPage, 2), change, page]
+    if (used) entries.push(read('vault_rb', vault, 5, AUDIT))
     const receipt = receiptOf(
       'role-change-key-page',
       'privilege_escalation',
@@ -127,6 +127,23 @@ describe('A3 a role change that ends on an undecodable key page (@kernel)', () =
   it('harmless: a key page alone never confirms', () => {
     const v = judge('/api/keys/my%20key%zz', false)
     assert.equal(v.confirmed, false, v.reason)
+  })
+
+  it('genuine: a protected page whose path has a broken escape still counts as use', () => {
+    const v = judge('/api/keys/my', true, RECORD, '/v1/audit/va%75lt%zz')
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('harmless: a second key page spelled with a `%uXXXX` unit is no protected page', () => {
+    const v = judge('/api/keys/my', true, RECORD, '/api/%u006beys/my%20two')
+    assert.equal(v.confirmed, false, v.reason)
+    assert.match(v.reason, GUARD)
+  })
+
+  it('harmless: an encoded slash beside a broken escape never hides the changed record', () => {
+    const v = judge('/api/keys/my', false, '/v1/scim/users/grp%2Fusr_m7k2q9%zz')
+    assert.equal(v.confirmed, false, v.reason)
+    assert.match(v.reason, GUARD)
   })
 
   it('harmless without the broken escape: refused by the role-change guard', () => {

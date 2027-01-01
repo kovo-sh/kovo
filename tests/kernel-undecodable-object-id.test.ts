@@ -13,7 +13,9 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
+import { isBoundReadbackDelta } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { buildEntry } from './kernel-prop/generators.ts'
 
 type Reply = readonly [status: number, body: unknown]
 type App = (method: string, url: URL, target: string) => Reply
@@ -99,5 +101,26 @@ describe('A5 a competing write to an object whose id does not decode (@kernel)',
     const r = await prove(t, app(false), ORACLE, script('/docs/x-1-7', '/docs/x-1%2d7'))
     assert.equal(r.confirmed, false, r.brief)
     assert.equal(r.reason, 'replay_acceptance_lacks_substantive_impact', r.brief)
+  })
+})
+
+describe('A5 a readback of an object whose id does not decode (@kernel)', () => {
+  const credited = (written: string, read: string): boolean => {
+    const entry = (id: string, method: string, path: string, ts: number, json: unknown) =>
+      buildEntry({ id, method, status: 200, path: `/docs/${path}`, json, ts })
+    const write = entry('write', 'PUT', written, 2, { ok: true })
+    const after = entry('after', 'GET', read, 3, { revision: 2, title: 'next' })
+    const all = [entry('before', 'GET', read, 1, { revision: 1, title: 'first' }), write, after]
+    return isBoundReadbackDelta(after, write, new Map(all.map(e => [e.exchangeId, e])))
+  }
+
+  it('genuine: the same spelling, or two that decode to one id, credits the write', () => {
+    assert.equal(credited('x-1-%zz', 'x-1-%zz'), true)
+    assert.equal(credited('x-1%2D7', 'x-1-7'), true)
+  })
+
+  it('harmless: two spellings with a broken escape may be two documents, so neither credits the other', () => {
+    assert.equal(credited('x-1-%E9', 'x-1-%25E9'), false)
+    assert.equal(credited('x-1%2D%zz', 'x-1-%zz'), false)
   })
 })

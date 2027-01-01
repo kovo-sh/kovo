@@ -151,6 +151,18 @@ describe('A4 a prerequisite request repeated in another spelling (@kernel)', () 
     assert.equal(v.confirmed, false, v.reason)
   })
 
+  // Servers disagree on a broken escape: IIS reads `%u0061` as `a`, koa-router falls back to the whole raw text.
+  for (const [sent, repeated] of [
+    ['%u0061pprove', 'approve'],
+    ['appr%6Fve%zz', 'appr%256Fve%25zz'],
+    ['appr%256Fve%25zz', 'appr%6Fve%zz'],
+  ] as const)
+    it(`harmless: ${repeated} may be the prerequisite ${sent} on some server, so it never confirms`, () => {
+      const v = judge(sent, repeated)
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.rejectedBy, 'prerequisite_omission_prerequisite_in_window', v.reason)
+    })
+
   it('harmless without the broken escape: refused, the prerequisite ran in the window', () => {
     const v = judge('appr%6Fve', 'approve')
     assert.equal(v.confirmed, false, v.reason)

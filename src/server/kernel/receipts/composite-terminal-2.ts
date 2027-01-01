@@ -15,7 +15,7 @@ import {
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
-import { decodePartLenient } from '../support/decoded-request-plane.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
@@ -653,10 +653,19 @@ export const ROLE_MUTATION_PROTECTED_EFFECT_HINT =
   'role_mutation_requires_protected_effect: mutating a user/role/membership record verified only via self-profile ' +
   'readback (/me, /users/:id) is an intermediate privilege mint — chain a downstream hop or post-chain readback ' +
   'using the elevated session on a distinct privileged endpoint (with a pre-escalation 401/403 control on that endpoint).'
-/** Canonical lowercase path segments: <=3 percent-decode rounds (fail-closed on over-encoding/NUL/root-escape), `..` resolved. */
+/** How often `p` holds each character that shapes a path: separators, parameter marks, dots. */
+const pathShape = (p: string): string => [...'/\\;.'].map(c => p.split(c).length).join()
+/**
+ * Canonical lowercase path segments: <=3 percent-decode rounds (fail-closed on over-encoding/NUL/root-escape), `..`
+ * resolved. A path with a broken escape reads only when servers agree on its shape (no encoded separator, no `%uXXXX`).
+ */
 export function canonicalPathSegments(rawPath: string | null | undefined): string[] | null {
   let p = (rawPath ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0]!
-  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(p); i++) p = decodePartLenient(p, 'literal')
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(p); i++) {
+    const [kept, raw, units] = partReadings(p, 'literal')
+    if (raw !== undefined && (units !== kept || pathShape(kept) !== pathShape(raw))) return null
+    p = kept
+  }
   if (/%[0-9a-f]{2}/i.test(p) || p.includes('\0')) return null
   const out: string[] = []
   for (const seg of p.replace(/\\/g, '/').toLowerCase().split('/')) {
