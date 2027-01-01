@@ -36,6 +36,7 @@ import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts
 import { assertNever } from '../../src/shared/run-status.ts'
 import { holdEnv } from './env-hold.ts'
 import { Store } from '../../src/server/store.ts'
+import { SOURCE_REPO_DIR } from './source-repo.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 
@@ -78,8 +79,8 @@ export interface SeamScanPersonaWire {
 export interface SeamScanRuntimeOptions {
   readonly target: string
   readonly personas?: Readonly<Record<string, SeamScanPersonaWire>>
-  /** White-box: the repo is CoW-mounted under the run's `/repos` root; absent => black-box. */
-  readonly repoDir?: string | null
+  /** The source checkout, CoW-mounted under the run's `/repos` root; absent => `SOURCE_REPO_DIR`. */
+  readonly repoDir?: string
   readonly fsSentinel?: SeamFsSentinelBinding
   /** `host_process`: the target is a plain process of this host (no lab forks it); absent => the cell's `unattested`. */
   readonly targetHosting?: InProcessExecutionSeamOptions['targetHosting']
@@ -271,7 +272,7 @@ async function bindSeamScanRuntime(
     broker.setReauth(poolReauthOf(personaAuth))
     cell = await createInProcessExecutionSeam({
       storage,
-      repo: opts.repoDir ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
       services: {
         broker,
         personaAuth,

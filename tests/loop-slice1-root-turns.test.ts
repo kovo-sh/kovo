@@ -98,7 +98,6 @@ type Turn = (host: { say(content: string): void; stop(): void }) => SwarmLlmResp
 async function runRoot(t: TestContext, turns: readonly Turn[]) {
   const cell = await createSeamScanRuntime({
     target: ORIGIN,
-    repoDir: null,
     personas: { user_a: { headers: { authorization: `Bearer ${SECRET}` }, tenant: 't1' } },
   })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-loop-timeline-'))

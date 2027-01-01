@@ -45,6 +45,7 @@ import { remoteForkUniverse } from './forkable-at-s0.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 import { tenancyInput } from './tenancy-kis-fixture.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 /** A page of a round of its own, which holds nothing. */
 const OF_A_ROUND: BrowserQuiesceOf = async () => ({
@@ -61,6 +62,7 @@ export async function startScanRun(
 ) {
   const { store, projectId, manager } = kovo
   const personaIds = [...kovo.ids.values()]
+  mountSourceRepo(store.directory, projectId)
   const { id: runId } = store.createRun({
     ...{ requestId: randomUUID(), projectId, goal: 'Check the app', sourceMode: 'public' },
     ...{ capabilityTier: 3, approvalPolicy: 'auto_review', approvedPersonaIds: personaIds },

@@ -1,7 +1,7 @@
 /**
  * The ONE canonical test factory for the coding-swarm required seam ADTs (`seam-contracts.ts`, Council #43 W0-06).
  *
- * Every default is an explicit, legal variant (`unbounded_test` horizon, `blackbox` target, `unit_test`-unavailable
+ * Every default is an explicit, legal variant (`unbounded_test` horizon, `whitebox` target over the committed source checkout, `unit_test`-unavailable
  * browser, `live` LLM) and the defaults object is typed against the full contract with no spread, so adding a new
  * required seam member breaks compilation HERE — once — instead of silently falling back across test files. The repo
  * port is derived from the target mode, so a test cannot build a white-box target over an absent repo (or vice versa).
@@ -18,6 +18,7 @@ import type {
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
+import { SOURCE_REPO_DIR } from './source-repo.ts'
 
 /** The `frontierStore` member of a seam whose test reads no checkpoint. */
 export const NO_FRONTIER_STORE: V9Option7ExecutionSeam['frontierStore'] = {
@@ -72,7 +73,8 @@ export function createTestCodingSwarmSeam(
   overrides: TestCodingSwarmSeamOverrides = {},
 ): TestCodingSwarmSeam {
   const targetMode: TargetMode = overrides.targetMode ?? {
-    kind: 'blackbox',
+    kind: 'whitebox',
+    repoRoot: SOURCE_REPO_DIR,
     liveBaseUrl: TEST_LIVE_BASE_URL,
   }
   const seam: TestCodingSwarmSeam = {

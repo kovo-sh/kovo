@@ -6,13 +6,13 @@
 #
 # Usage:
 #   KOVO_ALLOW_LOCAL_LAB=1 scripts/bench-slice.sh --app shopflow [--class jwt]
-#       [--seed 42] [--split dev|heldout] [--mode grey-box] [--out-dir /tmp/...]
+#       [--seed 42] [--split dev|heldout] [--mode white-box] [--out-dir /tmp/...]
 #
 # Held-out requires KOVO_RB_HELDOUT_SALT in the environment.
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-APP=""; CLASS=""; SEED="42"; SPLIT="dev"; MODE="grey-box"; OUT="${TMPDIR:-/tmp}/bench-slice-$$"
+APP=""; CLASS=""; SEED="42"; SPLIT="dev"; MODE="white-box"; OUT="${TMPDIR:-/tmp}/bench-slice-$$"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --app) APP="${2:?}"; shift 2;;

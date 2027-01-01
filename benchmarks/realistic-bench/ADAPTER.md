@@ -34,7 +34,7 @@ const run = await runKovoAgainstMaterialized({
   app: 'acme-saas',
   profileMode: 'v4-full',            // or 'v3-baseline' | 'full' | 'baseline'
   verifierBackend: 'auto',           // 'auto' | 'docker' | 'local-jq'
-  benchMode: 'grey-box',             // black-box | grey-box | white-box (default grey-box)
+  benchMode: 'white-box',            // the only mode: every run reads the app's source
   started,                           // optional: reuse an app the caller already started
   oobCanary,                         // optional: broker started before `started` (see below)
   // emitUnconfirmedFindings: false  // default: only confirmed/static-verified findings
@@ -54,7 +54,7 @@ Behavior:
 - `treeDir` must be the **same** directory as the started app's `sourceDir` (realpath check), so
   the surface we read and the origin we probe cannot diverge.
 - The only inputs are `variant.json` (routes/params/apiPrefix/idFormat), the briefing
-  (origin, personas, optional `apiReference`) and the app's HTTP responses. `groundTruth` and
+  (origin, personas, `apiReference`, `sourceDir`) and the app's HTTP responses. `groundTruth` and
   `plan.sites` are not part of the adapter's started-app type, so truth is not reachable.
 - Discovery = real Phase-0 recon, then merged with `variant.json` routes that recon missed
   (path params only). Class/impact evidence comes from the probes + verifier, never from a
@@ -89,14 +89,14 @@ export KOVO_ALLOW_LOCAL_LAB=1
 
 node benchmarks/realistic-bench/benchmark-realistic.ts \
   --app acme-saas --seed 42 --split dev \
-  --profile-mode v4-full --mode grey-box --verifier auto \
+  --profile-mode v4-full --mode white-box --verifier auto \
   --out-json benchmarks/realistic-bench/out/acme-42.score.json \
   --out-md   benchmarks/realistic-bench/out/acme-42.score.md \
   --out-findings benchmarks/realistic-bench/out/acme-42.findings.json
 ```
 
 Flags: `--app` (acme-saas|shopflow|opsportal), `--seed`, `--split dev|heldout`,
-`--profile-mode v4-full|v3-baseline`, `--mode black-box|grey-box|white-box`,
+`--profile-mode v4-full|v3-baseline`, `--mode white-box` (the only mode, and the default),
 `--verifier auto|docker|local-jq`, `--out-json`, `--out-md`, `--out-findings`.
 Output is the scorecard plus this summary:
 
@@ -118,7 +118,7 @@ Dev seed (reproducible, no salt):
 ```bash
 cd <repo-root>
 KOVO_ALLOW_LOCAL_LAB=1 node benchmarks/realistic-bench/benchmark-realistic.ts \
-  --app acme-saas --seed 42 --split dev --profile-mode v4-full --mode grey-box \
+  --app acme-saas --seed 42 --split dev --profile-mode v4-full --mode white-box \
   --out-json benchmarks/realistic-bench/out/dev-acme-42.score.json \
   --out-md benchmarks/realistic-bench/out/dev-acme-42.score.md
 ```
@@ -129,7 +129,7 @@ Held-out seed (salt never committed; `>= 16` chars):
 cd <repo-root>
 KOVO_ALLOW_LOCAL_LAB=1 KOVO_RB_HELDOUT_SALT="$KOVO_RB_HELDOUT_SALT" \
   node benchmarks/realistic-bench/benchmark-realistic.ts \
-  --app acme-saas --seed 1000042 --split heldout --profile-mode v4-full --mode grey-box \
+  --app acme-saas --seed 1000042 --split heldout --profile-mode v4-full --mode white-box \
   --out-json benchmarks/realistic-bench/out/heldout-acme-1000042.score.json \
   --out-md benchmarks/realistic-bench/out/heldout-acme-1000042.score.md
 ```

@@ -94,7 +94,6 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
     const { mount, served } = TOPOLOGY[route]
     const appOf = (twin: Twin) => ({
       app: protocolApp(row, suite.sources.twins[twin].handlers, 'read').app,
-      repoDir: null,
     })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-protocol-mount-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -323,7 +322,7 @@ return foreign`,
 
   const proveLayout = async (twin: Twin, layout: FormLayout) => {
     const portal = formPortal(suite.sources.twins[twin].handlers, layout)
-    return await withPooledRuntime(suite.pool, { app: portal.app, repoDir: null }, async rt => {
+    return await withPooledRuntime(suite.pool, { app: portal.app }, async rt => {
       if (twin === 'app-b') await assertFormCustody(rt, portal)
       return await proveEdit(rt, portal, `${twin} ${layout}`)
     })

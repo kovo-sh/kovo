@@ -37,6 +37,7 @@ import type { RunTimelineEvent } from '../src/server/observability/step-record.t
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { Store } from '../src/server/store.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { codeGraphSettled, withoutCodeGraphState } from './helpers/code-graph-settled.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
@@ -75,7 +76,6 @@ async function runAgents(
 ) {
   const cell = await createSeamScanRuntime({
     target: ORIGIN,
-    repoDir: null,
     personas: { user_a: { headers: { authorization: `Bearer ${SECRET}` }, tenant: 't1' } },
   })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-loop-agents-'))
@@ -113,6 +113,8 @@ async function runAgents(
   const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
+      // Worker prompts name the code graph once it is built; the build must not race them.
+      await codeGraphSettled(join(scratch, 'shared'))
       const agent = request.conversation!.id
       const at = played.get(agent) ?? 0
       played.set(agent, at + 1)
@@ -371,7 +373,7 @@ const clockOf = (at: { now: number }) => ({ wallNow: () => at.now, monotonicNow:
 test('every agent is sent byte-identical messages with recording on, off, and failing to write', async t => {
   const messagesWith = async (loop?: LoopTimeline) => {
     const childDone = Promise.withResolvers<void>()
-    const { seen } = await runAgents(
+    const { seen, scratch } = await runAgents(
       t,
       {
         coordinator: [
@@ -393,12 +395,12 @@ test('every agent is sent byte-identical messages with recording on, off, and fa
       recorded => loop ?? recorded,
     )
     assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [2, 2])
-    return seen
+    return withoutCodeGraphState(seen, join(scratch, 'shared'))
   }
   const failing = openLoopTimeline(failingSink, 'run-1', 'file-1', clockOf({ now: 0 }))
   const off = await messagesWith(UNRECORDED_LOOP)
-  assert.deepEqual(await messagesWith(), off)
-  assert.deepEqual(await messagesWith(failing), off)
+  assert.equal(await messagesWith(), off)
+  assert.equal(await messagesWith(failing), off)
 })
 
 /** The recorder alone, on a hand-moved clock. */

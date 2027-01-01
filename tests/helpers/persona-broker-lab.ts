@@ -20,6 +20,7 @@ import type { JarIsolationScope } from '../../src/server/boundary/transport/brok
 import type { MintIsolatedSessionHandler } from '../../src/server/broker-session-isolation.ts'
 import { openPrimedStore } from './store-template.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 export const LAB_ORIGIN = 'https://app.persona-lab.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -82,6 +83,7 @@ export function personaBrokerLab(
     seeds: [LAB_ORIGIN],
     environment: 'public',
   })
+  mountSourceRepo(dir, projectId)
   const { id: runId } = storage.createRun({
     ...{ requestId: randomUUID(), projectId, goal: 'persona custody', sourceMode: 'public' },
     ...{ capabilityTier: 3, budgetUsd: 1, budgetRequests: 1_000, maxRpsPerOrigin: 50 },

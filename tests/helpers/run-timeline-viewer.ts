@@ -17,6 +17,7 @@ import { RunViewer } from '../../tools/run-viewer/server/app.ts'
 import { assertLayoutGates, settleUi } from '../ui/_gates.ts'
 import { ensureRunViewerPages } from './run-viewer-pages.ts'
 import { seedEnabledModelProfile } from './seed-model-profile.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 const TOKEN = 'test-token-0123456789-0123456789-abcdef'
@@ -74,6 +75,7 @@ export async function openRunTimelineViewer<Runs>(
     seeds: [ORIGIN],
     environment: 'public',
   })
+  mountSourceRepo(dataDir, projectId)
   const going: string[] = []
   const newRun = (goal: string, state?: 'going') => {
     const runId = createRun(store, projectId, goal)

@@ -1,5 +1,5 @@
 /**
- * Layer 1 — Hermetic Hostile Multi-Origin Black-Box v9 + Playwright Workflow UI Durable Transcript E2E.
+ * Layer 1 — Hermetic Hostile Multi-Origin v9 + Playwright Workflow UI Durable Transcript E2E.
  *
  * Locks in the StatusGator live-scan failure class end to end through the REAL product stack
  * (`Execution` -> `prepareRunForV9` Phase-0 -> `buildV9LiveSeam` -> `runCodingSwarmOnSeam` (the promoted
@@ -12,7 +12,7 @@
  *     host `kovo-run` builtin (the coding swarm's ONE tool surface, `tool-surface.ts`): one explore script per probe
  *     across all 4 origins (several to the tarpit, one mutating POST to `api`), one `kovo-run --prove` kernel round,
  *     then a tool-less turn that ends the worker.
- *   - Black-box project: 0 personas, 0 OpenAPI specs, 0 mounted repos; v9 Option 7 ON by default.
+ *   - Bare project: 0 personas, 0 OpenAPI specs, one mounted checkout that declares no route; v9 Option 7 ON by default.
  *
  * Hard invariants: Phase-0 ran before v9 as root-probe + declared-spec recon only (`phase0CompletedAt`, one `GET /` on
  * the app origin, no pre-LLM link/script crawl — BL-R5-HARNESS-SIGNOFF-2), the agent discovers the app API paths, per-origin coverage

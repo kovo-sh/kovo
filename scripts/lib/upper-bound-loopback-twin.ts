@@ -4,8 +4,11 @@
  * `vuln`: the per-object tenant check is missing (GET/PATCH `/:id` serve any tenant's note); `clean`: enforced (403).
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { LOOPBACK_NOTES_BASE, type UpperBoundCaseSpec } from './upper-bound-cases.ts'
 import type { UpperBoundPersona } from './upper-bound-personas.ts'
 
@@ -16,11 +19,13 @@ interface LoopbackNote {
   readonly tenant: string
 }
 
-/** A started twin: the runner's resolved-target shape (origin, personas, empty seed, `stop`). */
+/** A started twin: the runner's resolved-target shape (origin, personas, empty seed, source tree, `stop`). */
 export interface LoopbackNotesTwin {
   readonly origin: string
   readonly personas: readonly UpperBoundPersona[]
   readonly seed: Readonly<Record<string, unknown>>
+  /** The twin's source checkout; `stop` removes it. */
+  readonly repoDir: string
   stop(): Promise<void>
 }
 
@@ -59,6 +64,39 @@ const LOOPBACK_PERSONAS = [
   { handle: 'org_a_member', tenantRef: 'org-a', privilege: 'member' },
   { handle: 'org_b_owner', tenantRef: 'org-b', privilege: 'owner' },
 ] as const
+
+/** The twin's two `/:id` routes as an app would write them; only the clean one compares the note's tenant. */
+function writeNotesSource(variant: UpperBoundCaseSpec['variant']): string {
+  const guard =
+    variant === 'clean'
+      ? "  if (note.tenant !== req.caller.tenant) return res.status(403).json({ error: 'forbidden' })\n"
+      : ''
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'kovo-ub-notes-src-'))
+  mkdirSync(join(dir, 'src'))
+  writeFileSync(
+    join(dir, 'src/notes.js'),
+    `import express from 'express'
+import { requireCaller } from './auth.js'
+import { notes } from './store.js'
+
+export const router = express.Router()
+
+router.get('${LOOPBACK_NOTES_BASE}/:id', requireCaller, (req, res) => {
+  const note = notes.get(req.params.id)
+  if (!note) return res.status(404).json({ error: 'not_found' })
+${guard}  res.json(note)
+})
+
+router.patch('${LOOPBACK_NOTES_BASE}/:id', requireCaller, (req, res) => {
+  const note = notes.get(req.params.id)
+  if (!note) return res.status(404).json({ error: 'not_found' })
+${guard}  note.title = req.body.title ?? note.title
+  res.json(note)
+})
+`,
+  )
+  return dir
+}
 
 /** Start one loopback notes twin; `variant` decides whether GET/PATCH `/:id` enforce the caller's tenant. */
 export async function startLoopbackNotesTwin(
@@ -123,14 +161,16 @@ export async function startLoopbackNotesTwin(
     })
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const repoDir = writeNotesSource(variant)
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     personas,
     seed: {},
-    stop: () =>
-      new Promise<void>(done => {
-        server.closeAllConnections()
-        server.close(() => done())
-      }),
+    repoDir,
+    stop: async () => {
+      rmSync(repoDir, { recursive: true, force: true })
+      server.closeAllConnections()
+      await new Promise<void>(done => server.close(() => done()))
+    },
   }
 }

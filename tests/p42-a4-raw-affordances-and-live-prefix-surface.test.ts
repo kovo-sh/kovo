@@ -76,7 +76,10 @@ test('one engine run delivers the live route count and the file holding the path
     footer!,
     / max_children=0 .* live_routes=4 .* route_coverage=\S*route-coverage\.json$/,
   )
-  assert.deepEqual(facts, ['[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]'])
+  assert.deepEqual(facts, [
+    '[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]',
+    '[host facts] unvisited_source_dirs=1 [src/]',
+  ])
   const coverage = texts.find(c => c.includes('"operations": ['))
   assert.ok(coverage, 'the file the footer names reads back')
   assert.match(coverage, /"liveExemplar": "\/ctx\/api\/items\/7"/)

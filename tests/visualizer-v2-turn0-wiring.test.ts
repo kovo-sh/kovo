@@ -61,7 +61,7 @@ function turn0(events: readonly RunTimelineEvent[]) {
 async function openRun(t: TestContext, repoDir: string | null) {
   const cell = await createSeamScanRuntime({
     target: ORIGIN,
-    repoDir,
+    ...(repoDir === null ? {} : { repoDir }),
     personas: { user_z: { headers: { authorization: `Bearer ${TOKEN}` }, tenant: 't1' } },
   })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-turn0-scratch-'))
@@ -86,6 +86,8 @@ async function openRun(t: TestContext, repoDir: string | null) {
     const bridge = buildCodingSwarmRuntimeFromSeam(
       {
         ...seam,
+        // The timeline still names a session that read no source; the cell itself always mounts a checkout.
+        ...(repoDir === null ? { v9RepoDir: null } : {}),
         swarmRuntime: { ...seam.swarmRuntime!, workerShellPool: pool, runScratchDir: scratch },
       },
       { id: run.id },

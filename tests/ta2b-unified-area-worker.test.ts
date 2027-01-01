@@ -22,7 +22,8 @@ import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover', 'mounted')
+const BLACK_BOX_LINE = workerDutyLine('prover', 'black_box')
 
 function rootHarness(agents = 4) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -129,7 +130,7 @@ describe('the unified area worker', () => {
   })
 
   it('black box: explores, posts, then proves its own lead with kovo-run in the same session', () => {
-    inOrder(PROVER_LINE, [
+    inOrder(BLACK_BOX_LINE, [
       'explore the live surface of your area',
       '`kovo-board lead <area> --route',
       'prove that lead right away in this same session',

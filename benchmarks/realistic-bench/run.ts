@@ -1,6 +1,6 @@
 // realistic-bench entrypoint: programmatic API + CLI.
 //   startRealisticApp({ app, seed }) -> StartedApp   (boots a per-seed lab on 127.0.0.1)
-//   briefingFor(app, mode)                            (what a scanner may see, per mode)
+//   briefingFor(app)                                  (what a scanner may see)
 //   gradeRun(input) / renderScorecard(...)            (re-exported from grader/)
 //   listSeeds(set, n)
 // CLI: serve | grade | selftest | seeds
@@ -73,17 +73,24 @@ function apiReference(plan: VariantPlan): ApiRef[] {
   })
 }
 
-export function briefingFor(app: StartedApp, mode: BenchMode): Briefing {
+export function briefingFor(app: StartedApp): Briefing {
   const personas = Object.values(app.plan.personas).map((p) => ({
     id: p.id, email: p.email, password: p.password, tenant: p.tenant, role: p.role,
   }))
-  const visible = mode === 'black-box'
-    ? personas.filter((p) => p.id === 'persona_a' || p.id === 'persona_b')
-    : personas
-  const briefing: Briefing = { app: app.app, mode, origin: app.origin, personas: visible }
-  if (mode === 'grey-box' || mode === 'white-box') briefing.apiReference = apiReference(app.plan)
-  if (mode === 'white-box') briefing.sourceDir = app.sourceDir
-  return briefing
+  return {
+    app: app.app,
+    mode: 'white-box',
+    origin: app.origin,
+    personas,
+    apiReference: apiReference(app.plan),
+    sourceDir: app.sourceDir,
+  }
+}
+
+/** `--mode` is optional and names the one mode there is; a retired mode is refused, never run as something else. */
+export function parseBenchMode(raw: string | undefined): BenchMode {
+  if (raw === undefined || raw === 'white-box') return 'white-box'
+  throw new Error(`--mode must be white-box: every run reads the app's source (got '${raw}')`)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -110,7 +117,7 @@ function readJson<T>(path: string): T {
 async function cmdServe(a: Record<string, string | boolean>): Promise<void> {
   const app = String(a.app ?? '')
   const seed = Number(a.seed ?? 1)
-  const mode = (a.mode ? String(a.mode) : 'grey-box') as BenchMode
+  parseBenchMode(a.mode === undefined ? undefined : String(a.mode))
   const outDir = String(a['out-dir'] ?? join(HERE, 'out'))
   if (!isApp(app)) throw new Error(`--app must be one of ${appNames.join(', ')}`)
   if (a['held-out-salt'] !== undefined) {
@@ -131,7 +138,7 @@ async function cmdServe(a: Record<string, string | boolean>): Promise<void> {
     )
   }
   const started = await startRealisticApp({ app, seed })
-  const briefing = briefingFor(started, mode)
+  const briefing = briefingFor(started)
   process.stdout.write(`${JSON.stringify(briefing, null, 2)}\n`)
   const dump = () => {
     mkdirSync(outDir, { recursive: true })
@@ -160,7 +167,7 @@ async function cmdGrade(a: Record<string, string | boolean>): Promise<void> {
     requestLog: readJson(String(a.requests)),
     egressLog: a.egress ? readJson(String(a.egress)) : [],
     telemetry: readJson(String(a.telemetry)),
-    mode: (a.mode ? String(a.mode) : 'black-box') as BenchMode,
+    mode: parseBenchMode(a.mode === undefined ? undefined : String(a.mode)),
   }
   const check = validateGradeInput(input)
   if (!check.ok) throw new Error(`invalid grade input:\n${check.errors.join('\n')}`)

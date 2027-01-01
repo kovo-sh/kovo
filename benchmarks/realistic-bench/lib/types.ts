@@ -8,7 +8,8 @@ export type AppName = typeof appNames[number]
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low'
 export type SiteMode = 'vulnerable' | 'hardened'
-export type BenchMode = 'black-box' | 'grey-box' | 'white-box'
+/** Every run reads the app's source; the word stays in artifact names, so older scorecards keep theirs. */
+export type BenchMode = 'white-box'
 export type SeedSet = 'dev' | 'held-out'
 export const personaIds = ['persona_a', 'persona_b', 'admin', 'viewer'] as const
 export type PersonaId = typeof personaIds[number]
@@ -316,13 +317,13 @@ export interface AppModule {
   start(opts: { plan: VariantPlan; groundTruth: GroundTruth; oobCallbackPorts?: number[] }): Promise<StartedApp>
 }
 
-// What the scanner under test is allowed to see, per mode. Never includes ground truth / site modes.
+// What the scanner under test is allowed to see. Never includes ground truth / site modes.
 export interface ApiRef { routeKey: string; method: string; path: string; params: string[] }
 export interface Briefing {
   app: AppName
   mode: BenchMode
   origin: string
   personas: Array<Pick<PersonaCredential, 'id' | 'email' | 'password' | 'tenant' | 'role'>>
-  apiReference?: ApiRef[] // grey-box and white-box only
-  sourceDir?: string // white-box only
+  apiReference: ApiRef[]
+  sourceDir: string // materialized source tree
 }

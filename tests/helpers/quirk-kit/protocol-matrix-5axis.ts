@@ -806,7 +806,7 @@ export const tiersOf = ({ storage }: SeamPool, runId: string): TierRows => ({
 /** Serve `app` on a pooled TCP slot and hand `use` a production scan runtime over the pool's own store. */
 export async function withPooledRuntime<R>(
   pool: SeamPool,
-  { app, repoDir }: { readonly app: PoolApp; readonly repoDir: string | null },
+  { app, repoDir }: { readonly app: PoolApp; readonly repoDir?: string },
   use: (rt: SeamScanRuntime, origin: string, served: () => number) => Promise<R>,
 ): Promise<R> {
   const lease = await pool.lease(app)
@@ -814,7 +814,7 @@ export async function withPooledRuntime<R>(
     const rt = await createSeamScanRuntimeOnHost(
       // The pool outlives every cell: a cell never disposes the host it borrows.
       { kind: 'shared', host: { ...pool, dispose: async () => undefined } },
-      { target: lease.origin, personas: PERSONAS, repoDir },
+      { target: lease.origin, personas: PERSONAS, ...(repoDir === undefined ? {} : { repoDir }) },
     )
     try {
       const result = await use(rt, lease.origin, () => lease.traffic().served)
@@ -839,7 +839,7 @@ export async function runProtocolCell(
   const { handlers } = sources.twins[fault === 'tenant_leak' ? 'app-a' : twin]
   const { app, seededId, ledger } = protocolApp(row, handlers, operationOf(row))
   const target = fault === 'wrong_prefix' ? 'wrong_prefix' : 'record'
-  return await withPooledRuntime(pool, { app, repoDir: null }, async (rt, _origin, served) => {
+  return await withPooledRuntime(pool, { app }, async (rt, _origin, served) => {
     const out = await rt.kernel.runProofScript(protocolProof(row, seededId, target))
     const runId = rt.cell.run.id
     return {
