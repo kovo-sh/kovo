@@ -9,6 +9,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { assertNever } from '../../run-status.ts'
+import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -31,22 +32,39 @@ function readJsonLeaf(root: unknown, segs: readonly string[]): unknown {
   return cur
 }
 
-/** A recorded answer as the principal binding reads it; `unread`: neither a JSON object nor a whole HTML page. */
+/** A recorded answer as the principal binding reads it. */
 type AccountAnswer =
   | { readonly kind: 'json'; readonly root: Readonly<Record<string, unknown>> }
   /** The page's text nodes and attribute values, each by its place in the markup. */
   | { readonly kind: 'html'; readonly leaves: ReadonlyMap<string, string> }
-  | { readonly kind: 'unread' }
+  /** No account was served: a whole `4xx` refusal (a plain-text `401`), or a whole answer that is empty or JSON `null`. */
+  | { readonly kind: 'not_served' }
+  /**
+   * An answer that says nothing about who is signed in: a throttle, timeout or server error, whatever its body, or a body
+   * the host cannot read whole (cut, or neither a JSON object nor an HTML page), which may name anyone.
+   */
+  | { readonly kind: 'served_unreadable' }
+
+/** The target decided the request; a throttle (`429`), a timeout (`408`) or a server error (`5xx`) decided nothing. */
+const isSettledStatus = (status: number): boolean => {
+  const load = classifyTargetLoadStatus(status)
+  return load === 'healthy' || (load === 'client_error' && status !== 408)
+}
 
 function accountAnswerOf(factLog: HostFactLog, exchangeId: string): AccountAnswer {
   const step = factLog.toImpactStep(exchangeId)
-  if (isRecord(step?.json)) return { kind: 'json', root: step.json }
-  const { responseHeaders: headers, body } = step ?? {}
-  if (body === undefined || step?.json !== undefined || carriesBrokerCutMark(headers))
-    return { kind: 'unread' }
-  if (!hasMediaType(headers, 'text/html')) return { kind: 'unread' }
-  const page = responseLeaves({ body, json: undefined }, 'exact')
-  return page.kind === 'markup' ? { kind: 'html', leaves: page.leaves } : { kind: 'unread' }
+  if (step === undefined) return { kind: 'served_unreadable' }
+  const { responseHeaders: headers, body, json, status } = step
+  if (typeof status === 'number' && !isSettledStatus(status)) return { kind: 'served_unreadable' }
+  if (isRecord(json)) return { kind: 'json', root: json }
+  const isWhole = body !== undefined && !carriesBrokerCutMark(headers)
+  if (isWhole && json === undefined && hasMediaType(headers, 'text/html')) {
+    const page = responseLeaves({ body, json: undefined }, 'exact')
+    if (page.kind === 'markup') return { kind: 'html', leaves: page.leaves }
+  }
+  const isRefused = typeof status === 'number' && status >= 400
+  const isEmpty = json === null || body?.trim() === ''
+  return { kind: isWhole && (isRefused || isEmpty) ? 'not_served' : 'served_unreadable' }
 }
 
 /** The leaf `answer` serves at `path`: an own-property path of a JSON answer, or the one place of an HTML leaf. */
@@ -56,7 +74,8 @@ function leafAt(answer: AccountAnswer, path: readonly string[]): unknown {
       return readJsonLeaf(answer.root, path)
     case 'html':
       return path.length === 1 ? answer.leaves.get(path[0]!) : undefined
-    case 'unread':
+    case 'not_served':
+    case 'served_unreadable':
       return undefined
     default:
       return assertNever(answer, 'AccountAnswer')
@@ -76,7 +95,7 @@ export function principalLeafPathsOf(
   const identity = proberIdentityAttestationOf(factLog, persona)
   if (identity.kind !== 'attested') return []
   const answer = accountAnswerOf(factLog, exchangeId)
-  if (answer.kind === 'unread') return []
+  if (answer.kind === 'not_served' || answer.kind === 'served_unreadable') return []
   if (answer.kind === 'html')
     return [...answer.leaves].flatMap(([at, v]) => (identity.identities.has(v) ? [[at]] : []))
   const paths: (readonly string[])[] = []
@@ -142,7 +161,7 @@ function hasPrincipalLeafMismatch(
  * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh session the probe minted (a
  * cookie or a JSON bearer). The jar seal proves only that this credential rode `afterRead`, never WHOM it
  * authenticates, so the enrolled persona is attributed only when both sealed readbacks serve a value attested for the
- * enrolled persona, and the credential-free `beforeRead` does not. A shared scalar chosen by the script
+ * enrolled persona, and the credential-free `beforeRead` does not (one served but unreadable binds nobody). A shared scalar chosen by the script
  * cannot stand in for the vault's identity attestation.
  */
 export function resolveElevatedPrincipal(
@@ -164,6 +183,8 @@ export function resolveElevatedPrincipal(
   ) as [AccountAnswer, AccountAnswer, AccountAnswer]
   const eLeaf = leafAt(enrolled, identityPath)
   if (!isNonEmptyScalar(eLeaf) || leafAt(shown, identityPath) !== eLeaf) return unmatched
+  // A control the host could not read whole may name the same principal; a refused one served nobody's account.
+  if (prior.kind === 'served_unreadable') return unmatched
   if (leafAt(prior, identityPath) === eLeaf) return unmatched
   // One more element above it moves every later place of a page, so a page may name the principal nowhere at all.
   if (prior.kind === 'html' && [...prior.leaves.values()].includes(String(eLeaf))) return unmatched

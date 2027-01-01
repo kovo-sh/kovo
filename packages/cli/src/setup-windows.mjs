@@ -13,10 +13,10 @@ import { pickNamedApp } from './named-app.mjs'
 import { machineFolders } from './runtime/index.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
-import { modelKeyStep } from './setup-kept-key.mjs'
+import { keyAhead } from './setup-kept-key.mjs'
 import { setUpByPerson } from './setup-person.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
-import { normalizeRemediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { normalizeRemediation } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { wrapWords } from './terminal-progress.mjs'
@@ -297,19 +297,16 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   /** The commands for the question about a key that is there. @type {object[]} */
   const answers = []
   // Anything unfinished is settled by the model_key step after the restart, also a key that an earlier install saved.
-  if (!keyReceived(home) && !flags['skip-model-key']) {
-    const key = await modelKeyStep(ctx, home, state, flags, deps, {
-      ...{ sink: 'stage', command: STEP_COMMAND_RESUME, inChat: false, ask: interactive ? deps.ask : null },
-      show: source => show('model_key', true, source),
-      say: text => asks.push(text),
-    })
-    // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
-    state = loadSetupState(home, ctx.now())
-    if (key.kind === 'question' || key.kind === 'outcome') {
-      asks.push(redactText(key.outcome.reason))
-      data.signInUrl = key.outcome.data?.signInUrl ?? null
-    }
-    if (key.kind === 'question') answers.push(...key.outcome.fixes)
+  const key = await keyAhead(ctx, home, state, flags, deps, {
+    ...{ ask: interactive ? deps.ask : null, show: source => show('model_key', true, source) },
+  })
+  // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
+  state = loadSetupState(home, ctx.now())
+  asks.push(...key.said)
+  if (key.asks !== null) {
+    asks.push(key.asks.outcome.reason)
+    data.signInUrl = key.asks.outcome.data?.signInUrl ?? null
+    if (key.asks.kind === 'question') answers.push(...key.asks.outcome.fixes)
   }
   if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, home, state, statusData(state, 'boot'))
   if (!state.app) {
@@ -356,12 +353,12 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
 }
 
 /**
- * `kovo status --json` while a Windows restart is pending: the front-loaded browser sign-in that is still waiting
- * (live listener, link not expired), so a resumed agent can share its link again without running setup.
+ * `kovo status --json` before Kovo runs: the browser sign-in that is still waiting (live listener, link not expired), so a
+ * resumed agent can share its link again without running setup.
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {number} nowMs
  * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
  */
-export function waitingRestartSignIn(home, state, nowMs) {
+export function waitingSignInAhead(home, state, nowMs) {
   if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
   const listener = readSignInState(home)
   if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || nowMs >= listener.expiresAt)

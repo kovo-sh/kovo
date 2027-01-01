@@ -11,15 +11,25 @@
 //   run.json        id, app, start/end, budget, spend, status, what of the app the lab leaves out (`notCovered`), and which addresses
 //                   of the project the scan covers (`addresses`, null: not recorded)
 //
-// Full evidence (raw exchanges, transcripts) stays in the server. Every file passes the CLI redactor, so no
-// credential, cookie or auth header reaches the repo. Each file is written through tmp + fsync + rename.
+// Full evidence (raw exchanges, transcripts) stays in the server. Every file passes the CLI redactor. What it masks depends on
+// what the text is:
+//   prose           credentials, cookies and auth headers, by their name or their shape
+//   cited source    (`codeLocations.snippet`, a SARIF `snippet.text`) secrets of a known shape (private keys, URL passwords, JWTs,
+//                   known tokens), and what is written as the value of a credential's name: a quoted literal (`password: '[redacted]'`),
+//                   the quoted literal it falls back to (`env.API_KEY || '[redacted]'`, `getenv("API_KEY", "[redacted]")`), and in
+//                   a file of settings (`settings-values.mjs` lists the kinds) a value without quotes. That last one needs the name
+//                   of the file: a SARIF region whose location has no `artifactLocation.uri` keeps such values.
+//                   Other code stays, so a secret of no known shape that stands in any other way is not masked
+//   a patch         (SARIF `insertedContent.text`) secrets of a known shape only: whoever applies it gets the code that was verified,
+//                   with a password it writes under any name
+// Each file is written through tmp + fsync + rename.
 import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
-import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
+import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactCode, redactSnippet, redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { databaseGap } from './lab-database.mjs'
@@ -248,7 +258,7 @@ function buildFiles(input, repo) {
     runId: run.id,
     levels: levelCounts(verified, live),
     findings: [...verified, ...seenLive, ...findings.filter(f => !f.reportable)],
-  })
+  }, findingText)
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
@@ -259,7 +269,7 @@ function buildFiles(input, repo) {
       { max: Number.POSITIVE_INFINITY },
     ),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
-    'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
+    'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent), sarifText), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
   }
 }
@@ -282,14 +292,40 @@ function isoOrNull(ms) {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null
 }
 
-/** Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps). */
-function redactDeep(value) {
-  if (typeof value === 'string') return redactText(value, { max: Number.POSITIVE_INFINITY })
-  if (Array.isArray(value)) return value.map(redactDeep)
+const redactProse = text => redactText(text, { max: Number.POSITIVE_INFINITY })
+
+/**
+ * SARIF's own fields say what a string is: the text a fix inserts is applied, the snippet of a region or its context is read. The
+ * file of a region stands beside it: `{ artifactLocation: { uri }, region: { snippet: { text } } }`.
+ */
+function sarifText(path, owners) {
+  const [region, holder, field] = path.slice(-3)
+  if (field !== 'text') return redactProse
+  if (holder === 'insertedContent') return redactCode
+  const isCited = holder === 'snippet' && (region === 'region' || region === 'contextRegion')
+  return isCited ? citedIn(owners.at(-3)?.artifactLocation?.uri) : redactProse
+}
+
+/** @param {string | undefined} file */
+const citedIn = file => text => redactSnippet(text, { file })
+
+/** The cited source lines of a finding in `findings.json`. */
+const findingText = (path, owners) =>
+  (path.join('.') === 'findings.codeLocations.snippet' ? citedIn(owners.at(-1).file) : redactProse)
+
+/**
+ * Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps).
+ * @param {any} value @param {(path: string[], owners: any[]) => (text: string) => string} redactorAt what redacts the string at this path
+ * @param {string[]} path the keys that lead to `value`; a list adds none @param {any[]} owners the object that has each of these keys
+ */
+function redactDeep(value, redactorAt = () => redactProse, path = [], owners = []) {
+  if (typeof value === 'string') return redactorAt(path, owners)(value)
+  if (Array.isArray(value)) return value.map(item => redactDeep(item, redactorAt, path, owners))
   if (value && typeof value === 'object') {
     const out = {}
     for (const [key, val] of Object.entries(value)) {
-      out[key] = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean' ? REDACTED : redactDeep(val)
+      const isSecret = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean'
+      out[key] = isSecret ? REDACTED : redactDeep(val, redactorAt, [...path, key], [...owners, value])
     }
     return out
   }

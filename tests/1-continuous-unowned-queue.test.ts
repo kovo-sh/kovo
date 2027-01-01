@@ -64,6 +64,7 @@ function surface() {
         authenticated: true,
         status,
         locationTemplate: to,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }
@@ -130,14 +131,14 @@ describe('the open operations', () => {
       wireObservedServedIdParams: [],
       answeringPersonas: { mia: [302] },
       personaCoverage: 'redirect_only',
+      actedBasis: { kind: 'prg_write_3xx' },
       redirectLocations: ['/orders/:id'],
       proveAttempts: 0,
       proberOwnerPairs: [],
       servedOwners: [],
       outstandingProofFamilies: ALL,
       untriedProofFamilies: ALL,
-      unsentParams: { names: [], unreadRequests: 0 },
-      exploredOnlyParams: [],
+      params: { kind: 'undeclared' },
     })
     assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(

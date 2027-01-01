@@ -6,7 +6,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { keyPlace, keyReceived, withReceivedKey } from './model-key-state.mjs'
+import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
 import { aKey, askedPlace, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
@@ -52,7 +52,9 @@ import { recordStartedStack } from './stack-fingerprint.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
-import { declineWaitingKey, keepGivenKey, keptKeyOutcome, modelKeyStep, wantsOtherKey } from './setup-kept-key.mjs'
+import {
+  declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, modelKeyStep, wantsOtherKey,
+} from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
@@ -68,7 +70,7 @@ import {
 } from './setup-windows.mjs'
 import { goesOnAfterUser } from './user-steps.mjs'
 import {
-  asksToSignIn, nextCallFlags, otherWays, personText, setUpByPerson, SIGN_IN_ENDED, signInOver, waitsForSignIn,
+  asksToSignIn, nextCallFlags, otherWays, personFix, personText, setUpByPerson, SIGN_IN_ENDED, signInOver, waitsForSignIn,
 } from './setup-person.mjs'
 import { shownSteps } from './setup-shown-steps.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
@@ -265,6 +267,22 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     let signIn = false
     /** The window and a person alone have no agent to call back: setup keeps polling a running job and prints its progress instead. */
     const goesOn = data => (window || alone()) && data?.next?.kind === 'running'
+    /** What a person alone was asked for under the progress of a job, whose answers are not printed. @type {string | null} */
+    let askedFor = null
+    /** @param {{ reason: string, fixes: { text: string, command: string | null }[], data: Record<string, any> }} ask */
+    const askMeanwhile = ({ reason, fixes, data }) => {
+      const what = data.signInUrl ?? reason
+      if (!(window || alone()) || what === askedFor) return
+      askedFor = what
+      const ways = otherWays(fixes, data).map(personFix)
+      ctx.err([reason, ...ways.map(({ text, command }) => `  ${text}${command ? ` (${command})` : ''}`)].join('\n'))
+    }
+    /** The key they were asked for is there. */
+    const keyCame = () => {
+      if (askedFor === null) return
+      askedFor = null
+      ctx.err(keyReceivedText(home))
+    }
     /** `emit` plus what setup finds out only once: kept over the answers that are not printed, for the next one that is. */
     let withNews = emit
     const addNews = wrap => {
@@ -273,9 +291,11 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const recordEmit = (status, message, data = {}, fixes = [], ...rest) => {
       stop = { status, message, data }
       if (goesOn(data)) return agentExitCode('setup', status)
+      signIn = alone() && asksToSignIn(home, stop)
+      // They have that very link already.
+      if (signIn && data.signInUrl === askedFor) return agentExitCode('setup', status)
       const say = withNews
       withNews = emit
-      signIn = alone() && asksToSignIn(home, stop)
       if (signIn) return say(status, message, data, otherWays(fixes, data), ...rest)
       const end = stepEndOf(status, data)
       shown.end(end === 'agent' && alone() ? 'person' : end)
@@ -287,7 +307,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         stop = null
         signIn = false
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over, addNews }, report)
+        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over, addNews, askMeanwhile, keyCame }, report)
         call = nextCallFlags(flags)
         return code
       }
@@ -329,10 +349,12 @@ function stepEndOf(status, data) {
  * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
  * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean, source?: Parameters<typeof modelKeyProgress>[0]) => void,
  *   over: (step: import('./setup-state.mjs').SetupStep) => void,
- *   addNews: (wrap: (emit: Function) => Function) => void }} lines the steps as the user sees them (`setup-shown-steps.mjs`);
- *   `addNews` wraps the next answer that is printed, which can be that of a later call
+ *   addNews: (wrap: (emit: Function) => Function) => void, askMeanwhile: (ask: any) => void, keyCame: () => void }}
+ *   lines the steps as the user sees them (`setup-shown-steps.mjs`);
+ *   `addNews` wraps the next answer that is printed, which can be that of a later call; `askMeanwhile`, `keyCame`: for a person alone,
+ *   who sees no answer while a job is at work
  */
-async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }, recordEmit) {
+async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, askMeanwhile, keyCame }, recordEmit) {
   const interactive = surface === 'terminal'
   let deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(ctx, home, now, ctx.now()))
@@ -437,6 +459,22 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   const tell = text => {
     if (text !== null) say(text)
   }
+  /** The window after a Windows restart: the user's coding agent, and not this call, explains what they have to do. */
+  const inChat = () => surface === 'resume_window' && readyReader(surface, state) === 'person_with_agent'
+  /** Kovo works in the background, which gives the user time for the key: the same answer asks for it. */
+  const atWork = async (step, poll) => {
+    if (keyReceived(home)) keyCame()
+    if (inChat()) return emitRunning(emit, state, step, poll)
+    const { said, asks } = await keyAhead(ctx, home, state, flags, deps, { ask: interactive ? deps.ask : null, show: () => {} })
+    state = loadSetupState(home, ctx.now())
+    said.forEach(say)
+    // A question about a found key ends this call: its answer is printed, and has the ways to answer.
+    if (asks?.kind === 'outcome' && asks.outcome.kind === 'needs_human') askMeanwhile(asks.outcome)
+    return emitRunningAndKey(emit, state, step, poll, asks)
+  }
+  /** A start job that did not leave Kovo live. @param {import('./setup-revival.mjs').StackRevival} started */
+  const notStarted = (step, started) =>
+    started.kind === 'running' ? atWork(step, started.poll) : emitStart(emit, state, step, started)
   // The job that starts Docker would find this out only later.
   await refuseThroughLink(local, home)
   if (requestedApp !== undefined && state.app !== null) {
@@ -508,7 +546,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   // An earlier call left the sandbox's programs being installed again: Kovo starts after that.
   if (isPassed(state.steps.runtime) && stepJobStatus(home, state, 'runtime', ctx.now())?.kind === 'running') {
     const job = await installSandbox()
-    if (job.kind === 'running') return emitRunning(emit, state, 'runtime', job.poll)
+    if (job.kind === 'running') return atWork('runtime', job.poll)
     if (job.result.kind !== 'ready') return emitRuntimeIssue(emit, state, 'runtime', job.result)
     if (job.result.restarted) say(ENGINE_RESTARTED)
   }
@@ -532,21 +570,21 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     return labsOffWarnings(local, engineOf, home, [repo], isPassed(state.steps.lab_boot) ? null : repo)
   }
   let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader, tell))
-  if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
+  if (live.kind === 'installing') return atWork('runtime', live.poll)
   if (live.kind === 'reopened') state = live.state
   // With the sandbox back, or its steps open again, this goes on like any other call.
   if (live.kind === 'reopened' || live.kind === 'repaired')
     live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
-  if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  if (live.kind !== 'live') return notStarted('start', live)
   if (isPassed(state.steps.start)) over('start')
   const notHeld = isPassed(state.steps.start) ? await holdLabs() : null
   if (notHeld !== null) return notHeld
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {
     const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
-    if (limits.kind === 'running') return emitRunning(emit, state, 'runtime', limits.poll)
+    if (limits.kind === 'running') return atWork('runtime', limits.poll)
     if (limits.kind === 'issue') return emitRuntimeIssue(emit, state, 'runtime', limits.result)
     if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
-    if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+    if (live.kind !== 'live') return notStarted('start', live)
   }
   if (isPassed(state.steps.start)) {
     state = await stopLeftLabs(local, home, state, deps, say)
@@ -695,7 +733,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
       case 'runtime': {
         await forgetGoneDocker(local, home)
         const job = await installSandbox()
-        if (job.kind === 'running') return emitRunning(emit, state, step, job.poll)
+        if (job.kind === 'running') return atWork(step, job.poll)
         outcome = runtimeOutcome(job.result)
         if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
         if (outcome.kind === 'done') tell(await deps.wslNews(local))
@@ -714,11 +752,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
         const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader)))
-        if (started.kind === 'installing') return emitRunning(emit, state, 'runtime', started.poll)
+        if (started.kind === 'installing') return atWork('runtime', started.poll)
         if (started.kind === 'reopened') state = started.state
         // Nothing to record for this step: the loop goes on with the first open one.
         if (started.kind === 'reopened' || started.kind === 'repaired') continue
-        if (started.kind !== 'live') return emitStart(emit, state, step, started)
+        if (started.kind !== 'live') return notStarted(step, started)
         tell(started.note)
         const open = await holdLabs()
         if (open !== null) return open
@@ -727,11 +765,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         break
       }
       case 'model_key': {
-        const inChat = surface === 'resume_window' && readyReader(surface, state) === 'person_with_agent'
         outcome = skipKey
           ? ((await keptKeyOutcome(ctx, home, state, deps, say)) ??
             { kind: 'skipped', reason: `Skipped. Add ${aKey(wantedPlace(state))} later in the dashboard.` })
-          : await takeKey(STEP_COMMAND_RESUME, inChat)
+          : await takeKey(STEP_COMMAND_RESUME, inChat())
         break
       }
       case 'app': {

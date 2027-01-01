@@ -84,8 +84,9 @@ const CONTROL_LEGITIMACY = {
   probe_host_credential_escalation: 'flash_suppliable',
   derived_credential_requires_composite: 'flash_suppliable',
   pre_creation_nonexistence_404: 'flash_suppliable',
-  // A wrong value was denied: a secret the target checks, or an identity name it trusts. The wire cannot tell which.
-  probe_value_gated_credential_carrier: 'inconclusive',
+  // A wrong value was denied: a secret the target checks, or an identity name it trusts. This pair cannot tell which, but a
+  // further exchange can show what the value opened. Never a `premise_gap`: a checked secret would then reach review alone.
+  probe_value_gated_credential_carrier: 'flash_suppliable',
   unreadable_request_body: 'inconclusive',
 } as const satisfies Readonly<Record<string, NonRefutedRejectClass>>
 

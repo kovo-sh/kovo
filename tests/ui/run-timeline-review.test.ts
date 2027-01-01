@@ -87,7 +87,9 @@ async function recordResults(
   })
   call('call_confirmed', { command: 'kovo-run --oracle bola' }, facts => {
     facts.describe(() => proof('p2'))
-    const result = { kind: 'confirmed', receiptId: 'receipt-1', scored: true } as const
+    const own = { receiptId: 'receipt-1', scored: true }
+    const also = { oracle: 'ssti', receiptId: 'receipt-2', scored: true }
+    const result = { kind: 'confirmed', ...own, alsoConfirmed: [also] } as const
     facts.settle(() => ({ kind: 'result', result }))
     return { exitCode: 0, text: '' }
   })
@@ -351,8 +353,8 @@ test('run timeline page: results and review', async t => {
     await page.goto(`${origin}/runs/${resultsRunId}?open=continuous_loop.turn0&agent=root`)
     await turn(1).getByText('Trying it all').waitFor()
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
-    assert.equal(await resultOf('Root (1 turn)'), '1 confirmed, 1 failed turn')
-    assert.equal(await resultOf('Continuous loop'), '1 confirmed, 1 failed turn')
+    assert.equal(await resultOf('Root (1 turn)'), '2 confirmed, 1 failed turn')
+    assert.equal(await resultOf('Continuous loop'), '2 confirmed, 1 failed turn')
     for (const name of ['Turn-0', 'Continuous loop', 'Tier 2 policy reviewer']) {
       assert.equal(await row(name).first().getByRole('button').count(), 0, name)
       const arrow = row(name).first().getByRole('gridcell').first().locator('svg')
@@ -415,7 +417,7 @@ test('run timeline page: results and review', async t => {
     await page.getByText("fetch('/api/items/7')").waitFor()
     await backToChat()
     const confirmed = await opened(card('confirmed').last(), 'confirmed-proof')
-    assert.match(confirmed, /Finding\s+bola \(receipt receipt-1\)/)
+    assert.match(confirmed, /Finding\s+bola \(receipt receipt-1\), ssti \(receipt receipt-2\)/)
     await backToChat()
     await opened(crashed, 'crashed-proof')
     await backToChat()

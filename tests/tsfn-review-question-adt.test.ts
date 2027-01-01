@@ -47,7 +47,7 @@ describe('the three arms', () => {
       ['query_differential', 'query_differential'],
     ] as const) {
       const question = reviewedQuestionOf(c)
-      assert.deepEqual(question, { kind: 'defect', contract: { kind: 'class', id: contract } }, c)
+      assert.deepEqual(question, { kind: 'defect', id: contract }, c)
       assert.deepEqual(reviewTermsOf(question), { contract, actor: 'unscoped' }, c)
     }
   })
@@ -130,7 +130,7 @@ describe('the anonymous public veto is its own axis', () => {
   })
 
   test('TP twin: it never refutes a claim that stands on its own custody', () => {
-    for (const c of ['protocol_state', 'query_differential', 'missing_authentication'])
+    for (const c of ['serial_twin_race', 'query_differential', 'missing_authentication'])
       assert.equal(refuted(c), false, c)
   })
 

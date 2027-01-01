@@ -225,6 +225,18 @@ export interface ParsedTapResult {
 }
 
 /**
+ * The skipped (not `todo`) cases of one file as `test: <full name>` or `describe: <full name>`, the same on every system.
+ * One that shares its full name with another case, or with a block or parent test that ran, is left out: its name
+ * does not say which of them was skipped.
+ */
+export function skippedCaseNames(cases: readonly Pick<ParsedTapCase, 'name' | 'status' | 'type'>[]): string[] {
+  return cases
+    .filter(c => c.status === 'skipped')
+    .filter(c => !cases.some(o => o !== c && (o.name === c.name || o.name.startsWith(`${c.name} > `))))
+    .map(c => `${c.type === 'suite' ? 'describe' : 'test'}: ${c.name}`)
+}
+
+/**
  * Parse Node `--test-reporter=tap` output into canonical leaf test cases.
  *
  * Nested `describe()` / `t.test()` hierarchies are joined with ` > ` (matching TAP

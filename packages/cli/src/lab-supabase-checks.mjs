@@ -4,7 +4,7 @@
 //
 //   controls   the lab's own anon key, service_role key, signing key, S3 access key and an account work (else refusals prove
 //              nothing): one Kovo makes for the check (`lab-supabase-check-account.mjs`), as the app may have changed or removed
-//              any other; one of the lab file where that cannot be
+//              any other; those of the lab file, in their order, where that one cannot be made or cannot sign in
 //   tokens     Auth, PostgREST and Storage each verify tokens by themselves, so each is asked about every kind of bad one: signed
 //              with another key pair, naming an unknown key, signed with the public key as a shared secret, unsigned, expired
 //   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys,
@@ -31,9 +31,9 @@ import { jwtPart as part, newSigningKeyPair, publicKeyPem, signingKeyPair, signJ
  * @typedef {{ kind: 'on', email: string, password: string, name: string } | { kind: 'off', email: string, name: string }} PasswordSignIn
  *   whether the app's Supabase config lets accounts sign in by email and password, and the account to try; `name`: what the list
  *   of checks calls it
- * @typedef {PasswordSignIn | { kind: 'own', hooks: string[], instead: Extract<PasswordSignIn, { kind: 'on' }> | null }} CheckAccount
+ * @typedef {PasswordSignIn | { kind: 'own', hooks: string[], listed: Extract<PasswordSignIn, { kind: 'on' }>[] }} CheckAccount
  *   `own`: accounts sign in by password, and Kovo makes one; `hooks`: those of the app's Auth hooks that a sign-in by password runs;
- *   `instead`: the lab file's first account, for an app that would keep a trace of Kovo's, or where it cannot be made; null: none
+ *   `listed`: the lab file's accounts, for an app that would keep a trace of Kovo's or refuses it, or where it cannot be made
  * @typedef {{ method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string | null }} GatewayRequest
  * @typedef {{ status: number, code: string | null, userId: string | null }} GatewayAnswer `status` 0: no answer
  * @typedef {{ service: string, tried: string, request: GatewayRequest, passes: (answer: GatewayAnswer) => boolean }}
@@ -191,19 +191,11 @@ function badTokens(keys, claims) {
 }
 
 /**
- * What must work, so that a refusal below is not just a dead stack. @param {string} url the gateway's origin
- * @param {SupabaseKeys} keys @param {PasswordSignIn} account @param {number} now epoch ms @returns {GatewayCheck[]}
+ * What must work beside an account's sign-in, so that a refusal below is not just a dead stack. @param {string} url the gateway's origin
+ * @param {SupabaseKeys} keys @param {number} now epoch ms @returns {GatewayCheck[]}
  */
-function controls(url, keys, account, now) {
+function controls(url, keys, now) {
   const { s3AccessKeyId, s3SecretAccessKey } = keys
-  const password = account.kind === 'off'
-    ? []
-    : [{
-        service: AUTH,
-        tried: `${account.name} signing in`,
-        request: signIn(keys.anonKey, account.email, account.password),
-        passes: succeeded,
-      }]
   // With the legacy secret alone, the service_role key is such a token.
   const ownSigned = keys.signing.kind === 'legacy_secret'
     ? []
@@ -224,7 +216,6 @@ function controls(url, keys, account, now) {
       passes: succeeded,
     },
     ...ownSigned,
-    ...password,
   ]
 }
 
@@ -418,37 +409,92 @@ async function askDatabase(engine, project) {
 }
 
 /**
- * @typedef {{ kovoId: string, project: string, url: string, keys: SupabaseKeys, account: PasswordSignIn, hooks: string[],
- *   deadline: number }} ProbedLab `url`: the gateway's origin; `hooks`: the app's own Auth hooks, which a sign-in runs
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
+ * @typedef {{ kovoId: string, project: string, url: string, keys: SupabaseKeys, hooks: string[], deadline: number }} ProbedLab
+ *   `url`: the gateway's origin; `hooks`: the app's own Auth hooks that a sign-in by password runs
+ * @typedef {{ kind: 'not_signed_in', said: string, checks: CredentialCheck[] }} NotSignedIn the account cannot serve for the checks,
+ *   which says nothing about the stack yet; `said`: what came of it, without a full stop
  */
+
+/** @param {'kovo' | 'compose_file'} fixBy @param {string} hint @param {CredentialCheck[]} checks @returns {SupabaseProof} */
+const failed = (fixBy, hint, checks = []) => ({ kind: 'failed', checks, fixBy, hint })
+const unread = reason => failed('kovo', `Kovo could not check that the lab's Supabase refuses forged credentials: ${reason}`)
+const DOES_NOT_WORK = "The lab's Supabase does not work, so its refusals would prove nothing:"
+/** @param {NotSignedIn} attempt */
+const sentence = ({ said }) => `${said[0].toUpperCase()}${said.slice(1)}.`
+/** @param {GatewayCheck} check @returns {CredentialCheck} */
+const unproven = check => ({ service: check.service, tried: triedText(check), result: 'unproven' })
 
 /**
  * Run the controls, then every forged credential. The Kovo container must already be on a network the gateway answers on.
- * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {Omit<ProbedLab, 'account'> & { account: CheckAccount }} where @returns {Promise<SupabaseProof>}
+ * An account that cannot sign in is followed by the next one; the first that can decides, whatever the forged credentials then get.
+ * @param {Clock} ctx @param {LabEngine} engine @param {ProbedLab & { account: CheckAccount }} where @returns {Promise<SupabaseProof>}
  */
-export async function probeLabSupabase(ctx, engine, { account, ...where }) {
-  if (account.kind !== 'own') return probeWith(ctx, engine, { ...where, account })
-  const failed = (fixBy, hint, checks = []) => ({ kind: /** @type {const} */ ('failed'), checks, fixBy, hint })
-  const db = await serviceContainer(engine, where.project, SUPABASE_DB)
-  const own = db.kind === 'failed' ? db : await makeOwnAccount(engine, db.id, account.hooks)
-  if (own.kind !== 'made' && account.instead !== null) return probeWith(ctx, engine, { ...where, account: account.instead })
-  if (own.kind === 'visible')
+export async function probeLabSupabase(ctx, engine, { account, ...lab }) {
+  const must = controls(lab.url, lab.keys, ctx.now())
+  const worked = await askGateway(ctx, engine, lab, must)
+  if (worked.kind === 'unread') return unread(worked.reason)
+  for (const [i, check] of must.entries()) {
+    const answer = worked.answers[i]
+    if (!check.passes(answer))
+      return failed('kovo', `${DOES_NOT_WORK} ${triedText(check)} ${answerText(answer)}.`, [unproven(check)])
+  }
+
+  /** @type {NotSignedIn[]} */
+  const tries = []
+  if (account.kind === 'own') {
+    const proof = await probeWithOwn(ctx, engine, lab, account)
+    if (proof.kind !== 'not_signed_in') return proof
+    tries.push(proof)
+  }
+  const others = account.kind === 'own' ? account.listed : [account]
+  for (const [i, other] of others.entries()) {
+    const proof = await probeWith(ctx, engine, lab, other, i === others.length - 1)
+    if (proof.kind !== 'not_signed_in') return proof
+    tries.push(proof)
+  }
+
+  const [first] = tries
+  const what = tries.length === 1
+    ? `${DOES_NOT_WORK} ${first.said}.`
+    : `No account could sign in to the lab's Supabase, so its refusals would prove nothing. ${tries.map(sentence).join(' ')}`
+  const why = lab.hooks.length === 0
+    ? ''
+    : ` The app's own Auth hook (${lab.hooks.join(', ')}) runs at every sign-in and is one possible reason: check its SQL function and ` +
+      'grants in the migrations. If it lets in only accounts the app knows, list one of those in `supabase.accounts` of .kovo/lab.json.'
+  return failed(lab.hooks.length === 0 ? 'kovo' : 'compose_file', `${what}${why}`, tries.flatMap(t => t.checks))
+}
+
+/**
+ * The checks with an account Kovo makes, which is gone again when this returns.
+ * @param {Clock} ctx @param {LabEngine} engine @param {ProbedLab} lab @param {Extract<CheckAccount, { kind: 'own' }>} account
+ * @returns {Promise<SupabaseProof | NotSignedIn>}
+ */
+async function probeWithOwn(ctx, engine, lab, { hooks, listed }) {
+  const db = await serviceContainer(engine, lab.project, SUPABASE_DB)
+  const own = db.kind === 'failed' ? db : await makeOwnAccount(engine, db.id, hooks)
+  if (own.kind === 'visible') {
+    const trace = own.what.join('; ')
+    if (listed.length > 0)
+      return { kind: 'not_signed_in', said: `Kovo made no account of its own, which would leave a trace in this app: ${trace}`, checks: [] }
     return failed(
       'compose_file',
       `\`supabase.accounts\` in .kovo/lab.json is empty, so Kovo makes an account of its own to check the lab's Supabase, and ` +
-        `removes it. In this app it would leave a trace: ${own.what.join('; ')}. List one test account there (\`email\` and a ` +
+        `removes it. In this app it would leave a trace: ${trace}. List one test account there (\`email\` and a ` +
         'made-up `password`), which Kovo then uses, and boot the lab again.',
     )
-  if (own.kind === 'failed')
-    return failed('kovo', `Kovo could not make the account it checks the lab's Supabase with: ${own.reason}. Listing one account in ` +
-      '`supabase.accounts` of .kovo/lab.json avoids this.')
+  }
+  if (own.kind === 'failed') {
+    const said = `Kovo could not make the account it checks the lab's Supabase with: ${own.reason}`
+    if (listed.length > 0) return { kind: 'not_signed_in', said, checks: [] }
+    return failed('kovo', `${said}. Listing one account in \`supabase.accounts\` of .kovo/lab.json avoids this.`)
+  }
   const { email, password, remove } = own
-  /** @type {SupabaseProof} */
+  /** @type {SupabaseProof | NotSignedIn} */
   let proof
   let removed
   try {
-    proof = await probeWith(ctx, engine, { ...where, account: { kind: 'on', email, password, name: OWN_ACCOUNT } })
+    proof = await probeWith(ctx, engine, lab, { kind: 'on', email, password, name: OWN_ACCOUNT }, listed.length === 0)
   } finally {
     removed = await remove()
   }
@@ -458,39 +504,34 @@ export async function probeLabSupabase(ctx, engine, { account, ...where }) {
 }
 
 /**
- * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine @param {ProbedLab} lab
- * @returns {Promise<SupabaseProof>}
+ * Sign in with one account, then try every forged credential.
+ * @param {Clock} ctx @param {LabEngine} engine @param {ProbedLab} lab @param {PasswordSignIn} account
+ * @param {boolean} last no other account is left. Only then is a server error at the sign-in asked again until the deadline: Auth
+ *   answered the controls just before, so it is likely the app's hook, and waiting would leave the next account no time
+ * @returns {Promise<SupabaseProof | NotSignedIn>}
  */
-async function probeWith(ctx, engine, { kovoId, project, url, keys, account, hooks, deadline }) {
-  const at = { kovoId, url, deadline }
-  /** @type {CredentialCheck[]} */
-  const rows = []
-  /** @param {'kovo' | 'compose_file'} fixBy @param {string} hint @returns {SupabaseProof} */
-  const failed = (fixBy, hint) => ({ kind: 'failed', checks: rows, fixBy, hint })
-  const unread = reason => failed('kovo', `Kovo could not check that the lab's Supabase refuses forged credentials: ${reason}`)
-
-  const must = controls(url, keys, account, ctx.now())
-  const worked = await askGateway(ctx, engine, at, must)
-  if (worked.kind === 'unread') return unread(worked.reason)
-  for (const [i, check] of must.entries()) {
-    const answer = worked.answers[i]
-    if (check.passes(answer)) continue
-    rows.push({ service: check.service, tried: triedText(check), result: 'unproven' })
-    const viaHook = check.service === AUTH && check.request.method === 'POST' && hooks.length > 0
-    const why = viaHook
-      ? ` The app's own Auth hook (${hooks.join(', ')}) runs at every sign-in: check its SQL function and grants in the migrations.`
-      : ''
-    return failed(
-      viaHook ? 'compose_file' : 'kovo',
-      `The lab's Supabase does not work, so its refusals would prove nothing: ${triedText(check)} ${answerText(answer)}.${why}`,
-    )
+async function probeWith(ctx, engine, lab, account, last) {
+  const { project, url, keys } = lab
+  /** @type {string} */
+  let userId = randomUUID()
+  if (account.kind === 'on') {
+    const check = {
+      service: AUTH,
+      tried: `${account.name} signing in`,
+      request: signIn(keys.anonKey, account.email, account.password),
+      passes: succeeded,
+    }
+    const asked = await askGateway(ctx, engine, last ? lab : { ...lab, deadline: ctx.now() }, [check])
+    if (asked.kind === 'unread') return unread(asked.reason)
+    const [answer] = asked.answers
+    if (!check.passes(answer))
+      return { kind: 'not_signed_in', said: `${triedText(check)} ${answerText(answer)}`, checks: [unproven(check)] }
+    userId = answer.userId ?? userId
   }
-
-  const userId = worked.answers.map(a => a.userId).find(id => id !== null) ?? randomUUID()
   const anonBuckets = await askAnonBuckets(engine, project)
   if (anonBuckets.kind === 'unread') return unread(`it could not read the policies on storage.buckets (${anonBuckets.reason})`)
   const forged = forgeries(url, keys, account, { userId, anonBuckets: anonBuckets.kind }, ctx.now())
-  const asked = await askGateway(ctx, engine, at, forged)
+  const asked = await askGateway(ctx, engine, lab, forged)
   if (asked.kind === 'unread') return unread(asked.reason)
   /** @type {{ check: CredentialCheck, detail: string }[]} */
   const results = forged.map((check, i) => {
@@ -499,12 +540,13 @@ async function probeWith(ctx, engine, { kovoId, project, url, keys, account, hoo
     return { check: { service: check.service, tried: triedText(check), result }, detail: answerText(answer) }
   })
   results.push(...(await askDatabase(engine, project)))
-  rows.push(...results.map(r => r.check))
+  const rows = results.map(r => r.check)
   const bad = results.find(r => r.check.result === 'accepted') ?? results.find(r => r.check.result === 'unproven')
   if (bad === undefined) return { kind: 'proven', checks: rows }
   const said = `${bad.check.service} did not refuse ${bad.check.tried}: it ${bad.detail}`
   return failed(
     'kovo',
     `${said}. Kovo stops here, because findings against a Supabase that accepts forged credentials would be fabricated.`,
+    rows,
   )
 }

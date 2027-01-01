@@ -57,7 +57,7 @@ import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
 import { type RequestCustody, type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
-import { requestCustodyOf } from './prove-probed-input.ts'
+import { requestAuthCarrierOf, requestCustodyOf } from './prove-probed-input.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -76,6 +76,14 @@ import {
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
+import {
+  type CredentialLinkReader,
+  credentialLinkReader,
+} from '../../core/http/credential-bearing-links.ts'
+import { personaCustodyIdentifiers } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { originDispatchLedgerOf } from '../../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grants.ts'
 import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
 import { type RouteHop, routeHopOf, scrubWireRoute } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
@@ -357,21 +365,45 @@ function sentParamsOfHop(
   }
 }
 
+/** The run's one reader of which write set the value a later exchange signed in with, off its fact log. */
+const runCredentialLinksOf = (
+  factLog: HostFactLog | null | undefined,
+  personas: ReadonlyMap<string, ResolvedPersona> | undefined,
+): CredentialLinkReader =>
+  credentialLinkReader(
+    factLog
+      ? {
+          size: () => factLog.size,
+          ordered: () => factLog.orderedExchanges(),
+          universeOf: fact => universeStampOf(factLog, fact).stateUniverse,
+          sentAfterSeq: fact => originDispatchLedgerOf(factLog).dispatchedAfterSeq(fact),
+          known: [...(personas?.values() ?? [])].flatMap(personaCustodyIdentifiers),
+        }
+      : null,
+  )
+
 /**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names
  * the hop sent. `servedIdParamsOf`: the run's one
- * reader of served-id parameters, which the verdict intake shares with the tap.
+ * reader of served-id parameters, which the verdict intake shares with the tap. `newCredentialLinks`: the links the hops
+ * answered since its last call show.
  */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
   observe: (hop: RouteHop, sent: readonly SentParams[]) => void,
   transport: V9BrokerHttpTransport,
-): { send: SeamSend; proveSend: SeamProveSend; servedIdParamsOf: ServedIdParamsOf } {
-  const servedIdParamsOf = servedIdParamsReader(st.seam.swarmRuntime?.factLog)
+): {
+  send: SeamSend
+  proveSend: SeamProveSend
+  servedIdParamsOf: ServedIdParamsOf
+  newCredentialLinks: CredentialLinkReader
+} {
+  const { factLog, personas } = st.seam.swarmRuntime ?? {}
+  const servedIdParamsOf = servedIdParamsReader(factLog)
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId, st.seam.hostRuntime)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
@@ -482,15 +514,15 @@ export function createSeamSend(
       st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
-    const hop = routeHopOf({ ...answered, ...page, operationKeyOf, servedIdParamsOf }, st.bump)
-    if (hop !== null) {
-      const custody = requestCustodyOf(st.seam.swarmRuntime?.factLog?.getExchange(exchangeId))
-      observe(hop, sentParamsOfHop(req, url, custody, st.bump))
-    }
+    const fact = st.seam.swarmRuntime?.factLog?.getExchange(exchangeId)
+    const read = { operationKeyOf, servedIdParamsOf, requestAuth: requestAuthCarrierOf(fact) }
+    const hop = routeHopOf({ ...answered, ...page, ...read }, st.bump)
+    if (hop !== null) observe(hop, sentParamsOfHop(req, url, requestCustodyOf(fact), st.bump))
     return toRuntimeResponse(st, res)
   }
   return {
     servedIdParamsOf,
+    newCredentialLinks: runCredentialLinksOf(factLog, personas),
     send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
     proveSend: (
       persona: string,

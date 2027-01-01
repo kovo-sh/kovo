@@ -458,6 +458,36 @@ test('an undecodable composite on an unconfirmed finding stays out of the export
   assert.deepEqual(sarifReading(storage, ctx.run.id, reportId).notifications, [])
 })
 
+test('the report lists a page a proof left unjudged, until a later proof judges it', t => {
+  const storage = makeStore(t)
+  const ctx = makeRun(storage)
+  const page = (path: string) => ({ claim: 'universal', origin: ORIGIN, method: 'GET', path })
+  const notJudged = (path: string, got: object) =>
+    storage.event(ctx.run.id, 'coding_prove.page_not_judged', 'Not judged.', {
+      ...page(path),
+      ...got,
+    })
+  notJudged('/throttled', { status: 429 })
+  notJudged('/broken', { status: 500 })
+  notJudged('/silent', { noResponse: 'ECONNRESET' })
+  notJudged('/retried', { status: 503 })
+  storage.event(ctx.run.id, 'coding_prove.page_judged', 'Judged.', page('/retried'))
+  const { finding } = seedComposite(storage, ctx, 'chain-a', 'alpha')
+  const reportId = insertReport(storage, ctx, [finding])
+
+  const md = exportReportMarkdown(storage, ctx.run.id, reportId).content
+  const rows = md.split('\n').filter(line => line.startsWith('| `not_judged` |'))
+  assert.equal(rows.length, 3, rows.join('\n'))
+  for (const [path, got] of [
+    ['/throttled', 'HTTP 429'],
+    ['/broken', 'HTTP 500'],
+    ['/silent', 'no answer (ECONNRESET)'],
+  ] as const) {
+    const row = rows.find(r => r.includes(`\`GET ${path}\``))
+    assert.ok(row?.includes('was not judged') && row.includes(got), rows.join('\n'))
+  }
+})
+
 async function verifySignIn(
   t: After,
   respond: (authed: boolean) => { status: number; headers: Record<string, string>; body: string },

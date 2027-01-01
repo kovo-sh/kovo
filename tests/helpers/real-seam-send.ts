@@ -1,7 +1,7 @@
 /**
  * How the engine sends for a run, over the run's real grant: the seam's send lanes (`createSeamSend`) on the real egress context
- * (`real-egress-context.ts`), and the prove host on top of them. Every request goes through the run's broker and is recorded in its
- * fact log and its store.
+ * (`real-egress-context.ts`), its proof lane with the run's fact log as evidence, and the prove host on top of them. Every request
+ * goes through the run's broker and is recorded in its fact log and its store.
  */
 import { createRoleWitnessPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createSeamSend } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -34,7 +34,10 @@ export function realSeamSend(
   })
   const state = createTestSeamBridgeState(of.run.id, seam)
   const sends = createSeamSend(state, new Set(of.personas.keys()), observe, transport)
-  return { ...sends, state }
+  return {
+    ...{ ...sends, state, egress, transport },
+    recording: bindRecordedEvidence(egress.factLog, sends.proveSend),
+  }
 }
 
 /** The prove host of the run on its target: a proof script's requests go out on the seam's proof lane. */
@@ -43,8 +46,7 @@ export function realProveHost(
   ports: Partial<Pick<CodingProveHostOptions, 'kernelSnapshots' | 'getRoleDenialWitnesses'>> = {},
   egress: Egress = realEgressContext(of),
 ) {
-  const { proveSend, state } = realSeamSend(of, undefined, egress)
-  const recording = bindRecordedEvidence(egress.factLog, proveSend)
+  const { recording, state } = realSeamSend(of, undefined, egress)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
     getRoleDenialWitnesses: createRoleWitnessPort(egress.liveRoleDenial.ledger),

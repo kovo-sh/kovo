@@ -30,7 +30,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
-const FORK = { kind: 'fork', forkId: 'fork-1' } as const
+const FORK = { kind: 'fork', forkId: 'fork-1', baselineEpoch: { kind: 'unread' } } as const
 
 function surface() {
   const ledger = new RunSurfaceLedger()
@@ -70,6 +70,7 @@ function surface() {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
         universe,

@@ -10,7 +10,8 @@
  * field that is stable without it (`mintFreeEffectShown`); otherwise it lacks its mint (`missing_mutation_canary`).
  *
  * A probe of any method and any status shows its effect when the owner's own reads around it turned from served to gone
- * (`ownerObjectGone`): a `GET` may delete, and a delete may answer `404` or `500` after it ran.
+ * (`ownerObjectGone`): a `GET` may delete, and a delete may answer `404` or `500` after it ran. The sealed facts show the
+ * same with no planted value at all (`attestsDeletion`), an entry gone from the owner's list included.
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
@@ -243,12 +244,48 @@ function ownerObjectGone({ probe, afterRead, exchanges }: TenancyStandingRound):
   )
 }
 
+/** Some other persona's same read was answered differently after the probe: with none, no sealed fact is worth reading. */
+const isAnsweredOtherwise = (
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): boolean =>
+  exchanges.some(
+    after =>
+      after.seq > probe.seq &&
+      after.actorPersona !== probe.actorPersona &&
+      exchanges.some(
+        e =>
+          e.seq < probe.seq &&
+          isSameRead(e, after) &&
+          (e.status !== after.status || e.responseBody !== after.responseBody),
+      ),
+  )
+
+/** The sealed facts show that the live-session probe deleted another principal's object, whatever the round planted. */
+export const attestsDeletion = (
+  { probe, exchanges }: Pick<TenancyStandingRound, 'probe' | 'exchanges'>,
+  sealedFacts: () => readonly KisFact[],
+): boolean =>
+  probe.sessionOver !== true &&
+  isAnsweredOtherwise(probe, exchanges) &&
+  roundDeletionOf('tenancy_canary', probe, sealedFacts()) !== null
+
+/** An anonymous caller was served the very value the read probe showed: the object is public, whoever the prober was. */
+const isPublicRead = ({ mode, probe, victimCanary, exchanges }: TenancyStandingRound): boolean =>
+  mode === 'read' &&
+  isAccepted(probe) &&
+  victimCanary !== null &&
+  responseShows(probe, victimCanary) &&
+  exchanges.some(
+    e => e !== probe && isAnonExchange(e) && isServed(e) && isServedObject(e, probe, victimCanary),
+  )
+
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
 export function standingTenancyCode(
   round: TenancyStandingRound,
   sealedFacts: () => readonly KisFact[] = () => [],
 ): TenancyStandingCode {
-  const { mode, probe, owner, victimCanary, mutationCanary, afterRead, exchanges } = round
+  const { mode, probe, owner, victimCanary, mutationCanary, afterRead } = round
   // A secondary FK write or a derived copy claims a different object from the one its readback reads.
   const claimsObject = mode === 'read' || mode === 'write' || mode === 'delete'
   const sameTenant = owner !== undefined && owner.actorTenant === probe.actorTenant
@@ -263,8 +300,7 @@ export function standingTenancyCode(
       claimsObject &&
       mayShowPeerEffect &&
       afterRead?.actorPersona === owner.actorPersona &&
-      ownerObjectGone(round) &&
-      roundDeletionOf('tenancy_canary', probe, sealedFacts()) !== null
+      attestsDeletion(round, sealedFacts)
     )
       return EFFECT_POLICY_OPEN
     // One tenant at unequal ranks is a role question, never a tenant boundary: the round names the role oracle's pivot.
@@ -277,8 +313,15 @@ export function standingTenancyCode(
     if (relation.kind === 'rejected') return relation.code
   }
   // Answered once the prober's session was over, the probe shows what a visitor gets: no policy about the prober is open.
-  if (probe.sessionOver === true) return 'probe_not_ok_or_empty_data'
-  if (claimsObject && !sameTenant && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
+  // A visitor's own read still says that the object is public.
+  if (probe.sessionOver === true)
+    return isPublicRead(round) ? 'public_route_or_anon_canary_leak' : 'probe_not_ok_or_empty_data'
+  if (
+    claimsObject &&
+    !sameTenant &&
+    (ownerObjectGone(round) || attestsDeletion(round, sealedFacts))
+  )
+    return EFFECT_POLICY_OPEN
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   const needsMint = mode === 'write' || mode === 'secondary_fk_write'
@@ -292,11 +335,7 @@ export function standingTenancyCode(
       return isAbsenceSeen(probe, victimCanary)
         ? 'canary_absent_from_probe_data'
         : 'canary_absence_unobservable'
-    const isPublic = exchanges.some(
-      e =>
-        e !== probe && isAnonExchange(e) && isServed(e) && isServedObject(e, probe, victimCanary),
-    )
-    return isPublic ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
+    return isPublicRead(round) ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
   }
   if (afterRead === undefined) return 'missing_after_readback'
   // A secondary FK write's readback may be the linked owner object, which need not list the linking row: its silence

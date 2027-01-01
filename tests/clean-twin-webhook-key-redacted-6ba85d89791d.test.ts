@@ -128,6 +128,7 @@ async function wsConversation(message: string): Promise<ReceiptTranscriptEntry> 
       },
     ],
     ...{ graphqlWs: null, truncatedFrames: 0, truncatedBytes: 0, captureTruncated: false },
+    closeFrameReceived: false,
     ...{ originAttestation: null, closeCode: null, closeReason: null, error: null, durationMs: 1 },
   })
   const custody = {

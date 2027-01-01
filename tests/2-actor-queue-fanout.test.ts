@@ -49,6 +49,7 @@ function surface() {
         authenticated: persona !== 'anonymous',
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }

@@ -307,10 +307,10 @@ test('RT-11: a template cannot close the tag its text stands in', () => {
 
 const BLINDING = buildRunBlindingMap(
   [
-    { handle: 'principal_a', roleLabel: '' },
-    { handle: 'member', roleLabel: 'Member' },
-    { handle: 'admin', roleLabel: 'Organization Admin' },
-    { handle: 'alice', roleLabel: 'Member' },
+    { handle: 'principal_a', roleLabel: '', loginConfig: null },
+    { handle: 'member', roleLabel: 'Member', loginConfig: null },
+    { handle: 'admin', roleLabel: 'Organization Admin', loginConfig: null },
+    { handle: 'alice', roleLabel: 'Member', loginConfig: null },
   ],
   ['http://127.0.0.1:4001', 'http://10.24.0.8:4001', 'http://app-a:8080'].map(
     requireCanonicalOrigin,
@@ -494,4 +494,36 @@ test('RT-8: blinded text says who by role and where by a reserved name, and pass
     BLINDING.actors.map(a => a.slot),
     ['ACTOR_1', 'ACTOR_2', 'ACTOR_3', 'ACTOR_4'],
   )
+})
+
+test('RT-8: names under any layer of percent-encoding are blinded, and nothing else changes', () => {
+  for (const [raw, expected] of [
+    [
+      '/go?to=http%3A%2F%2F10.24.0.8%3A4001%2Fu%2F7&q=%27',
+      '/go?to=https://target.example%2Fu%2F7&q=%27',
+    ],
+    ['/go?to=http%253A%252F%252F10.24.0.8%253A4001%252Fu', '/go?to=https://target.example%252Fu'],
+    ['/go?host=10.24.0.8%3a4001', '/go?host=target.example'],
+    ['/go?as%3Dprincipal%5Fa', '/go?as%3DAccount 1'],
+    ['/go?to=http://10.24.0.8:4001/a%20b', '/go?to=https://target.example/a%20b'],
+  ] as const) {
+    const blinded = blindAdvisoryText(raw, BLINDING)
+    assert.equal(blinded, expected)
+    assert.deepEqual(leaksOf('advisory.md', blinded), [], raw)
+  }
+  // Another host, a broken escape and an ordinary percent sign stay as they are.
+  for (const text of [
+    '/go?to=http%3A%2F%2F110.24.0.80%3A4001',
+    '100% of %zz and %E2%82',
+    'a%2Fb%252Fc',
+  ])
+    assert.equal(blindAdvisoryText(text, BLINDING), text)
+  // An internal host the run never recorded is not blinded, so it still blocks.
+  for (const text of [
+    'http://host.docker.internal:9/x',
+    'http%3A%2F%2Fhost.docker.internal%3A9%2Fx',
+  ]) {
+    assert.equal(blindAdvisoryText(text, BLINDING), text)
+    assert.ok(leaksOf('advisory.md', text).includes('internal_host@1'), text)
+  }
 })

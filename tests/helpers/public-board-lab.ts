@@ -4,6 +4,10 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, type TestContext } from 'node:test'
+import {
+  buildCoverageGapReport,
+  formatCoverageGapMarkdown,
+} from '../../src/server/app/export/coverage-gaps/coverage-gaps.ts'
 import { listenDisposable } from './disposable.ts'
 import { mintedLogin } from './isolated-mint.ts'
 import {
@@ -48,7 +52,7 @@ export interface AppOptions {
   /** The board lists its newest notes only, and enough new ones arrive after every read to push the older ones off. */
   readonly drifts?: boolean
 }
-type Failure = 500 | 429
+type Failure = 500 | 503 | 429
 export type Refusal = 401 | 403 | 404
 
 const PAGE_SIZE = 3
@@ -87,7 +91,9 @@ export function boardApp(options: AppOptions) {
     const cookies = req.headers.cookie ?? ''
     const cookieOf = (name: string) =>
       new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(cookies)?.[1] ?? null
-    const [sid, theme] = [cookieOf('sid'), cookieOf('theme')]
+    // A session token rides as a cookie or, from the token route, as a bearer.
+    const bearer = req.headers.authorization?.replace('Bearer ', '') ?? null
+    const [sid, theme] = [cookieOf('sid') ?? bearer, cookieOf('theme')]
     const user = sid === null ? null : (sessions.get(sid) ?? null)
     const reply = (status: number, body: object, setCookie?: string): void => {
       const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -104,7 +110,8 @@ export function boardApp(options: AppOptions) {
     if (pathname === '/board') {
       if (failsStrangers !== undefined && sid !== null && !everIssued.has(sid))
         return reply(failsStrangers, { error: 'unavailable' })
-      const isOpen = board === 'open' || (board === 'public' ? cookies !== '' : user !== null)
+      const isOpen =
+        board === 'open' || (board === 'public' ? cookies !== '' || bearer !== null : user !== null)
       if (!isOpen)
         return isEmptySignedOut
           ? reply(200, { items: [] })
@@ -117,6 +124,13 @@ export function boardApp(options: AppOptions) {
           docs.push({ id: `d${docs.length + 101}`, owner: null, notes: 'news of the day' })
       return
     }
+    // Sign-in routes a script can walk by itself: Bob's session as a cookie, or as a token in the body.
+    if (pathname === '/sign-in')
+      return reply(200, { ok: true }, `sid=${login('bob')}; Path=/; HttpOnly`)
+    if (pathname === '/token') return reply(200, { access_token: login('bob') })
+    // The same notes for anybody, whether or not the board asks for a session.
+    if (pathname === '/lobby')
+      return reply(200, { items: docs.map(({ id, notes }) => ({ id, notes })) })
     if (pathname === '/me' && isNewsRead && checkFails !== undefined)
       return reply(checkFails, { error: 'unavailable' })
     if (user === null) return reply(refuse, { error: 'unauthorized' })
@@ -222,7 +236,24 @@ export async function rig(
   t.after(() => rt.dispose())
   /** How often the host reported `kind` in this run. */
   const eventCount = (kind: string) => shared.storage.eventsOfKinds(rt.cell.run.id, [kind]).length
-  return Object.assign(rt, { eventCount })
+  /** The kernel verdicts of this run in storage that claim a leak: confirmed, or left open for policy review. */
+  const leakClaims = () =>
+    shared.storage
+      .listKernelInputSnapshots(rt.cell.run.id)
+      .filter(row => row.outcome === 'confirmed' || row.reasonCode === 'effect_policy_open')
+      .map(row => `${row.oracle}:${row.outcome}:${row.reasonCode ?? ''}`)
+  /** The pages the run log says were not judged. */
+  const notJudged = () =>
+    shared.storage.runTelemetryRows
+      .coverageTelemetry(rt.cell.run.id)
+      .events.filter(e => e.kind === 'coding_prove.page_not_judged')
+  /** The run's `not_judged` coverage gaps, and the report section that lists them. */
+  const notJudgedGaps = () => {
+    const report = buildCoverageGapReport(shared.storage, rt.cell.run.id)
+    const gaps = report.gaps.filter(g => g.kind === 'not_judged')
+    return { gaps, markdown: formatCoverageGapMarkdown(report) }
+  }
+  return Object.assign(rt, { origin, eventCount, leakClaims, notJudged, notJudgedGaps })
 }
 
 export const plant = `const [a, b] = kovo.personas

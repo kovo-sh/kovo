@@ -474,6 +474,7 @@ export type BrowserSsoReasonCode =
   | 'sso_callback_not_cross_site'
   | 'sso_pre_callback_set_cookie'
   | 'sso_victim_dispatched_inputs'
+  | 'sso_readback_body_unread'
   | 'sso_no_session_swap'
   | 'sso_readback_unbound'
   | 'sso_missing_invalid_callback_control'
@@ -871,11 +872,19 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
   const setCookies = headerValues(callback.responseHeaders, 'set-cookie')
   const before = readbackText(victim.preReadback)
   const after = readbackText(victim.postReadback)
+  if (before === null || after === null) {
+    return [
+      'sso_readback_body_unread',
+      before === null && after === null
+        ? 'victim pre and post readback response bodies are unread or truncated'
+        : before === null
+          ? 'victim pre readback response body is unread or truncated'
+          : 'victim post readback response body is unread or truncated',
+    ]
+  }
   const swapped =
     setCookies !== null &&
     setCookies.length > 0 &&
-    before !== null &&
-    after !== null &&
     is2xx(victim.postReadback.status) &&
     !carriesCanaryBytes(before, canary) &&
     carriesCanaryBytes(after, canary)
@@ -942,6 +951,12 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
         hasPair(ctlMinted, pair) ||
         (hasPair(ctlTested, pair) && !ctlMinted.some(([name]) => name === pair[0])),
     )
+  if (tampered && ctlOrder.ok && ctlAfter === null) {
+    return [
+      'sso_readback_body_unread',
+      'control post readback response body is unread or truncated',
+    ]
+  }
   if (
     !tampered ||
     !ctlOrder.ok ||

@@ -15,9 +15,10 @@
  * the dispatcher's agent-docs job-done hold (`checkAgentDocsDispatch`, REPAIR_ESCALATE_HELD). Such a job whose every failing file lies outside its lease (and
  * whose own files never appear in the failure) spends no attempt: the row settles `repair-skipped-out-of-lease`.
  *
- * Auto-salvage (`planAutoSalvage`): a near-miss bounce whose full merge-gate log names ONLY 1..AUTO_SALVAGE_ADMIT_COUNT
- * failing non-kernel `tests/**` files, none held by another live stream, appends those files to the repair brief's
- * authorized edit set (`buildRepairPrompt` salvage section) instead of being abandoned. Anything else fails closed.
+ * Auto-salvage (`planAutoSalvage`): a near-miss bounce whose failed check (full merge-gate log, or the pre-queue check's
+ * failing-file list) names ONLY 1..AUTO_SALVAGE_ADMIT_COUNT failing non-kernel `tests/**` files, none held by another live
+ * stream, appends those files to the repair brief's authorized edit set (`buildRepairPrompt` salvage section) instead of
+ * being abandoned. Planned anew for each attempt (kovo-dispatch-repair-claim.mts). Anything else fails closed.
  */
 import type { SpawnSyncOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -81,11 +82,8 @@ export interface RepairPromptArgs {
   readonly attempts: number
   /** The branch touches the confirmation kernel (unknown scope = true): the brief adds the per-commit Parity-case rule. */
   readonly touchesKernel: boolean
-  /**
-   * The salvage lease `settleAndRepairRows` attached to the bounced row. runAutoRepair spreads the row, so a row
-   * that was never salvaged carries no field: absent = the stream's own lease only (no salvage section).
-   */
-  readonly autoSalvage?: AutoSalvageLease
+  /** The salvage planned from the failure THIS attempt repairs; null = the stream's own lease only (no salvage section). */
+  readonly autoSalvage: AutoSalvageGrant | null
 }
 
 /** Repair-worker prompt for one mechanical merge bounce (attempt `attempt` of `attempts`). */
@@ -147,8 +145,15 @@ export function buildRepairPrompt({
         ]
       : []),
     'Fix ONLY what this failure needs (formatting, wiring, ratchets, types, the failing test); keep the',
-    "original stream's intent and file lease. Edit only files this branch already changes (including",
-    "conflict/failure files it changes); never edit other tests' timeouts, quarantine entries or assertions.",
+    ...(autoSalvage
+      ? [
+          "original stream's intent. Edit only files this branch already changes and the test files listed under",
+          '"Auto-salvage" below; never edit the timeouts, quarantine entries or assertions of any other test.',
+        ]
+      : [
+          "original stream's intent and file lease. Edit only files this branch already changes (including",
+          "conflict/failure files it changes); never edit other tests' timeouts, quarantine entries or assertions.",
+        ]),
     'Re-run the targeted check locally (e.g.',
     '`node scripts/check-oxfmt-changed.mjs --write --base main`, `npx tsc --noEmit`, the failing test),',
     `then commit on ${branch}. Do not push or merge.`,
@@ -231,9 +236,25 @@ export interface AutoSalvageLease {
   readonly files: readonly string[]
   /** file -> failing case names the gate log listed (`[]` when it listed none). */
   readonly cases: Readonly<Record<string, readonly string[]>>
-  /** The gate-log lines naming the failing files (inventory lines dropped, each clipped). */
+  /** The failed check's log lines naming the failing files (inventory lines dropped, each clipped). */
   readonly tail: string
+  /** The check that failed. */
+  readonly check: SalvageFailure['kind']
 }
+/** One attempt's salvage: the files failing now, plus those only an earlier repair of the same row was allowed to edit. */
+export interface AutoSalvageGrant extends AutoSalvageLease {
+  readonly earlierFiles: readonly string[]
+}
+/** What the failed check left behind to plan from. */
+export type SalvageFailure =
+  /** The full merge-gate log (`null`: no readable log). */
+  | { readonly kind: 'merge_gate'; readonly log: string | null }
+  /** A pre-queue check that failed on test files: its own full list (`null`: it gave none) and its report. */
+  | {
+      readonly kind: 'pre_queue'
+      readonly failedFiles: readonly string[] | null
+      readonly report: string
+    }
 export type AutoSalvagePlan =
   | { readonly kind: 'salvage'; readonly lease: AutoSalvageLease }
   | {
@@ -271,16 +292,17 @@ function onlyFastTestPhases(log: string): boolean {
   )
 }
 
+/** The paths of one failing-file list, and whether it was clipped (a `+<n>` entry). */
+function listedFailures(entries: readonly string[]): { files: string[]; truncated: boolean } {
+  const files = entries.filter(f => !/^\+\d+$/.test(f))
+  return { files: sortedUnique(files), truncated: files.length < entries.length }
+}
+
 /** Failing paths named anywhere in the gate log, and whether a `failed=` list was clipped (`,+<n>`). */
 function gateLogFailures(log: string): { files: string[]; truncated: boolean } {
-  const named = [...failingTestFilesFromGateLog(log)]
-  let truncated = false
-  for (const m of log.matchAll(FAILED_FIELD_RE)) {
-    for (const f of m[1].split(',')) {
-      if (/^\+\d+$/.test(f)) truncated = true
-      else named.push(f)
-    }
-  }
+  const listed = listedFailures([...log.matchAll(FAILED_FIELD_RE)].flatMap(m => m[1].split(',')))
+  const { truncated } = listed
+  const named = [...failingTestFilesFromGateLog(log), ...listed.files]
   for (const m of log.matchAll(FIRST_FAILING_RE)) named.push(m[1])
   for (const m of log.matchAll(TSC_DIAGNOSTIC_RE)) named.push(m[1])
   return { files: sortedUnique(named), truncated }
@@ -297,14 +319,17 @@ function salvageTail(log: string, files: readonly string[]): string {
     .join('\n')
 }
 
+/** `preEnqueueMerge` indents the pre-queue check's own output under its phase line with this bar. */
+const REPORT_BAR_RE = /^ *\| ?/gm
+
 /**
- * Salvage plan of one bounce from its FULL merge-gate log (`null`: no readable log). Fails closed unless the log
- * names 1..AUTO_SALVAGE_ADMIT_COUNT failing paths (no clipped `failed=` list), every one a non-kernel
- * `tests/**\/*.test.{ts,mts,mjs}` file, the only FAIL phase is the fast behavioral suites, and `holders` (other live
- * streams' leases) is readable and holds none of them.
+ * Salvage plan of one bounce from what its failed check left behind. Fails closed unless the merge-gate log / the
+ * pre-queue check's own list names 1..AUTO_SALVAGE_ADMIT_COUNT failing paths (never a clipped or missing list), every one
+ * a non-kernel `tests/**\/*.test.{ts,mts,mjs}` file, the only FAIL phase is the fast behavioral suites (a `pre_queue`
+ * failure is one by construction), and `holders` (other live streams' leases) is readable and holds none of them.
  */
 export async function planAutoSalvage(
-  rawLog: string | null,
+  failure: SalvageFailure,
   holders: LeaseHolders,
 ): Promise<AutoSalvagePlan> {
   const refuse = (reason: AutoSalvageRefusal, files: readonly string[] = []): AutoSalvagePlan => ({
@@ -312,15 +337,19 @@ export async function planAutoSalvage(
     reason,
     files,
   })
-  if (rawLog === null) return refuse(AUTO_SALVAGE_REFUSAL.noGateLog)
-  const log = withoutInventoryLines(rawLog)
-  const { files, truncated } = gateLogFailures(log)
+  const preQueue = failure.kind === 'pre_queue'
+  const raw = preQueue ? failure.report.replace(REPORT_BAR_RE, '') : failure.log
+  if (raw === null) return refuse(AUTO_SALVAGE_REFUSAL.noGateLog)
+  if (preQueue && failure.failedFiles === null) return refuse(AUTO_SALVAGE_REFUSAL.truncated)
+  const log = withoutInventoryLines(raw)
+  const { files, truncated } =
+    preQueue && failure.failedFiles ? listedFailures(failure.failedFiles) : gateLogFailures(log)
   if (truncated || files.length > AUTO_SALVAGE_ADMIT_COUNT)
     return refuse(truncated ? AUTO_SALVAGE_REFUSAL.truncated : AUTO_SALVAGE_REFUSAL.tooMany, files)
   if (files.length === 0) return refuse(AUTO_SALVAGE_REFUSAL.noFailingTests)
   if (
     !files.every(f => SALVAGE_TEST_RE.test(f) && !f.split('/').includes('..')) ||
-    !onlyFastTestPhases(log)
+    !(preQueue || onlyFastTestPhases(log))
   )
     return refuse(AUTO_SALVAGE_REFUSAL.nonTestFailure, files)
   if (files.some(f => SALVAGE_KERNEL_TEST_RE.test(f)))
@@ -331,7 +360,10 @@ export async function planAutoSalvage(
   if (taken.length) return refuse(AUTO_SALVAGE_REFUSAL.leasedElsewhere, taken)
   const listed = failingCasesFromGateLog(log)
   const cases = Object.fromEntries(files.map(f => [f, listed.get(f)?.cases ?? []]))
-  return { kind: 'salvage', lease: { files, cases, tail: salvageTail(log, files) } }
+  return {
+    kind: 'salvage',
+    lease: { files, cases, tail: salvageTail(log, files), check: failure.kind },
+  }
 }
 
 /** One `[kovo-dispatch] AUTO_SALVAGE_*` log line for `stream`. */
@@ -342,23 +374,38 @@ export function autoSalvageLogLine(stream: string, plan: AutoSalvagePlan): strin
   return `[kovo-dispatch] ${AUTO_SALVAGE_REFUSED} job=${stream} reason=${plan.reason}${files}`
 }
 
-/** The repair brief's salvage section: the appended lease files, their failing cases and the gate-log lines. */
-function autoSalvageBrief(lease: AutoSalvageLease): string {
+const SALVAGE_CHECK_NAME = Object.freeze({
+  merge_gate: 'merge gate',
+  pre_queue: 'pre-queue check',
+} as const satisfies Record<SalvageFailure['kind'], string>)
+
+/**
+ * The repair brief's salvage section: the appended lease files, their failing cases, the files an earlier repair was
+ * allowed to edit and the failed check's lines. Which files may be edited is said once, by `buildRepairPrompt`.
+ */
+function autoSalvageBrief(lease: AutoSalvageGrant): string {
+  const check = SALVAGE_CHECK_NAME[lease.check]
   return [
     `## Auto-salvage: ${lease.files.length} failing test file(s) appended to this repair's lease`,
     '',
-    'The merge gate failed ONLY in these unleased, non-kernel test files (no other live stream holds them).',
-    'They are appended to your lease: you MAY edit exactly these files (this overrides "edit only files this',
-    'branch already changes" for them alone) so they pass against the intended behavior of this branch.',
-    'Update the stale expectations your change invalidated; never delete, skip or quarantine a test case.',
+    `The ${check} failed ONLY in these non-kernel test files, and no other live stream holds them.`,
+    'Make them pass against the intended behavior of this branch: update the stale expectations your change',
+    'invalidated; never delete, skip or quarantine a test case.',
     ...lease.files.flatMap(f => [
       `- \`${f}\``,
       ...(lease.cases[f] ?? []).map(c => `  - failing case: ${c}`),
     ]),
+    ...(lease.earlierFiles.length
+      ? [
+          '',
+          'Test files an earlier repair of this branch was allowed to edit. They did not fail this time; keep them passing:',
+          ...lease.earlierFiles.map(f => `- \`${f}\``),
+        ]
+      : []),
     '',
-    'Gate-log lines naming these files:',
+    `Lines of the ${check} naming the failing files:`,
     '```',
-    lease.tail || '(no gate-log lines captured)',
+    lease.tail || '(no lines captured)',
     '```',
   ].join('\n')
 }

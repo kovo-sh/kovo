@@ -12,7 +12,7 @@ import { sourceOpenOps } from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const LIVE: SightingUniverse = { kind: 'canonical' }
-const FORK: SightingUniverse = { kind: 'fork', forkId: 'f1' }
+const FORK: SightingUniverse = { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } }
 const ROOT = 'DELETE /orders/:id'
 const JOINED = 'DELETE /custom-gw/v9/orders/:id'
 
@@ -48,6 +48,7 @@ function surface(sent: readonly Sent[], source: readonly string[] = [ROOT]) {
       authenticated: true,
       status,
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
       workerId: 'w1',

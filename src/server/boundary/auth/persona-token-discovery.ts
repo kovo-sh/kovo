@@ -140,8 +140,9 @@ function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTo
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
  * its own shape (`madeUpAccountValue`, whose ids are nobody's; `madeUpLikeFitting` for both when the target answers the
  * longer one with 431); it is confirmed only when it answers non-error and differently from the baseline, and both
- * decoys were answered alike: refused, or (never over a refused baseline) like the baseline. The first pass is cookie-less
- * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
+ * decoys were answered alike: refused, or (never over a refused baseline) like the baseline, where a candidate with another
+ * status needs only the decoys' status to match, since a login redirect may vary its body per response. The first pass
+ * is cookie-less (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
  * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
  * bearer together can still confirm its bearer. A decoy that diverges from its baseline fails the whole selection
  * closed. Probe target binding (allowlist) and cookie scoping to the probe target are the caller's responsibility.
@@ -188,10 +189,14 @@ interface ReplayAnswer {
   readonly body: string
 }
 
-/** How the target answered a decoy: only the first two are a control a candidate can differ from. */
+/**
+ * How the target answered a decoy. The first two are a control any candidate can differ from; `same_status` (the
+ * baseline's status, another body: a login redirect with a fresh `state`) only one a candidate's status can differ from.
+ */
 type ReplayControlMatch =
   | { readonly kind: 'refused_4xx'; readonly status: number }
   | { readonly kind: 'same_as_baseline' }
+  | { readonly kind: 'same_status' }
   | { readonly kind: 'unstable'; readonly reason: string }
 
 /** A `4xx` that refuses the credential: `429` and `431` (RFC 6585) say nothing about it. */
@@ -200,26 +205,31 @@ export const isRefusal = (status: number): boolean =>
 
 /**
  * Read a decoy's answer. A missing and an invalid bearer may be refused with different `4xx`, so a refused decoy need not
- * repeat the baseline's status; one that is not refused must be the baseline's own answer. A refused baseline never
- * matches an accepted decoy, so a target that takes any well-formed token confirms nothing.
+ * repeat the baseline's status; one that is not refused must have the baseline's status, and its body too
+ * unless the candidate's status differs. A refused baseline never matches an accepted decoy, so a target that takes any
+ * well-formed token confirms nothing.
  */
 function replayControl(decoy: ReplayAnswer | null, baseline: ReplayAnswer): ReplayControlMatch {
   if (decoy === null) return { kind: 'unstable', reason: 'decoy unanswered' }
   if (isRefusal(decoy.status)) return { kind: 'refused_4xx', status: decoy.status }
   if (decoy.status !== baseline.status)
     return { kind: 'unstable', reason: `decoy answered ${decoy.status}` }
-  return sameDocument(decoy, baseline)
-    ? { kind: 'same_as_baseline' }
-    : { kind: 'unstable', reason: 'decoy body differs' }
+  return { kind: sameDocument(decoy, baseline) ? 'same_as_baseline' : 'same_status' }
 }
 
-/** Both decoys met the same stable control. */
-function sameControl(before: ReplayControlMatch, after: ReplayControlMatch): boolean {
+/** Both decoys met the same control; `byStatus`: the candidate's status differs from the baseline's, so bodies may vary. */
+function sameControl(
+  before: ReplayControlMatch,
+  after: ReplayControlMatch,
+  byStatus: boolean,
+): boolean {
   switch (before.kind) {
     case 'refused_4xx':
       return after.kind === 'refused_4xx' && after.status === before.status
     case 'same_as_baseline':
-      return after.kind === 'same_as_baseline'
+      return after.kind === 'same_as_baseline' || (byStatus && after.kind === 'same_status')
+    case 'same_status':
+      return byStatus && (after.kind === 'same_status' || after.kind === 'same_as_baseline')
     case 'unstable':
       return false
     default:
@@ -254,15 +264,15 @@ async function replaySandwich(
       reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path}: ${reason})`,
     })
     // An accepted decoy ends the pass before the candidate is ever sent.
-    if (control.kind === 'unstable' && before?.status !== baseline.status)
-      return unstable(control.reason)
+    if (control.kind === 'unstable') return unstable(control.reason)
     const res = await probe(candidate.value, withCookieSession, 'token_replay')
     if (!res || res.status >= 400) continue
-    if (control.kind === 'unstable') return unstable(control.reason)
+    const byStatus = res.status !== baseline.status
+    if (!byStatus && control.kind === 'same_status') return unstable('decoy body differs')
     // Optional auth: a public answer the baseline also got proves nothing, whatever the target does with a forged bearer.
-    if (res.status === baseline.status && sameDocument(res, baseline)) continue
+    if (!byStatus && sameDocument(res, baseline)) continue
     const after = await probe(madeUp(candidate.value), withCookieSession, 'forged_token')
-    if (!sameControl(control, replayControl(after, baseline))) {
+    if (!sameControl(control, replayControl(after, baseline), byStatus)) {
       return {
         kind: 'unstable',
         reason: `replay baseline drifted across ${candidate.path} (${label} vs ${candidate.shape} decoy after)`,

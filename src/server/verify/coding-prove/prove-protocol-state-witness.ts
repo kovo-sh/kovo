@@ -1,9 +1,8 @@
 /**
  * PROVE-DX W1 (`layer: verify`): the `protocol_custody_gap` witness of a `protocol_state` round the host refused
- * before (or beside) the untouched kernel, over all 10 closed sub-gaps. Host facts only — the round's slot-bound arms
+ * before (or beside) the untouched kernel, over all 9 closed sub-gaps. Host facts only — the round's slot-bound arms
  * against the sub-oracle's registry contract (required roles, chronology groups, the canary-carrier arm), the named
  * param a shaper refused, the arm whose credential the host could not attest — never a second verdict:
- *   - `sub_oracle_unresolved`: the round named no sub-oracle (the oracle / mode it did name);
  *   - `role_arm_missing` / `mint_missing` / `arm_order`: the contract's arm choreography (`armSubGapsOf`);
  *   - `param_missing` / `param_malformed`: the settlement param a shaper refused;
  *   - `token_custody` / `credential_unbound`: the forged / control arm's credential custody;
@@ -117,13 +116,6 @@ export const protocolCustodyFactsOf = (
   subGap: ResolvedProtocolCustodySubGap | null,
 ): ProtocolCustodyGapFacts | null =>
   subGap === null ? null : { kind: 'protocol_custody_gap', subOracle, subGap }
-
-/** The witness of a round that named no resolvable sub-oracle (`named`: its mode, else its oracle). */
-export const subOracleUnresolvedFacts = (named: string): ProtocolCustodyGapFacts => ({
-  kind: 'protocol_custody_gap',
-  subOracle: null,
-  subGap: { gap: 'sub_oracle_unresolved', named },
-})
 
 /**
  * `Cited arms: <slot> METHOD /path; ...` over slot-bound host-recorded exchanges (distinct lines, so a burst renders

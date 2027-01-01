@@ -108,6 +108,12 @@ export function jobAim(home, name) {
   return { step: 'lab_boot', repo: task.repo, isBoot: task.kind === 'lab_boot' }
 }
 
+/** What goes on, for the user. @param {JobStep} step @param {Extract<JobPoll, { kind: 'running' }>} poll */
+export function runningText(step, poll) {
+  const { what, onUser } = /** @type {Extract<JobTurn, { kind: 'working' }>} */ (jobTurn(step, poll))
+  return onUser ? `${what} on this computer. ${UAC_THEN}` : `Setup in progress: ${what}.`
+}
+
 /**
  * A setup step's background job is still running: its progress, and the command that waits for its end. A job waiting on the
  * Windows permission dialog is needs_human (only the person at the computer can approve it); anything else is ok.
@@ -116,11 +122,9 @@ export function jobAim(home, name) {
  */
 export function emitRunning(emit, state, step, poll) {
   const human = waitsOnHuman(poll.progress)
-  const { what } = /** @type {Extract<JobTurn, { kind: 'working' }>} */ (jobTurn(step, poll))
-  const message = human ? `${what} on this computer. ${UAC_THEN}` : `Setup in progress: ${what}. ${WAIT_UNTIL_OVER}`
   return emit(
     human ? 'needs_human' : 'ok',
-    message,
+    human ? runningText(step, poll) : `${runningText(step, poll)} ${WAIT_UNTIL_OVER}`,
     { ...stoppedData(state, { kind: 'running', step, command: WAIT_COMMAND }), job: runningJobData(poll) },
     [WAIT_FIX],
   )

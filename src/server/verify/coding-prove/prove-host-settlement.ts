@@ -38,6 +38,7 @@ import {
 } from './choreography/spine.ts'
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
+  labelHeldOraclesOf,
   mayJudgeRound,
   type ProofRounds,
   RECORDED_ROLES,
@@ -50,6 +51,7 @@ import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import type { OracleModeClaim } from './oracle-module-contract.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -68,6 +70,7 @@ import {
 } from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
+import { signedInJarOf } from './prove-round-sign-in-jar.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
 import {
   type RoundClaimFacts,
@@ -75,7 +78,7 @@ import {
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
 import { roundSensorDigestOf } from './prove-host-sensor-digest.ts'
-import { openPolicyClaimsOf } from './scoped-candidate-veto.ts'
+import { openPolicyClaimsOf, withMadeUpTwinVeto } from './scoped-candidate-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { verifyRoundSessions } from './prove-session-gap.ts'
 import { burstReleasesOf } from './prove-burst.ts'
@@ -159,15 +162,20 @@ function calledModesOf(
   ]
 }
 
-/** Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. */
+/**
+ * Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. A restart of the
+ * round's fork ends sessions and drops state no probe touched, so only the claim that cites it may read such a round.
+ */
 function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
+  coldRestart: RoundState['fork']['coldRestart'],
 ): readonly AdmittedClaim[] {
   const { onlyClaims } = called
+  const held = labelHeldOraclesOf(facts)
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
-    .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
+    .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle, held) && canSettle(facts))
     .flatMap(([oracle]) => {
       // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
       // has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim. Otherwise the
@@ -192,6 +200,7 @@ function admittedClaimsOf(
         input: { ...called, oracle, ...(mode === undefined ? {} : { mode }) },
       }
     })
+    .filter(claim => coldRestart.kind === 'none' || settlesTemporalSameSurface(claim.input))
 }
 
 /** A claim and the result it settled with. */
@@ -218,16 +227,18 @@ async function settleUniversal(
   called: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const { core, state, roundPlaintexts, onCounter } = round
-  const seal = (): SealedRoundFacts =>
-    sealedRoundFactsOf(
+  const seal = () => {
+    const facts = sealedRoundFactsOf(
       state,
       core.personaMap,
       burstReleasesOf(state),
       NON_AUTHZ_PREMISE_MINTS,
       crossSiteSurfaceOf(state),
-      claimFactsOf(state),
+      claimFactsOf(core, state),
       roundSensorDigestOf(core, state),
     )
+    return { facts, claims: admittedClaimsOf(facts, called, state.fork.coldRestart) }
+  }
   // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
   const consume = (
     out: RoundExecutionResult,
@@ -240,11 +251,11 @@ async function settleUniversal(
   // One pass over the round's CURRENT transcript (sealed facts and claims re-derived on every pass) of the claims `isDue`
   // selects, beside what earlier claims were already judged (`held`).
   const pass = async (
+    { facts, claims }: ReturnType<typeof seal>,
     isDue: (c: AdmittedClaim) => boolean,
     held: Pick<UniversalPass, 'judged' | 'plaintexts'>,
   ): Promise<UniversalPass> => {
-    const facts = seal()
-    const due = admittedClaimsOf(facts, called).filter(isDue)
+    const due = claims.filter(isDue)
     const inMenuOrder = <E>(xs: readonly E[], claimOf: (x: E) => AdmittedClaim): readonly E[] =>
       xs.toSorted((a, b) => claimOf(a).menu - claimOf(b).menu)
     const all = inMenuOrder([...held.judged.map(j => j.claim), ...due], c => c)
@@ -295,7 +306,11 @@ async function settleUniversal(
       all.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
     const out: RoundExecutionResult =
       ambiguous === null
-        ? await settleSet(c => results.get(c.key)!)
+        ? withMadeUpTwinVeto(
+            await settleSet(c => results.get(c.key)!),
+            facts.arms,
+            state.choreography.madeUpTwins,
+          )
         : {
             ...ambiguousProbeTagRejection(ambiguous, undefined),
             witness: { kind: 'no_candidate', facts },
@@ -308,13 +323,19 @@ async function settleUniversal(
       plaintexts,
     }
   }
-  const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[1]) =>
+  let firstSnapshot: ReturnType<typeof seal> | undefined = seal()
+  const opening = firstSnapshot.claims
+  const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[2]) =>
     runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
-      pass: () => pass(isDue, held),
+      pass: () => {
+        // Take the opening snapshot before the first pass can send. Every later pass reseals.
+        const snapshot = firstSnapshot ?? seal()
+        firstSnapshot = undefined
+        return pass(snapshot, isDue, held)
+      },
       onCounter,
     })
-  const opening = admittedClaimsOf(seal(), called)
   if (opening.length > 0) onCounter('coding_prove.universal.mode_claims_admitted', opening.length)
   const nothingHeld = { judged: [], plaintexts: new Map() }
   let standing: string | null = null
@@ -357,13 +378,14 @@ function standingCandidateOf(
   return keyOf(rejects[0]?.oracle, r => r.reasonCode === rejects[0]?.reasonCode)
 }
 
-/** The round's param names, and the exchanges whose response served one of its owner canaries. */
-function claimFactsOf(state: RoundState): RoundClaimFacts {
+/** The round's param names, the exchanges that served one of its owner canaries, and the jar its probe signed in. */
+function claimFactsOf(core: ProveHostCore, state: RoundState): RoundClaimFacts {
   const owned = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
   const served = state.exchanges.filter(e => owned.some(v => e.responseBody.includes(v)))
   return {
     paramNames: new Set(Object.keys(effectiveProveArgs(state.bindings))),
     ownerCanaryServedIn: new Set(served.map(e => e.exchangeId)),
+    signedInJar: signedInJarOf(core, state),
   }
 }
 

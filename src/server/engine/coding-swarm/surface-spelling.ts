@@ -6,9 +6,10 @@ import type {
   OperationSpelling,
   ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
-import type {
-  SurfaceAnswer,
-  SurfaceOperationRecord,
+import {
+  NO_CREDENTIAL,
+  type SurfaceAnswer,
+  type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
@@ -57,18 +58,19 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
-/** What a tapped hop's answer showed beside its status and `Location` template. */
+/** What a tapped hop showed beside its answer's status and `Location` template. */
 export function answerFactsOf(
   hop: RouteHop | undefined,
 ): Pick<
   SurfaceAnswer,
-  'locationCarriesValue' | 'redirectTarget' | 'credentialIssued' | 'graphqlErrors'
+  'locationCarriesValue' | 'redirectTarget' | 'credentialBearing' | 'requestAuth' | 'graphqlErrors'
 > {
   const graphqlErrors = graphqlErrorsOf(hop)
-  const credentialIssued = hop?.credentialIssued ?? 'none'
+  const requestAuth = hop?.requestAuth ?? 'unattested'
   return {
     ...redirectFactsOf(hop),
-    ...(credentialIssued === 'none' ? {} : { credentialIssued }),
+    ...(requestAuth === 'unattested' ? {} : { requestAuth }),
+    credentialBearing: hop?.credentialBearing ?? NO_CREDENTIAL,
     ...(graphqlErrors === null ? {} : { graphqlErrors }),
   }
 }

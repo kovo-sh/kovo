@@ -187,6 +187,8 @@ interface JarRecord {
   readonly answered: RecordedProveExchange[]
   /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
   readonly vaultSecretExchangeIds: Set<string>
+  /** Exchanges whose request carried a persona's own secret (a vault value or factor code, never a lease's mint). */
+  readonly personaSecretExchangeIds: Set<string>
   readonly bearer: JarBearer
   /** Whom the jar is signed in as, once the target proved it. */
   readonly account: JarAccountCustody
@@ -366,6 +368,7 @@ function addJar(
     exchangeIds: [],
     answered: [],
     vaultSecretExchangeIds: new Set(),
+    personaSecretExchangeIds: new Set(),
     bearer,
     account: new JarAccountCustody(core, state, sessionKey, () =>
       bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
@@ -401,12 +404,14 @@ async function sendJarHop(
   if (bearer.kind === 'declared')
     bearer.custody.settle(core, owner.session, recorded.exchangeId, prepared)
   const { resolvedHeaders, resolvedBody } = prepared
+  const personaSecret = carriesPersonaSecret(roundSecretCustodyOf(owner), [
+    ...Object.values(resolvedHeaders).map(String),
+    resolvedBody ?? '',
+  ])
+  if (personaSecret) record.personaSecretExchangeIds.add(recorded.exchangeId)
   record.account.settle({
     exchange: recorded,
-    personaSecret: carriesPersonaSecret(roundSecretCustodyOf(owner), [
-      ...Object.values(resolvedHeaders).map(String),
-      resolvedBody ?? '',
-    ]),
+    personaSecret,
     bearer: bearerOutcomeOf(record, recorded.exchangeId),
   })
   return recorded
@@ -467,7 +472,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             state,
             bearer.custody,
             options.from,
-            id => ledger.byExchangeId.get(id)?.vaultSecretExchangeIds.has(id) === true,
+            id => ledger.byExchangeId.get(id),
             jarMisuse,
           )
         : null

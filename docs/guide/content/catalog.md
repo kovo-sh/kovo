@@ -143,7 +143,7 @@ Listed **Tier 1 first**, then **Tier 2** (policy-dependent access control), then
           <td><div class="cat-how">A synchronized <a href="./sdk.html#kovo-sync">concurrent burst</a> breaks a conserved balance or inventory count compared against the exact same requests run one by one. The race needs <a href="./roadmap.html#runtimes">private copies</a>, which an install with <code>kovo setup</code> does not make.</div></td>
         </tr>
         <tr data-tier="t1" data-group="t1-state">
-          <td><div class="cat-title-row"><span class="cat-title">Workflow, Mass Assignment, JWT &amp; Step-Up Bypasses</span><span class="cat-cwe">CWE-347 / 915 / 1321</span></div><div class="cat-oracle">{{ORACLE_MODES:protocol_state}}</div></td>
+          <td><div class="cat-title-row"><span class="cat-title">Workflow, Mass Assignment, JWT &amp; Step-Up Bypasses</span><span class="cat-cwe">CWE-347 / 915 / 1321</span></div><div class="cat-oracle">{{ORACLE_MODES:jwt_oauth_bypass}}, {{ORACLE_MODES:csrf_bypass}}, {{ORACLE_MODES:serial_twin_race}}, {{ORACLE_MODES:mixed_op_race}}, {{ORACLE_MODES:authority_twin_mass_assign}}, {{ORACLE_MODES:step_up_bypass}}, {{ORACLE_MODES:prerequisite_omission}}</div></td>
           <td><span class="tag-mono">T1</span><div class="cat-tier-sub">state</div></td>
           <td><div class="cat-how">Forged JWT/OAuth succeeds where a control was refused; mass assignment or prototype pollution writes restricted fields; step-up MFA or required workflow steps are skipped.</div></td>
         </tr>

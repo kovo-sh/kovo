@@ -23,6 +23,21 @@ function jsonUnicodeEscape(value: string): string {
   )
 }
 
+const lowerPercentHex = (encoded: string): string =>
+  encoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+
+/** `value` as the form serializer spells it: `+` for a space, and `!'()~` escaped where `encodeURIComponent` is not. */
+const formUrlEncode = (value: string): string =>
+  new URLSearchParams([['', value]]).toString().slice('='.length)
+
+/** ASCII-only JSON output (`\uXXXX` for every other UTF-16 unit), as many server JSON encoders write it. */
+function jsonAsciiEscape(jsonEscaped: string): string {
+  return jsonEscaped.replace(
+    /[\u007f-\uffff]/g,
+    ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
 function collectEncodingForms(
   value: string,
   minEncodedLength: number,
@@ -36,7 +51,7 @@ function collectEncodingForms(
   const encoded = encodeURIComponent(value)
   if (encoded !== value) {
     add(encoded, Math.max(6, minEncodedLength))
-    const lowerEncoded = encoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+    const lowerEncoded = lowerPercentHex(encoded)
     add(lowerEncoded, Math.max(6, minEncodedLength))
     if (encoded.includes('%20')) {
       add(encoded.replaceAll('%20', '+'), Math.max(6, minEncodedLength))
@@ -45,9 +60,12 @@ function collectEncodingForms(
     // Double URL-encoding (upper & lower hex) catches double-encoded reflection/redirect channels.
     const doubleEncoded = encodeURIComponent(encoded)
     add(doubleEncoded, Math.max(8, minEncodedLength))
-    const lowerDoubleEncoded = doubleEncoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+    const lowerDoubleEncoded = lowerPercentHex(doubleEncoded)
     add(lowerDoubleEncoded, Math.max(8, minEncodedLength))
   }
+  const formEncoded = formUrlEncode(value)
+  add(formEncoded, Math.max(6, minEncodedLength))
+  add(lowerPercentHex(formEncoded), Math.max(6, minEncodedLength))
   const buf = Buffer.from(value, 'utf8')
   const b64 = buf.toString('base64')
   add(b64)
@@ -64,6 +82,7 @@ function collectEncodingForms(
   }
   const jsonEscaped = JSON.stringify(value).slice(1, -1)
   add(jsonEscaped)
+  add(jsonAsciiEscape(jsonEscaped))
   if (/[<>&'"=\\/+]/.test(value)) {
     add(jsonUnicodeEscape(value), Math.max(6, minEncodedLength))
   }
@@ -121,8 +140,8 @@ export function getCachedEncodingVariants(value: string, minEncodedLength = 4): 
 
 /**
  * Generates exact encoded variants of a registered secret for zero-heuristic scrubbing (M-14):
- * raw, URL-encoded (uppercase/lowercase/form + double URL-encoded), base64 (padded/unpadded/URL-encoded),
- * base64url, hex (lower/upper), JSON-escaped, JSON `\uXXXX` unicode-escaped, PHP slash-escaped (`\/`),
+ * raw, URL-encoded (uppercase/lowercase/form serializer + double URL-encoded), base64 (padded/unpadded/URL-encoded),
+ * base64url, hex (lower/upper), JSON-escaped (raw or ASCII-only), JSON `\uXXXX` unicode-escaped, PHP slash-escaped (`\/`),
  * HTML-entity-encoded, and cookie value-only stripped forms.
  */
 export function buildSecretEncodingVariants(value: string, minEncodedLength = 4): string[] {

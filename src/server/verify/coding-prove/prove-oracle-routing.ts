@@ -249,7 +249,7 @@ const isKernelFamily = (name: string): boolean => REGISTERED_V8_FAMILIES.some(f 
 
 /**
  * The route-table names standing for a taxonomy class. A kernel family's own name also heads classes its route never settles
- * (`business_logic` workflow skips are `protocol_state` `prerequisite_omission`), so it stands for none.
+ * (`business_logic` workflow skips are `prerequisite_omission`), so it stands for none.
  */
 const routeNamesOfClass = (taxonomyId: string): readonly string[] =>
   (ROUTE_NAMES_BY_TAXONOMY.get(taxonomyId) ?? []).filter(n => !isKernelFamily(n))

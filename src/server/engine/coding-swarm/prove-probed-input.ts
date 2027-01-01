@@ -4,7 +4,8 @@
  * Never the script's word, and never a guess: a round that tested a path segment, or whose record cannot tell, is
  * `unattributed`.
  */
-import type { ProbedInput } from '../../core/coverage/surface-ledger-types.ts'
+import type { ProbedInput, RequestAuthCarrier } from '../../core/coverage/surface-ledger-types.ts'
+import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -13,6 +14,7 @@ import {
   type RequestCustody,
   sentParamsOf,
 } from '../../protocol/sent-params.ts'
+import { factCredentialCustodyOf } from '../../verify/fact-credential-custody.ts'
 import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grants.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
 import { sameUniverse } from '../../verify/policy-corroboration/fork-universe-scope.ts'
@@ -31,6 +33,29 @@ export function requestCustodyOf(
     cookieNames: new Set([...held.vaultCookieNames, ...held.jarCookieNames]),
     headerNames: new Set(held.vaultHeaderNames),
   }
+}
+
+/**
+ * What signed one recorded exchange in. An anti-forgery header the vault holds signs nobody in, so a cookie session that
+ * sends one stays `cookie_only`; any other header the vault or the script signed in with is a credential of its own.
+ */
+export function requestAuthCarrierOf(
+  fact: Readonly<HostExchangeFact> | null | undefined,
+): RequestAuthCarrier {
+  if (!fact) return 'unattested'
+  const held = fact.wireCredentialProvenance
+  if (held === undefined) {
+    // A signed-out hop's fact carries no provenance; only its own custody record tells it from one nobody recorded.
+    const custody = factCredentialCustodyOf(fact)
+    const isSignedOut = custody.kind === 'recorded' && custody.snapshot.kind === 'anonymous'
+    return isSignedOut ? 'anonymous' : 'unattested'
+  }
+  const hasCookie = held.vaultCookieNames.length > 0 || held.jarCookieNames.length > 0
+  const hasHeader = [...held.vaultHeaderNames, ...held.callerAuthHeaderNames].some(
+    name => !isNonCredentialShapingHeader(name),
+  )
+  if (hasCookie) return hasHeader ? 'mixed' : 'cookie_only'
+  return hasHeader ? 'non_cookie' : 'anonymous'
 }
 
 const requestOf = (fact: HostExchangeFact): CustodiedRequest => ({

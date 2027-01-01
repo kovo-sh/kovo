@@ -23,7 +23,7 @@ import { surelyBefore } from './state-pollution.ts'
 import {
   isSameArgument,
   calledResourceOf,
-  protocolArgumentOf,
+  protocolArgumentsOf,
   protocolCallOf,
   referentOfArgument,
   type ProtocolArgument,
@@ -63,9 +63,11 @@ export type TargetObject =
 export function targetObjectOf({
   bindings,
   innermost,
-  argument,
+  arguments: [argument, ...more],
 }: RequestObject): TargetObject | null {
-  if (argument !== null) return { kind: 'protocol_arg', ...argument }
+  // A call naming several objects acts on no one of them.
+  if (more.length > 0) return null
+  if (argument !== undefined) return { kind: 'protocol_arg', ...argument }
   const [id, ...others] = innermost === null ? [] : (bindings.get(innermost) ?? [])
   return innermost === null || id === undefined || others.length > 0
     ? null
@@ -96,11 +98,11 @@ function touches(f: KisFact, object: TargetObject): boolean {
   }
 }
 
-/** `f` is a protocol call whose own argument names the object. */
+/** `f` is a protocol call whose own argument names the object, and no other beside it. */
 function callsFor(f: KisFact, object: ProtocolArgument): boolean {
   const call = protocolCallOf(f)
-  const own = call === null ? null : protocolArgumentOf(call)
-  return own !== null && isSameArgument(own, object)
+  const [own, ...others] = call === null ? [] : protocolArgumentsOf(call)
+  return own !== undefined && others.length === 0 && isSameArgument(own, object)
 }
 
 /** `f` answers with the object itself: its own path, a create on its collection, or a protocol call for it. */

@@ -38,7 +38,7 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
     assert.equal(normalizeRouteTemplate('/api/users/:userId'), '/api/users/:id')
     assert.equal(normalizeRouteTemplate('/api/users/{userId}'), '/api/users/:id')
     assert.equal(normalizeRouteTemplate('/api/users/[userId]'), '/api/users/:id')
-    assert.equal(normalizeRouteTemplate('/api/docs/[...slug]'), '/api/docs/:id')
+    assert.equal(normalizeRouteTemplate('/api/docs/[...slug]'), '/api/docs/*')
     assert.equal(normalizeRouteTemplate('/api/users/<int:user_id>'), '/api/users/:id')
     assert.equal(normalizeRouteTemplate('/api/users/<id>/'), '/api/users/:id')
 
@@ -113,7 +113,7 @@ describe('catch-all segments', () => {
     assert.equal(isAbout(`GET ${DEEP}`), true)
     assert.equal(isAbout('GET /api/users/callback/saml-idp'), false)
     assert.equal(parseSourceOperationKey(route), route)
-    assert.equal(normalizeRouteTemplate('/api/auth/:nextauth+'), '/api/auth/:id')
+    assert.equal(normalizeRouteTemplate('/api/auth/:nextauth+'), '/api/auth/*')
   })
 })
 

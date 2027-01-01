@@ -56,15 +56,21 @@ export interface ProvedParam {
   readonly family: ProofFamily
 }
 
-/** The declared parameters of one row by how far this run got on them. */
-export interface ParamCoverage {
-  readonly unsent: UnsentParams
-  /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
-  readonly exploredOnly: readonly DeclaredParam[]
-}
+/**
+ * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
+ * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; both lists empty means
+ * each was tested, or a spec or schema declares none beside path ids and credentials.
+ */
+export type ParamKnowledge =
+  | { readonly kind: 'undeclared' }
+  | {
+      readonly kind: 'declared'
+      readonly unsent: UnsentParams
+      /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
+      readonly exploredOnly: readonly DeclaredParam[]
+    }
 
 const NOTHING_UNSENT: UnsentParams = Object.freeze({ names: [], unreadRequests: 0 })
-const NOTHING_DECLARED: ParamCoverage = Object.freeze({ unsent: NOTHING_UNSENT, exploredOnly: [] })
 
 /** The plane a spec's location is sent on; `null` for a path, which is the operation's own template. */
 function planeOfLocation(location: string): ParamPlane | null {
@@ -130,14 +136,19 @@ export class ParamFrontier {
     this.ledger.recordDeclaredParams(key, names, sources)
   }
 
-  /** Whether a spec or schema read this session declares that the operation takes no parameter. */
-  declaresNoInput({ identity }: SurfaceOperationRecord): boolean {
-    return this.ledger.declaresNoInput(identity.key)
-  }
-
-  /** Whether a spec read this session may declare an input there that the host could not read. */
-  hasUnreadParams({ identity }: SurfaceOperationRecord): boolean {
-    return this.ledger.hasUnreadParams(identity.key)
+  /**
+   * Whether what is declared on `records` (every spelling of one operation) is all its handler takes: a spec, schema or
+   * form declares its parameters, or a spec or schema read this session that it takes none, and no spec read this session
+   * may declare one the host could not read.
+   */
+  boundsInputs(records: readonly SurfaceOperationRecord[]): boolean {
+    const isDeclared = records.some(
+      o =>
+        o.paramSlots.length > 0 ||
+        o.declaredParams.length > 0 ||
+        this.ledger.declaresNoInput(o.identity.key),
+    )
+    return isDeclared && !records.some(o => this.ledger.hasUnreadParams(o.identity.key))
   }
 
   /** What one request sent an operation (`explored`: `SentParam.explored`). */
@@ -159,9 +170,9 @@ export class ParamFrontier {
     origin: CanonicalOrigin,
     route: CanonicalOperationKey,
     proved: readonly ProvedParam[],
-  ): ParamCoverage {
+  ): ParamKnowledge {
     const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
-    if (named.kind === 'rejected') return NOTHING_DECLARED
+    if (named.kind === 'rejected') return { kind: 'undeclared' }
     const at = this.ledger.paramsAt(named.identity.key)
     const declared = new Map<string, DeclaredParam>()
     for (const param of [
@@ -175,7 +186,8 @@ export class ParamFrontier {
       const { plane, name, sources } = declared.get(key) ?? param
       declared.set(key, { plane, name, sources: [...new Set([...sources, ...param.sources])] })
     }
-    if (declared.size === 0) return NOTHING_DECLARED
+    // A spec that lists only path ids or a credential declares no parameter to send, and still says so.
+    if (declared.size === 0 && !this.boundsInputs(declaredBy)) return { kind: 'undeclared' }
     const objects = new Set([...declared.keys()].flatMap(key => [...parentsOf(key)]))
     const stateOf = coverageStateReader(at.sentParams, proved)
     const unsent: DeclaredParam[] = []
@@ -199,6 +211,7 @@ export class ParamFrontier {
     }
     const { unreadRequests } = at
     return {
+      kind: 'declared',
       unsent: unsent.length === 0 ? NOTHING_UNSENT : { names: unsent, unreadRequests },
       exploredOnly,
     }

@@ -50,6 +50,7 @@ function rootOver(dirs: readonly string[] = []) {
       authenticated: true,
       status,
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }
@@ -154,7 +155,11 @@ describe('operations served to one persona', () => {
     const coverage = () => adapter.coverage().open_operations.map(r => r.personaCoverage)
     answer('GET /reports', 'mia', 200)
     assert.deepEqual(coverage(), ['single_persona_2xx'])
-    answer('GET /reports', 'max', 200, { kind: 'fork', forkId: 'f1' })
+    answer('GET /reports', 'max', 200, {
+      kind: 'fork',
+      forkId: 'f1',
+      baselineEpoch: { kind: 'unread' },
+    })
     assert.deepEqual(coverage(), ['single_persona_2xx'])
     answer('GET /reports', 'max', 200)
     assert.deepEqual(coverage(), ['cross_persona_2xx'])

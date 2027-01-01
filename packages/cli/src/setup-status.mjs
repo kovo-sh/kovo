@@ -18,7 +18,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { watchSetup } from './setup-watch.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
-import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
+import { RESTART_QUESTION, restartChoices, waitingSignInAhead } from './setup-windows.mjs'
 import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import {
@@ -32,6 +32,7 @@ import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
+import { refusedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -91,7 +92,12 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const next = bootUnread && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
   const data = { ...known, next, server: serverStatus(ctx, home) }
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
-  const working = (/** @type {string} */ said) => (flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said)
+  const signIn = waitingSignInAhead(home, state, ctx.now())
+  const signInData = signIn.kind === 'none' ? {} : { signInUrl: signIn.url }
+  const working = (/** @type {string} */ progress) => {
+    const said = signIn.kind === 'none' ? progress : `${progress} ${signIn.reason}`
+    return flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said
+  }
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
     const steps = data.steps.map(rec =>
@@ -99,11 +105,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         ? rec
         : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
     )
-    return emit('ok', working(work.message), { ...data, steps, ...work.data }, [WAIT_FIX])
+    return emit('ok', working(work.message), { ...data, steps, ...work.data, ...signInData }, [WAIT_FIX])
   }
   // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
   // that restores Kovo or the lab after every step has passed.
-  if (work?.kind === 'running') return emit('ok', working(work.message), { ...data, ...work.data }, [WAIT_FIX])
+  if (work?.kind === 'running') return emit('ok', working(work.message), { ...data, ...work.data, ...signInData }, [WAIT_FIX])
   const came = stepsOver(ctx, home, state, await bootIdNow(ctx, deps, state))
   if (came.length > 0 && data.next.kind !== 'complete') {
     for (const { end } of came) nameEnd(ctx, home, end)
@@ -180,7 +186,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
       const why = off
         ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
-        : downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
+        : downBecause('start', refusedStart(home, command) ??
+          'Kovo is not running (for example after a restart). Run setup to start it again.')
       return emit(
         'ok',
         `${why.message}${off ? '' : where}`,
@@ -237,9 +244,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   if (state.restartPending) {
     // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
     const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)
-    const signIn = waitingRestartSignIn(home, state, ctx.now())
     if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
-    return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
+    return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, ...signInData }, restart.fixes)
   }
   if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
     const wait = waitForKey(data.next.command, keyLine(home)?.kind === 'given' ? AFTER_TYPED_KEY : AFTER_SIGN_IN)

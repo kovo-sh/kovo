@@ -944,7 +944,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         labels: LABELS,
         operation,
         effectPlane: 'state',
-        authorityRaised: false,
+        acquittalObligation: 'operation_grant',
         conflictingDenials: [],
       },
     )

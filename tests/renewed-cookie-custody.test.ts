@@ -660,6 +660,8 @@ interface DeviceWire {
   readonly device: string | null
   readonly csrf: string | null
   readonly setCookie: readonly string[]
+  /** It carried a `sid` the app never handed out: the host asked as an account nobody has. */
+  readonly isMadeUp: boolean
 }
 
 /**
@@ -672,6 +674,7 @@ function deviceApp(leaks: boolean, proof: ProofAnswer) {
     [VAULT.alice, 'alice'],
     [VAULT.bob, 'bob'],
   ])
+  const everIssued = new Set<string>(sessions.keys())
   const docs: { id: string; owner: string; notes: string }[] = []
   const wire: DeviceWire[] = []
   let issued = 0
@@ -687,15 +690,18 @@ function deviceApp(leaks: boolean, proof: ProofAnswer) {
       const reply = (status: number, body: object, spends = false): void => {
         const n = (issued += 1)
         const setCookie: string[] = []
+        const isMadeUp = sid !== null && !everIssued.has(sid)
         if (user !== null) {
           const next = `renewed-${n}-${user}-5b7d20c9e1`
           sessions.set(next, user)
+          everIssued.add(next)
           if (spends && status === 200) sessions.delete(sid!)
           setCookie.push((spends ? proof : RENEWING).sid(next))
           if (device === null) setCookie.push(`device=device-${n}-${user}-83fa1c; Path=/`)
         }
         const csrf = (req.headers['x-csrf-token'] as string | undefined) ?? null
-        wire.push({ user, line: `${req.method} ${pathname}`, status, sid, device, csrf, setCookie })
+        const line = `${req.method} ${pathname}`
+        wire.push({ user, line, status, sid, device, csrf, setCookie, isMadeUp })
         const token = pathname === '/api/me' ? `me-token-${n}-0a6e94` : 'form-token-6c18d3b7'
         res.writeHead(status, {
           'content-type': 'application/json',
@@ -728,7 +734,7 @@ const missThenWrite = `${plant}
 await kovo.user(b.id).fetch(doc)
 await kovo.user(b.id).fetch('/api/docs', { method: 'POST', json: { notes: 'mine' } })`
 
-/** Runs `script` and splits bob's hops at the first proof hop. */
+/** Runs `script` and splits bob's hops at the first proof hop; the host's made-up reads are no hop of his. */
 async function deviceRun(
   t: TestContext,
   leaks: boolean,
@@ -746,12 +752,13 @@ async function deviceRun(
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ ...FIELD, script })
-  const bob = app.wire.filter(w => w.sid !== null && !w.sid.includes('alice'))
+  const madeUp = app.wire.filter(w => w.isMadeUp)
+  const bob = app.wire.filter(w => w.sid !== null && !w.isMadeUp && !w.sid.includes('alice'))
   const at = bob.findIndex(
     w => w.line === 'GET /api/me' && w.device === null && w.sid !== VAULT.bob,
   )
   assert.ok(at > 0, 'the host asked with the unproven cookie alone')
-  return { out, before: bob.slice(0, at), asked: bob[at]!, after: bob.slice(at + 1) }
+  return { out, before: bob.slice(0, at), asked: bob[at]!, after: bob.slice(at + 1), madeUp }
 }
 const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined =>
   hop?.setCookie
@@ -761,7 +768,7 @@ const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined
 
 describe('a renewal proof hop changes nothing of the jar but the cookies it asks about', () => {
   it('TP twin: the leak confirms on one device cookie, and the session the proof hop spent goes on', async t => {
-    const { out, before, asked, after } = await deviceRun(t, true)
+    const { out, before, asked, after, madeUp } = await deviceRun(t, true)
     assert.equal(out.confirmed, true, why(out))
     const held = before.findLast(w => w.device !== null)?.device
     assert.ok(held)
@@ -770,10 +777,17 @@ describe('a renewal proof hop changes nothing of the jar but the cookies it asks
     assert.deepEqual(new Set(own.map(w => w.device)), new Set([held]))
     assert.equal(after[0]?.sid, mintedBy(asked, 'sid'), 'the sid the proof hop renewed rides next')
     assert.ok(own.every(w => w.user === 'bob'))
+    const refused = ['GET /api/docs', 401, null, null, []]
+    assert.deepEqual(
+      madeUp.map(w => [w.line, w.status, w.user, w.device, w.setCookie]),
+      [refused, refused],
+      'the round and its confirmation each asked once as an account nobody has, with no cookie of the jar',
+    )
   })
   it('clean twin: the fixed app never confirms', async t => {
-    const { out } = await deviceRun(t, false)
+    const { out, madeUp } = await deviceRun(t, false)
     assert.equal(out.confirmed, false, why(out))
+    assert.deepEqual(madeUp, [], 'nothing leaked, so no page is asked for again')
   })
   it('the anti-forgery token of its answer never replaces the one a write sends', async t => {
     const { after } = await deviceRun(t, true, RENEWING, missThenWrite)

@@ -5,7 +5,10 @@
  * runs under the owner-checked `<file>.lock` (file-lock.mts) and publishes with a same-directory temp + rename, so a
  * reader never sees a torn file. A malformed line fails the read loudly (line number + reason), never an empty queue.
  *
- * Pure operations (`addItem`, `claimItems`, `doneItems`, `rankNext`, `compileDag`) take and return item arrays; the
+ * A P0 of track `recall` says which defect it is (`defect`): the release check leaves out the missed findings and blocks on
+ * the wrong confirmations. `addItem` refuses one that does not say it; a row from before the field may lack it.
+ *
+ * Pure operations (`addItem`, `claimItems`, `doneItems`, `defectItems`, `rankNext`, `compileDag`) take and return item arrays; the
  * CLI (scripts/coord-backlog.mts) wraps them in `mutateBacklog`. fleet-snapshot.mts reads `summarizeBacklog`.
  */
 import { createHash } from 'node:crypto'
@@ -21,6 +24,13 @@ export const BACKLOG_FILENAME = 'coord-backlog.jsonl'
 export const PRIORITIES = ['p0', 'p1', 'p2', 'p3'] as const
 export const URGENCIES = ['pull', 'interrupt'] as const
 export const STATUSES = ['open', 'claimed', 'done'] as const
+/** What is wrong, with the words a refusal explains each value by. */
+const DEFECT_MEANING = {
+  missed_finding: 'a real bug was not found or not confirmed',
+  wrong_confirmation: 'something that is no bug was confirmed',
+} as const
+export type Defect = keyof typeof DEFECT_MEANING
+export const DEFECTS = Object.keys(DEFECT_MEANING) as readonly Defect[]
 export type Priority = (typeof PRIORITIES)[number]
 export type Urgency = (typeof URGENCIES)[number]
 export type Status = (typeof STATUSES)[number]
@@ -38,6 +48,8 @@ export interface BacklogInput {
   allowKernel?: boolean
   /** Design-jam room awaiting this item: its last item closing marks the room's sign-off due (pending-signoffs). */
   originRoom?: string
+  /** Which defect the row is about. A P0 of track `recall` must say it (`mustSayDefect`); rows from before may not. */
+  defect?: Defect
 }
 export interface BacklogItem extends Omit<BacklogInput, 'originRoom'> {
   id: string
@@ -91,6 +103,7 @@ const INPUT_KEYS: readonly string[] = [
   'briefPath',
   'allowKernel',
   'originRoom',
+  'defect',
 ]
 const STORED_KEYS: readonly string[] = [
   ...INPUT_KEYS,
@@ -183,6 +196,7 @@ export function validateInput(raw: unknown, cwd: string): BacklogInput {
     ...(brief !== undefined ? { briefPath: resolve(cwd, brief) } : {}),
     ...(raw.allowKernel === true ? { allowKernel: true } : {}),
     ...(originRoom !== undefined ? { originRoom } : {}),
+    ...(raw.defect !== undefined ? { defect: oneOf(raw.defect, 'defect', DEFECTS) } : {}),
   }
 }
 
@@ -318,8 +332,9 @@ const FRICTION_TAG_RE = /\brecall-friction\b/
 /**
  * Intake routing: a `systemic` row carrying a live-proof friction census signal (`QA friction`/`friction-census`
  * plus `reject:`/`proveResult:`, or an explicit `recall-friction` tag in summary/ref) is Lane-0 recall work, so it
- * is promoted to `track: recall`, `priority: p0`. Every other row (c60, merge-train, slow/flake tests, plain
- * systemic) passes through unchanged; `preserveTrack` opts out.
+ * is promoted to `track: recall`, `priority: p0`, and must say its defect like every such row: its words never say it for
+ * it. Every other row (c60, merge-train, slow/flake tests, plain systemic) passes through unchanged; `preserveTrack` opts
+ * out.
  */
 export function classifyBacklogIntake(
   input: BacklogInput,
@@ -332,7 +347,24 @@ export function classifyBacklogIntake(
   return friction ? { ...input, track: 'recall', priority: 'p0' } : input
 }
 
-/** Add (or idempotently merge into the matching open/claimed row, escalating priority/urgency). */
+/** A P0 of track `recall` that does not say whether it is a missed finding or a wrong confirmation. */
+export const mustSayDefect = (i: Pick<BacklogInput, 'track' | 'priority' | 'defect'>): boolean =>
+  i.track === 'recall' && i.priority === 'p0' && i.defect === undefined
+
+function requireDefect(i: BacklogItem): void {
+  if (!mustSayDefect(i)) return
+  const values = DEFECTS.map(d => `${d} (${DEFECT_MEANING[d]})`).join(' or ')
+  fail(`a p0 of track recall must say which defect it is: --defect ${values}; "defect" in --json`)
+}
+
+/** The statement of two merged rows: a wrong confirmation wins, and a statement fills a missing one. */
+const mergedDefect = (a: Defect | undefined, b: Defect | undefined): Defect | undefined =>
+  a === 'wrong_confirmation' || b === 'wrong_confirmation' ? 'wrong_confirmation' : (a ?? b)
+
+/**
+ * Add (or idempotently merge into the matching open/claimed row, escalating priority/urgency). Refuses a row that would end
+ * as a P0 of track `recall` without its defect.
+ */
 export function addItem(
   items: readonly BacklogItem[],
   rawInput: BacklogInput,
@@ -348,8 +380,10 @@ export function addItem(
     const escalate =
       rank(input.priority) < rank(match.priority) ||
       (input.urgency === 'interrupt' && match.urgency === 'pull')
+    const defect = mergedDefect(match.defect, input.defect)
     const item: BacklogItem = {
       ...match,
+      ...(defect === undefined ? {} : { defect }),
       priority: rank(input.priority) < rank(match.priority) ? input.priority : match.priority,
       urgency: input.urgency === 'interrupt' ? 'interrupt' : match.urgency,
       ...(match.briefPath === undefined && input.briefPath !== undefined
@@ -362,6 +396,7 @@ export function addItem(
       ]),
       updatedAt: now,
     }
+    requireDefect(item)
     return {
       items: items.map(i => (i === match ? item : i)),
       item,
@@ -384,6 +419,7 @@ export function addItem(
     createdAt: now,
     updatedAt: now,
   }
+  requireDefect(item)
   return { items: [...items, item], item, action: 'added' }
 }
 
@@ -458,6 +494,23 @@ export function doneItems(
     }
     return { ...i, status: 'done', ...(sha !== null ? { landedSha: sha } : {}), updatedAt: now }
   })
+}
+
+/** State which defect rows are about, whatever their status. A row that says it already stays as it is. */
+export function defectItems(
+  items: readonly BacklogItem[],
+  ids: readonly string[],
+  defect: Defect,
+  now: string,
+): { items: BacklogItem[] | null; stated: { id: string; was: Defect | null }[] } {
+  const next = transition(items, ids, i =>
+    i.defect === defect ? i : { ...i, defect, updatedAt: now },
+  )
+  const was = new Map(items.map(i => [i.id, i.defect ?? null]))
+  return {
+    items: next.changed.every(i => items.includes(i)) ? null : next.items,
+    stated: next.changed.map(({ id }) => ({ id, was: was.get(id) ?? null })),
+  }
 }
 
 /** A row closed before this landing; `landedSha` is null when it was closed without one. */

@@ -224,6 +224,7 @@ function session(t: TestContext, repoDir: string) {
     const bump = (name: string) => assert.fail(name)
     const hop = routeHopOf(
       {
+        requestAuth: 'unattested',
         persona: 'mia',
         req: {
           ...{ url: `${TARGET}${path}`, ...requestOf(request), caller: rootCaller() },

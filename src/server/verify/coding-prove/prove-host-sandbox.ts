@@ -63,6 +63,7 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { bindCsrfRequest, type CsrfProofMode } from './prove-csrf-binding.ts'
 import { noteMaskedCsrfBinding } from './prove-csrf-binding-note.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
@@ -520,8 +521,7 @@ export function openRoundSandbox(
     mask: t => scrubMintedSecretsFromBody(t, state),
     // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
     secrets: handshake.secretCustody,
-    dialogNonces: () =>
-      [...state.mints.values()].flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : [])),
+    dialogNonces: () => state.browserExecNonces.map(m => m.nonce),
     // The script reads it beside its own output, once for each kind of change: a page may try the same one again and again.
     onHeldBack: reason => {
       if (toldHeldBack.has(reason)) return
@@ -692,9 +692,7 @@ export function openRoundSandbox(
       onOriginOpened: close => crossSiteClosers.push(close),
       onPageOpened: record => recordCrossSitePage(state, record),
       sinkNonce: () => {
-        const nonce = [...state.mints.values()]
-          .flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : []))
-          .at(-1)
+        const nonce = state.browserExecNonces.at(-1)?.nonce
         return nonce === undefined ? { kind: 'unarmed' } : { kind: 'armed', nonce }
       },
     }),
@@ -713,7 +711,9 @@ export function openRoundSandbox(
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     coldRestart: () => {
       const { oracle } = input
-      const settles = oracle !== undefined && settlesTemporalSameSurface({ ...input, oracle })
+      const settles =
+        oracle !== undefined &&
+        (isUniversalProveOracle(oracle) || settlesTemporalSameSurface({ ...input, oracle }))
       return callGate(() => coldRestartRound(core, state, settles))
     },
     settle: roundSettleApi({

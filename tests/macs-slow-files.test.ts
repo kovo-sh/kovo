@@ -218,6 +218,101 @@ describe('fewer pool shards beside machines', () => {
   })
 })
 
+describe('one more machine never asks for more pool shards', () => {
+  const may = () => true
+  const held = (capacities: readonly number[]): HeldMachines => ({ capacities, may })
+  const pool = [22, 20, 18, 16]
+  const macs = [10, 10, 10, 10, 10, 12, 12]
+  const workOf = (secs: readonly number[], poolMs = 0) => {
+    const timings = new Map(secs.map((s, i) => [`tests/w${i}.test.ts`, s * 1000]))
+    return { files: [...timings.keys()], timings, poolMs }
+  }
+  const times = (n: number, each: number) => Array.from({ length: n }, () => each)
+  /** `slow`, then equal short files up to `n` files of `total` seconds. */
+  const shape = (n: number, total: number, slow: readonly number[]) => {
+    const rest = n - slow.length
+    return workOf([...slow, ...times(rest, (total - slow.reduce((a, b) => a + b, 0)) / rest)])
+  }
+  /** Files just short enough for a machine beside four of them are too long beside five. */
+  const gates = {
+    515: shape(515, 3864, [89, ...times(50, 34), ...times(20, 17)]),
+    394: shape(394, 1678, [52, ...times(42, 25.9), ...times(6, 7.3), ...times(33, 6)]),
+  }
+
+  for (const [name, work] of Object.entries(gates))
+    test(`a small gate of ${name} files: 4, 5 and 7 machines`, t => {
+      const seen = [4, 5, 7].map(n => {
+        const beside = held(macs.slice(0, n))
+        const shards = fewestShards(work, pool, beside)
+        const wall = predictedWallMs(work, pool.slice(0, 1), beside)
+        const seconds = new Map([...work.timings].map(([f, ms]) => [f, ms / 1000]))
+        const machines = beside.capacities
+        const g = fakeClockGate({ seconds, pool: pool.slice(0, shards), machines, may })
+        t.diagnostic(
+          `machines=${n} shards=${shards} one_shard_s=${(wall / 1000).toFixed(1)} replayed_s=${g.seconds.toFixed(1)}`,
+        )
+        return { shards, wall }
+      })
+      assert.deepEqual(
+        seen.map(s => s.shards),
+        [1, 1, 1],
+      )
+      assert.ok(seen.every((s, i) => i === 0 || s.wall <= (seen[i - 1]?.wall ?? 0)))
+    })
+
+  test('a larger machine beside a smaller one: the smaller one alone stays a choice', () => {
+    // 107 equal files may run on a machine of 10 cores beside 22, and on none of 12.
+    const work = workOf(times(107, 10))
+    const one = predictedWallMs(work, [22], held([10]))
+    assert.ok(one < predictedWallMs(work, [22], null))
+    assert.ok(one < predictedWallMs(work, [22], held([12])))
+    assert.equal(predictedWallMs(work, [22], held([10, 12])), one)
+  })
+
+  test('generated gates: a machine more never raises the wall time nor the shards', () => {
+    let seed = 1
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    let helped = 0
+    for (let i = 0; i < 48; i++) {
+      const longest = 10 + 80 * random()
+      const skew = 1 + 5 * random()
+      const secs = Array.from(
+        { length: 60 + Math.floor(700 * random()) },
+        () => 0.3 + longest * random() ** skew,
+      )
+      const work = workOf(secs, i % 3 === 0 ? 200_000 * random() : 0)
+      const order = macs.toSorted(() => random() - 0.5)
+      const alone = predictedWallMs(work, pool, null)
+      let wall = pool.map((_, k) => predictedWallMs(work, pool.slice(0, k + 1), null))
+      assert.deepEqual(
+        pool.map((_, k) => predictedWallMs(work, pool.slice(0, k + 1), held([]))),
+        wall,
+      )
+      let shards = pool.length
+      for (let n = 1; n <= order.length; n++) {
+        const beside = held(order.slice(0, n))
+        const next = pool.map((_, k) => predictedWallMs(work, pool.slice(0, k + 1), beside))
+        // The same cores added in another order may differ in the last bit.
+        for (const [k, ms] of next.entries())
+          assert.ok(ms <= (wall[k] ?? 0) * (1 + 1e-12), `gate ${i}, ${n} machines, ${k + 1} shards`)
+        const fewest = fewestShards(work, pool, beside)
+        assert.ok(fewest <= shards, `gate ${i}: ${fewest} > ${shards} shards beside ${n}`)
+        if (fewest < shards) helped++
+        wall = next
+        shards = fewest
+      }
+      assert.ok((wall.at(-1) ?? Infinity) <= alone)
+    }
+    assert.ok(helped > 0)
+  })
+
+  test('no machine: the longest file, or all work over all cores', () => {
+    const work = workOf([...times(100, 10), 30], 52_000)
+    assert.equal(predictedWallMs(work, [20, 10], null), 1_082_000 / 30)
+    assert.equal(predictedWallMs(work, [40, 10], null), 30_000)
+  })
+})
+
 describe('a real gate that plans itself', { concurrency: 4 }, () => {
   const files = Array.from({ length: 120 }, (_, i) => `tests/g${i}.test.ts`)
   const SLOW = files.slice(40, 44)

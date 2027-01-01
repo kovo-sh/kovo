@@ -194,8 +194,8 @@ const CASES: readonly Case[] = [
       await kovo.probe(() => get(live))`,
   },
   {
-    ...{ name: 'protocol_state step_up_bypass', arm: 'protocol_state' },
-    ...{ oracle: 'protocol_state', mode: 'step_up_bypass' },
+    ...{ name: 'step_up_bypass', arm: 'protocol_state' },
+    ...{ oracle: 'step_up_bypass', mode: 'step_up_bypass' },
     cleanReason: 'step_up_bypass_probe_rejected',
     // Wrong factor, then the host's anonymous replay of it, then the first state read.
     hostLeg: ['user POST /2fa/remove 403', 'anon POST /2fa/remove 401', 'user GET /me 200'],
@@ -207,7 +207,7 @@ const CASES: readonly Case[] = [
     params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
-    ...{ name: 'protocol_state csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
+    ...{ name: 'csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
     cleanReason: 'csrf_bypass_state_not_persisted',
     // The write, its last readback, then the host's anonymous replay of the valid-token control.
     hostLeg: ['user POST /profile 200', 'user GET /profile 200', 'anon POST /profile 401'],

@@ -33,6 +33,7 @@ import {
   wholeTreePreEnqueueReason,
 } from './kovo-dispatch-red-main.mts'
 import { REPAIR_BASE_REF, autoRepairBrief } from './kovo-dispatch-repair-brief.mts'
+import { liveLeaseHolders } from './kovo-dispatch-repair-claim.mts'
 import { mergeFailureDetail, runPreGateOxfmtAll } from './kovo-dispatch-results.mjs'
 import type { DispatchPlan, Git, PlannedJob } from './kovo-dispatch-types.mts'
 import { branchFilesFrom } from './kovo-dispatch-unrelated-flake.mts'
@@ -313,6 +314,7 @@ export async function repairMergeFailedRow(
       kernelScope,
       branchFiles: () => branchFilesFrom(touched()),
       deriveLease: () => deriveBranchLease(repoRoot, DAG_LEASE_DEFAULT_TARGET, row.branch),
+      leaseHolders: liveLeaseHolders(env, { stream: row.stream, branch: row.branch }),
       // A held lock defers only a bounce main can have caused; a branch-local one repairs while main heals.
       mainRedLocked: cur =>
         redMainHold(cur?.merge, {

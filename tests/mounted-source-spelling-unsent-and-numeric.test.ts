@@ -8,7 +8,7 @@ import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger
 import type { ObservedMountKind } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { isMountRedirect, observedNumericMountOf } from '../src/server/core/url/mount-prefix.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
-import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
+import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { mountedSpellingsOf } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
 
 const APP = 'http://app-a.test'
@@ -35,13 +35,18 @@ function app() {
       op: string,
       status: number,
       locationTemplate: string | null = null,
-      universe: EgressUniverse = { kind: 'canonical' },
+      universe: SightingUniverse = { kind: 'canonical' },
     ) => {
       const id = `x${++exchanges}`
       const { method, path } = splitOp(op)
       const out = ledger.recordExchange({
         ...{ origin: APP, method, path, persona: 'mia', status, authenticated: true },
-        ...{ locationTemplate, wireObservedServedIdParams: [], attestedOwners: [] },
+        ...{
+          locationTemplate,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners: [],
+        },
         ...{ exchangeId: id, workerId: 'w1', roundId: id },
         liveExemplar: status >= 200 && status < 300 ? path : null,
         universe,
@@ -139,7 +144,7 @@ describe('a numeric mount', () => {
   const served = ['/en/123/import_leads/', '/en/123/users/', '/en/123/orders/']
 
   it('is a mount in a redirect only where the live paths show it', () => {
-    const mount = observedNumericMountOf(served)
+    const mount = observedNumericMountOf(served, [])
     assert.deepEqual(mount, ['en', '123'])
     const [from, to] = ['/import_leads', '/en/:id/import_leads']
     assert.ok(isMountRedirect(from, to, mount))
@@ -227,7 +232,11 @@ describe('a live mount, on a route nobody asked for beneath it', () => {
     a.source(READ)
     a.mount('/ctx')
     a.send(READ, 404)
-    a.send('POST /ctx/import_items', 403, null, { kind: 'fork', forkId: 'f1' })
+    a.send('POST /ctx/import_items', 403, null, {
+      kind: 'fork',
+      forkId: 'f1',
+      baselineEpoch: { kind: 'unread' },
+    })
     assert.deepEqual(a.spellings(READ), [])
     a.send('POST /ctx/import_items', 403)
     assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])

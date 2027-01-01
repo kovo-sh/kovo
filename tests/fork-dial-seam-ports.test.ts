@@ -6,27 +6,14 @@
  * fork checkout (the container boundary) is the one scripted edge.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
   type LoginUniverse,
 } from '../src/server/broker-session-isolation.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import {
-  createV9BrokerWebSocketTransport,
-  type V9EgressCtx,
-} from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerWebSocketTransport } from '../src/server/engine/live-egress.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { runInFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -40,7 +27,8 @@ import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -67,36 +55,18 @@ async function startCopy(t: TestContext) {
 async function harness(t: TestContext) {
   const [live, fork] = await Promise.all([startCopy(t), startCopy(t)])
   const { origin } = live
-  const runId = `fd-${randomUUID()}`
-  const ada: ResolvedPersona = {
-    ...{ id: 'p-ada', handle: 'ada', roleLabel: 'member', tenantRef: 'acme' },
-    ...{ originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: SECRET },
-    canaryMarkers: [],
-  }
-  const grant = {
-    ...{ origin, tier: 3, maxRpsPerOrigin: 1000, allowLocalLab: true },
-    canRead: (o: string) => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([['ada', ada]]),
-    scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], runId },
-  } as unknown as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
-  const factLog = new HostFactLog()
-  const send = createV9BrokerWebSocketTransport({
-    host: {
-      ...{ runtime: liveHostRuntime, signal: new AbortController().signal, broker },
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-    },
-    ...{ run: { id: runId, scopeRevision: 1 }, assignmentId: 'a1', grant, secrets: [] },
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    ...{ recordedExchanges: [], exchangeMeta: new Map(), principalTiers: new Map() },
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx)
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: [
+      { handle: 'ada', roleLabel: 'member', tenantRef: 'acme', authKind: 'bearer', secret: SECRET },
+    ],
+  })
+  const { broker } = run
+  const runId = run.run.id
+  const egress = realEgressContext(run)
+  const { factLog } = egress
+  const send = createV9BrokerWebSocketTransport(egress)
   const unavailable = { kind: 'unavailable', reason: 'test_no_fork_db' } as const
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
@@ -183,10 +153,12 @@ describe('kovo.ws dials the universe its round is on', () => {
     assert.deepEqual(h.universes(), [FORK_ID], 'both run facts name the fork')
     const ids = h.state.exchanges.map(e => e.exchangeId)
     assert.equal(ids.length, 2)
+    const s0Epoch = h.state.fork.scopes[0]?.s0Epoch
+    assert.equal(typeof s0Epoch, 'string', 'the scope names the attested S_0 of its fork')
     assert.deepEqual(
       h.state.fork.scopes,
       ids.map(exchangeId => ({
-        ...{ exchangeId, forkId: FORK_ID, role: 'probe' },
+        ...{ exchangeId, forkId: FORK_ID, s0Epoch, role: 'probe' },
         session: { kind: 'unattested', reason: 'channel_unread' },
       })),
     )

@@ -99,7 +99,14 @@ function rootOver() {
   let n = 0
   const answer = (op: string, persona: string, status: number, universe = LIVE): void => {
     const id = `ex-${++n}`
-    const by = { persona, authenticated: true, status, locationTemplate: null, universe }
+    const by = {
+      persona,
+      authenticated: true,
+      status,
+      locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
+      universe,
+    }
     const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
     assert.equal(ledger.recordExchange({ ...opOf(op), ...by, ...round }).kind, 'recorded')
   }
@@ -185,7 +192,11 @@ describe('the pushed read frontier', () => {
   it('never pairs a fork answer with a live one', () => {
     const { answer, coverageOf } = rootOver()
     answer('GET /orders/7', 'mia', 200)
-    answer('GET /orders/7', 'max', 200, { kind: 'fork', forkId: 'f1' })
+    answer('GET /orders/7', 'max', 200, {
+      kind: 'fork',
+      forkId: 'f1',
+      baselineEpoch: { kind: 'unread' },
+    })
     assert.deepEqual(coverageOf('/orders/:id'), 'single_persona_2xx')
   })
 

@@ -3,20 +3,20 @@
 // A source says only what is. Whether an end is news, the wait knows from `told.mjs`.
 import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
-import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY, toldReceived } from './model-key-state.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { isOpenRouter, keyName } from './model-providers.mjs'
 import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
-import { goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
+import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
-import { forgetTold, isTold, toldMark } from './told.mjs'
+import { isTold, toldMark } from './told.mjs'
 import { adminTurn, bootIdNow, restartTurn, vendorKeyThing, vendorKeyTurns } from './user-steps.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -63,8 +63,9 @@ const keySource = (ctx, home) => ({
       case 'received':
         return [over(MODEL_KEY, turn.end, keyReceivedText(home), { came: true })]
       case 'saved': {
-        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open.
-        const isHeardOf = seen.has(MODEL_KEY) || toldMark(home, MODEL_KEY) !== null
+        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open, and not yet that
+        // the key came.
+        const isHeardOf = seen.has(MODEL_KEY) || (toldMark(home, MODEL_KEY) !== null && !toldReceived(home))
         return isHeardOf ? [over(MODEL_KEY, turn.end, `Your ${keyName(place)} is saved.`, { came: true })] : []
       }
       case 'failed': {
@@ -177,7 +178,7 @@ function scanSource(ctx, flags, home) {
     const turn = runTurn(runData)
     const atWork = at => {
       // Its next end is another one, which a second pause would not show.
-      if (!seen.has(id)) forgetTold(home, id)
+      if (!seen.has(id)) forgetScanEnd(home, runId)
       return going(id, `the scan ${runId}`, { line: runLine(runId, at), runData })
     }
     const ends = said => over(id, scanEnd(runId, runData), said, { runId, runData })

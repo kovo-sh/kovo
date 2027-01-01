@@ -83,7 +83,13 @@ function rootOver(t: TestContext) {
   let n = 0
   const answer = (op: string, persona: string, status: number): void => {
     const id = `ex-${++n}`
-    const by = { persona, authenticated: true, status, locationTemplate: null }
+    const by = {
+      persona,
+      authenticated: true,
+      status,
+      locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
+    }
     const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
     const universe = { kind: 'canonical' } as const
     const out = ledger.recordExchange({ ...opOf(op), ...by, ...round, universe })
@@ -231,11 +237,11 @@ describe('wait wording', () => {
 describe('finish wording', () => {
   it('the Root framing and finish_scan both point at open_work and the rows behind it', () => {
     for (const text of [ROOT_RUNWAY_FRAMING, FINISH_SCAN_PI_TOOL.description]) {
-      for (const name of ['open_work', 'untriedServedWrites', 'unsentMutatingOps'])
+      for (const name of ['open_work', 'untriedServedWrites', 'unsent_mutating_ops'])
         assert.ok(text.includes(name), `${name}: ${text}`)
       assert.doesNotMatch(text, /finishing at once is expected/)
       assert.doesNotMatch(text, /never call it early|end the scan early/)
     }
-    assert.match(renderWorkerEventsLegend(), /unsentMutatingOps \(/)
+    assert.match(renderWorkerEventsLegend(), /untriedServedWrites \(/)
   })
 })

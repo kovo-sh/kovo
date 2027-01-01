@@ -100,6 +100,7 @@ describe('(a2) only an access-control confirmation answers a difference between 
   /** The AuthZ-tallied routes whose claim is no answer to who may reach the operation. */
   const OTHER_DEFECTS = [
     'auth_state_machine',
+    'step_up_bypass',
     'anti_abuse_parity',
     'signed_url_upload_policy',
     'xff_ratelimit_bypass',

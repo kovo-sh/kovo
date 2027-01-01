@@ -375,6 +375,7 @@ export async function runGraphqlWsExchange(
         upgradeHeaderLines: headerLines,
         subprotocol: wsNegotiatedSubprotocolOf(verdict),
         frames: log.frames,
+        closeFrameReceived: session.closeFrameReceived,
         closeCode: session.closeInfo.code,
         closeReason: session.closeInfo.reason,
         ...accounting,

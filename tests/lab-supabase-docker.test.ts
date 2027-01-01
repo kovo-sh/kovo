@@ -14,7 +14,8 @@
  *   a new address signs in only after its mail is opened, unless the lab file turns that off;
  * - Auth signs with the lab's key pair: the official `@supabase/supabase-js` checks a token by itself, a signed-out user's token
  *   too until it expires; a lab that signed with the shared secret keeps its data and its signed-in user;
- * - with no account in the lab file, Kovo's own check account works, and nothing in the app's tables or in Auth's shows it after.
+ * - with no account in the lab file, Kovo's own check account works, and nothing in the app's tables or in Auth's shows it after;
+ * - where the app's hook refuses that one, a listed account that the hook lets in proves the lab.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images, and one pinned npm package.
  */
@@ -530,6 +531,52 @@ for (const postgres of [17, 15])
       assert.match(seen.hint, /the trigger each_session on auth\.sessions/)
       await sql('drop trigger each_session on auth.sessions;')
       assert.equal(await everything(), before)
+    },
+  )
+
+/** An app whose hook lets in only who has a row in `members`. `otherwise`: what it returns for anybody else. */
+const membersOnly = (otherwise: string) => `
+  create table public.members (user_id uuid primary key references auth.users(id));
+  grant select on public.members to supabase_auth_admin;
+  create function public.add_tenant(event jsonb) returns jsonb language sql stable as $$
+    select case when exists (select from public.members where user_id = (event->>'user_id')::uuid) then event
+      else ${otherwise} end $$;
+  grant execute on function public.add_tenant to supabase_auth_admin;`
+
+for (const [what, otherwise] of [
+  ['returns an error', `'{"error":{"http_code":403,"message":"no member"}}'::jsonb`],
+  ['returns null claims', `'{"claims":null}'::jsonb`],
+] as const)
+  test(
+    `where the app's hook ${what} for an account without a member row, a listed one that has it proves the lab`,
+    {
+      skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
+    },
+    async t => {
+      const hooks = { customAccessToken: 'pg-functions://postgres/public/add_tenant' }
+      const { sql, prove } = await supabaseLab(t, () => ({
+        manifest: { supabase: { accounts: [BOB, ADA], auth: { hooks } } },
+        files: {
+          'supabase/migrations/001_app.sql': membersOnly(otherwise),
+          'supabase/seed.sql': `insert into public.members values ('${ADA.id}');`,
+        },
+        services: {},
+      }))
+      const began = Date.now()
+      const proof = await prove()
+      t.diagnostic(`the checks, with three sign-ins: ${Date.now() - began} ms`)
+      assert.equal(proof.kind, 'proven', JSON.stringify(proof, null, 2))
+      assert.ok(proof.checks.some((c: any) => c.tried.includes(`${ADA.email} with a wrong`)))
+      const left = await sql(`select email from auth.users order by 1;`)
+      assert.deepEqual(left.trim().split('\n'), [ADA.email, BOB.email])
+
+      await sql('delete from public.members;')
+      const none = await prove()
+      assert.equal(none.kind, 'failed')
+      assert.equal(none.fixBy, 'compose_file')
+      assert.match(none.hint, /The account Kovo made for this check signing in: .* The seeded/)
+      assert.match(none.hint, /add_tenant\) runs at every sign-in and is one possible reason/)
+      t.diagnostic(none.hint)
     },
   )
 

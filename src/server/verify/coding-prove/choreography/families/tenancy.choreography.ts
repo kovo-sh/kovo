@@ -8,7 +8,6 @@
  * Every kernel evaluation is made once on the pass's `JudgeBuffer` (`projector/judge-buffer.ts`).
  */
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
-import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
 import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import type { JudgedChoreography } from '../contract.ts'
@@ -33,7 +32,7 @@ import { sealedPersonaIdentitiesOf } from '../../prove-prior-run-custody.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
-import { kisFactOf } from '../../../replay/kernel-input-snapshot.ts'
+import { kisFactOf, type KisFact } from '../../../replay/kernel-input-snapshot.ts'
 import {
   anonymousReadReadbackOf,
   adoptedOwnerBinding,
@@ -69,7 +68,7 @@ import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
 import { tenancyReadbackAdvice } from '../../prove-rbac-next-witness.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import { isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
+import { decodedRequestOf, isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { openJudgeBuffer, type JudgeBuffer } from '../../projector/judge-buffer.ts'
 import {
@@ -101,6 +100,7 @@ import {
   type TenancyKernelRoundFacts,
 } from '../../prove-tenancy-kernel-input.ts'
 import {
+  attestsDeletion,
   responseShows,
   mutationCanaryUnstoredOf,
   ownerObjectMismatchOf,
@@ -111,6 +111,9 @@ import {
   type TenancyStandingRound,
 } from '../../prove-tenancy-standing.ts'
 import { isAnonExchange } from '../../../../kernel/support/tenant-identity.ts'
+
+/** Counter: rounds that bound no usable owner value and stand on a deletion the owner's reads show. */
+const CANARYLESS_DELETION_COUNTER = 'coding_prove.tenancy.canaryless_deletion'
 
 /**
  * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
@@ -193,12 +196,7 @@ async function settleTenancy(
 }
 
 /** The cross-tenant canary claim as its preparations run it (`preparations/tenancy.ts`, the anonymous private read). */
-export const choreography: JudgedChoreography = {
-  kind: 'judged',
-  // A password set across the two tenants is an open policy of its own (`prove-auth-jar-takeover.ts`).
-  settle: (buffer, ctx) =>
-    settleBesideJarTakeover(buffer, ctx, 'cross_tenant', () => settleRound(buffer, ctx)),
-}
+export const choreography: JudgedChoreography = { kind: 'judged', settle: settleRound }
 
 async function settleRound(
   buffer: JudgeBuffer,
@@ -286,21 +284,6 @@ async function settleBoundTenancy(
   }
   const grantSeed = grantSeedBinding.kind === 'bound' ? grantSeedBinding.mint : null
   if (grantSeed) core.onCounter?.(GRANT_SEED_BOUND_COUNTER)
-  // No bound seed + a baseline id the kernel never accepts (e.g. a bare digit id): settle host-side, never a certain
-  // `baseline_id_invalid`. An unbound seed mint names its binding gap (the PRG readback recipe); an adopt-only
-  // baseline settles inconclusive naming the refusing rule, masked shape and anchor step.
-  if (!seedMint && baseline && !isValidBaselineObjectId(baseline.canary)) {
-    if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
-      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
-      return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
-    }
-    const step = `#${state.exchanges.indexOf(baseline.anchor) + 1} ${baseline.ownerPersona}`
-    return rejectedSettlement(
-      pathTemplate,
-      'missing_victim_canary',
-      adoptedBaselineIneligibleHint(baseline.canary, step),
-    )
-  }
   const ownerMint = grantSeed ?? seedOrAdoptMint
   const ownerTenant = (ownerMint ? ownerMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound owner's, else (unbound adopt) the adopt anchors'.
@@ -325,6 +308,44 @@ async function settleBoundTenancy(
           'missing_cross_tenant_probe',
           missingProbeTagHint(state.exchanges, s.candidates, 'authenticated cross-tenant'),
         )
+  const sealedFacts = (): readonly KisFact[] => {
+    // A write window must hold a counted write of its own, and a `GET` that deletes counts as none.
+    const isRead = selected.kind === 'probe' && decodedRequestOf(selected.probe).isReadOperation
+    const windowMode = isRead ? 'read' : mode
+    const window = roundQuiesceWindowOf(core, state, state.exchanges, windowMode, 'tenancy', [])
+    if (quiesceWindowReject(window, windowMode) !== null) return []
+    const toKernel = roundKernelView(core.evidence, state, () => {})
+    return state.exchanges.map(ex => kisFactOf(toKernel(ex)))
+  }
+  // A round that bound no usable owner value still stands on a deletion its own reads show.
+  const settleDeletion = (): RoundExecutionResult | null => {
+    if (selected.kind !== 'probe') return null
+    const round = { probe: selected.probe, exchanges: state.exchanges }
+    if (!attestsDeletion(round, sealedFacts)) return null
+    core.onCounter?.(CANARYLESS_DELETION_COUNTER)
+    core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${EFFECT_POLICY_OPEN}`)
+    return standingTenancyResult(EFFECT_POLICY_OPEN, pathTemplate, selected.probe, null)
+  }
+  // The causal kernel judges first: only a claim it judged and did not confirm may stand on the deletion.
+  const orDeletion = (causal: RoundExecutionResult): RoundExecutionResult =>
+    causal.confirmed || isUnjudged(causal) ? causal : (settleDeletion() ?? causal)
+  // No bound seed + a baseline id the kernel never accepts (e.g. a bare digit id): settle host-side, never a certain
+  // `baseline_id_invalid`. An unbound seed mint names its binding gap (the PRG readback recipe); an adopt-only
+  // baseline settles inconclusive naming the refusing rule, masked shape and anchor step.
+  if (!seedMint && baseline && !isValidBaselineObjectId(baseline.canary)) {
+    const deleted = settleDeletion()
+    if (deleted !== null) return deleted
+    if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
+      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
+      return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
+    }
+    const step = `#${state.exchanges.indexOf(baseline.anchor) + 1} ${baseline.ownerPersona}`
+    return rejectedSettlement(
+      pathTemplate,
+      'missing_victim_canary',
+      adoptedBaselineIneligibleHint(baseline.canary, step),
+    )
+  }
   if (!ownerMint && !baseline) {
     // An adopted value binds only against the ONE tagged probe: name that gap rather than a missing mint.
     if (selected.kind !== 'probe' && mode === 'read' && adopted.length > 0)
@@ -345,7 +366,9 @@ async function settleBoundTenancy(
       causal.kind === 'settled' &&
       unattestedReadSeedYields(grantSeedBinding, causal.result, core.onCounter)
     )
-      return causal.result
+      return orDeletion(causal.result)
+    const deleted = settleDeletion()
+    if (deleted !== null) return deleted
     if (mode === 'read' && selected.kind === 'probe' && !isAnonExchange(selected.probe)) {
       const shown = await settleShownRedirectOwner(core, state, selected.probe, pathTemplate)
       if (shown !== null) return shown
@@ -379,7 +402,7 @@ async function settleBoundTenancy(
       selected,
       pathTemplate,
     )
-    if (causal.kind === 'settled') return causal.result
+    if (causal.kind === 'settled') return orDeletion(causal.result)
   }
   // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) shows no write of its own over
   // HTTP; its bracketed DB row diff is judged FIRST, before any host post-probe arm below lands ahead of the peer's
@@ -476,12 +499,7 @@ async function settleBoundTenancy(
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
   }
-  const code = standingTenancyCode(standing, () => {
-    const window = roundQuiesceWindowOf(core, state, state.exchanges, mode, 'tenancy', [])
-    if (quiesceWindowReject(window, mode) !== null) return []
-    const toKernel = roundKernelView(core.evidence, state, () => {})
-    return state.exchanges.map(ex => kisFactOf(toKernel(ex)))
-  })
+  const code = standingTenancyCode(standing, sealedFacts)
   // PULSE9: a write whose own answer shows nothing of it (an empty body, a command envelope) or that lacks its HTTP
   // evidence still settles on a bracketed DB row diff (no bracket: `null`). A miss there never closes an effect the
   // owner's own readback shows: that round stays an open policy for the Tier 2 review.

@@ -8,6 +8,7 @@
  * round itself set out to end (`isDeclaredHop`) is not judged, and neither is a fork.
  * Order is the broker's own counter, never a wall clock: two hops of one millisecond stay ordered.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp, SessionGap } from '../../core/ports/persona-session-stamp.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -21,7 +22,11 @@ import type { CustodyExchange } from './persona-auth-custody-types.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import { ridesWhatThePageProves } from './persona-session-standing.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
-import { isSettledStatus, type PersonaIdentityReads } from './persona-identity-reads.ts'
+import {
+  type IdentityMatch,
+  isSettledStatus,
+  type PersonaIdentityReads,
+} from './persona-identity-reads.ts'
 
 /**
  * What a persona hop's vault credentials stand for. `open`: nothing says the session is over. `ended`: the check page said
@@ -58,6 +63,21 @@ export interface CheckHop {
 const ridesWholeLogin = (s: CheckHop['s']): boolean =>
   s.companionProof === null && s.renewalProofOnlyCookies === null && s.loginRide === 'whole'
 
+/** What the match says by itself. `over` still needs a settled answer to the whole login. */
+function answerOfMatch(match: IdentityMatch): CheckAnswer {
+  switch (match) {
+    case 'exact':
+    case 'anchored':
+      return 'alive'
+    case 'unreadable':
+      return 'silent'
+    case 'mismatch':
+      return 'over'
+    default:
+      return assertNever(match)
+  }
+}
+
 function checkAnswerOf({ s, x, isExpired, reads }: CheckHop): CheckAnswer {
   const page = personaVerifyPathOn(x.persona, s.initialOrigin as CanonicalOrigin)
   if (page === null || x.pathAndQuery !== page || x.origin !== s.initialOrigin) return 'silent'
@@ -66,16 +86,16 @@ function checkAnswerOf({ s, x, isExpired, reads }: CheckHop): CheckAnswer {
   const whole = readCompleteBrokerBody(s.response)
   const answer = { status: s.response.status, body: whole.kind === 'complete' ? whole.text : null }
   const identity = reads.readOf(x.runKey, x.origin, x.handle)
-  if (identity?.names(answer)) return 'alive'
+  const match = identity?.match(answer) ?? null
+  const says = match === null ? 'silent' : answerOfMatch(match)
+  // An answer that reads as signed out needs every value of the persona to show the session alive all the same.
+  if (says === 'alive' && (match === 'exact' || !isExpired)) return 'alive'
   // A token beside the cookie may outlive the session the page refused: nobody can tell which of the two it looked at.
   if (!ridesWhatThePageProves(x, s.initialOrigin)) return 'silent'
   // Asked with some of its cookies, the page may refuse a session that lives.
   if (!ridesWholeLogin(s) || !isSettledStatus(answer.status)) return 'silent'
   // The page named the persona before: any settled answer that does not is one to somebody else (a `304` has no body).
-  const isNobody =
-    identity !== null &&
-    answer.status !== 304 &&
-    (!isHttp2xxStatus(answer.status) || !identity.mayName(answer))
+  const isNobody = says === 'over' && answer.status !== 304
   return isExpired || isNobody ? 'over' : 'silent'
 }
 

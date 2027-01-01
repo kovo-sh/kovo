@@ -95,14 +95,20 @@ export const isZeroMutationPostRead = (
 export const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
   decodedRequestOf(f).isReadOperation || isZeroMutationPostRead(snapshot, f)
 
-/**
- * What one read asked, as a key: two reads share it only when they show the same view of the same state to one
- * principal (path and query, and the whole body of a `POST`; on a multiplexed endpoint the operation, its arguments and
- * its document, never a request id). `null`: the request cannot be decoded in full.
- */
+/** What one read asked and who asked it: two reads share the key only when they show one view of one state to one principal. */
 function readTargetOf(f: KisFact): string | null {
+  const asked = requestKeyOf(f)
+  return asked === null ? null : JSON.stringify([f.actorPersona, asked])
+}
+
+/**
+ * What a request asked, whoever sent it, as a key: path and query, and the whole body of one that is no plain read; on a
+ * multiplexed endpoint the operation, its arguments and its document, never a request id. `null`: it cannot be decoded in
+ * full.
+ */
+export function requestKeyOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
-  const base = [f.actorPersona, f.method, f.path]
+  const base = [f.method, f.path]
   if (decoded.transport === 'rest') {
     const asked = [...base, f.queryPairs ?? f.query ?? {}]
     return decoded.isReadOperation ? JSON.stringify(asked) : postTargetOf(f, decoded, asked)
@@ -113,7 +119,7 @@ function readTargetOf(f: KisFact): string | null {
   return stableCanonicalJson([...base, decoded.opId, args, documents])
 }
 
-/** The key of a REST `POST` read: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
+/** The key of a REST request with a body: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
 function postTargetOf(
   f: KisFact,
   decoded: Extract<DecodedRequest, { readonly transport: 'rest' }>,
@@ -631,22 +637,31 @@ function isDeleted(acted: GoneObject, window: ReadWindow): boolean {
   }
 }
 
-function quietAppendOf(
+/** What one reader's quiet reads around the probe show: every one before it agrees in full, and so does every one after. */
+interface QuietViews {
+  readonly was: unknown
+  readonly now: unknown
+}
+
+/**
+ * The complete JSON views of another principal's reads around the probe. `null` unless two reads before it agree in full
+ * and no other write, whatever its answer, may have run from the first of them to the last read counted.
+ */
+export function quietViewsOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   window: ReadWindow,
-): string[] {
+): QuietViews | null {
   const { before, after, befores, afters } = window
   const reader = principalOf(snapshot, before)
   if (
     reader.handle === null ||
     (probe.actorPersona !== null && reader.account.has(probe.actorPersona))
   )
-    return []
-  if (!namesReadDestination(before, probe)) return []
-  // An append supplies no value from the write itself, so sequence numbers alone cannot establish causation.
+    return null
+  // The probe supplies no value the change could hold, so sequence numbers alone cannot establish causation.
   const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, false)
-  if (!precedes(before, probe) || !precedes(probe, after)) return []
+  if (!precedes(before, probe) || !precedes(probe, after)) return null
 
   // A write may have changed state even if its response claims failure. Refuse an unordered write as well.
   const writes = snapshot.facts.filter(
@@ -658,9 +673,9 @@ function quietAppendOf(
   )
   const quiet = (first: KisFact, last: KisFact): boolean =>
     writes.every(w => precedes(w, first) || precedes(last, w))
-  if (!quiet(before, after)) return []
+  if (!quiet(before, after)) return null
   const earlier = befores.filter(f => f !== before && quiet(f, after))
-  if (!earlier.some(f => precedes(f, before))) return []
+  if (!earlier.some(f => precedes(f, before))) return null
   const was = appendViewOf(before)
   const now = appendViewOf(after)
   if (
@@ -669,13 +684,23 @@ function quietAppendOf(
     scalarsWithinCeiling(was) === null ||
     scalarsWithinCeiling(now) === null
   )
-    return []
-  if (!earlier.every(f => isDeepStrictEqual(appendViewOf(f), was))) return []
+    return null
+  if (!earlier.every(f => isDeepStrictEqual(appendViewOf(f), was))) return null
   if (
     !afters.every(f => f === after || !quiet(before, f) || isDeepStrictEqual(appendViewOf(f), now))
   )
-    return []
-  return appendedLeavesOf(was, now)
+    return null
+  return { was, now }
+}
+
+function quietAppendOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  window: ReadWindow,
+): string[] {
+  if (!namesReadDestination(window.before, probe)) return []
+  const views = quietViewsOf(snapshot, probe, window)
+  return views === null ? [] : appendedLeavesOf(views.was, views.now)
 }
 
 /** The first delta among the read targets whose view before the probe `bears` on the question asked. */

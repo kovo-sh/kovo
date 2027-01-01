@@ -28,7 +28,7 @@ function look(ctx, home) {
   const data = { ...statusData(state, 'boot'), modelKey, ...(work?.kind === 'running' ? work.data : {}) }
   const standing = standingOf('ok', data, state)
   if (standing === null) throw new CliError('Setup is not finished, but no step of it is open.')
-  return { state, standing }
+  return { state, standing, key: modelKey.kind }
 }
 
 /**

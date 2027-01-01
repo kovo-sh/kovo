@@ -44,7 +44,7 @@ function passed(...times) {
 
 function block(state, data, { status = 'ok', columns = Infinity, marks = CHAT_MARKS } = {}) {
   const standing = standingOf(status, data, state)
-  return overviewLines({ state, standing }, { now: T0, columns, marks })
+  return overviewLines({ state, standing, key: 'missing' }, { now: T0, columns, marks })
 }
 const lineOf = (lines, title) => lines.find(line => line.includes(title))
 

@@ -52,6 +52,7 @@ import { excludeBrokerNodes, loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE } from './pool-remote-ship.mts'
 import { needsProofGtCassettes, proofGtJobCtx } from './proof-gt-enqueue-gates.mts'
+import { serveSessionTests } from './session-tests-broker.mts'
 import { publishDispatchedStream, settleDispatchedStream } from './worker-inbox.mts'
 import type { ResumeBatchJob, ResumeSettledRow } from './deliverable-retry-resume.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
@@ -249,6 +250,7 @@ export async function executePlan(
       signalTarget,
     }
     let jobs
+    let stopSessionTests = () => {}
     try {
       // The set-up above awaits, and runBatch hears only signals sent after it subscribed.
       if (deps.stopSignal?.aborted) {
@@ -256,11 +258,20 @@ export async function executePlan(
         deps.sessions.settled(stopped.rows)
         return stopped
       }
+      if (!plan.external)
+        stopSessionTests = serveSessionTests({
+          ...{ streams: plan.jobs.map(j => j.stream), jobLogDir, repo: plan.repoRoot, env, say },
+          hostOf: node => {
+            const entry = poolRegistry(deps, env).find(n => n.name === node)
+            return entry ? (entry.host ?? entry.name) : null
+          },
+        })
       ;({ jobs } = await (deps.runBatch ?? runBatch)(
         buildRunBatchOptions(plan, { hookCmd: deferred ? undefined : hookCmd }),
         batchDeps,
       ))
     } finally {
+      stopSessionTests()
       // Idempotent: the job-done hook normally re-attached already; this covers killed / hook-less jobs.
       for (const j of plan.jobs)
         if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })

@@ -244,7 +244,7 @@ export function canonicalizeLeadOperationKey(operationKey: string): string {
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
  * covers a different one, nor an opId-less key on the same transport), same dispatch query (likewise), same segment count, and every segment of
- * `templateOp` either `:id` or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
+ * `templateOp` either `:id`, a catch-all `*` (here one segment) or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
  * unread bodies on one endpoint may be two operations. Two object selectors never cover each other; a key that names none
  * (a finding's receipt seals none) is about every one of its operation, either way round.
  */
@@ -265,7 +265,9 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
   if (tq !== cq) return false
   const ts = tr.split('/'),
     cs = cr.split('/')
-  return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === cs[i])
+  return (
+    ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === '*' || seg === cs[i])
+  )
 }
 
 const SOCKETIO_PREFIX = 'socketio:'

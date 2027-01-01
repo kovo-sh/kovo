@@ -25,6 +25,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 useAuthzLoopbackHost()
@@ -126,7 +127,12 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
       const id = `x${++n}`
       const sent = ledger.recordExchange({
         ...{ origin: ORIGIN, method, path, exchangeId: id, persona, authenticated: true, status },
-        ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners },
+        ...{
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners,
+        },
         ...{ universe: { kind: 'canonical' }, workerId: 'w1', roundId: id, liveExemplar: null },
       })
       assert.equal(sent.kind, 'recorded')
@@ -195,7 +201,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
       counters.length = 0
       return finish()
     }
-    return { adapter, answer, judge, claims, finishAlone, counters }
+    return { ledger, adapter, answer, judge, claims, finishAlone, counters }
   }
 
   it('TP: an upload only a browser claim was tried on keeps its access claim open', async () => {
@@ -208,11 +214,15 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     // Nothing declares the upload's inputs, so one tested input does not close them.
     assert.equal(await claims(), '1 [POST /uploads (authz,input_execution)]')
     judge('POST /uploads', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
-    assert.equal(await claims(), null, 'an access verdict clears it')
+    assert.equal(
+      await claims(),
+      '1 [POST /uploads (input_execution)]',
+      'an access verdict clears that claim alone',
+    )
   })
 
   it('TP: a read served across personas is named until each of them is judged', async () => {
-    const { answer, judge, claims } = run()
+    const { ledger, answer, judge, claims } = run()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
@@ -222,7 +232,11 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.match((await claims()) ?? '', /^2 /, 'one persona settles nothing for the other')
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    assert.equal(await claims(), null)
+    assert.equal(await claims(), '1 [GET /orders/:id (input_execution,header_contract)]')
+    judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
+    declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
+    judge('GET /orders/7', 'bob', 'xss_stored', 'public_operation_veto')
+    assert.equal(await claims(), null, 'its last verdict clears the row')
   })
 
   it('CLEAN: a route that answers the other persona 403 is no cross-persona read', async () => {

@@ -66,9 +66,9 @@ describe('a lead settles on the proof of the oracle it names', () => {
     // The host-settled class wins over the name the prove was called by.
     const recast = { oracle: 'cmdi', mode: 'ssti', round: { vulnClass: 'ssti' } }
     assert.deepEqual([settles('ssti', recast), settles('cmdi', recast)], [true, false])
-    // The protocol receipt names its sub-oracle in `mode`; its `vulnClass` is another route's class.
+    // The receipt's `vulnClass` is another route's class; the route that settled it decides.
     const stepUp = {
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       round: { mode: 'step_up_bypass', vulnClass: 'auth_bypass' },
     }
     assert.equal(settles('step_up_bypass', stepUp), true)

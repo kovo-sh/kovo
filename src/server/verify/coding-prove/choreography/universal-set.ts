@@ -100,12 +100,13 @@ const settlesUniversally = (facts: SealedRoundFacts): boolean =>
  * The oracles whose `canSettle` holds only for the witness label the round declares (`[]`: none): no other sealed fact yet
  * tells their round from another family's.
  */
-const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] =>
-  facts.witnesses.size === 0
-    ? []
-    : Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
-        canSettle(facts) && !canSettle({ ...facts, witnesses: new Set() }) ? [oracle] : [],
-      )
+export const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] => {
+  if (facts.witnesses.size === 0) return []
+  const unlabelled = { ...facts, witnesses: new Set<never>() }
+  return Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
+    canSettle(facts) && !canSettle(unlabelled) ? [oracle] : [],
+  )
+}
 
 /**
  * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
@@ -113,11 +114,14 @@ const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] =>
  * claims by its label is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write
  * a sibling's host arm replays there would void it.
  */
-export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean => {
-  if (judgesCrossSiteRecording(oracle)) return true
-  const held = labelHeldOraclesOf(facts)
-  return facts.proveCalls > 0 && (held.length === 0 || held.includes(oracle))
-}
+export const mayJudgeRound = (
+  facts: SealedRoundFacts,
+  oracle: string,
+  /** `facts`' own label-held oracles: a caller asking for many oracles reads them once. */
+  held: readonly string[] = labelHeldOraclesOf(facts),
+): boolean =>
+  judgesCrossSiteRecording(oracle) ||
+  (facts.proveCalls > 0 && (held.length === 0 || held.includes(oracle)))
 
 /** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
 const judgesCrossSiteRecording = (oracle: string): boolean =>

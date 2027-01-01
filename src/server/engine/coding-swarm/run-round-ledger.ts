@@ -10,7 +10,7 @@ import {
   circuitOutcomeOfProve,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import { anchoredDirShareOf, unvisitedRootsOf, type LiveSourceDirs } from './live-source-dirs.ts'
+import { unvisitedSourceDirsOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { SharedReceiptCapsules } from './shared-plane-receipts.ts'
@@ -75,8 +75,7 @@ export class RunRoundLedger {
   /** The run's raw surface rows, the source directories a verified anchor names and the roots none reaches. */
   routeCoverage(): RouteCoverageFacts {
     const anchoredDirs = this.d.anchoredDirs()
-    const { unvisited } = anchoredDirShareOf(anchoredDirs, this.d.liveSourceDirs())
-    const unvisitedDirs = unvisited === null ? null : unvisitedRootsOf(anchoredDirs, unvisited)
+    const unvisitedDirs = unvisitedSourceDirsOf(anchoredDirs, this.d.liveSourceDirs())
     return { ...this.d.routeLedger.coverage(), anchoredDirs, unvisitedDirs }
   }
 

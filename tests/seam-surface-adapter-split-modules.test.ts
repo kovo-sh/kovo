@@ -38,6 +38,7 @@ function seededLedger(): RunSurfaceLedger {
     persona: 'alice',
     status: 200,
     locationTemplate: null,
+    credentialBearing: { kind: 'none' } as const,
     wireObservedServedIdParams: [],
     attestedOwners: [],
     workerId: 'w1',
@@ -85,7 +86,10 @@ describe('surface spelling', () => {
     assert.equal(liveExemplarOf(hop(199, '/a/7')), null)
     assert.equal(liveExemplarOf(hop(300, '/a/7')), null)
     assert.equal(liveExemplarOf(hop(200, '/a/:id')), null)
-    const forked = { ...hop(200, '/a/7'), fork: { kind: 'fork', forkId: 'f1' } } as const
+    const forked = {
+      ...hop(200, '/a/7'),
+      fork: { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } },
+    } as const
     assert.equal(liveExemplarOf(forked), null)
     const { origin, method, path } = hopSpellingOf(hop(200, '/a/7'))
     assert.deepEqual([origin, method, path], [TARGET, 'GET', hop(200, '/a/7').surfacePath])

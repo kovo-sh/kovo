@@ -517,7 +517,7 @@ export class RunSurfaceAdapter {
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
       open: openOperationsOf(operations, mounts, this.params, this.personas),
-      unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
+      paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),
@@ -696,7 +696,7 @@ export class RunSurfaceAdapter {
     const authenticated = this.authenticated.has(s.persona)
     const wireObservedServedIdParams = hop?.wireObservedServedIdParams ?? []
     const sighting = {
-      // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclared2xxActions`).
+      // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclaredAction`).
       ...(hop === undefined
         ? { origin: identity.origin, ...spelledOperation(identity.operation.key) }
         : hopSpellingOf(hop)),

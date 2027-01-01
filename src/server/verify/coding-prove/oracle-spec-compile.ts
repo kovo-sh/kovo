@@ -85,6 +85,8 @@ export interface RouteOracleSpec {
   readonly publicServe?: PublicServeDeclaration
   /** Whether the route credits a predicted id or token, which no template clone can decide (`prove-host.ts`). */
   readonly predictsTargetIds?: true
+  /** Whether the route's reviews argue one skipped credential check, a contract of their own (`reviewedQuestionOf`). */
+  readonly provesCredentialCheck?: true
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
   /** The oracle name its single-hop rounds are sealed under (absent: `sealedAs`, like every other round). */

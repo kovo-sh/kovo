@@ -387,8 +387,8 @@ export type CanonicalRouteTemplate = string & { readonly [canonicalRouteTemplate
  *
  * Handles Express (`:id`), OpenAPI (`{id}`), Next.js (`[id]` / `[...slug]`), and Django/Flask
  * (`<int:id>` / `<id>`) param templates as well as concrete runtime IDs (UUIDs, ULIDs, numeric IDs,
- * hex/base64url opaque tokens, and generic prefixed IDs). The text is a persisted key, so a catch-all reads `:id` too: a
- * reader that has to tell them apart asks {@link routeSegmentOf} of the template as spelled.
+ * hex/base64url opaque tokens, and generic prefixed IDs). A catch-all in any spelling (`[...slug]`, `:slug+`, `*rest`) reads
+ * `*`, so {@link routeSegmentOf} still tells it from a one-segment `:id`; its name and whether it may be empty are dropped.
  */
 export function normalizeRouteTemplate(path?: string | null, options?: RouteTemplateOptions): CanonicalRouteTemplate {
   return toCanonicalRouteTemplate(path ?? '', options)
@@ -433,6 +433,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
     if (!seg) return ''
 
     const decoded = decodeSegmentSafe(seg)
+
+    if (routeSegmentOf(seg).kind === 'catch_all') return '*'
 
     const expressName = expressParamName(decoded)
     if (expressName !== undefined) {

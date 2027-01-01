@@ -99,6 +99,9 @@ const URL_RUN = /[\w.~+%-]+/g
 // @syntactic-regex: redaction `[redacted:<kind>]` / `[persona:<handle>:secret]` / `[pii:<kind>]` — the host's own placeholders
 const PLACEHOLDERS = /(\[(?:redacted|persona|pii)(?::[^\]\n]*)?\])/
 
+/** Whether `text` holds a placeholder of the host's own, which stands for a value nobody may compare. */
+export const holdsPlaceholder = (text: string): boolean => PLACEHOLDERS.test(text)
+
 /** The value of a query or form pair as text. It never throws: a broken escape stays as it is. */
 export const decodeUrlValue = (value: string): string =>
   new URLSearchParams(`v=${value}`).get('v') ?? value

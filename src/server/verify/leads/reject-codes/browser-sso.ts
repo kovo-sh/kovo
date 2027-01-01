@@ -22,6 +22,7 @@ const KERNEL = {
   sso_callback_not_cross_site: 'flash_suppliable',
   sso_pre_callback_set_cookie: 'flash_suppliable',
   sso_victim_dispatched_inputs: 'flash_suppliable',
+  sso_readback_body_unread: 'inconclusive',
   sso_no_session_swap: 'inconclusive',
   sso_readback_unbound: 'flash_suppliable',
   sso_missing_invalid_callback_control: 'flash_suppliable',
@@ -32,10 +33,10 @@ const KERNEL = {
 >
 
 /**
- * `browser_sso` oracle reject codes (`kernel/oracles/browser-sso.ts`). Codes that fold a non-lossless response or
- * readback into a target-behaviour reading (no disclosure, no session swap) never refute; only an anonymous baseline
- * that already discloses the owner canary (3A) or a tampered callback that also logs into the caller account (3B)
- * refutes the claim.
+ * `browser_sso` oracle reject codes (`kernel/oracles/browser-sso.ts`). An unread or truncated login-CSRF
+ * readback has its own code (`sso_readback_body_unread`); 3A still folds a non-lossless redemption body into "no
+ * disclosure". Neither those nor "no session swap" ever refute; only an anonymous baseline that already discloses the
+ * owner canary (3A) or a tampered callback that also logs into the caller account (3B) refutes the claim.
  */
 export const BROWSER_SSO_REJECT_CODES: OracleRejectCodes = {
   registry: 'browser-sso',

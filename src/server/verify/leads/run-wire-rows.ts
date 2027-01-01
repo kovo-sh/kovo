@@ -10,23 +10,30 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
-  graphqlRequestByOutline,
+  graphqlDecodeOf,
   graphqlSlotResultsOf,
+  type OutlinedGraphqlRequest,
 } from '../../boundary/browser/wire-frame-operation.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
+import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import {
   canonicalLeadOperationKey,
   canonicalRouteKeyOf,
   type LeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
+import { boundedCanonicalJson } from '../../kernel/support/bounded-json-walk.ts'
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
+import type { GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
 import { operationCallIds } from '../../protocol/operation-calls.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
+import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
 import {
   authDenialOf,
@@ -85,6 +92,16 @@ export type WireReading =
   | 'login'
   | 'other'
 
+/**
+ * What an unsafe REST request sent in its body, as far as telling two requests apart needs. `none`: it sent no body, or its
+ * method or protocol call already says what it asks; `exact`: equal digests are the same body, however its JSON members or
+ * form fields were ordered; `unreadable`: a body was sent that cannot be compared, so it may equal any other.
+ */
+export type WireRequestBodyKey =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'exact'; readonly digest: string }
+  | { readonly kind: 'unreadable' }
+
 /** The recorded planes one row is decoded from; an absent request body names no protocol operation. */
 export interface WireRow extends Pick<
   KisFact,
@@ -96,6 +113,8 @@ export interface WireRow extends Pick<
   /** Host-injected persona; absent or `null`: no host credential. */
   readonly personaHandle?: string | null
   readonly status: number | null
+  /** A request body was recorded, but its blob cannot be read: `requestBody` is absent, not empty. */
+  readonly requestBodyUnreadable?: boolean
 }
 
 /** What one recorded row says once decoded; it holds no body. */
@@ -119,6 +138,7 @@ export interface DecodedWire {
   readonly isAnonymous: boolean
   /** The headers an anonymous request chose to send that may themselves open a gate; `''`: a persona's request. */
   readonly anonymousHeadersKey: string
+  readonly requestBodyKey: WireRequestBodyKey
   readonly servesAnonymously: boolean
   /** The answer handed its caller a credential (`issuesCredential`): it may be a sign-in. */
   readonly issuesCredential: boolean
@@ -196,7 +216,9 @@ const graphqlCallsOf = (slots: readonly GraphqlSlotInfo[]): readonly string[] =>
   )
 
 /** The calls and full document identity used for the ordinary wire reading and the advisory join. */
-function callsOf(f: KisFact) {
+function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> & {
+  readonly outline: OutlinedGraphqlRequest | null
+} {
   const req = {
     origin: f.origin,
     method: f.method,
@@ -206,21 +228,26 @@ function callsOf(f: KisFact) {
     body: f.requestBody,
   }
   const decoded = decodedRequestOf(f)
-  if (isObservedOperation(decoded) && protocolOpIdOf(decoded.opId) !== '') {
-    const slots = inspectGraphqlRequestSlots(req)
-    if (slots === null) return { calls: operationCallIds(decoded), document: null, outline: null }
-    if (!slots.some(s => s.truncated))
+  const none = { calls: [], document: null, outline: null }
+  const read = graphqlDecodeOf(req, decoded)
+  switch (read.kind) {
+    case 'exact':
       return {
-        calls: graphqlCallsOf(slots),
-        document: JSON.stringify(slots.map(s => s.canonicalSignature)),
-        outline: null,
+        ...none,
+        calls: graphqlCallsOf(read.slots),
+        document: JSON.stringify(read.slots.map(s => s.canonicalSignature)),
       }
+    case 'outlined':
+      return { ...none, outline: read }
+    case 'not_graphql':
+      return isObservedOperation(decoded) && protocolOpIdOf(decoded.opId) !== ''
+        ? { ...none, calls: operationCallIds(decoded) }
+        : none
+    case 'opaque':
+      return none
+    default:
+      return assertNever(read, 'GraphqlDecodeOutcome')
   }
-  const outline =
-    f.requestBody == null || typeof f.requestBody === 'string'
-      ? graphqlRequestByOutline(req, decoded)
-      : null
-  return { calls: [], document: null, outline }
 }
 
 function targetOf(
@@ -240,7 +267,7 @@ function targetOf(
 function outlinedJoinOf(
   f: KisFact,
   target: WireTarget,
-  outline: NonNullable<ReturnType<typeof graphqlRequestByOutline>>,
+  outline: OutlinedGraphqlRequest,
   wireReading: WireReading,
 ): NonNullable<DecodedWire['graphqlJoin']> {
   const { decoded, slots, namesNoObject } = outline
@@ -322,6 +349,47 @@ const gateHeadersKeyOf = ({ requestHeaders }: KisFact): string =>
       .sort(),
   )
 
+const byName = ([a]: readonly [string, ...unknown[]], [b]: readonly [string, ...unknown[]]) =>
+  a === b ? 0 : a < b ? -1 : 1
+
+/**
+ * One body text in the form its codec gives it; `null`: text cut short or past a walk ceiling, so the same body sent in
+ * another order would not read the same. Fields sort by name alone: which copy of a repeated name comes first is part of
+ * what was sent.
+ */
+function canonicalBodyOf(headers: WireRow['requestHeaders'], text: string): string | null {
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded')) {
+    const form = parseDecodedFormUrlEncodedPlane(text)
+    if (form.kind !== 'malformed_percent_encoding')
+      return JSON.stringify(['form', form.entries.toSorted(byName)])
+  }
+  const contentType = headerCI(headers, 'content-type')
+  if (contentType.toLowerCase().startsWith('multipart/')) {
+    // A client draws a fresh boundary for every send, so only the parts between them are compared.
+    const parts = decodeMultipartEnvelope(contentType, text)?.parts
+    if (parts === undefined) return null
+    const sent = parts.map(p => [p.name ?? '', p.rawHeaders, p.rawBody] as const)
+    return JSON.stringify(['multipart', sent.toSorted(byName)])
+  }
+  const json = parseWireJsonText(text)
+  if (json.kind === 'invalid_or_truncated' && json.reason !== 'malformed') return null
+  if (json.kind !== 'unique') return JSON.stringify(['text', text])
+  const canonical = boundedCanonicalJson(spelledJsonReading(json))
+  return canonical.kind === 'ok' ? JSON.stringify(['json', canonical.value]) : null
+}
+
+function requestBodyKeyOf(row: WireRow, opId: string): WireRequestBodyKey {
+  if (isSafeMethod(row.method) || opId !== '') return { kind: 'none' }
+  if (row.requestBodyUnreadable === true) return { kind: 'unreadable' }
+  const { requestBody } = row
+  if (requestBody === undefined || requestBody === null || requestBody === '')
+    return { kind: 'none' }
+  const text = typeof requestBody === 'string' ? requestBody : JSON.stringify(requestBody)
+  const canonical = canonicalBodyOf(row.requestHeaders, text)
+  if (canonical === null) return { kind: 'unreadable' }
+  return { kind: 'exact', digest: createHash('sha256').update(canonical).digest('hex') }
+}
+
 /** THE decoder of one recorded row; `null`: it recorded no answer. */
 export function decodedWireOf(row: WireRow): DecodedWire | null {
   const { status } = row
@@ -334,11 +402,12 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   const isProtocolCall = target.calls.length > 0
   const isAnonymous = fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact)
   const reading = readingOf(fact, target)
+  const opId = isProtocolCall ? protocolOpIdOf(decoded.opId) : ''
   return {
     status,
     endpointKey,
     operationKey: isProtocolCall ? operationKeyOf(fact, null) : endpointKey,
-    opId: isProtocolCall ? protocolOpIdOf(decoded.opId) : '',
+    opId,
     call: isProtocolCall ? protocolCallOf(fact) : null,
     target,
     reading,
@@ -346,6 +415,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     namesNoObject: namesNoObject(fact),
     isAnonymous,
     anonymousHeadersKey: isAnonymous ? gateHeadersKeyOf(fact) : '',
+    requestBodyKey: requestBodyKeyOf(row, opId),
     servesAnonymously: servesAnonymously(fact),
     issuesCredential: issuesCredential(fact),
     graphqlJoin:
@@ -417,8 +487,9 @@ export type WireRowEvent = 'hydrated' | 'request_unreadable'
 
 /**
  * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body not
- * stored whole, or failing its hash check, rides under the broker cut mark (served, content unknown); an unreadable request body is reported
- * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve. A recorded exchange
+ * stored whole, or failing its hash check, rides under the broker cut mark (served, content unknown); an unreadable request
+ * body is reported and marked, so its exchange stands for the whole path and for any body sent there: neither ever hides an
+ * anonymous serve. A recorded exchange
  * never changes, so a row `decoded` holds is handed back at its present position, and nothing of it is hydrated again.
  */
 function* streamRunWireRows(
@@ -451,6 +522,7 @@ function* streamRunWireRows(
       status: r.status,
       requestHeaders: x.reqHeaders,
       requestBody: request.kind === 'text' ? request.text : undefined,
+      requestBodyUnreadable: request.kind === 'unreadable',
       ...(sealed.kind === 'complete'
         ? { responseHeaders: x.respHeaders, responseBody: sealed.text }
         : { responseHeaders: { ...x.respHeaders, [BROKER_CUT_MARK_HEADER]: '1' } }),

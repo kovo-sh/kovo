@@ -162,9 +162,9 @@ test('an already admitted same-fork delta projects the gain and the value source
   assert.equal(review.case.effect.kind, 'authority_gain')
   assert.equal(review.case.bearing, onWire.bearing)
   assert.equal(review.case.premise.effectPlane, 'state')
-  assert.equal(review.case.premise.authorityRaised, true)
+  assert.equal(review.case.premise.acquittalObligation, 'privilege_ceiling')
   const { doc } = review.case
-  assert.ok(doc.authorityGain !== 'none')
+  assert.ok(doc.authorityGain !== 'none' && doc.authorityGain.change === 'read_opened')
   assert.deepEqual(doc.authorityGain.before, { exchangeId: 'x4', status: 403 })
   assert.deepEqual(doc.authorityGain.after, { exchangeId: 'x8', status: 200 })
   assert.deepEqual(doc.authorityGain.otherPrincipal, { exchangeId: 'x2', status: 200 })
@@ -184,7 +184,7 @@ test('an already admitted same-fork delta projects the gain and the value source
   )
   assert.ok(missingControls?.kind === 'review')
   const fromRecord = missingControls.case.doc.authorityGain
-  assert.ok(fromRecord !== 'none')
+  assert.ok(fromRecord !== 'none' && fromRecord.change === 'read_opened')
   assert.equal(fromRecord.otherPrincipal, 'not_shown')
   assert.equal(fromRecord.anonymous, 'not_shown')
 
@@ -194,7 +194,7 @@ test('an already admitted same-fork delta projects the gain and the value source
   )
   assert.ok(ordinary?.kind === 'review')
   assert.equal(ordinary.case.effect.kind, 'state_delta')
-  assert.equal(ordinary.case.premise.authorityRaised, false)
+  assert.equal(ordinary.case.premise.acquittalObligation, 'operation_grant')
   assert.deepEqual(ordinary.case.doc.presentedValueSources, ['x1'])
   assert.notEqual(sealedAcquittalKeyOf('head', review), sealedAcquittalKeyOf('head', ordinary))
 })

@@ -45,7 +45,7 @@ export function isTypedRefusalOfProbe(
 }
 
 /** The recorded request headers under lower-cased names, per-hop framing and trace correlation left out. */
-function comparableHeadersOf(f: KisFact): Map<string, string> | null {
+export function comparableHeadersOf(f: KisFact): Map<string, string> | null {
   if (f.requestHeaders === undefined) return null
   const perHop = new Set([
     ...TRANSPORT_FRAMING_REQUEST_HEADERS,
@@ -77,6 +77,20 @@ function carriesProbeCustody(refused: KisFact, probe: KisFact): boolean {
     const antiForgery =
       ANTI_FORGERY_HEADER_NAMES.includes(name) || value.includes(HOST_CSRF_PLACEHOLDER_OPEN)
     return !antiForgery || own !== value
+  })
+}
+
+/**
+ * `refused` carried every request header of `served`, one sender's same request, and the same anti-forgery token: a missing
+ * header or a stale token is answered `403` as well. Unrecorded headers attest nothing (fail closed).
+ */
+export function carriesSameHeaders(refused: KisFact, served: KisFact): boolean {
+  const [sent, wanted] = [comparableHeadersOf(refused), comparableHeadersOf(served)]
+  if (sent === null || wanted === null) return false
+  return [...wanted].every(([name, value]) => {
+    const own = sent.get(name)
+    if (own === value || value === '') return true
+    return own !== undefined && own !== '' && !ANTI_FORGERY_HEADER_NAMES.includes(name)
   })
 }
 

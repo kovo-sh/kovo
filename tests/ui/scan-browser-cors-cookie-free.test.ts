@@ -102,6 +102,7 @@ const ROUND: LiveRoundTap = {
   commit: () => null,
   beforeSend: async () => undefined,
   onUnrecorded: () => undefined,
+  onUnsent: () => undefined,
   onStaticHop: () => undefined,
   onExposedSocketFrame: () => undefined,
   onJarRotated: () => () => undefined,

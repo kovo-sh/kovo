@@ -15,7 +15,8 @@ import { holdAndTell } from './lab-without-record.mjs'
 import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
-import { beforeNewServer, cmdBack, newServerWorks, unhealthyError } from './stack-back.mjs'
+import { refusedError, watchRefusal } from './server-refusal.mjs'
+import { beforeNewServer, cmdBack, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
@@ -79,7 +80,8 @@ const sameVersion = ({ healthy, tag }) =>
  */
 export async function cmdUpgrade(ctx, flags, overrides = {}) {
   if (flags.back) return agentCommand(ctx, flags, 'upgrade', emit => cmdBack(ctx, flags, emit, overrides))
-  if (!flags.json) return upgradeStack(ctx, flags)
+  const upgrade = () => orLabsAsBefore(ctx, flags, () => upgradeStack(ctx, flags))
+  if (!flags.json) return upgrade()
   const started = ctx.now()
   const envelope = (status, data, remediation) => ({
     schemaVersion: AGENT_SCHEMA_VERSION,
@@ -93,7 +95,7 @@ export async function cmdUpgrade(ctx, flags, overrides = {}) {
   })
   let summary
   try {
-    summary = await upgradeStack(ctx, flags)
+    summary = await upgrade()
   } catch (error) {
     if (error instanceof ServerMismatchError) {
       return emitWithNews(ctx, serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))))
@@ -198,6 +200,7 @@ async function upgradeStack(ctx, flags) {
   await pullProxyImage(ctx, config, flags)
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
+  const refused = await watchRefusal(ctx, config)
   const up = await compose(ctx, config, ['up', '-d', '--no-build'])
   if (up.code !== 0) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
@@ -207,7 +210,8 @@ async function upgradeStack(ctx, flags) {
   let healthy = null
   if (flags.wait !== false) {
     log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
-    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
+    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused)
+    if (health.refusal) throw await refusedError(ctx, config, health.refusal)
     if (!health.ok) {
       const last = describeHealth(health)
       if (health.degraded) {
@@ -220,7 +224,7 @@ async function upgradeStack(ctx, flags) {
         await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo`.')
     }
     healthy = true
-    newServerWorks(home)
+    newServerWorks(config)
     const sandbox = await assertChromiumSandbox(ctx, config)
     if (sandbox.kind === 'unknown') log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     await dropOlderImages(ctx, home, log)

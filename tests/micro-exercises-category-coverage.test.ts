@@ -31,8 +31,8 @@ const CATEGORY: Readonly<Record<string, readonly string[]>> = {
   ex7: ['browser_exec'],
   ex8: ['header_contract'],
   ex9: ['auth_bypass'],
-  ex10: ['protocol_state'],
-  ex11: ['protocol_state', 'compute_expr'],
+  ex10: ['serial_twin_race', 'mixed_op_race'],
+  ex11: ['authority_twin_mass_assign', 'compute_expr'],
 }
 
 /** A bearer-protected read per exercise: 200 for a persona, 401 anonymously. */

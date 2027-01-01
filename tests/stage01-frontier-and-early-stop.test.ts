@@ -19,6 +19,7 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { rootOpenWorkOf } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { renderWorkerEvents } from '../src/server/engine/coding-swarm/root-session.ts'
 import type { PendingWorkerEventBatch } from '../src/server/engine/coding-swarm/root-worker-events.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -247,9 +248,10 @@ describe('4. the named frontier and the declared parameters', () => {
     ])
     s.send('POST /gate', 303, { location: '/orders' })
     const { frontier } = s.push([], [])
-    assert.deepEqual(frontier.unsentMutatingOps, ['PUT /orders/:id'])
+    const named = rootOpenWorkOf(s.adapter.tally(), [])
+    assert.deepEqual([...named.unsent_mutating_ops.keys()], ['PUT /orders/:id'])
     assert.deepEqual(frontier.unprovedRedirectOps, ['POST /gate'])
-    assert.deepEqual(frontier.unplacedGraphqlOps, ['query me (schema.graphql:4)'])
+    assert.deepEqual([...named.unplaced_graphql_ops.keys()], ['query me (schema.graphql:4)'])
   })
 
   it('keeps the parameters each spec declares on an operation, merged over its rows', t => {

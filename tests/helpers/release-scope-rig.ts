@@ -40,10 +40,13 @@ export function fixture(t: TestContext) {
   const release = commit('fix')
   git('checkout', '-q', 'main')
   const ledger = join(state, 'post-merge-reviews.jsonl')
-  const checkWith = (over: NodeJS.ProcessEnv, root: string, ...args: string[]) => {
-    const argv = [CLI, '--fail-on-open', '--json', '--root', root, '--state-dir', state, ...args]
+  const spawnCheck = (over: NodeJS.ProcessEnv, root: string, ...args: string[]) => {
+    const argv = [CLI, '--fail-on-open', '--root', root, '--state-dir', state, ...args]
     const env = { ...ENV, HOME: dir, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state, ...over }
-    const done = spawnSync(process.execPath, argv, { cwd: dir, env, encoding: 'utf8' })
+    return spawnSync(process.execPath, argv, { cwd: dir, env, encoding: 'utf8' })
+  }
+  const checkWith = (over: NodeJS.ProcessEnv, root: string, ...args: string[]) => {
+    const done = spawnCheck(over, root, '--json', ...args)
     return { code: done.status, stderr: done.stderr, json: JSON.parse(done.stdout || 'null') }
   }
   const check = (root: string, ...args: string[]) => checkWith({}, root, ...args)
@@ -69,6 +72,10 @@ export function fixture(t: TestContext) {
     file: (...records: LedgerRecord[]) =>
       appendFileSync(ledger, records.map(r => `${JSON.stringify(r)}\n`).join('')),
     check: (...args: string[]) => check(repo, ...args),
+    checkText: (...args: string[]) => {
+      const done = spawnCheck({}, repo, ...args)
+      return { code: done.status, lines: done.stdout.trim().split('\n') }
+    },
     checkIn: check,
     checkWith,
   }

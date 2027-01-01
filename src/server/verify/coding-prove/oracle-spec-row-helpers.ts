@@ -158,6 +158,11 @@ export interface RouteRow {
    */
   readonly predictsTargetIds?: true
   /**
+   * An AuthZ route that proves one check of the caller's credential can be skipped (a token's signature, a second factor).
+   * No tenancy or role verdict on the operation answers that, so its reviews are a contract of their own.
+   */
+  readonly provesCredentialCheck?: true
+  /**
    * The roles whose anonymous `2xx` response mints, at `params.credentialPath`, a credential the round then presents: the
    * host lets the round redeem it (`prove-redeemed-token-custody.ts`). An enrollment write may issue the new factor.
    */

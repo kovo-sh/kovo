@@ -37,6 +37,7 @@ function openRows(sent: readonly Sent[], judged = true) {
       authenticated: true,
       status,
       locationTemplate: to ?? null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
       workerId: 'w1',

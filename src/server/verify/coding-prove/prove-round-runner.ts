@@ -43,6 +43,7 @@ import {
 } from './prove-round-state.ts'
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
+import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
@@ -66,7 +67,7 @@ import {
 } from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
-import type { SecondOriginHops } from './prove-fork-round-ledger.ts'
+import type { SecondOriginHops, SiblingReplayPass } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
@@ -160,6 +161,8 @@ export interface ProveRoundOut {
   forkNeed: ForkNeed
   /** A race needs the whole-round replay on fresh forks (`prove-twin-race.ts`), its second-origin hops as named. */
   raceTwinsDemanded: SecondOriginHops | null
+  /** A stored execution lacked only its clean twin (`prove-browser-exec-sibling-replay.ts`). */
+  siblingDemanded: boolean
   /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
   attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
@@ -200,6 +203,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   forkIsolation: null,
   forkNeed: { kind: 'fresh_state' },
   raceTwinsDemanded: null,
+  siblingDemanded: false,
   attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
@@ -355,6 +359,7 @@ async function runIsolatedRound(
   opening: RoundOpening,
   earlier: readonly EarlierRound[],
   hold: RoundHoldPlan,
+  sibling: SiblingReplayPass,
 ): Promise<ClosedRound> {
   const { core } = runner
   const sandbox = openRoundSandbox(
@@ -370,6 +375,7 @@ async function runIsolatedRound(
   )
   const { state, roundAbort, vmContext, scope } = sandbox
   applyUniversePlan(universe, state.fork)
+  state.fork.sibling = sibling
   state.preProbeObserve = opening.observe
   state.bracketPeer = opening.bracketPeer
   state.asyncFsControlHoldMs = opening.asyncFsControlHoldMs
@@ -393,7 +399,20 @@ async function runIsolatedRound(
       }))
     // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
     // settlement (anonymous controls, settlement replays) runs under its own phase signal.
-    if (scriptFailure) return { result: scriptFailure, hostGap: null }
+    if (scriptFailure) {
+      // Whatever a harmless pass rendered before its script failed is no clean twin.
+      if (sibling.kind === 'harmless_sibling' && sibling.outcome.kind === 'captured')
+        sibling.outcome = { kind: 'failed', reason: 'sibling_script_failed' }
+      return { result: scriptFailure, hostGap: null }
+    }
+    // A harmless pass stored no payload: there is nothing to judge, and its fork is already gone.
+    if (sibling.kind === 'harmless_sibling') {
+      const path = inferPathTemplate(input, state)
+      return {
+        result: rejectedSettlement(path, 'browser_exec_clean_twin_missing', ''),
+        hostGap: null,
+      }
+    }
     // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
     // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
     // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
@@ -453,6 +472,7 @@ async function runIsolatedRound(
     roundOut.forkNeed = forkNeedOf(state)
     const { raceTwins } = state.fork
     roundOut.raceTwinsDemanded = raceTwins.kind === 'demanded' ? raceTwins.secondOrigin : null
+    roundOut.siblingDemanded = state.fork.sibling.kind === 'demanded'
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -544,7 +564,8 @@ export async function runRoundInQuietWindow(
  * its mints need a host-bound sensor that never reached the template clone it ran on, or it restarts its fork and that one
  * has no container of its own, unless it already demanded the live
  * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
- * fork); one on fresh forks, one per race twin, when it met a race only those can run; and one under an
+ * fork); one on fresh forks, one per race twin, when it met a race only those can run; two on fresh forks when a stored
+ * execution lacked only its clean twin (`prove-browser-exec-sibling-replay.ts`), which count only when the second confirms; and one under an
  * `exclusive_burst` hold when another worker's traffic voided a burst window the first attempt held no such lease for.
  */
 async function quietWindowAttempt(
@@ -564,6 +585,7 @@ async function quietWindowAttempt(
   const attempt = async (
     before: readonly EarlierRound[],
     hold: RoundHoldPlan = 'by_claim',
+    sibling: SiblingReplayPass = { kind: 'none' },
   ): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const out = pendingRoundOut()
@@ -581,6 +603,7 @@ async function quietWindowAttempt(
         opening,
         before,
         hold,
+        sibling,
       ),
     )
     return { ...closed, notes, exchanges: out.transcript, out }
@@ -608,6 +631,22 @@ async function quietWindowAttempt(
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   if (first.result.confirmed || cancel?.aborted) return first
+  if (first.out.siblingDemanded) {
+    universe = replayPlanOf('auto_fork', first.out)
+    let before = first.out.attempts
+    const replayed = await replayWithHarmlessSibling(
+      core,
+      first,
+      async pass => {
+        const next = await attempt(before, 'by_claim', pass)
+        before = next.out.attempts
+        return next
+      },
+      cancel,
+    )
+    if (replayed !== null) first = confirmedOr(first, replayed)
+    if (first.result.confirmed || cancel?.aborted) return first
+  }
   if (first.out.burstContaminated && quietWindowHoldOf(input.oracle) !== 'exclusive_burst') {
     core.onCounter?.('coding_prove.quiesce.exclusive_burst_replay')
     return supersedeAttempt(first, await attempt(first.out.attempts, 'exclusive_burst'))

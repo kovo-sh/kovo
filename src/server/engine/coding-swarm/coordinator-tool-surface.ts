@@ -134,7 +134,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     'scan: while active_children > 0 it waits at no cost for the next worker event; with active_children=0, call ' +
     'this tool to finish. The host ends the scan at the wall deadline itself. Finishing with ' +
     'idle worker slots while open_work ([host progress]) and runway remain leaves that surface untested; ' +
-    'Read route_coverage for the full route list and [worker events] for changes (untriedServedWrites, unsentMutatingOps).',
+    'Read route_coverage for the full route list and [worker events] for changes (untriedServedWrites); [host facts] names unsent_mutating_ops.',
   parameters: {
     type: 'object',
     properties: {

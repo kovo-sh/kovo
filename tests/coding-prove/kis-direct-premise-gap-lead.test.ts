@@ -150,7 +150,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
         const probe = `probe-${reasonCode}`
         if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe], mintEvaluationId())
         await kis.captureHostGap({
-          oracle: 'protocol_state',
+          oracle: 'authority_twin_mass_assign',
           reasonCode,
           reason: reasonCode,
           missingFact: null,

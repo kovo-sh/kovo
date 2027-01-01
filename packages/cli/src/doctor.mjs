@@ -7,7 +7,7 @@ import {
   TITLES, wslKeeperChecks,
 } from './doctor-checks.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
-import { doctorRuntimeProfile } from './doctor-engine-profile.mjs'
+import { doctorRuntimeProfile, selinuxHoldsProxy } from './doctor-engine-profile.mjs'
 import { describeStackSocket, evaluateComposeIsolation, evaluateRuntimeIsolation } from './doctor-isolation.mjs'
 import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
@@ -257,7 +257,11 @@ export async function runDoctor(ctx, flags) {
           `${conn.origin}/health -> ${describeHealth(health)}`, hint)
       }
       const remediation = degradedDockerRemediation(flags.dir)
-      hint = `${DEGRADED_DOCKER_HINT} ${await describeStackSocket(ctx, config, await proxyInspectedP)} Then run: ${remediation.command}`
+      const proxyInspected = await proxyInspectedP
+      hint = selinuxHoldsProxy(await runtimeProfileP, proxyInspected)
+        ? "SELinux is on in this Docker and refuses its socket to Kovo's docker-proxy, which was made without `label=disable`. "
+          + `This makes it again with that option: ${remediation.command}`
+        : `${DEGRADED_DOCKER_HINT} ${await describeStackSocket(ctx, config, proxyInspected)} Then run: ${remediation.command}`
       const row = check('health', TITLES.health, true, FAIL, `${conn.origin}/health -> ${describeHealth(health)}`, hint)
       return { ...row, remediation: [remediation] }
     }),

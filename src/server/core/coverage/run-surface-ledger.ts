@@ -1,12 +1,14 @@
 /**
  * One run's surface as raw facts: which operations something named, which the wire answered, how the kernel settled the
  * proves on them, and where mounts were seen. Every spelling of an operation joins on its `ScopedOperationKey`; an answer
- * recorded before a spec names its id-shaped literal route keeps the folded key it was recorded under.
+ * recorded before a spec names its id-shaped literal route keeps the folded key it was recorded under, while one whose
+ * request sent an action declared only later moves to that action's operation.
  * Re-observing a fact changes nothing (a repeated prove verdict only counts its round), and a malformed observation is
  * refused and counted, never guessed. A resumed run reads its prior run's facts back (`restore`), none of them `live`.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../run-status.ts'
+import type { SurfaceOperation } from '../url/lead-operation-key.ts'
 import type {
   ParamDeclarationSource,
   ParamName,
@@ -15,6 +17,7 @@ import type {
 import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
   concreteIdentityOf,
+  isQueryVariant,
   OperationTemplateIndex,
   sourceIdentityOf,
   templateIdentityOf,
@@ -25,8 +28,8 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
-  isServedAnswer,
   surfaceOutcomeOf,
+  type CredentialBearing,
   type DeclaredParamSlot,
   type MountObservation,
   type MountRecordResult,
@@ -46,6 +49,7 @@ import {
   type SurfaceProve,
   type SurfaceRecordResult,
   type SurfaceRejection,
+  type CredentialLink,
 } from './surface-ledger-types.ts'
 
 interface OperationEntry {
@@ -53,11 +57,10 @@ interface OperationEntry {
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
   readonly handlers: Set<string>
-  /** First answer per `answerSlot`, with the credentials any answer of that slot issued (`addAnswer`). */
+  /** First answer per `answerSlot`, with what any answer of that slot has to do with a credential (`addAnswer`). */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
-  readonly undeclared2xxActions: Set<string>
   /** One slot per location and name. */
   readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
@@ -89,8 +92,8 @@ const universeSlot = (u: SightingUniverse): string => {
 }
 
 /**
- * `answers` split by the universe that drew them, first-seen order. Only answers of one universe are comparable: a fork's
- * state is not the live target's nor another fork's. Unattested answers belong to no known universe and are left out.
+ * `answers` split by the universe that drew them, first-seen order. Only answers of one universe met the same records: a
+ * fork's state is not the live target's nor another fork's. Unattested answers belong to no known universe and are left out.
  */
 export function answersByUniverse(
   answers: readonly SurfaceAnswer[],
@@ -104,38 +107,77 @@ export function answersByUniverse(
   return byUniverse
 }
 
+/** The state an answer's universe started from: forks of one attested `S_0` share it, any other universe is its own. */
+const baselineSlot = (u: SightingUniverse): string =>
+  u.kind === 'fork' && u.baselineEpoch.kind === 'attested'
+    ? `s0:${u.baselineEpoch.id}`
+    : universeSlot(u)
+
+/**
+ * `answers` split by the state their universe started from, each distinct answer once, first-seen order. Each explore round
+ * runs on its own fork, so this joins what personas drew on one route in different rounds. It only says that a persona was
+ * served on a route: a record created in one fork does not exist in the next, so answers that must have met the same
+ * records (a `404` beside a `200`) are compared by {@link answersByUniverse}.
+ */
+export function answersByBaseline(
+  answers: readonly SurfaceAnswer[],
+): ReadonlyMap<string, readonly SurfaceAnswer[]> {
+  const byBaseline = new Map<string, Map<string, SurfaceAnswer>>()
+  for (const a of answers) {
+    if (a.universe.kind === 'unattested') continue
+    const slot = baselineSlot(a.universe)
+    const drawn = byBaseline.get(slot) ?? new Map<string, SurfaceAnswer>()
+    byBaseline.set(slot, drawn)
+    addAnswer(drawn, a, baselineSlot)
+  }
+  return new Map([...byBaseline].map(([slot, drawn]) => [slot, [...drawn.values()]]))
+}
+
 /**
  * A resumed answer never fills the slot of a live one (only this run's exchanges can be replayed), nor a fork's answer the
  * live target's.
  */
-const answerSlot = (a: SurfaceAnswer): string =>
+const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): string =>
   JSON.stringify([
     a.phase,
-    universeSlot(a.universe),
+    slotOf(a.universe),
     a.persona,
+    a.requestAuth ?? 'unattested',
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
     a.redirectTarget?.effect ?? null,
     a.graphqlErrors?.kind ?? null,
     a.graphqlErrors?.erroredFields.toSorted() ?? null,
+    a.undeclaredAction ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
 
-/** Keep `answer` unless its slot has one, which then also names how `answer` issued a credential. `true`: it was kept. */
-function addAnswer(answers: Map<string, SurfaceAnswer>, answer: SurfaceAnswer): boolean {
-  const slot = answerSlot(answer)
+/** What two answers of one row have to do with a credential: one it issued outranks one it set a value of. */
+function mergedBearing(first: CredentialBearing, next: CredentialBearing): CredentialBearing {
+  if (first.kind === 'issued' && next.kind === 'issued')
+    return first.carrier === next.carrier ? first : { kind: 'issued', carrier: 'both' }
+  if (first.kind === 'none' || next.kind === 'issued') return next
+  return first
+}
+
+/** Keep `answer` unless its slot has one, which then also takes `answer`'s {@link CredentialBearing}. `fresh`: it was kept. */
+function addAnswer(
+  answers: Map<string, SurfaceAnswer>,
+  answer: SurfaceAnswer,
+  slotOf: (u: SightingUniverse) => string = universeSlot,
+): { readonly slot: string; readonly fresh: boolean } {
+  const slot = answerSlot(answer, slotOf)
   const first = answers.get(slot)
   if (first === undefined) {
     answers.set(slot, answer)
-    return true
+    return { slot, fresh: true }
   }
-  const { credentialIssued: issued } = answer
-  if (issued === undefined || issued === first.credentialIssued) return false
-  const credentialIssued = first.credentialIssued === undefined ? issued : 'both'
-  answers.set(slot, { ...first, credentialIssued })
-  return false
+  const credentialBearing = mergedBearing(first.credentialBearing, answer.credentialBearing)
+  if (credentialBearing !== first.credentialBearing)
+    answers.set(slot, { ...first, credentialBearing })
+  return { slot, fresh: false }
 }
 
 const proofSlot = (p: SurfaceProof): string =>
@@ -144,6 +186,7 @@ const proofSlot = (p: SurfaceProof): string =>
     p.oracle,
     p.persona,
     p.attestedOwners.toSorted(),
+    p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
@@ -152,6 +195,33 @@ const proofSlot = (p: SurfaceProof): string =>
     p.nonceReflection ?? 'unattested',
     p.probedInput?.kind === 'params' ? p.probedInput.params.map(paramSlot).toSorted() : null,
   ])
+
+/** One more round (or `proof.attempts` of them) on the verdict's row. */
+function addProof(proofs: Map<string, SurfaceProof>, proof: SurfaceProof): void {
+  const slot = proofSlot(proof)
+  proofs.set(slot, { ...proof, attempts: (proofs.get(slot)?.attempts ?? 0) + proof.attempts })
+}
+
+/** `fact` naming the action `request` sent that `readAs` leaves out. */
+function withSentAction<F extends SurfaceAnswer | SurfaceProof>(
+  fact: F,
+  request: OperationSpelling,
+  readAs: SurfaceOperation,
+): F {
+  const { undeclaredAction: _, ...rest } = fact
+  const action = undeclaredActionOf(request, readAs)
+  return { ...rest, ...(action === null ? {} : { undeclaredAction: action }) } as F
+}
+
+/**
+ * Whether the dispatch query `now` still names all that `held` does: each of its pairs, and a value for each parameter it
+ * names bare (a source branch). The bare path (`''`) names nothing to keep.
+ */
+const keepsDispatch = (held: string, now: string): boolean =>
+  held === '' ||
+  held
+    .split('&')
+    .every(part => now.split('&').some(pair => pair === part || pair.startsWith(`${part}=`)))
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */
 const namedBySpec = ({ sources }: OperationEntry): boolean =>
@@ -164,7 +234,6 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   handlers: [...e.handlers],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
-  undeclared2xxActions: [...e.undeclared2xxActions],
   paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
   ...params,
@@ -176,6 +245,13 @@ export class RunSurfaceLedger {
   private readonly params = new Map<ScopedOperationKey, ParamEntry>()
   /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
   private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
+  /** The row each exchange of this session stands on, the ones that showed nothing new included. */
+  private readonly rowOf = new Map<
+    string,
+    { readonly key: ScopedOperationKey; readonly slot: string }
+  >()
+  /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
+  private readonly issuers = new Map<string, string>()
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** The operations a spec or schema read this session declares no parameter on. */
   private readonly inputless = new Set<ScopedOperationKey>()
@@ -310,13 +386,29 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
-    const action = isServedAnswer(sighting)
-      ? undeclaredActionOf(exchange, result.identity.operation)
-      : null
-    if (action !== null) entry.undeclared2xxActions.add(action)
+    const { key, operation } = result.identity
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
-    const fresh = addAnswer(entry.answers, answer)
-    return { kind: 'recorded', key: result.identity.key, fresh }
+    const { slot, fresh } = addAnswer(entry.answers, withSentAction(answer, exchange, operation))
+    this.rowOf.set(sighting.exchangeId, { key, slot })
+    this.applyLink(sighting.exchangeId)
+    return { kind: 'recorded', key, fresh }
+  }
+
+  /** A write set the value a later exchange was issued a credential for: its row says so, now or once it is recorded. */
+  recordCredentialLink({ writeExchangeId, issuingExchangeId }: CredentialLink): void {
+    if (!this.issuers.has(writeExchangeId)) this.issuers.set(writeExchangeId, issuingExchangeId)
+    this.applyLink(writeExchangeId)
+  }
+
+  private applyLink(writeExchangeId: string): void {
+    const exchangeId = this.issuers.get(writeExchangeId)
+    const row = this.rowOf.get(writeExchangeId)
+    const answers = row && this.operations.get(row.key)?.answers
+    const answer = row && answers?.get(row.slot)
+    if (exchangeId === undefined || !answers || !answer) return
+    const link: CredentialBearing = { kind: 'issuing_exchange', exchangeId }
+    const credentialBearing = mergedBearing(answer.credentialBearing, link)
+    answers.set(row.slot, { ...answer, credentialBearing })
   }
 
   /** One settled kernel round. A `confirmed` verdict naming a blank host receipt is a caller bug. */
@@ -328,8 +420,7 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
-    const slot = proofSlot(row)
-    proofs.set(slot, { ...row, attempts: (proofs.get(slot)?.attempts ?? 0) + 1 })
+    addProof(proofs, withSentAction(row, prove, result.identity.operation))
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -381,12 +472,7 @@ export class RunSurfaceLedger {
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) addAnswer(entry.answers, { ...a, phase: restoredPhaseOf(a.phase) })
-      for (const p of proofs) {
-        const proof: SurfaceProof = { ...p, phase: restoredPhaseOf(p.phase) }
-        const slot = proofSlot(proof)
-        const attempts = (entry.proofs.get(slot)?.attempts ?? 0) + p.attempts
-        entry.proofs.set(slot, { ...proof, attempts })
-      }
+      for (const p of proofs) addProof(entry.proofs, { ...p, phase: restoredPhaseOf(p.phase) })
     }
     for (const m of prior.mounts) this.mounts.set(JSON.stringify([m.kind, m.origin, m.path]), m)
   }
@@ -415,6 +501,8 @@ export class RunSurfaceLedger {
     this.operations.clear()
     this.params.clear()
     this.templates.clear()
+    this.rowOf.clear()
+    this.issuers.clear()
     this.mounts.clear()
     this.routeFiles.clear()
     this.inputless.clear()
@@ -478,7 +566,6 @@ export class RunSurfaceLedger {
       handlers: new Set(),
       answers: new Map(),
       proofs: new Map(),
-      undeclared2xxActions: new Set(),
       paramSlots: new Map(),
       liveExemplar: null,
     }
@@ -486,7 +573,51 @@ export class RunSurfaceLedger {
     const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()
     templates.add(identity.operation)
     this.templates.set(identity.origin, templates)
+    if (isQueryVariant(identity.operation)) this.moveDeclaredActions(identity)
     return entry
+  }
+
+  /**
+   * `declared` names a query variant for the first time: every fact whose request sent it before moves to the operation
+   * that request names now, so an action never has one row under the bare path and another of its own. A fact on a variant
+   * was keyed by more than the query it keeps (a body's pairs, a branch parameter), so it only moves to one that names all
+   * its variant does.
+   */
+  private moveDeclaredActions({ origin, operation }: OperationIdentity): void {
+    for (const from of [...this.operations.values()]) {
+      const { method, template, dispatch: held } = from.identity.operation
+      if (from.identity.origin !== origin || method !== operation.method) continue
+      const moved = new Map<ScopedOperationKey, OperationIdentity>()
+      const move = <F extends SurfaceAnswer | SurfaceProof>(
+        facts: Map<string, F>,
+        add: (to: OperationEntry, fact: F, slot: string) => void,
+      ): void => {
+        for (const [slot, fact] of [...facts]) {
+          if (fact.undeclaredAction === undefined) continue
+          const sent = { origin, method, path: `${template}?${fact.undeclaredAction}` }
+          const now = this.identityOf(sent, held === '' ? [] : held.split('&'))
+          if (now.kind === 'rejected' || now.identity.key === from.identity.key) continue
+          if (!keepsDispatch(held, now.identity.operation.dispatch)) continue
+          // `entryOf` may itself move what is left here, when the action is served under a mount.
+          if (!facts.delete(slot)) continue
+          add(this.entryOf(now.identity), withSentAction(fact, sent, now.identity.operation), slot)
+          moved.set(now.identity.key, now.identity)
+        }
+      }
+      move(from.answers, (to, a, movedSlot) => {
+        const { slot } = addAnswer(to.answers, a)
+        for (const [id, row] of this.rowOf)
+          if (row.key === from.identity.key && row.slot === movedSlot)
+            this.rowOf.set(id, { key: to.identity.key, slot })
+      })
+      move(from.proofs, (to, p) => addProof(to.proofs, p))
+      // Which action sent which name is not kept: each may still owe a verdict there, and none counts as explored.
+      const { sentParams, unreadRequests } = this.paramsAt(from.identity.key)
+      for (const key of moved.keys())
+        this.recordSentParams(key, { names: sentParams, unread: unreadRequests > 0 }, false)
+      if (moved.size > 0 && from.answers.size + from.proofs.size + from.sources.size === 0)
+        this.operations.delete(from.identity.key)
+    }
   }
 
   private reject(reason: SurfaceRejection): {

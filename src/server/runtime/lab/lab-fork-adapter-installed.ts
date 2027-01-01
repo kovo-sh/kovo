@@ -12,6 +12,8 @@
  *   - Every later copy is compared too, before anyone gets it.
  *   - A gate that restarted knows none of its copies any more. The next checkout freezes the lab again: another `S_0`,
  *     attested anew. A run that had copies once is never told that its lab has none for good.
+ *   - A gate that ran out of its memory over the lab says so once it runs again. The run is told, and asks for no copy any more:
+ *     the next try would end the same way.
  *   - End: the frozen data goes with everything made from it, then what an unanswered request may have left, unless another
  *     run uses the lab. What a server that died holds is written down, and the next one that starts has it removed
  *     (`lab-copy-ledger.ts`).
@@ -22,6 +24,7 @@ import type {
   CopyId,
   FrozenId,
   LabCopyAnswer,
+  LabCopyRefusal,
   LabCopyRequest,
   LabName,
 } from '../../../domain/lab-copies.ts'
@@ -109,6 +112,8 @@ class FrozenLab {
   readonly #onForkable: () => void
   readonly #ledger: LabCopyLedger
   #frozen: FrozenId | null = null
+  /** The gate ran out of its memory over this lab: nothing more is asked of it but to remove. */
+  #ranOut: Extract<LabCopyRefusal, { readonly kind: 'out_of_memory' }> | null = null
   #originals: readonly AppAnswers[] = []
   /** The copy the start compared, until a checkout or the end takes it. */
   #first: CopyLease | null = null
@@ -159,6 +164,44 @@ class FrozenLab {
     begins: () => void = () => {},
   ): Promise<LabCopyAnswer> {
     return askLabCopyGate(this.#at.gate, request, signal, begins)
+  }
+
+  /**
+   * The answer to a request that has the gate work on the lab, sent by `ask`, which calls `begun` when the gate has come to it. When
+   * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why.
+   */
+  async #worked(
+    signal: AbortSignal,
+    ask: (begun: () => void) => Promise<LabCopyAnswer>,
+  ): Promise<LabCopyAnswer> {
+    if (this.#ranOut !== null) return this.#ranOut
+    let begun = false
+    const asked = ask(() => void (begun = true))
+    const [settled] = await Promise.allSettled([asked])
+    const isLost =
+      settled.status === 'fulfilled'
+        ? settled.value.kind === 'unknown_frozen' || settled.value.kind === 'unknown_copy'
+        : begun && settled.reason instanceof LabCopyGateAway
+    if (!isLost) return asked
+    const why = await this.#whyLost(signal)
+    if (why?.kind !== 'out_of_memory') return asked
+    this.#ranOut = why
+    this.#refuse(why.reason)
+    return why
+  }
+
+  /** What the gate says once it runs again, null when it does not in the time every fork has to come up. */
+  async #whyLost(signal: AbortSignal): Promise<LabCopyAnswer | null> {
+    const bound = AbortSignal.any([signal, AbortSignal.timeout(this.#appWaitMs)])
+    for (;;)
+      try {
+        return await this.#ask({ kind: 'lost', lab: this.#at.lab }, bound)
+      } catch (err) {
+        signal.throwIfAborted()
+        if (bound.aborted) return null
+        if (!(err instanceof LabCopyGateAway)) throw err
+        await delay(ASK_AGAIN_MS)
+      }
   }
 
   #refuse(reason: string): string {
@@ -238,7 +281,9 @@ class FrozenLab {
 
   async #freeze(signal: AbortSignal): Promise<MadeCopy> {
     const before = await this.#readOriginal(signal)
-    const answer = await this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal)
+    const answer = await this.#worked(signal, begun =>
+      this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, begun),
+    )
     if (answer.kind === 'data_locked') return { kind: 'locked', reason: answer.reason }
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
@@ -294,8 +339,13 @@ class FrozenLab {
   async #copied(frozen: FrozenId, signal: AbortSignal): Promise<LabCopyAnswer> {
     for (;;) {
       const [given, givenBack] = [this.#given, this.#givenBack.promise]
-      const answer = await this.#inTimeFrom(signal, (bound, begins) =>
-        this.#ask({ kind: 'copy', frozen }, bound, begins),
+      const answer = await this.#worked(signal, begun =>
+        this.#inTimeFrom(signal, (bound, begins) =>
+          this.#ask({ kind: 'copy', frozen }, bound, () => {
+            begun()
+            begins()
+          }),
+        ),
       )
       if (answer.kind !== 'too_little_memory' && answer.kind !== 'too_little_disk') return answer
       if (given === this.#given) {
@@ -361,7 +411,9 @@ class FrozenLab {
         kind: 'copy_rows',
         read: async signal => {
           const bound = AbortSignal.any([signal, lifetime.signal])
-          const answer = await this.#ask({ kind: 'read', copy }, bound)
+          const answer = await this.#worked(bound, begun =>
+            this.#ask({ kind: 'read', copy }, bound, begun),
+          )
           if (answer.kind === 'rows') return answer
           if (answer.kind === 'unknown_copy') this.lost = true
           throw new Error(refusalIn(answer))

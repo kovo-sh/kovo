@@ -14,7 +14,7 @@ import {
   authorityFlipReader,
   authorityRecordOf,
 } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import { opensAuthorityOn } from '../src/server/verify/policy-corroboration/authority-gain.ts'
+import { changesAuthorityOn } from '../src/server/verify/policy-corroboration/authority-gain.ts'
 import { dbRowEffectOf } from '../src/server/verify/policy-corroboration/db-row-effect.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -110,7 +110,7 @@ describe('1. a write that submits a hidden value, and what it opened', () => {
     }
     const { wire } = settleWitnessEffect(snapshot, WIRE_ONLY, run)
     return [
-      opensAuthorityOn(snapshot, probeOf(snapshot)),
+      changesAuthorityOn(snapshot, probeOf(snapshot)),
       wire.kind === 'live_effect' ? wire.effect.kind : wire.kind,
     ]
   }

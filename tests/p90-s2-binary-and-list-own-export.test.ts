@@ -218,19 +218,9 @@ describe('P90-S2: own archive export and own-tenant list read', () => {
     ],
     ["(d) the owner's exact bytes", 'export_repeats_owner', exporting(() => ok(RECEIPT))],
     [
-      '(e) a source list with the owner row',
-      'source_shows_owner',
-      listing(n => ok([{ id: 77 }, { id: 42, notes: n }])),
-    ],
-    [
       '(e) an archived source with the owner row',
       'source_shows_owner',
       listing(n => ok(zip(['list.csv', n]))),
-    ],
-    [
-      "(e) the owner's exact source answer",
-      'source_repeats_owner',
-      listing(notes => ok([{ id: 42, title: 'Q4', notes }])),
     ],
     ['a source of unread bytes', 'source_unreadable', listing(() => ok(NOISE))],
     [
@@ -247,6 +237,20 @@ describe('P90-S2: own archive export and own-tenant list read', () => {
       assert.equal(count(`outsider_own_export_declined.${arm}`), 1)
       assert.equal(count('outsider_own_export'), 0)
       assert.deepEqual(leads, [])
+    })
+
+  const SHARED: Readonly<Record<string, Outsider>> = {
+    'a source list with the owner row': listing(n => ok([{ id: 77 }, { id: 42, notes: n }])),
+    "the owner's exact source answer": listing(notes => ok([{ id: 42, title: 'Q4', notes }])),
+  }
+  for (const [name, outsider] of Object.entries(SHARED))
+    it(`(e) ${name}: authenticated_shared_scope, policy review only, never confirmed`, async t => {
+      const { out, stage, leads, count } = await prove(t, outsider)
+      assert.equal(out.confirmed, false)
+      assert.equal(stage, 'authenticated_shared_scope', String(out.hint))
+      assert.equal(count('outsider_source_shared'), 1)
+      assert.equal(count('outsider_own_export'), 0)
+      assert.equal(leads.length, 1)
     })
 
   const corrupt = Buffer.from(OWN)

@@ -4,8 +4,12 @@
  * readies the arm's evidence, then its custody builder (`projector/builders/<name>.ts`) reads that evidence and one
  * finished transcript, sealed after the last of those sends (`prove-round-envelope.ts`), and can neither send nor wait.
  * A preparation may instead hand the round to the terminal arm ({@link settleTerminalArm}).
+ *
+ * Between the two, a round whose made-up twin got no usable answer ends unjudged ({@link unobservedMadeUpTwinRejection}):
+ * before the builder, which releases the preparation's held kernel verdicts to storage.
  */
 import type { SettlementArm } from './choreography/arm-plan.ts'
+import type { UnusableTwinAnswer } from './choreography/round-choreography-state.ts'
 import type { RoleOverlay } from './choreography/universal-set.ts'
 import type {
   ArmEvidence,
@@ -17,20 +21,92 @@ import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_ARM_SETTLEMENTS,
 } from './oracles/generated-oracle-settlements.ts'
+import { assertNever } from '../../run-status.ts'
+import { settleBesideJarTakeover } from './prove-auth-jar-takeover.ts'
 import { prepareTerminalRound } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
+import { publicServeBearingOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
-import type { RoundExecutionResult } from './prove-round-state.ts'
+import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
+
+type ClaimRoute = ReturnType<typeof resolveOracleRoute>
+
+/** Whether a page open to any cookie would refute the claim. */
+const publicServeRefutes = (oracle: string, route: ClaimRoute): boolean =>
+  route === null
+    ? publicServeBearingOf(oracle) === 'refutes'
+    : route.spec.effectPlane === 'state' &&
+      publicServeBearingOf(route.spec.sealedAs ?? route.canonical) === 'refutes'
+
+/** The answer as the rejection hint spells it. */
+function answerText(answer: UnusableTwinAnswer): string {
+  switch (answer.kind) {
+    case 'http_status':
+      return `http_${answer.status}`
+    case 'no_response':
+      return answer.reason
+    default:
+      return assertNever(answer, 'UnusableTwinAnswer')
+  }
+}
+
+/** Report, once per round, each page whose made-up read decided whether the claim could be judged. */
+function reportMadeUpTwins({ core, state, input }: ProjectorSettlementContext): void {
+  const { madeUpTwins, reportedTwins } = state.choreography
+  const isBlocked = [...madeUpTwins.values()].some(t => t.kind === 'unobserved')
+  for (const [probeExchangeId, twin] of madeUpTwins) {
+    // One unanswered page leaves the whole claim open, so an answered one beside it is not judged yet.
+    if (isBlocked && twin.kind === 'settled') continue
+    const key = `${input.oracle}\0${probeExchangeId}`
+    if (reportedTwins.has(key)) continue
+    reportedTwins.add(key)
+    const outcome =
+      twin.kind === 'settled'
+        ? ({ kind: 'judged' } as const)
+        : ({ kind: 'not_judged', answer: twin.answer } as const)
+    core.onMadeUpTwin?.({ claim: input.oracle, page: twin.page, outcome })
+  }
+}
+
+/**
+ * The unjudged end of a claim a public page would refute, when the host asked for the page with made-up credentials and
+ * got no usable answer: nobody knows whether any cookie opens it. `null`: nothing is missing, so the arm settles.
+ */
+function unobservedMadeUpTwinRejection(
+  ctx: ProjectorSettlementContext,
+  route: ClaimRoute,
+): RoundExecutionResult | null {
+  const { state, input } = ctx
+  if (!publicServeRefutes(input.oracle, route)) return null
+  reportMadeUpTwins(ctx)
+  for (const twin of state.choreography.madeUpTwins.values()) {
+    if (twin.kind === 'settled') continue
+    const hint =
+      `the host re-sent the probed read ${twin.probeExchangeId} with made-up credentials and got no usable answer ` +
+      `(${answerText(twin.answer)}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
+    return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
+  }
+  return null
+}
 
 /**
  * Prepare and settle a terminal round: an unrouted oracle's, or one its own arm does not judge. The sealed transcript is
  * judged under `roles` (a v8 candidate's kernel role slots; the round's own exchanges stay as recorded).
  */
-export async function settleTerminalArm(
+export const settleTerminalArm = (
   ctx: ProjectorSettlementContext,
   roles: RoleOverlay,
+): Promise<RoundExecutionResult> => runTerminal(ctx, roles, null)
+
+async function runTerminal(
+  ctx: ProjectorSettlementContext,
+  roles: RoleOverlay,
+  route: ClaimRoute,
 ): Promise<RoundExecutionResult> {
   const prepared = await prepareTerminalRound(ctx)
+  const unjudged = unobservedMadeUpTwinRejection(ctx, route)
+  if (unjudged !== null) return unjudged
   const sealed = sealRoundEnvelope(ctx.core, ctx.state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settleTerminal({ ...ctx, prepared, envelope })
@@ -48,18 +124,26 @@ async function runLifecycle<E>(
   roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
   const { core, state } = ctx
+  const route = resolveOracleRoute(ctx.plan.route.canonical)
   const prepared = await prepare(ctx)
   if (prepared.kind === 'terminal')
-    return settleTerminalArm({ core, state, input: prepared.armed.input }, roles)
+    return runTerminal({ core, state, input: prepared.armed.input }, roles, route)
+  const unjudged = unobservedMadeUpTwinRejection(ctx, route)
+  if (unjudged !== null) return unjudged
   const sealed = sealRoundEnvelope(core, state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settle({ ...ctx, prepared: prepared.evidence, envelope })
 }
 
-/** Prepare a resolved plan's round on the wire, then settle it under `roles` through its arm's one settlement. */
+/**
+ * Prepare a resolved plan's round on the wire, then settle it under `roles` through its arm's one settlement, beside the
+ * account takeover its probe may show.
+ */
 export function settlePreparedArm(
   ctx: RouteSettlementContext,
   roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
-  return runLifecycle(lifecycleOf(ctx.plan.route.settlement), ctx, roles)
+  return settleBesideJarTakeover(ctx, () =>
+    runLifecycle(lifecycleOf(ctx.plan.route.settlement), ctx, roles),
+  )
 }

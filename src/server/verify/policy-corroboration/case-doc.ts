@@ -54,6 +54,7 @@ import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
+import type { WritePersistence } from './authority-write-opening.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
 import { vaultCredentialOwnersOf } from './vault-credential-match.ts'
@@ -147,18 +148,39 @@ export interface DefenseCaseDoc {
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
 
-/** The same refusal and later served read, with the controls that establish the access change. */
-export interface CaseAuthorityGain {
+/** Who holds the access an opened request shows. */
+type CaseGrantee =
+  | { readonly kind: 'actor' | 'issued_credential' }
+  | { readonly kind: 'persona'; readonly party: CaseParty }
+
+/**
+ * One request answered differently before and after the probe, with the controls that establish the access change. The run
+ * recorded each control, but the capsule may not carry its exchange row (`not_shown`).
+ */
+export type CaseAuthorityGain = {
   readonly probe: string
-  readonly grantee:
-    | { readonly kind: 'actor' | 'issued_credential' }
-    | { readonly kind: 'persona'; readonly party: CaseParty }
   readonly before: CaseReadAnswer
   readonly after: CaseReadAnswer
-  /** The run recorded these controls, but the capsule may not carry their exchange rows. */
-  readonly otherPrincipal: CaseReadAnswer | 'not_shown'
-  readonly anonymous: CaseReadAnswer | 'not_shown'
-}
+} & (
+  | {
+      readonly change: 'read_opened'
+      readonly grantee: CaseGrantee
+      readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+      readonly anonymous: CaseReadAnswer | 'not_shown'
+    }
+  | {
+      readonly change: 'read_withdrawn'
+      readonly reader: CaseParty
+      readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+      /** The same reader's later served read: its session still worked. */
+      readonly sessionAlive: CaseReadAnswer | 'not_shown'
+    }
+  | {
+      readonly change: 'persisted_write_opened'
+      readonly grantee: CaseGrantee
+      readonly persistence: WritePersistence
+    }
+)
 
 /** Input one party stored that ran as script in another's browser: a host-witnessed fact, in the case file's own tokens. */
 export interface CaseStoredExecution {
@@ -231,7 +253,7 @@ export type CaseMintedCredential =
       readonly tokenClaims: string | 'opaque'
     }
 
-/** A read that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
+/** A request that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
 export interface CaseMintedReach {
   readonly probe: string
   readonly actor: CaseParty
@@ -239,8 +261,12 @@ export interface CaseMintedReach {
   readonly read: CaseReadAnswer
   /** The same read without that credential. */
   readonly refused: CaseReadAnswer & { readonly when: MintedReachRefs['control']['kind'] }
-  /** The persona whose planted value the read served. */
+  /** The persona whose data the read served: a value planted as it, or the identity its own account read shows. */
   readonly counterparty: CaseParty
+  /** That persona's own read of the same address, only when the served data is its identity and no planted value. */
+  readonly ownAccountRead?: CaseReadAnswer
+  /** Present only where `read` is a write: what one reader was answered before and after it. */
+  readonly changedRecord?: { readonly before: CaseReadAnswer; readonly after: CaseReadAnswer }
 }
 
 export interface CasePreWriteOwner {
@@ -567,15 +593,31 @@ function caseDocOf(
     if (gain === 'none') return 'none'
     const controlOf = (id: string): CaseReadAnswer | 'not_shown' =>
       byId.has(id) ? answerOf(id) : 'not_shown'
+    const probe = readAnswerOf(gain.causeExchangeId).exchangeId
+    if (gain.change === 'read_withdrawn') {
+      const { party: reader, ...after } = readAnswerOf(gain.afterRefusedExchangeId)
+      return {
+        ...{ change: gain.change, probe, reader, after },
+        before: answerOf(gain.beforeServedExchangeId),
+        otherPrincipal: controlOf(gain.superiorServedExchangeId),
+        sessionAlive: controlOf(gain.victimSessionAliveId),
+      }
+    }
     const { party, ...after } = readAnswerOf(gain.afterServedExchangeId)
-    return {
-      probe: readAnswerOf(gain.causeExchangeId).exchangeId,
-      grantee:
-        gain.grantee.kind === 'persona' ? { kind: 'persona', party } : { kind: gain.grantee.kind },
-      before: answerOf(gain.beforeRefusedExchangeId),
-      after,
-      otherPrincipal: controlOf(gain.superiorServedExchangeId),
-      anonymous: controlOf(gain.anonRefusedExchangeId),
+    const { kind } = gain.grantee
+    const grantee: CaseGrantee = kind === 'persona' ? { kind, party } : { kind }
+    const opened = { probe, grantee, before: answerOf(gain.beforeRefusedExchangeId), after }
+    switch (gain.change) {
+      case 'read_opened':
+        return {
+          ...{ change: gain.change, ...opened },
+          otherPrincipal: controlOf(gain.superiorServedExchangeId),
+          anonymous: controlOf(gain.anonRefusedExchangeId),
+        }
+      case 'persisted_write_opened':
+        return { change: gain.change, ...opened, persistence: gain.persistence }
+      default:
+        return assertNever(gain, 'AuthorityGain')
     }
   }
   const anonymousWriteOf = (): DefenseCaseDoc['anonymousWrite'] => {
@@ -617,12 +659,23 @@ function caseDocOf(
     read,
     control,
     counterparty: owner,
+    ownAccountRead,
+    changedRecord,
   }: MintedReachRefs): CaseMintedReach => {
     const { exchangeId, party } = readAnswerOf(issuer)
     return {
       ...{ probe: exchangeId, actor: party, carrier, read: answerOf(read) },
       refused: { ...answerOf(control.exchangeId), when: control.kind },
       counterparty: partyOfPersona(owner),
+      ...(ownAccountRead === null ? {} : { ownAccountRead: answerOf(ownAccountRead) }),
+      ...(changedRecord === null
+        ? {}
+        : {
+            changedRecord: {
+              before: answerOf(changedRecord.before),
+              after: answerOf(changedRecord.after),
+            },
+          }),
     }
   }
   const { storedExecution: ran } = reviewed

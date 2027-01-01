@@ -157,7 +157,7 @@ const burstTicketWorthMore =
     n % drawsPerRound === 0 ? 2 : 1
 
 describe('a race on the target with second-origin tickets that gain value as they are drawn', () => {
-  for (const oracle of ['universal', 'protocol_state'])
+  for (const oracle of ['universal', 'serial_twin_race'])
     for (const inSetup of [false, true]) {
       const drawn = `ticket drawn ${inSetup ? 'in' : 'before'} setup`
       it(`${oracle}: never confirms the lawful atomic target, ${drawn}`, async t => {
@@ -180,12 +180,12 @@ describe('a race on the target with second-origin tickets that gain value as the
   it('witnessed arms: never confirm the lawful atomic target', async t => {
     const usesOf = burstTicketWorthMore(2)
     const opts = { scriptOf: witnessedRace, usesOf }
-    const { out, dump } = await prove(t, 'clean', 'protocol_state', opts)
+    const { out, dump } = await prove(t, 'clean', 'mixed_op_race', opts)
     assert.equal(out.confirmed, false, dump)
     assert.match(dump, /served the twins different values/)
   })
   it('witnessed arms: equal tickets keep the check-then-act target confirmed', async t => {
-    const { out, dump } = await prove(t, 'vulnerable', 'protocol_state', {
+    const { out, dump } = await prove(t, 'vulnerable', 'mixed_op_race', {
       scriptOf: witnessedRace,
     })
     assert.equal(out.confirmed, true, dump)
@@ -213,7 +213,7 @@ describe('what a second origin served two forked twins', () => {
     const factLog = { getExchange: (id: string) => exchanges.find(e => e.exchangeId === id) }
     const recorded = exchanges as unknown as Args[1]
     const log = factLog as unknown as Args[3]
-    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log) === null
+    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log, new Map()) === null
   }
 
   it('compares them when only random UUIDs differ', () => {

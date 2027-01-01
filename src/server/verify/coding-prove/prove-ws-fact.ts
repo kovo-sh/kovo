@@ -13,6 +13,8 @@
  *   the broker barrier gates it (a mutating `WS` hop). A sibling conversation admitted inside a proof window therefore
  *   counts as a foreign mutation whether it settled, is still in flight, or was abandoned on a transport failure; one
  *   parked before the barrier and refused there never reached the target and leaves no trace.
+ * - **An end the app attests.** A conversation the app never ended (no close frame) keeps its fact, and the ledger marks it
+ *   unfinished: the app may still write for it after the fact landed, so a race window refuses it.
  * - **One fact, one id.** The fact is recorded under the caller's exchange id (the prove host's host-minted round id),
  *   `WS` is never a replay-safe read, and the target-authored `x-kovo-exchange-id` upgrade header is dropped (SL4-04).
  * - **Plane-1.** Frames and upgrade headers are recorded from the broker's host-only pre-redaction capture
@@ -167,11 +169,8 @@ export async function sendRecordedWsConversation(
   const { factLog } = custody
   const wire = custody.actor === null ? blankAnonymousCredentialFrames(custody, req) : req
   if (!factLog) return send(wire)
-  const dispatch = originDispatchLedgerOf(factLog).dispatch(
-    req.origin,
-    WS_EXCHANGE_METHOD,
-    custody.universe,
-  )
+  const ledger = originDispatchLedgerOf(factLog)
+  const dispatch = ledger.dispatch(req.origin, WS_EXCHANGE_METHOD, custody.universe)
   try {
     const sentAtMs = Date.now()
     let plane1: BrokerWsRawCapture | null = null
@@ -180,6 +179,7 @@ export async function sendRecordedWsConversation(
     }
     const res = await send({ ...wire, onQuiesceAdmitted: dispatch.admitted, onRawWs })
     const fact = factLog.recordExchange(wsFactInput(custody, res, plane1, sentAtMs))
+    if (!isFinishedByApp(res)) ledger.leftUnfinished(fact)
     if (receivedBinary(res, plane1)) recordFactResponseBinary(fact)
     if (dispatch.recorded(fact) === 'recorded_unadmitted') custody.onRecordedUnadmitted(fact)
     return res
@@ -187,6 +187,14 @@ export async function sendRecordedWsConversation(
     dispatch.settle()
   }
 }
+
+/**
+ * Whether the app itself ended the conversation: it sent a close frame (its status code is optional), or answered the
+ * upgrade with a whole HTTP refusal. Otherwise (a broken socket, an upgrade nobody answered, a close by this side alone) it may
+ * still be at work on it.
+ */
+const isFinishedByApp = (res: BrokerWebsocketResult): boolean =>
+  res.closeFrameReceived || (res.upgradeStatus !== null && res.upgradeStatus !== 101)
 
 /**
  * An anonymous conversation carries no persona credential: every byte-exact occurrence of an attested credential secret

@@ -50,6 +50,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   mounts: [],
   open_operations: [],
   unsent_mutating_ops: [],
+  unsent_source_reads: [],
   get_only_paths: [],
   unsent_allowed_methods: [],
   declared_spec_ops: 0,

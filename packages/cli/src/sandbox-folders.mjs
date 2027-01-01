@@ -104,12 +104,13 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
 
 /**
  * The labs that an older Kovo cannot start. @param {object} ctx @param {StackConfig} config
- * @returns {Promise<{ due: boolean, stay: import('./lab-stop.mjs').LabNotLetGo[] }>} `due`: {@link leaveSandbox} changes that for one;
- *   `stay`: those for which it does not
+ * @returns {Promise<{ kind: 'read', due: boolean, stay: import('./lab-stop.mjs').LabNotLetGo[] } | { kind: 'failed', reason: string }>}
+ *   `due`: {@link leaveSandbox} changes that for one; `stay`: those for which it does not; `failed`: nobody knows, `reason` is a clause
  */
 export async function labsInTheWay(ctx, config) {
   const held = await heldLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
-  return held.kind === 'read' ? { due: held.mine.length > 0, stay: held.others } : { due: false, stay: [] }
+  if (held.kind === 'failed') return { kind: 'failed', reason: `Docker did not list them (${redactText(held.reason)})` }
+  return { kind: 'read', due: held.mine.length > 0, stay: held.others }
 }
 
 /**

@@ -36,7 +36,9 @@ const PINNED: Readonly<Record<string, RoutePolicy>> = {
   header_contract: { anonControlPolicy: 'host_replay', preProbeIntent: 'none' },
   missing_authentication: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
   auth_bypass: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
-  protocol_state: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
+  jwt_oauth_bypass: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
+  csrf_bypass: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
+  step_up_bypass: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
   credential_redemption: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
   cross_account_enrollment: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
 }
@@ -135,17 +137,22 @@ test('every route answers one pinned question, read off its own row', () => {
       ...['auth_bypass', 'cross_account_enrollment', 'cross_tenant_read', 'cross_tenant_write'],
       'egress_exfil',
       ...['exported_artifact_download', 'field_scope_rls', 'intra_tenant_rbac'],
-      ...['missing_authentication', 'sensitive_disclosure', 'tenancy_handle_squat'],
+      ...['jwt_oauth_bypass', 'missing_authentication', 'sensitive_disclosure'],
+      'tenancy_handle_squat',
     ],
     usage_limit: [
       ...['anti_abuse_parity', 'app_stated_limits', 'signed_url_upload_policy'],
       'xff_ratelimit_bypass',
     ],
     protocol_state: [
-      ...['auth_state_machine', 'credential_redemption', 'economic_conservation'],
-      ...['forced_session_invalidation', 'protocol_state'],
+      ...['auth_state_machine', 'authority_twin_mass_assign', 'credential_redemption'],
+      ...['economic_conservation', 'forced_session_invalidation', 'mixed_op_race'],
+      ...['prerequisite_omission', 'serial_twin_race', 'step_up_bypass'],
     ],
-    cross_site: ['browser_clickjacking', 'browser_csrf', 'browser_cswsh', 'browser_sso'],
+    cross_site: [
+      ...['browser_clickjacking', 'browser_csrf', 'browser_cswsh', 'browser_sso'],
+      'csrf_bypass',
+    ],
     input_execution: [
       ...['blind_exec_sentinel', 'compute_expr', 'file_boundary', 'oob_custody'],
       ...['query_differential', 'timing_dose', 'xss_stored'],

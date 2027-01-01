@@ -650,6 +650,7 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
     } as unknown as Grant,
     persona: undefined,
     brokerScope: { runId: RUN },
+    beforeWireSend: async () => undefined,
     ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard, secrets: [], timeoutMs: 2_000 },
     ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
     ...{ onDenied: () => undefined, onRecord: () => undefined },

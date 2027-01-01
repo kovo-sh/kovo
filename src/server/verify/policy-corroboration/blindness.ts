@@ -19,6 +19,7 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
@@ -38,7 +39,7 @@ import {
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
-import type { AuthorityGain } from './authority-gain.ts'
+import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
@@ -170,13 +171,17 @@ export interface MintedCredentialRefs {
   readonly tokenClaims: string | null
 }
 
-/** The read that a credential issued by the probe opened, by exchange id, and the persona whose planted value it served. */
+/** The request that a credential issued by the probe opened, by exchange id, and the persona whose data it reached. */
 export interface MintedReachRefs {
   readonly probe: string
   readonly carrier: MintedReachCarrier
   readonly read: string
   readonly control: MintedReachControl
   readonly counterparty: ReviewerPersona
+  /** That persona's own read, which shows the same identity; `null`: nothing rests on one. */
+  readonly ownAccountRead: string | null
+  /** The two reads that show what `read`, then a write, changed of the persona's record; `null`: it was a read. */
+  readonly changedRecord: { readonly before: string; readonly after: string } | null
 }
 
 /** Everything of a sealed capsule the case-file renderer may read. */
@@ -381,11 +386,17 @@ function mintedReachOf(
   { personas }: KernelInputSnapshotV1,
   { probeExchangeId, carrier, readExchangeId, control, counterparty }: MintedCredentialReachWitness,
 ): MintedReachRefs {
-  const { ownerPersona: handle } = counterparty
+  const handle = reachedPersonaOf(counterparty)
   const tenantRef = personas.find(p => p.handle === handle)?.tenantRef ?? null
   return {
     ...{ probe: probeExchangeId, carrier, read: readExchangeId, control },
     counterparty: { handle, tenantRef },
+    ownAccountRead:
+      counterparty.kind === 'attested_account_opened' ? counterparty.ownerMeExchangeId : null,
+    changedRecord:
+      counterparty.kind === 'record_changed'
+        ? { before: counterparty.beforeReadExchangeId, after: counterparty.afterReadExchangeId }
+        : null,
   }
 }
 
@@ -436,18 +447,17 @@ export function reviewerFactsOf(
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
-    ...(authorityGain === 'none'
-      ? []
-      : [
-          authorityGain.causeExchangeId,
-          authorityGain.beforeRefusedExchangeId,
-          authorityGain.afterServedExchangeId,
-          authorityGain.superiorServedExchangeId,
-          authorityGain.anonRefusedExchangeId,
-        ]),
+    ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
-    ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId]),
+    ...(mintedReach === null
+      ? []
+      : [
+          mintedReach.read,
+          mintedReach.control.exchangeId,
+          mintedReach.ownAccountRead ?? [],
+          Object.values(mintedReach.changedRecord ?? {}),
+        ].flat()),
     ...(signedIn === null
       ? []
       : [

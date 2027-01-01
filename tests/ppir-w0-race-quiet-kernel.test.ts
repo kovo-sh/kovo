@@ -106,7 +106,7 @@ async function proveRace(t: TestContext, extra: string, rotates = false) {
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'mixed_op_race',
     mode: 'mixed_op_race',
     script: raceScript(extra),
   })

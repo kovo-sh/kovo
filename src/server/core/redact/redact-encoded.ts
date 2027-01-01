@@ -163,7 +163,7 @@ const FIRST_FILL = 0xe100
 /** `encoded` with every secret of any layer replaced by its placeholder, and every other character as it was. */
 export function redactAllLayers(
   encoded: string,
-  matchers: readonly SecretMatcher[],
+  matchers: readonly Pick<SecretMatcher, 'spans'>[],
   redactShapes: (text: string, render: RenderHit) => string,
 ): string {
   const decoded = decodeAllLayers(encoded)

@@ -11,7 +11,7 @@
  *   - a decoded protocol argument is keyed by what it refers to (`recordId`, or the `id` of a call named `record`), and by
  *     its own call when it states no reference (`protocol-call.ts`): its resource, as a query leaf is, when the path names
  *     that call (`doc.get`), so two procedures of one namespace share it. Such a call's input binds once, as its decoded
- *     arguments, whether a `GET` sent it in the query or a `POST` in the body. An argument names the request's own object,
+ *     arguments, whether a `GET` sent it in the query or a `POST` in the body. Its id arguments name the request's own objects,
  *     unless the path of the page a Server Action was posted to already does.
  *
  * Any key two requests share with different values is a conflict (`requestsAgree`), a plain one beside an id included:
@@ -29,8 +29,9 @@ import {
 import {
   argumentBindingKeyOf,
   argumentLeavesOf,
+  callsSameResource,
   isPostedToItsPage,
-  protocolArgumentOf,
+  protocolArgumentsOf,
   referentOfArgument,
   type ProtocolArgument,
   type ProtocolCall,
@@ -40,12 +41,12 @@ import {
 export interface RequestObject {
   /** Every binding: key -> values. */
   readonly bindings: ReadonlyMap<string, ReadonlySet<string>>
-  /** The keys naming the request's own object: its protocol argument, else the innermost path placeholder, else every leaf. */
+  /** The keys naming the request's own object: its protocol arguments, else the innermost path placeholder, else every leaf. */
   readonly objectKeys: readonly string[]
   /** The key of the innermost path placeholder; `null`: the path names no object. */
   readonly innermost: string | null
-  /** The decoded argument naming a protocol call's object; `null`: REST, no one argument does, or its page's path does. */
-  readonly argument: ProtocolArgument | null
+  /** The decoded arguments naming a protocol call's objects; `[]`: REST, no argument does, or its page's path does. */
+  readonly arguments: readonly ProtocolArgument[]
 }
 
 /** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
@@ -140,16 +141,16 @@ export function requestObjectOf(
     }
   }
   const isPageObject = innermost !== null && call !== null && isPostedToItsPage(call)
-  const argument = call === null || isPageObject ? null : protocolArgumentOf(call)
+  const named = call === null || isPageObject ? [] : protocolArgumentsOf(call)
   if (call !== null)
     for (const [key, value] of argumentLeavesOf(call.args ?? {})) {
       const sent = { opId: call.opId, key }
       const isShared = isNamedByPath && referentOfArgument(sent) === null
       put(isShared ? `${scope}?${key}` : argumentBindingKeyOf(sent), value)
     }
-  const own = argument === null ? innermost : argumentBindingKeyOf(argument)
-  const objectKeys = own === null ? [...bindings.keys()] : [own]
-  return { bindings, objectKeys, innermost, argument }
+  const pathKeys = innermost === null ? [...bindings.keys()] : [innermost]
+  const objectKeys = named.length === 0 ? pathKeys : [...new Set(named.map(argumentBindingKeyOf))]
+  return { bindings, objectKeys, innermost, arguments: named }
 }
 
 const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined): boolean =>
@@ -193,10 +194,12 @@ function multiplexedCallOf(template: string): string {
 
 /**
  * One route addresses the very resource the other is about: the innermost one it names. A shared container is not enough
- * (`/orgs/{id}/items` and `/orgs/{id}/users`), and two calls of one multiplexed endpoint name no resource in common.
+ * (`/orgs/{id}/items` and `/orgs/{id}/users`), nor is a multiplexed endpoint: two of its calls must be named after one
+ * resource themselves (`callsSameResource`).
  */
 export function namesSameResource(a: string, b: string): boolean {
-  if (multiplexedCallOf(a) !== multiplexedCallOf(b)) return false
+  const [callA, callB] = [multiplexedCallOf(a), multiplexedCallOf(b)]
+  if (callA !== callB && !callsSameResource(callA, callB)) return false
   const [ofA, ofB] = [resourceSegmentsOf(a), resourceSegmentsOf(b)]
   const [ownA, ownB] = [ofA.at(-1), ofB.at(-1)]
   return (ownA !== undefined && ofB.includes(ownA)) || (ownB !== undefined && ofA.includes(ownB))

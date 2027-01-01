@@ -425,9 +425,19 @@ describe('the verdict', () => {
     const gain = {
       ...{ ...bare, kind: 'authority_gain' as const, causeExchangeId: 'write' },
       grantee: { kind: 'actor' },
-      ...{ beforeRefusedExchangeId: 'b', afterServedExchangeId: 'a' },
+      ...{
+        change: 'read_opened' as const,
+        beforeRefusedExchangeId: 'b',
+        afterServedExchangeId: 'a',
+      },
       ...{ superiorServedExchangeId: 's', anonRefusedExchangeId: 'n' },
     } as const
     assert.equal(settledOf(gain), 'judged')
+    const loss = {
+      ...{ ...bare, kind: 'authority_gain' as const, causeExchangeId: 'write' },
+      ...{ change: 'read_withdrawn' as const, beforeServedExchangeId: 'b' },
+      ...{ afterRefusedExchangeId: 'a', superiorServedExchangeId: 's', victimSessionAliveId: 'v' },
+    } as const
+    assert.equal(settledOf(loss), 'actor_owns_record', 'an owner may close its record to others')
   })
 })

@@ -47,6 +47,8 @@ const STORE_FILE = 'kovo.sqlite'
 const SQLITE_FULL = 13
 /** What SQLite's log adds to each page ("WAL-mode File Format", 1.2). */
 const LOG_FRAME_HEADER_BYTES = 24
+/** The index of the log (`-shm`) grows by one block for each so many pages; the first block also has its header (2.1 there). */
+const INDEX_BLOCK = { bytes: 32_768, pages: 4096, headerPages: 34 } as const
 
 /** Free bytes for this user on the disk of `directory`. */
 type FreeBytes = (directory: string) => number
@@ -72,21 +74,37 @@ export type StoreBack =
   | { readonly kind: 'back'; readonly form: number; readonly kept: string }
   | { readonly kind: 'nothing_to_put_back' }
 
+/** Rounded up in the unit that is shown: who frees what is named has freed enough. */
 const inUnits = (bytes: number): string =>
-  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`
+  bytes > 999e6 ? `${(Math.ceil(bytes / 1e8) / 10).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`
+
+/**
+ * An estimate for `work` bytes to write, of which `bytes` are named: rounded up to two digits, with a twentieth of the work for what
+ * nobody can count before. That is what the update itself adds, SQLite's temporary files, the file system's own blocks, and what else
+ * is written to the disk meanwhile. It only words a sentence; what is refused goes by the counted bytes.
+ */
+function about(bytes: number, work: number): string {
+  const megabytes = Math.ceil((bytes + work / 20) / 1e6)
+  const digit = 10 ** Math.max(0, String(megabytes).length - 2)
+  const rounded = Math.ceil(megabytes / digit) * digit
+  return rounded >= 1000 ? `about ${rounded / 1000} GB` : `about ${rounded} MB`
+}
 
 const ON_DISK = "missing on the disk with Kovo's data"
+
+/** `whole`: all that is still to be written, of which `free` fits. */
+const mayNeed = (what: string, whole: number, free: number): string =>
+  `${what} may need ${about(whole, whole)}, and ${about(whole - free, whole)} of that is ${ON_DISK}.`
 
 /** There is no room for the copy, so the database was left as it is. */
 class NoRoomForCopyError extends Error {
   readonly code = 'NO_ROOM_FOR_COPY'
 
   constructor({ copy, change, free }: Room) {
-    const whole = copy + change
     super(
       `Kovo left its database as it is, because the copy it saves before an update changes the database needs ` +
         `${inUnits(copy)}, and ${inUnits(copy - free)} of that is missing. ` +
-        `The whole update may need up to ${inUnits(whole)}, and ${inUnits(whole - free)} of that is ${ON_DISK}.`,
+        mayNeed('The whole update', copy + change, free),
     )
     this.name = 'NoRoomForCopyError'
   }
@@ -104,23 +122,27 @@ class NoRoomForChangeError extends Error {
       how === 'met'
         ? "The disk with Kovo's data got full while an update changed the database, so Kovo put the database back as it was."
         : "Kovo's database is as it was before the update. The disk may be too full for that update."
-    const missing = `${inUnits(change - free)} of that is ${ON_DISK}`
-    super(
-      `${what} From here on the update may need up to ${inUnits(change)}, and ${missing}.`,
-      options,
-    )
+    super(`${what} ${mayNeed('From here on the update', change, free)}`, options)
     this.name = 'NoRoomForChangeError'
   }
 }
 
-/** The change is done, but SQLite's log does not fit into the database file, so the database cannot be written to. */
+/**
+ * SQLite's log does not fit into the database file, so the database cannot be written to. `update`: what a change of the form needs
+ * after that; null when the database has its form already.
+ */
 class NoRoomForLogError extends Error {
   readonly code = 'NO_ROOM_FOR_LOG'
 
-  constructor(missing: number) {
-    super(
-      `Kovo's database is whole, but it has to grow by what is still in its log, and ${inUnits(missing)} for that is ${ON_DISK}.`,
-    )
+  constructor(missing: number, update: Room | null) {
+    const whole =
+      `Kovo's database is whole, but it has to grow by what is still in its log, ` +
+      `and ${about(missing, missing)} for that is ${ON_DISK}.`
+    const after =
+      update === null
+        ? ''
+        : ` ${mayNeed('With the update that follows, it', missing + update.free + update.copy + update.change, update.free)}`
+    super(`${whole}${after}`)
     this.name = 'NoRoomForLogError'
   }
 }
@@ -170,7 +192,7 @@ interface Room {
   readonly copy: number
   /**
    * The most that the change needs beside the copy. A step that rebuilds a table writes it into SQLite's log, and then from there into
-   * the database file, which still has the old one: in the worst case the whole database, twice.
+   * the database file, which still has the old one: in the worst case the whole database, twice, and the index of that log.
    */
   readonly change: number
   /** Free now, with the files that are in the way of nobody: what a stopped copy left, a copy that is out of date, a cut-off change. */
@@ -183,11 +205,15 @@ function roomFor(client: DatabaseSync, path: string, form: number, freeBytes: Fr
   const left =
     safeFileSize(partialOf(path)) +
     (copied ? 0 : safeFileSize(copyOf(path, form))) +
-    (hasLog(client) ? 0 : safeFileSize(`${path}-wal`))
-  const logged = content * (1 + LOG_FRAME_HEADER_BYTES / pragma(client, 'page_size'))
+    (hasLog(client) ? 0 : safeFileSize(`${path}-wal`)) +
+    // The change writes over it, or a new one takes its place.
+    safeFileSize(`${path}-shm`)
+  const pages = content / pragma(client, 'page_size')
+  const logged = content + pages * LOG_FRAME_HEADER_BYTES
+  const index = Math.ceil((pages + INDEX_BLOCK.headerPages) / INDEX_BLOCK.pages) * INDEX_BLOCK.bytes
   return {
     copy: copied ? 0 : content,
-    change: content + logged,
+    change: content + logged + index,
     free: freeBytes(dirname(path)) + left,
   }
 }
@@ -259,7 +285,7 @@ function isWhole(copy: string): boolean {
 function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): void {
   // Everything into the database file, so that its time tells of every later write.
   const missing = missingToGrow(client, path, freeBytes)
-  if (missing > 0) throw new NoRoomForLogError(missing)
+  if (missing > 0) throw new NoRoomForLogError(missing, roomFor(client, path, form, freeBytes))
   client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   const copy = copyOf(path, form)
   if (isCopied(client, path, form)) {
@@ -343,7 +369,7 @@ function refusalOf(
   if (form > reads) return new SchemaDowngradeError(form, reads)
   if (form === reads) {
     const missing = hasLog(client) ? missingToGrow(client, path, freeBytes) : 0
-    return missing > 0 ? new NoRoomForLogError(missing) : null
+    return missing > 0 ? new NoRoomForLogError(missing, null) : null
   }
   const room = roomFor(client, path, form, freeBytes)
   if (room.free < room.copy) return new NoRoomForCopyError(room)
@@ -376,7 +402,7 @@ function settle(path: string): number {
   try {
     form = pragma(client, 'user_version')
     const missing = missingToGrow(client, path, freeBytesOf)
-    if (missing > 0) throw new NoRoomForLogError(missing)
+    if (missing > 0) throw new NoRoomForLogError(missing, null)
     client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   } finally {
     client.close()

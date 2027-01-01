@@ -22,6 +22,7 @@ import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { ColdRestartAttestation } from '../../kernel/index.ts'
+import type { RoundPrewriteTwins } from './prove-browser-exec-twin-controls.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
@@ -139,6 +140,7 @@ export type RoundUniverseState =
 export interface ForkScopedExchange {
   readonly exchangeId: string
   readonly forkId: string
+  readonly s0Epoch: RuntimeForkDial['s0Epoch']
   readonly role: ForkScopeRole
   /** The session the broker says it rode. */
   readonly session: ForkHopSession
@@ -214,6 +216,39 @@ export type RaceTwinReplay =
       plan: RaceTwinPlan | null
     }
 
+/** Why the harmless pass of a sibling replay left no clean twin (each ends the replay: its round's rejection stands). */
+export type SiblingReplayFailure =
+  | 'sibling_script_failed'
+  | 'sibling_write_missing'
+  | 'sibling_page_unrendered'
+  | 'sibling_fired'
+  | 's0_epoch_unread'
+
+/** The clean twins a harmless pass rendered, and the fork of `S_0` it rendered them on. */
+export interface SiblingTwins {
+  readonly prewrite: RoundPrewriteTwins
+  readonly forkId: string
+  readonly s0Epoch: NonNullable<RuntimeForkDial['s0Epoch']>
+}
+
+/**
+ * The round's place in a harmless-sibling replay (`prove-browser-exec-sibling-pass.ts`). `demanded`: a stored execution
+ * lacked only its clean twin, so the runner replays the round. `harmless_sibling`: this round stores a harmless record and
+ * renders it; `nonces` are the ones its pages were armed with, in mint order. `nonce_probe`: this round runs the script
+ * unchanged under those nonces, judged against `twins`.
+ */
+export type SiblingReplayPass =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'demanded' }
+  | {
+      readonly kind: 'harmless_sibling'
+      readonly nonces: string[]
+      outcome:
+        | { readonly kind: 'captured'; readonly twins: SiblingTwins }
+        | { readonly kind: 'failed'; readonly reason: SiblingReplayFailure }
+    }
+  | { readonly kind: 'nonce_probe'; readonly nonces: string[]; readonly twins: SiblingTwins }
+
 /**
  * What `kovo.coldRestart()` did to the round's fork (`prove-cold-restart.ts`). `unfinished`: the host asked for a restart
  * and cannot attest that it completed, so nothing the fork answers after it may settle.
@@ -253,6 +288,8 @@ export interface RoundForkLedger {
   readonly served: CheckedOutForkEntropy[]
   /** The round's whole-round race replay ({@link RaceTwinReplay}). */
   raceTwins: RaceTwinReplay
+  /** The round's place in a harmless-sibling replay ({@link SiblingReplayPass}). */
+  sibling: SiblingReplayPass
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
 }
@@ -268,6 +305,7 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   coldRestart: { kind: 'none' },
   served: [],
   raceTwins: { kind: 'none' },
+  sibling: { kind: 'none' },
   sentinels: newForkSentinelLedger(),
 })
 
