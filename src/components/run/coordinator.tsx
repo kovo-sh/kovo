@@ -15,7 +15,7 @@ import { boardAgents, matchesBoardFilter, readBoardPost } from './board-post.ts'
 import type { BoardFilter as Filter } from './board-post.ts'
 import { Dropdown } from './controls.tsx'
 import { iterativeMin, useRun, useRunModel } from './data.tsx'
-import { ACTIONS, approvalCommand, useDecisions } from './decisions.tsx'
+import { ACTIONS, decideOnceCommand, useDecisions } from './decisions.tsx'
 import { Kbd } from './display.tsx'
 import { approvalDecisionCopy, cap, capF, fmtDay, fmtTime, host, plural, words } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
@@ -94,7 +94,7 @@ function useApprovalDecide() {
   const q = useDecisions()
   return (id: string, act: 'approve' | 'deny') => {
     const message = approvalDecisionCopy(ACTIONS[act].label, model.approvalById.get(id))
-    q.decide('ap:' + id, act, { command: approvalCommand(id, act), message })
+    q.decide('ap:' + id, act, { command: decideOnceCommand(id, act), message })
   }
 }
 
