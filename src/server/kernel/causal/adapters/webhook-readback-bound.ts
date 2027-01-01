@@ -3,6 +3,12 @@
  * between the refused control and the probe without the delivery's identifier, and after the probe with it. The host order
  * is `control < baseline < probe < readback`.
  */
+import { headerCI } from '../../../core/http/header-read.ts'
+import {
+  setCookieAttributes,
+  setCookieEntries,
+  setCookieExpiresAt,
+} from '../../../core/http/html-wire-codec.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
@@ -10,10 +16,12 @@ import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../support/host-order.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
+import { requestPlaneParityGap } from '../../support/signed-url-exchange.ts'
 import {
   answeredWhole,
   confirmReadbackEffect,
   recordedFact,
+  selectorPlane,
   soleRowShowing,
   writesCreditedTarget,
 } from '../../support/write-held.ts'
@@ -38,6 +46,105 @@ function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
     typeof x === 'object' &&
     typeof y === 'object' &&
     strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
+  )
+}
+
+/** Fields a client writes anew on each request: they describe that request and never choose the list it is served. */
+// @syntactic-regex: rfc RFC 9449 §4 DPoP proof, RFC 9218 §4 Priority, W3C Upgrade Insecure Requests — exact field names
+const PER_REQUEST_FIELDS: ReadonlySet<string> = new Set([
+  'dpop',
+  'priority',
+  'upgrade-insecure-requests',
+])
+
+/** The headers of `step` that may choose which list it is served, cookies apart ({@link sameJar}). */
+function selectorsOf(step: ImpactStep): Record<string, string> {
+  const plane = { requestHeaders: step.requestHeaders ?? {}, attestedAuthHeaders: [] }
+  return Object.fromEntries(
+    Object.entries(selectorPlane(plane).requestHeaders).filter(([name]) => {
+      const lower = name.trim().toLowerCase()
+      return lower !== 'cookie' && !lower.startsWith('sec-') && !PER_REQUEST_FIELDS.has(lower)
+    }),
+  )
+}
+
+/** The authorities `step` names: its virtual host, and the site whose page sent it (its own origin when it names none). */
+function authoritiesOf({ requestHeaders, origin = '' }: ImpactStep): string {
+  const own = URL.parse(origin)
+  const [host, site, page] = ['host', 'origin', 'referer'].map(n => headerCI(requestHeaders, n))
+  const siteOf = (value = '', base?: string): string =>
+    value === '' ? (own?.origin ?? '') : (URL.parse(value, base)?.origin ?? value)
+  // RFC 9110 §10.1.3: a `Referer` may be relative to the target; an `Origin` is never (`null` names no site).
+  return JSON.stringify([
+    (host || own?.host || '').toLowerCase(),
+    siteOf(site),
+    siteOf(page, own?.href),
+  ])
+}
+
+/** The cookies `step` sent by name; `null` when a pair has no name, a name repeats or the host redacted a value. */
+function cookiesOf(step: ImpactStep): Map<string, string> | null {
+  const out = new Map<string, string>()
+  for (const [name, line] of Object.entries(step.requestHeaders ?? {})) {
+    if (name.trim().toLowerCase() !== 'cookie') continue
+    for (const pair of line.split(';').filter(x => x.trim() !== '')) {
+      const eq = pair.indexOf('=')
+      const key = pair.slice(0, Math.max(eq, 0)).trim()
+      if (key === '' || out.has(key) || pair.toLowerCase().includes('[redacted')) return null
+      out.set(key, pair.slice(eq + 1).trim())
+    }
+  }
+  return out
+}
+
+/**
+ * The readback sent the cookies of the baseline, or those the baseline's own answer left in the client's jar: a server
+ * that rolls a session on each answer serves the same client. A value from the answer to another request may have
+ * switched the list (`POST /switch-org`), and a value nobody was seen to issue may name another one, so both differ.
+ */
+function sameJar(baseline: ImpactStep, readback: ImpactStep): boolean {
+  const linesOf = (step: ImpactStep): string =>
+    JSON.stringify(
+      Object.entries(step.requestHeaders ?? {})
+        .filter(([name]) => name.trim().toLowerCase() === 'cookie')
+        .map(([, line]) => line.trim()),
+    )
+  if (linesOf(baseline) === linesOf(readback)) return true
+  const [before, after] = [cookiesOf(baseline), cookiesOf(readback)]
+  if (before === null || after === null) return false
+  const answered = new Map<string, string | undefined>()
+  for (const segments of setCookieEntries(headerCI(baseline.responseHeaders, 'set-cookie'))) {
+    const cookie = segments.length === 1 ? setCookieAttributes(segments[0] ?? '') : null
+    if (cookie === null) return false // an entry with two readings: which cookie it set is unknown
+    const now = baseline.endedAt ?? 0
+    const expired = (setCookieExpiresAt(cookie, now) ?? Infinity) <= now
+    answered.set(cookie.name, expired ? undefined : cookie.value)
+  }
+  return [...new Set([...before.keys(), ...after.keys()])].every(
+    name =>
+      after.get(name) === before.get(name) ||
+      (answered.has(name) && after.get(name) === answered.get(name)),
+  )
+}
+
+/**
+ * c60-e573a75bad: nothing recorded in the headers of the two reads may have chosen another list, so one tenant's empty
+ * list never stands in for another's. A tenant, credential or unknown header must match, and so must the jar and the
+ * named authorities; a field that only describes one request may differ. A read with no recorded headers matches nothing.
+ */
+function sameList(baseline: ImpactStep, readback: ImpactStep): boolean {
+  if (!baseline.requestHeaders || !readback.requestHeaders) return false
+  const [x, y] = [baseline, readback].map(step => ({
+    // The caller already compared origin and target, so only the header plane is left to read.
+    ...{ origin: '', method: 'GET', pathAndQuery: '/', status: null },
+    requestHeaders: selectorsOf(step),
+  }))
+  return (
+    x !== undefined &&
+    y !== undefined &&
+    requestPlaneParityGap(x, y) === null &&
+    authoritiesOf(baseline) === authoritiesOf(readback) &&
+    sameJar(baseline, readback)
   )
 }
 
@@ -83,6 +190,7 @@ export function webhookReadbackBound(
     ),
   )
   if (delivery.kind === 'budget_exhausted') return false
+  const round = steps.map(({ step }) => step)
   const pOrigin = normalizeExchangeOrigin(probe)
   const sentOf = (step: ImpactStep): string | null => {
     const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
@@ -111,6 +219,23 @@ export function webhookReadbackBound(
     (step.method ?? '').toUpperCase() === 'GET' &&
     isHttp2xx(step.status) &&
     normalizeExchangeOrigin(step) === pOrigin
+  /** `other` may be `read` sent again: target, body and actor match. Headers are not compared, so it can only veto. */
+  const mayRepeat = (other: ImpactStep, read: ImpactStep, sent: string): boolean =>
+    sameOriginGet(other) &&
+    sentOf(other) === sent &&
+    (other.actor?.handle ?? null) === (read.actor?.handle ?? null)
+  /**
+   * `readback` asked for the list of `baseline` ({@link sameList}), directly or through the same read sent again in
+   * between: a client that polls the list sends the cookie the last poll rolled, not the one the baseline's answer left.
+   */
+  const readSameList = (baseline: ImpactStep, readback: ImpactStep, sent: string): boolean => {
+    const reads = [baseline]
+    const continues = (next: ImpactStep): boolean =>
+      reads.some(read => stepSpanBefore(read, next) && sameList(read, next))
+    for (const next of round.toSorted((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)))
+      if (mayRepeat(next, readback, sent) && continues(next)) reads.push(next)
+    return continues(readback)
+  }
   /**
    * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
    * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
@@ -118,18 +243,14 @@ export function webhookReadbackBound(
    * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
    * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
    * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
-   * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window shows absence.
+   * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window,
+   * sent for the readback's list ({@link readSameList}), shows absence.
    */
   const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
     const baselines = steps
       .filter(
-        ({ step: b }) =>
-          sameOriginGet(b) &&
-          b !== readback &&
-          sentOf(b) === sent &&
-          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
-          stepSpanBefore(b, probe),
+        ({ step: b }) => b !== readback && mayRepeat(b, readback, sent) && stepSpanBefore(b, probe),
       )
       .map(b => ({ ...b, reading: readStepJson(b.step) }))
     // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
@@ -143,6 +264,7 @@ export function webhookReadbackBound(
         ({ step: b, cited, followsEveryDelivery, reading: r }) =>
           cited &&
           followsEveryDelivery &&
+          readSameList(b, readback, sent) &&
           stepSpanBefore(control, b) &&
           r.kind === 'parsed' &&
           typeof r.value === 'object' &&
@@ -150,7 +272,6 @@ export function webhookReadbackBound(
       ) && !baselines.some(served)
     )
   }
-  const round = steps.map(({ step }) => step)
   /** The record of `id` that `read` serves is still served by every later readable answer to the same read. */
   const holds = (read: ImpactStep, sent: string, id: string): boolean => {
     const [sentProbe, readback] = [probe, read].map(s => recordedFact(s))
@@ -164,10 +285,7 @@ export function webhookReadbackBound(
       window: {
         round,
         precedes: stepSpanBefore,
-        mayReread: later =>
-          sameOriginGet(later) &&
-          sentOf(later) === sent &&
-          (later.actor?.handle ?? null) === (read.actor?.handle ?? null),
+        mayReread: later => mayRepeat(later, read, sent),
         readable: later => answeredWhole(later) && readStepJson(later).kind === 'parsed',
         explains: w => {
           const fact = recordedFact(w)
