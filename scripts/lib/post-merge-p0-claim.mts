@@ -14,11 +14,13 @@
  * alive. The probe matches the exact argv prefix `p0SupervisorArgv` spawns (`<widen.mts> --id <id> --state-dir <dir>
  * --`) in `/proc/<pid>/cmdline`. That process is the supervisor whether it runs inside its own `kovo-pmr-` scope
  * (`systemd-run --scope` execs it in place) or unscoped. An unreadable `/proc` is reported, never read as "none".
+ * macOS has the same arguments from `ps`, joined by spaces, so there the prefix is searched as joined text.
  */
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OwnerAlive } from './boot-safe-lock.mts'
+import { hostSystem, readMacCommands } from './host-counters.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import {
   type IsAlive,
@@ -103,9 +105,24 @@ const hasRun = (hay: readonly string[], needle: readonly string[]): boolean => {
   return false
 }
 
-/** A live supervisor process of P0 `id` under `stateDir` (module doc), or none, or why `/proc` could not say. */
+function findMacP0Supervisor(needle: readonly string[]): P0SupervisorScan {
+  const text = needle.join(' ')
+  // `ps` prints any other byte as an escape: the search would find nothing and read as "none".
+  if (/[^\x20-\x7e]|\\/.test(text))
+    return { kind: 'unreadable', reason: `ps cannot print ${JSON.stringify(text)} as it is` }
+  try {
+    for (const [pid, { args }] of readMacCommands())
+      if (pid !== process.pid && ` ${args} `.includes(` ${text} `)) return { kind: 'live', pid }
+  } catch (err) {
+    return { kind: 'unreadable', reason: `ps unreadable: ${errCode(err)}` }
+  }
+  return { kind: 'none' }
+}
+
+/** A live supervisor process of P0 `id` under `stateDir` (module doc), or none, or why the host could not say. */
 function findLiveP0Supervisor(id: string, stateDir: string): P0SupervisorScan {
   const needle = p0SupervisorArgv(id, stateDir, [])
+  if (hostSystem() === 'darwin') return findMacP0Supervisor(needle)
   let names: string[]
   try {
     names = readdirSync(PROC_ROOT)

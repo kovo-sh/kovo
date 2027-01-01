@@ -17,7 +17,8 @@
  *   - a change of a counterparty's list whose two views before the probe agree in full (`quietChangeOf`): entries added to
  *     or gone from the collection whose path the probe passed, or the one entry the probe named by its id gone or changed.
  *
- * A list that only changed its order is no delta under any of them (`isOnlyReordered`).
+ * A list that only changed its order is no delta under any of them, unless the probe sent that very order and every read
+ * before it shows the old one (`newOrderOf`).
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
  * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
@@ -54,6 +55,7 @@ import {
   changedEntryOf,
   collectionChangeOf,
   idTextOf,
+  isSentOrder,
   runLeavesOf,
   textOf,
   vanishedEntryOf,
@@ -430,10 +432,21 @@ function jsonViewOf(f: KisFact): unknown {
   return view === undefined || scalarsWithinCeiling(view) === null ? undefined : view
 }
 
-/** The two reads show the same lists in another order: a list with no order of its own may answer so at any time. */
-function isOnlyReordered({ before, after }: ReadWindow): boolean {
+/**
+ * The lists of two reads that differ in the order of their lists alone, as they stand after the probe; else `null`. A list
+ * with no order of its own may answer so at any time.
+ */
+function newOrderOf({ before, after }: ReadWindow): readonly (readonly unknown[])[] | null {
   const [was, now] = [jsonViewOf(before), jsonViewOf(after)]
-  return was !== undefined && now !== undefined && collectionChangeOf(was, now).kind === 'reordered'
+  if (was === undefined || now === undefined) return null
+  const change = collectionChangeOf(was, now)
+  return change.kind === 'reordered' ? change.lists : null
+}
+
+/** The probe sent the order `lists` now have. */
+function sentOrder(probe: KisFact, lists: readonly (readonly unknown[])[]): boolean {
+  const args = objectArgsOf(probe, decodedRequestOf(probe))
+  return args !== null && scalarsWithinCeiling(args) !== null && isSentOrder(lists, args)
 }
 
 type ReadbackDelta = readonly [string, ...string[]]
@@ -727,7 +740,8 @@ export function firstDeltaOf(
   for (const window of readWindowsOf(snapshot, probe)) {
     const { befores, afters, before, after, between, mayBeSeparated, precedes } = window
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
-    if (isOnlyReordered(window)) continue
+    const newOrder = newOrderOf(window)
+    if (newOrder !== null && !sentOrder(probe, newOrder)) continue
     // The target must show the probed object: its own path, or a view that names it before or after the write.
     const isNamed = window.reads.some(f => f.path === probe.path || reach.statedObject(f))
     const isHeld = between.length === 0 && isHeldByActedContainer(snapshot, window, probe)
@@ -770,16 +784,21 @@ export function firstDeltaOf(
       if (was === null) return []
       const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
       if (now === null) return []
-      const written = isNamed ? writtenLeavesOf(was, now, credited) : []
+      // A value that only changed its place was there before: a new order is the probe's only over quiet reads, below.
+      const written = isNamed && newOrder === null ? writtenLeavesOf(was, now, credited) : []
       if (written.length > 0 || (acted === 'unnamed' && !isHeld)) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
         all.filter(f => f !== near && !mayBeSeparated(f, near))
       const earlier = quietWith(before, befores)
       if (!earlier.some(f => precedes(f, before))) return []
+      const later = quietWith(after, afters)
+      const agree = (near: KisFact, others: readonly KisFact[]): boolean =>
+        others.every(f => isDeepStrictEqual(jsonViewOf(f), jsonViewOf(near)))
+      if (newOrder !== null && !(agree(before, earlier) && agree(after, later))) return []
       const viewsOf = (fs: readonly KisFact[]) =>
         fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null) ?? [])
-      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(quietWith(after, afters))])
+      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(later)])
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return { before, after, changed: [first, ...rest] }

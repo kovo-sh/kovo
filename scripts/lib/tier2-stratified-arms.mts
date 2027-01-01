@@ -143,6 +143,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
     caseFile: c.caseFile,
     priorBodies: c.priorBodies,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
+    ...c.omitted,
     ...c.offer,
   }
 }

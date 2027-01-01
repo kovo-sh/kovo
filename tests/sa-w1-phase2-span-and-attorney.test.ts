@@ -26,6 +26,7 @@ import { SWARM_EMPTY_RESPONSE_RETRIES } from '../src/server/core/budgets/run-saf
 import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   maskedSpanText,
@@ -280,6 +281,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
         system: 'Review the source.',
         caseFile: 'One case.',
         priorBodies: [],
+        ...NOTHING_OMITTED,
         verdictTool: {
           name: 'submit_verdict',
           description: 'Submit.',
@@ -289,6 +291,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
         turnEnded: () => undefined,
+        exchangeRead: () => undefined,
         unfinished: () => 'unfinished',
       },
       signal,

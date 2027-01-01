@@ -29,6 +29,7 @@ import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
@@ -94,7 +95,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
     model: 'fixture',
     usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
   })
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     ...{ model: 'fixture', contextWindow: 200_000, calls: () => served, spendUsd: () => 0 },
     complete: async req => {
       served += 1
@@ -124,7 +125,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
       if (call[0] === 'finish_scan') release.resolve()
       return reply([call])
     },
-  }
+  })
   const engineRt: SeamCodingSwarmRuntime = { ...rt, llm }
   await codingSwarmEngine.run(engineRt, {
     target: `${target}/`,
@@ -259,9 +260,10 @@ test('(c) the Root head carries one dispatch sentence beside the untouched scori
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
   assert.equal(
-    head.split('Board leads: the session that posts a kovo-board lead proves it itself').length,
+    head.split('Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel')
+      .length,
     2,
   )
-  const child = sessionPromptText('child_verify').head
+  const child = sessionPromptText('child_prover').head
   assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

@@ -63,7 +63,7 @@ function harness(t: TestContext) {
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(dir),
     ledger: { sourceRoutes: new SourceRouteSink() },
   })

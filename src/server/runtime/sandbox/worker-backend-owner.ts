@@ -1,10 +1,11 @@
 /**
  * Worker container owner-PID liveness (H-31), split from the `worker-backend.ts` host-policy facade: PID-namespace
- * and `/proc/<pid>/stat` start-tick probes plus the namespace-safe owner liveness verdict (`OwnerLiveness`) the stale
+ * and process start-time probes plus the namespace-safe owner liveness verdict (`OwnerLiveness`) the stale
  * container reaper applies to `kovo.owner_pid*` labels, and the cached worker image identity (`docker image inspect`).
  * The facade re-exports the public probes unchanged, and the lab `ContainerSupervisor` reuses the same probes (one
  * definition).
  */
+import { execFileSync } from 'node:child_process'
 import { readFileSync, readlinkSync } from 'node:fs'
 import { assertNever } from '../../run-status.ts'
 import { runEngineArgvSyncAs } from '../lab/container-engine-runner.ts'
@@ -19,8 +20,33 @@ export function currentPidNamespace(): string | null {
   }
 }
 
-/** Read process start ticks (field 22 of `/proc/<pid>/stat`), or `null` when unavailable. */
+/** `ps -o lstart=` in the C locale: `Thu Dec 31 09:05:07 2026` (the day is padded with a space). */
+// @syntactic-regex: lexer fixed `ps` date format — reads the day, month, time and year of a process start
+const PS_LSTART = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d\d:\d\d:\d\d) (\d{4})$/
+
+/** macOS has no `/proc`: `ps` tells the start in whole seconds. `null` when the process is gone or `ps` fails. */
+function readPsStartSeconds(pid: number): string | null {
+  try {
+    const text = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C', TZ: 'UTC' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const m = PS_LSTART.exec(text.trim())
+    const ms = m ? Date.parse(`${m[2]} ${m[1]} ${m[4]} ${m[3]} UTC`) : Number.NaN
+    return Number.isFinite(ms) ? String(ms / 1000) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * When a process started, as digits, or `null` when unavailable: start ticks (field 22 of `/proc/<pid>/stat`), on macOS
+ * seconds since the epoch. `scripts/lib/docker-owner-sweep.mts` compares it with `pidStartTime` of `file-lock.mts`, so
+ * both print the same text; neither can import the other (product code takes nothing from `scripts/`).
+ */
 export function readProcStartTicks(pid: number | 'self' = 'self'): string | null {
+  if (process.platform === 'darwin') return readPsStartSeconds(pid === 'self' ? process.pid : pid)
   try {
     const raw = readFileSync(`/proc/${pid}/stat`, 'utf8')
     const closeParen = raw.lastIndexOf(')')
@@ -61,8 +87,8 @@ export function isOwnerPidAlive(pid: number): boolean {
 
 /**
  * Namespace-safe owner liveness verdict (H-31) for a `kovo.owner_pid*`-labelled worker container:
- * - `dead`: provably dead in the **same** PID namespace (`ESRCH`, or a recycled PID whose `/proc/<pid>/stat` start
- *   time changed).
+ * - `dead`: provably dead in the **same** PID namespace (`ESRCH`, or a recycled PID whose start time
+ *   changed).
  * - `alive`: alive in the **same** PID namespace.
  * - `foreign_ns`: the owner lives in a **foreign** PID namespace (e.g. host CLI vs DooD container), or its namespace
  *   label is missing while ours is known, so local `kill(pid, 0)` proves nothing either way; callers apply the

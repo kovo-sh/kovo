@@ -10,6 +10,10 @@
  * Every conversation opens with three messages: `messages[0]` the role's system prompt, `messages[1]` the shared head
  * (`worker-prelude.ts`: byte-identical for every child of the run) and `messages[2]` this worker's own assignment.
  *
+ * A prover forked from an auditor (`worker-context-fork.ts`) opens on that auditor's frozen messages instead, plus the one
+ * handoff message; its own transcript starts at the handoff. A rollover leaves the inherited history behind: the fresh
+ * conversation opens on the prover's own system prompt like any other.
+ *
  * Overflow estimate: the last provider-reported `inputTokens + outputTokens` (the assistant turn, its tool calls and
  * reasoning are already in `outputTokens`) plus the bytes of user / tool turns appended since, at the one registered
  * `LLM_CHARS_PER_TOKEN` ratio.
@@ -34,10 +38,16 @@ import type { WorkerScratch } from './run-artifacts.ts'
 import { observedSurfaceLines, publishObservedSurface } from './shared-plane-surface.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
-import { renderSwarmBoardEvent } from './swarm-board.ts'
+import { renderSwarmBoardEvent, type SwarmBoardEvent } from './swarm-board.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
-import type { SwarmLlmMessage, SwarmLlmResponse } from './swarm-llm-types.ts'
 import {
+  endsOnAnsweredBatch,
+  type AuditorContextSnapshot,
+  type ForkedContext,
+} from './worker-context-fork.ts'
+import type { SwarmLlmMessage, SwarmLlmRequest, SwarmLlmResponse } from './swarm-llm-types.ts'
+import {
+  forkedProverRules,
   SESSION_OPENING_TAIL,
   sessionKindOf,
   type SwarmSessionKind,
@@ -175,8 +185,20 @@ export class WorkerSession {
   /** Recipe cards of the CURRENT conversation: a reset starts a fresh set (the old recipes left context). */
   private cards = new KovoRunRecipeCards(this.rejectRepeats)
 
+  /** The auditor conversation it opened on (`null`: its own opening). */
+  private readonly fork: ForkedContext | null
+  /** {@link forkedProverRules}, rendered once: they are run-constant. */
+  private proverRules: string | null = null
+
   constructor(d: WorkerSessionDeps) {
     this.d = d
+    const context = role.workerContextOf(d.o.role)
+    this.fork = context.kind === 'forked' ? context.fork : null
+  }
+
+  /** Still in the conversation it inherited (a rollover left it behind). */
+  get isForked(): boolean {
+    return this.fork !== null && this.resets === 0
   }
 
   /** Checkpoint resets so far (each started a new conversation). */
@@ -206,6 +228,37 @@ export class WorkerSession {
     return this.resets === 0 ? workerId : `${workerId}.r${this.resets}`
   }
 
+  /** The conversation the next request extends, and the one it was forked from. */
+  conversation(): NonNullable<SwarmLlmRequest['conversation']> {
+    const own = { id: this.conversationId(), turn: this.turnsInSession }
+    return this.fork !== null && this.isForked
+      ? { ...own, forkedFrom: this.fork.snapshot.conversationId }
+      : own
+  }
+
+  /**
+   * An auditor's conversation is handed to the provers that will fork it (a no-op for any other session). A history whose
+   * last tool batch is not wholly answered is never published: the one before it stands.
+   */
+  publishContext(): void {
+    const { o } = this.d
+    const context = role.workerContextOf(o.role)
+    if (context.kind !== 'publishes' || !endsOnAnsweredBatch(this.messages)) return
+    this.proverRules ??= forkedProverRules(o.rt)
+    const snapshot: AuditorContextSnapshot = {
+      workerId: o.workerId,
+      conversationId: this.conversationId(),
+      messages: Object.freeze([...this.messages]),
+      seenSeq: this.seenSeq,
+      boardHead: o.board.head,
+      lastUsageTokens: this.estimatedTokens(),
+      contextWindow: o.contextWindow,
+      proverRules: this.proverRules,
+    }
+    context.publish(Object.freeze(snapshot))
+    this.d.counter('context.published')
+  }
+
   /** Fold one served turn: its provider-reported `inputTokens + outputTokens` re-bases the overflow estimate. */
   noteResponse(res: Pick<SwarmLlmResponse, 'usage'>): void {
     this.turnsInSession += 1
@@ -227,14 +280,27 @@ export class WorkerSession {
 
   /** Open the worker's first conversation. */
   open(): Promise<void> {
-    return this.start(null)
+    return this.fork === null ? this.start(null) : this.startForked(this.fork)
+  }
+
+  private async startForked({ snapshot, handoff }: ForkedContext): Promise<void> {
+    const { workerId, conversationId, messages } = snapshot
+    this.messages = [...messages]
+    this.lastUsageTokens = snapshot.lastUsageTokens
+    this.seenSeq = snapshot.seenSeq
+    this.d.counter('context.forked')
+    const forkedFrom = { workerId, conversationId, messageCount: messages.length }
+    await this.append({ role: 'user', content: handoff }, { metadata: { forkedFrom } })
+  }
+
+  private estimatedTokens(): number {
+    return this.lastUsageTokens + Math.ceil(this.pendingBytes / LLM_CHARS_PER_TOKEN)
   }
 
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
   async checkpointIfOverflowing(): Promise<void> {
     const window = this.d.o.contextWindow
-    const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / LLM_CHARS_PER_TOKEN)
-    if (estimate < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
+    if (this.estimatedTokens() < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
     await this.checkpointAndReset('context_overflow')
   }
 
@@ -287,7 +353,12 @@ export class WorkerSession {
       closing,
     })
     // Own events (notes, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
-    const own = board.readDeltaSince(0).events.filter(e => e.workerId === workerId)
+    // A fork leaves its auditor's conversation behind, so the leads it was opened on are listed with them.
+    const parentId = this.fork?.snapshot.workerId
+    const isLead = (e: SwarmBoardEvent) => e.kind === 'note' && e.audience === 'lead'
+    const own = board
+      .readDeltaSince(0)
+      .events.filter(e => e.workerId === workerId || (e.workerId === parentId && isLead(e)))
     await writeFile(ledger, renderCheckpointLedger(state, own.map(renderSwarmBoardEvent)), {
       flag: 'wx',
     })

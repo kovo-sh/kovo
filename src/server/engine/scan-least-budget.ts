@@ -21,7 +21,7 @@ import { maxCallCostUsd } from '../runtime/llm/provider-core-options.ts'
 import { estimatedRequestBytes } from '../runtime/llm/provider-core-stream.ts'
 import type { LeastBudget } from '../../shared/scan-budget.ts'
 import { renderRootBrief } from './coding-swarm/coordinator-prompts.ts'
-import { CODING_SWARM_TOOLS } from './coding-swarm/tool-surface.ts'
+import { CODING_SWARM_CHILD_TOOLS } from './coding-swarm/tool-surface.ts'
 import { ROOT_SESSION_TOOLS } from './coding-swarm/root-session.ts'
 import { SESSION_STATIC_HEAD } from './coding-swarm/swarm-prompt-doctrine.ts'
 
@@ -41,7 +41,7 @@ const rootRequestBytes = (): number => {
 }
 
 const workerRequestBytes = (): number =>
-  estimatedRequestBytes([SESSION_STATIC_HEAD.child_verify, CODING_SWARM_TOOLS])
+  estimatedRequestBytes([SESSION_STATIC_HEAD.child_prover, CODING_SWARM_CHILD_TOOLS])
 
 export interface LeastBudgetFacts {
   /** The first profile of the pool the scan runs on. */

@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import type { TerminalDisposition } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
 import { FINISH_SCAN_PI_TOOL } from '../../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { END_TASK_TOOL } from '../../../src/server/engine/coding-swarm/tool-surface.ts'
 import type { TurnTape } from './choice-tape.ts'
 import { resolvePlaceholders } from './placeholders.ts'
 import { synthesizeArgsFromSchema } from './schema-synth.ts'
@@ -35,8 +36,12 @@ import {
 
 /** Protocol-level settle tool (the investigator loop's terminal action). */
 export const SETTLE_TOOL = 'complete'
-/** Every product terminal tool, in settle preference order: investigator `complete`, coding-swarm `finish_scan`. */
-const SETTLE_TOOLS: readonly string[] = [SETTLE_TOOL, FINISH_SCAN_PI_TOOL.name]
+/** Every product terminal tool, in settle preference order: `complete`, the Root's `finish_scan`, a sub-worker's `end_task`. */
+const SETTLE_TOOLS: readonly string[] = [
+  SETTLE_TOOL,
+  FINISH_SCAN_PI_TOOL.name,
+  END_TASK_TOOL.function.name,
+]
 const isSettleTool = (name: string): boolean => SETTLE_TOOLS.includes(name)
 
 /** Shared cross-session state the server owns and policies may read. */

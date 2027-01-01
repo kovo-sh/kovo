@@ -294,7 +294,7 @@ describe('deleted prompt boilerplate stays deleted', () => {
       brief,
       renderSharedPlaneReadme(),
       ...Object.values(SESSION_OPENING_TAIL),
-      ...(['root', 'child_verify'] as const).map(k => prompt(k, true)),
+      ...(['root', 'child_prover'] as const).map(k => prompt(k, true)),
     ]
     for (const text of texts) {
       assert.doesNotMatch(text, /--prove <oracle>|bare `kovo-run --prove`/)

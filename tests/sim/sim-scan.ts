@@ -243,15 +243,13 @@ export const proveTenancy = (script: string): PlannedSynthReply =>
     script,
   })
 
-/** The default worker: one proof of its collection, then a closing report. */
+/** The default worker: one proof of its collection, then `end_task` with its report. */
 export const proveThenReport = (turn: number, collection: string): PlannedSynthReply =>
   turn === 0 ? proveTenancy(tenancyScriptOf(collection)) : REPORT
 
-export const REPORT: PlannedSynthReply = {
-  kind: 'text',
-  label: 'report',
-  text: 'proof round settled',
-}
+export const REPORT: PlannedSynthReply = toolCall('report', 'end_task', {
+  summary: 'proof round settled',
+})
 
 /** `w<N>` of the worker that sent `view`. */
 export const workerNumberOf = (view: SynthRequestView): number =>

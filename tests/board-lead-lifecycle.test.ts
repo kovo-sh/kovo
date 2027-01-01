@@ -17,7 +17,7 @@ import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-lead
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -111,7 +111,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         board,
         workerId,
         area: 'src',
-        role: { kind: 'subworker', brief: 'verify leads' },
+        role: { kind: 'subworker', duty: 'prover', brief: 'verify leads' },
         ledger: { sourceRoutes },
         plane: hostPlane,
       })
@@ -121,7 +121,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   /** One model `bash` call of `workerId` through the real dispatcher; `relayed` holds the lines handed to the shell. */
   const relayed: string[] = []
   const bash = (workerId: string, command: string) => {
-    const handlers: CodingSwarmToolHandlers = {
+    const handlers: CodingSwarmSessionHandlers = {
       kovoRun: () => assert.fail('no kovo-run expected'),
       kovoGraph: () => assert.fail('no kovo-graph expected'),
       kovoBoard: argv => run(workerId, ...argv),
@@ -129,6 +129,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         relayed.push(line)
         return { exitCode: 0, text: 'relayed' }
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => {},
     }
     const args = JSON.stringify({ command })
@@ -635,7 +636,7 @@ describe('openSnapshot', () => {
     at('src', 'csrf')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
-      return [s.openLeadCount, s.opened.map(l => l.seq)]
+      return [s.openLeadCount, s.opened.map(r => r.lead.seq)]
     }
     assert.deepEqual(shown(0, 0), [2, [1, 2]])
     assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')

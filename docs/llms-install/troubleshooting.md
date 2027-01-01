@@ -40,9 +40,10 @@ on waiting. Do not go back or stop Kovo then, unless the user asks for it.
 If an update does not work, its error says whether the version before can still open Kovo's database; when it cannot,
 `remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
 database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
-user, and only after a yes run its `remediation[].command`. Then run the commands it returns, which install and start the version before.
+user, and only after a yes run its last `remediation[].command`. Then run the commands it returns, which install and start the version before.
 That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
-relay what `message` says about it. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it,
+relay what `message` says about it. When `kovo lab boot` commands come first in that `remediation[]`, advise the user to settle those labs
+first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it,
 after a question to the user. `message` also has the command that removes the newer database: run it only when the user asks for that.
 On Windows it may name files of the user's own containers that stay in Kovo's sandbox until the next update; relay that too.
 
@@ -469,9 +470,9 @@ dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
 (gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce; the findings
 Kovo saw live and judged, but did not prove, have a part of their own), `findings.json` (`level` tells the two apart),
-`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the full evidence stays in the
-dashboard. To (re)write any run, use `kovo runs export <run-id> --json` (its `data.export.report` is the path); add
-`--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
+`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted, and the source lines of a finding
+are named, not quoted; the full evidence stays in the dashboard. To (re)write any run, use `kovo runs export <run-id> --json`
+(its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
 
 ## Uninstall details
 

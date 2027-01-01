@@ -321,7 +321,10 @@ describe('the open_work segment', () => {
 
 describe('the sealed-effect reject hint', () => {
   it('closes this operation only and names its unproved sibling methods', () => {
-    const hint = plainRejectHintOf({ kind: 'policy_effect_sealed', effect: 'disclosure' })
+    const hint = plainRejectHintOf({
+      ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
+      sealedClaims: ['tenancy_canary'],
+    })
     assert.match(
       hint?.diagnosis ?? '',
       /Do not prove this operation again: move on to other unproved operations \(including unproved sibling methods on this item path\)\.$/,

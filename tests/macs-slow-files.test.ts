@@ -1,19 +1,28 @@
 /**
  * Tests-only machines take the slow test files of a merge gate (tests-only-work.mts, gate-shard-balance.mts
- * `leftForMachines`): on a fake clock (helpers/fake-clock-gate.ts), then in a real gate over a scripted ssh
+ * `besideMachines`): on a fake clock (helpers/fake-clock-gate.ts), then in a real gate over a scripted ssh
  * (helpers/mac-gate-rig.ts).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
+import { openGateBatchSource } from '../scripts/lib/fast-test-file-stream.mts'
+import {
+  batchHoldPath,
+  createBatchDispatch,
+  deliverGateBatch,
+  gateBatchInbox,
+  LOCAL_SHARD_HOST,
+} from '../scripts/lib/gate-batch-dispatch.mts'
 import {
   fewestShards,
   type HeldMachines,
   planDynamicShards,
   predictedWallMs,
 } from '../scripts/lib/gate-shard-balance.mts'
-import { paysNow } from '../scripts/lib/tests-only-work.mts'
+import { judgeQueue, type PoolTurn, type QueueNow } from '../scripts/lib/tests-only-work.mts'
 import { type FakeGate, fakeClockGate } from './helpers/fake-clock-gate.ts'
 import { type GateNodeScript, macGateRig } from './helpers/mac-gate-rig.ts'
 import {
@@ -41,8 +50,19 @@ describe('the longest work that pays', () => {
       async () => true,
     )
   const take = (d: ReturnType<typeof queue>, may = (_: string) => true, held: string[] = []) => {
-    const now = { queued: d.pending(), pool: [4, 4], own: 4, others: [], msOf }
-    return d.takeLongest(may, paysNow(now, held), msOf)
+    return takeBeside(d, 2, may, held)
+  }
+  const takeBeside = (
+    d: ReturnType<typeof queue>,
+    shards: number,
+    may: (f: string) => boolean,
+    held: string[],
+  ) => {
+    const me = { slots: 4, heldMs: Math.max(0, ...held.map(msOf)) }
+    const pool = Array.from({ length: shards }, () => ({ slots: 4, clockMs: 0 }))
+    const shared = { queued: d.pending(), pool, machines: [me], may, msOf, leaveUntilMs: null }
+    const now = judgeQueue(shared)
+    return d.takeLongest(may, files => now.pays(me, files), msOf)
   }
 
   test('early in the gate: the longest file, wherever it is queued', () => {
@@ -73,12 +93,60 @@ describe('the longest work that pays', () => {
   })
 
   test('no pool shard pulls: nothing', () => {
-    const d = queue(1200)
-    const now = { queued: d.pending(), pool: [], own: 4, others: [], msOf }
     assert.equal(
-      d.takeLongest(() => true, paysNow(now, []), msOf),
+      takeBeside(queue(1200), 0, () => true, []),
       null,
     )
+  })
+})
+
+describe('what a pool shard gets beside machines', () => {
+  const files = Array.from({ length: 400 }, (_, i) => `tests/p${i}.test.ts`)
+  const [BARRED = '', ...REST] = files
+  /** 400 files of one second; a pool shard of 4 slots at the start of a gate that would take 100 s alone. */
+  const at = (over: Partial<QueueNow> = {}): QueueNow => ({
+    queued: [REST, [BARRED]],
+    pool: [{ slots: 4, clockMs: 0 }],
+    machines: [{ slots: 8, heldMs: 0 }],
+    may: f => f !== BARRED,
+    msOf: () => 1000,
+    leaveUntilMs: 100_000,
+    ...over,
+  })
+  const turn = (over: Partial<QueueNow> = {}) => judgeQueue(at(over)).poolTurn()
+  const left = { queued: [REST] }
+
+  test('what the machines may not run comes first, then it waits', () => {
+    assert.deepEqual(turn(), { kind: 'these', files: [BARRED] })
+    assert.deepEqual(turn(left), { kind: 'wait' })
+  })
+
+  test('no machine takes work, or the gate was not planned beside any: the next batch', () => {
+    assert.deepEqual(turn({ machines: [] }), { kind: 'next' })
+    assert.deepEqual(turn({ leaveUntilMs: null }), { kind: 'next' })
+  })
+
+  test('too few machines for the rest: it takes its part, what they may not run first', () => {
+    const few = { machines: [{ slots: 3, heldMs: 0 }] }
+    assert.deepEqual(turn(few), { kind: 'these', files: [BARRED] })
+    assert.deepEqual(turn({ ...few, ...left }), { kind: 'next' })
+    assert.deepEqual(turn({ leaveUntilMs: 0 }), { kind: 'these', files: [BARRED] })
+    assert.deepEqual(turn({ leaveUntilMs: 0, ...left }), { kind: 'next' })
+  })
+
+  test('the time it waited counts: a machine that hangs does not hold it for ever', () => {
+    const waited = (clockMs: number) => turn({ ...left, pool: [{ slots: 4, clockMs }] })
+    assert.deepEqual(waited(40_000), { kind: 'wait' })
+    assert.deepEqual(waited(60_000), { kind: 'next' })
+  })
+
+  test('near the end it takes what every machine declines', () => {
+    const last = REST.slice(0, 8)
+    assert.deepEqual(turn({ queued: [last] }), { kind: 'next' })
+    // The rest takes 50 s on the machine: no file of 30 s can run twice in that time.
+    const [LONG = ''] = REST
+    const msOf = (f: string) => (f === LONG ? 30_000 : 1000)
+    assert.deepEqual(turn({ ...left, msOf }), { kind: 'these', files: [LONG] })
   })
 })
 
@@ -145,6 +213,155 @@ describe('a gate on a fake clock', () => {
   })
 })
 
+describe('pool shards leave the machines what these may run', () => {
+  /** 2000 files; every tenth needs a pool node. */
+  const seconds = new Map(
+    Array.from({ length: 2000 }, (_, i): [string, number] => [
+      `tests/v${i}.test.ts`,
+      i < 30 ? 10 + (i % 15) : 1 + (i % 5) / 2,
+    ]),
+  )
+  const may = (f: string) => !/0\.test\.ts$/.test(f)
+  const planned = [12, 12, 12, 12]
+  const timings = new Map([...seconds].map(([f, s]) => [f, s * 1000]))
+  const work = { files: [...seconds.keys()], timings, poolMs: 0 }
+  const alone = fakeClockGate({ seconds, pool: planned, machines: [], may }).seconds
+  const gate = (n: number, o: Partial<FakeGate> = {}) => {
+    const machines = Array.from({ length: n }, () => 9)
+    const shards = fewestShards(work, planned, { capacities: machines, may })
+    const pool = planned.slice(0, shards)
+    const g = fakeClockGate({ seconds, pool, planned, machines, may, ...o })
+    assert.deepEqual(
+      [...g.onPool, ...g.onMachines].sort(),
+      [...seconds.keys()].sort(),
+      'every file once',
+    )
+    assert.equal(g.queued, 0)
+    return { ...g, shards, theirs: g.onPool.filter(may) }
+  }
+  const allowed = sum([...seconds.keys()].filter(may), seconds)
+
+  test('seven machines: the pool shard runs what they may not, and what they decline at the end', () => {
+    const g = gate(7)
+    assert.equal(g.shards, 1)
+    assert.ok(g.plan.heads.every(h => h.files.every(f => !may(f))))
+    // A pool shard may take a declined file only in the last part of the gate: two runs of the longest file there.
+    assert.ok(sum(g.theirs, seconds) < 2 * 24 * 12, `${sum(g.theirs, seconds)}`)
+    assert.ok(sum(g.theirs, seconds) < allowed / 10)
+    assert.ok(g.seconds <= alone * 1.05, `${g.seconds} > ${alone}`)
+  })
+
+  test('one machine: the pool shards share the queue, and the gate is no longer than without it', () => {
+    const g = gate(1)
+    assert.ok(sum(g.theirs, seconds) > allowed / 2)
+    assert.ok(g.seconds <= alone * 1.05, `${g.seconds} > ${alone}`)
+    const held = { capacities: [9], may }
+    assert.ok(
+      predictedWallMs(work, planned.slice(0, g.shards), held) <=
+        predictedWallMs(work, planned, null),
+    )
+  })
+
+  test('all machines lost half-way: the pool shard takes the rest at once', () => {
+    const lostAt = 25
+    const g = gate(7, { lostAt })
+    assert.deepEqual(g.onMachines, [])
+    // From then on its 12 slots never idle, but for the last files.
+    const all = sum(g.onPool, seconds)
+    assert.ok(g.seconds <= lostAt + all / 12 + 24, `${g.seconds}`)
+  })
+
+  test('a file left open late runs again on the pool', () => {
+    const late = (f: string) => f === 'tests/v1999.test.ts'
+    const g = gate(7, { leavesOpen: late })
+    assert.ok(g.onPool.some(late))
+    assert.ok(!g.onMachines.some(late))
+  })
+
+  test('the machines hang: the pool shard waits no longer than the gate would have taken alone', () => {
+    const g = gate(7, { hangAt: 20 })
+    assert.ok(g.onMachines.length < seconds.size / 2)
+    assert.ok(g.seconds <= alone + sum([...seconds.keys()], seconds) / 12 + 24, `${g.seconds}`)
+  })
+})
+
+describe('a pool shard that waits', () => {
+  const rig = (t: TestContext, batches: string[][]) => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-gate-wait-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const shard = { token: 'w-1', logPath: join(dir, 'log'), host: LOCAL_SHARD_HOST }
+    const inbox = join(dir, '.kovo/gate-batches/w-1')
+    mkdirSync(inbox, { recursive: true })
+    const d = createBatchDispatch([shard], batches, deliverGateBatch)
+    const want = (n: number) =>
+      appendFileSync(shard.logPath, `[gate-batch] WANT w-1 ${n} ${inbox}\n`)
+    const got = (n: number) => {
+      const path = join(inbox, String(n))
+      return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : null
+    }
+    return { d, want, got, inbox }
+  }
+  const [A, B, C] = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'] as const
+
+  test('it is told to wait once, gets files when the rule has some, and END once the queue is empty', async t => {
+    const { d, want, got, inbox } = rig(t, [[A, B], [C]])
+    let turn: PoolTurn = { kind: 'wait' }
+    d.handOutBy(() => turn)
+    want(1)
+    await d.poll()
+    await d.poll()
+    assert.equal(got(1), null)
+    assert.ok(existsSync(batchHoldPath(join(inbox, '1'))))
+    assert.ok(d.withheld() && !d.ledgers[0]?.ended)
+    assert.equal(d.attach({ token: 'w-2', logPath: '', host: '' }), null, 'nobody else joins')
+    turn = { kind: 'these', files: [B] }
+    await d.poll()
+    assert.deepEqual(got(1), [B])
+    assert.deepEqual(d.pending(), [[A], [C]])
+    assert.equal(d.sideBatches(), 1, 'a batch in two parts is one batch more')
+    assert.ok(d.waitedMs(0) > 0)
+
+    turn = { kind: 'wait' }
+    want(2)
+    await d.poll()
+    d.takeLongest(
+      () => true,
+      () => true,
+      () => 1,
+    )
+    d.takeLongest(
+      () => true,
+      () => true,
+      () => 1,
+    )
+    await d.poll()
+    assert.deepEqual(got(2), ['END'])
+    assert.ok(d.ledgers[0]?.ended)
+    assert.deepEqual(
+      d.ledgers[0]?.deliveries.map(x => x.n),
+      [1, 2],
+    )
+  })
+
+  test('its wait has no time limit while the coordinator holds the batch', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-gate-hold-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const source = await openGateBatchSource({
+      ...{ token: 'w-1', head: [], headFiles: 0, root, env: {}, waitMs: 1 },
+      plan: files => files.map(f => ({ files: [f], expectedMs: 1, affected: false })),
+      write: () => {},
+      hostSlots: () => null,
+    })
+    const inbox = gateBatchInbox(root, 'w-1')
+    const shard = { token: 'w-1', logPath: '', host: LOCAL_SHARD_HOST }
+    assert.ok(await deliverGateBatch(shard, inbox, 1, []))
+    const next = source.next()
+    await new Promise(res => setTimeout(res, 120)) // two looks of the shard, far beyond its limit
+    assert.ok(await deliverGateBatch(shard, inbox, 1, [A]))
+    assert.deepEqual((await next)?.units[0]?.files, [A])
+  })
+})
+
 describe('fewer pool shards beside machines', () => {
   const seed = new URL('../scripts/fast-test-timings.json', import.meta.url)
   const { files: recorded } = JSON.parse(readFileSync(seed, 'utf8')) as {
@@ -173,7 +390,7 @@ describe('fewer pool shards beside machines', () => {
       const left = pool.slice(0, fewest)
       const wall = predictedWallMs(work, left, held(n))
       const machines = held(n).capacities
-      const g = fakeClockGate({ seconds, pool: left, machines, may, backAfter: 40 })
+      const g = fakeClockGate({ seconds, pool: left, planned: pool, machines, may, backAfter: 40 })
       t.diagnostic(
         `machines=${n} shards=${fewest} predicted_s=${Math.round(wall / 1000)} replayed_s=${Math.round(g.seconds)}`,
       )
@@ -247,7 +464,13 @@ describe('one more machine never asks for more pool shards', () => {
         const wall = predictedWallMs(work, pool.slice(0, 1), beside)
         const seconds = new Map([...work.timings].map(([f, ms]) => [f, ms / 1000]))
         const machines = beside.capacities
-        const g = fakeClockGate({ seconds, pool: pool.slice(0, shards), machines, may })
+        const g = fakeClockGate({
+          seconds,
+          pool: pool.slice(0, shards),
+          planned: pool,
+          machines,
+          may,
+        })
         t.diagnostic(
           `machines=${n} shards=${shards} one_shard_s=${(wall / 1000).toFixed(1)} replayed_s=${g.seconds.toFixed(1)}`,
         )
@@ -324,8 +547,10 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
   const run = async (
     rig: ReturnType<typeof macGateRig>,
     script: Readonly<Record<string, NodeScript | GateNodeScript>> = {},
+    times: Readonly<Record<string, number>> = seconds,
   ) => {
-    const g = await rig.gate(script, { heads: [], batches: [files], ownPlan: true, seconds })
+    const plan = { heads: [], batches: [files], ownPlan: true, seconds: times }
+    const g = await rig.gate(script, plan)
     assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
     assert.ok(g.planned)
     const runs = [...g.log.matchAll(/^MAC_PROVEN node=\S+ files=(\S+)$/gm)]
@@ -360,6 +585,29 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
       g.plan.leased.filter(n => n.startsWith(MAC)),
       [MAC, 'rig-mac-2'],
     )
+  })
+
+  const holds = (g: { runs: readonly { kind: string; node: string }[] }) =>
+    g.runs.filter(r => r.kind === 'batch' && !r.node.startsWith(MAC))
+  /** More cores than the pool has, and every file is short: the pool shard leaves all of them to these. */
+  const THREE = { moreMacs: ['rig-mac-2', 'rig-mac-3'] }
+  const short = Object.fromEntries(files.map(f => [f, 1]))
+
+  test('the pool shard asks at once: it waits, and the machines run the queue', async t => {
+    const g = await run(rigOf(t, THREE), {}, short)
+    t.diagnostic(`pool=${g.pool.length} heads=${g.heads.length} batches=${holds(g).length}`)
+    assert.equal(g.heads.length, 1, 'a shard needs a head, and these may run everything')
+    assert.ok(g.macs.length > g.pool.length)
+  })
+
+  test('the machines die while the pool shard waits: it runs everything, once', async t => {
+    const die = { die: true }
+    const all = { [MAC]: die, 'rig-mac-2': die, 'rig-mac-3': die }
+    const g = await run(rigOf(t, THREE), all, short)
+    assert.equal(g.heads.length, 1)
+    assert.deepEqual(g.macs, [])
+    assert.ok(holds(g).length > 0, 'it got batches after its wait')
+    assert.doesNotMatch(g.log, /SHARD_GATE_OPEN_FILES/, 'the shard that waited took them')
   })
 
   test('all of them are lost in the middle: the one pool shard left runs everything', async t => {

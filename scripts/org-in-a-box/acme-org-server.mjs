@@ -31,7 +31,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { GITHUB_ORG, MODERN_SAAS_TWINS } from './seed-acme-repos.mjs'
 import {
-  codingSwarmRootTurn, convKeyOf, nextTurnIndex, recordCodingSwarmVerdicts, shellProgramOf, swarmSessionKindOf,
+  codingSwarmChildEnd, codingSwarmRootTurn, convKeyOf, nextTurnIndex, recordCodingSwarmVerdicts, shellProgramOf, swarmSessionKindOf,
 } from './mock-swarm-scripts.mjs'
 import { writeChatSse, writeResponsesSse } from './mock-llm-sse.mts'
 
@@ -606,10 +606,10 @@ export function routeModelRequest(req, state, port = ORG_PORT) {
   if (req.tools.has('kovo_connection')) { state.byKind.connection += 1; return { kind: 'connection', text: '', calls: [{ name: 'kovo_connection', arguments: { status: 'ready' } }] } }
   const session = swarmSessionKindOf(req.system)
   if (session !== null) {
-    // Production coding swarm: the Root session leads the scripted sweep; a spawned child finishes with a text-only summary.
+    // Production coding swarm: the Root session leads the scripted sweep; a spawned child finishes with end_task.
     state.byKind.swarm += 1
     const conv = convKeyOf(req), turn = nextTurnIndex(req)
-    if (session !== 'root') return { kind: 'swarm', session, conv, turn, text: 'Nothing further in this area.', calls: [] }
+    if (session !== 'root') return { kind: 'swarm', session, conv, turn, text: '', calls: [codingSwarmChildEnd()] }
     if (turn === 0) state.leadConv ??= conv
     recordCodingSwarmVerdicts(req, state)
     const reply = codingSwarmRootTurn(req, turn, state, { portal: originOf('portal', port), upload: originOf('upload', port) })

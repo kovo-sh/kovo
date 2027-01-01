@@ -126,7 +126,7 @@ function run(t: TestContext) {
       batchId: 'e1',
       reports: settled.map(id => ({ ...facts(id), status: 'finished', summary: 'ok' })),
       workers: running.map(id => ({ ...facts(id), status: 'running' })),
-      ...{ openLeads: [], quietWorkers: [] },
+      ...{ openLeads: [], heldLeads: [], quietWorkers: [] },
     }
     root.bindWorkerEvents({
       peekEvents: () => batch,
@@ -344,12 +344,16 @@ describe('5. source routes', () => {
 })
 
 describe('6. what a sub-worker is told', () => {
-  it('is warned once that its next text-only reply ends it, with no count of leftover work', () => {
+  it('reports its end_task summary, else its latest narration, and is told no count of leftover work', () => {
+    const narrated = { text: 'reading on', toolCalls: [] }
     const shape = new WorkerTurnShape()
-    const notice = shape.endWarning() ?? assert.fail('the first text-only reply is warned')
-    assert.match(notice, /reply again to finish\.$/)
-    assert.doesNotMatch(notice, /open_work/)
-    assert.equal(shape.endWarning(), null, 'given once: the next text-only reply ends it')
+    shape.noteTurn(narrated)
+    assert.deepEqual(shape.textOnlyTurn(), { kind: 'reply' })
+    shape.noteTurn({ text: '', toolCalls: [{}] })
+    assert.equal(shape.exitSummary(), 'reading on')
+    shape.endTask('covered src/orders')
+    assert.equal(shape.exitSummary(), 'covered src/orders')
+    assert.equal(shape.lastWord, 'covered src/orders')
   })
 })
 

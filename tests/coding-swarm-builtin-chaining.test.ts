@@ -21,7 +21,7 @@ import {
   codingSwarmCallScheduling,
   dispatchCodingSwarmToolCall,
   shellTimeoutMsOf,
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   type CodingSwarmToolOutput,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 
@@ -116,9 +116,9 @@ describe('compound builtin command lines are relay calls', () => {
 })
 
 describe('relay dispatch and scheduling', () => {
-  function handlers(): { h: CodingSwarmToolHandlers; shells: unknown[][] } {
+  function handlers(): { h: CodingSwarmSessionHandlers; shells: unknown[][] } {
     const shells: unknown[][] = []
-    const h: CodingSwarmToolHandlers = {
+    const h: CodingSwarmSessionHandlers = {
       kovoRun: async argv => ({ exitCode: 0, text: `kovo-run ${argv.join(' ')}` }),
       kovoBoard: argv => ({ exitCode: 0, text: `kovo-board ${argv.join(' ')}` }),
       kovoGraph: argv => ({ exitCode: 0, text: `kovo-graph ${argv.join(' ')}` }),
@@ -126,6 +126,7 @@ describe('relay dispatch and scheduling', () => {
         shells.push([command, argv, stdin, hostBuiltins])
         return { exitCode: 0, text: 'shell ran' } satisfies CodingSwarmToolOutput
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => undefined,
     }
     return { h, shells }
@@ -179,7 +180,7 @@ describe('relay dispatch and scheduling', () => {
 describe('a relayed kovo-run (explore or inline kovo.probe) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
   async function timeoutClassOf(command: string): Promise<unknown> {
     let seen: unknown = 'not_relayed'
-    const h: CodingSwarmToolHandlers = {
+    const h: CodingSwarmSessionHandlers = {
       kovoRun: async () => ({ exitCode: 0, text: '' }),
       kovoBoard: () => ({ exitCode: 0, text: '' }),
       kovoGraph: () => ({ exitCode: 0, text: '' }),
@@ -187,6 +188,7 @@ describe('a relayed kovo-run (explore or inline kovo.probe) gets the registered 
         seen = timeout
         return { exitCode: 0, text: '' }
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => undefined,
     }
     await dispatchCodingSwarmToolCall(bashCall(command), h)

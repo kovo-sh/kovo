@@ -3,7 +3,8 @@
 // A coding agent's tool call times out after about two minutes, so `kovo setup --json` must never block on the user.
 // The PKCE loopback listener runs in a DETACHED child process (this file is its entry point) for up to 15 minutes.
 // The child owns the PKCE verifier and the key in memory only; it writes non-secret progress to
-// `<kovoHome>/run/openrouter-signin.json` (+ a pidfile). Setup reads that file on every run:
+// `<kovoHome>/run/openrouter-signin.json` (+ a pidfile), with which process it is (`process-identity.mjs`). Setup reads that file on
+// every run:
 //   waiting -> needs_human with the same live URL; saved -> the step is done; staged -> the key is kept; failure -> recorded durably
 //   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
 //   a fresh one, and the message says so.
@@ -23,7 +24,9 @@ import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
+import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
+import { mtimeOrNull } from './setup-lock.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
@@ -46,7 +49,8 @@ const LISTENER_START_MS = 10_000
  *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
- *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay}} ListenerState
+ *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay}
+ *   & import('./process-identity.mjs').ProcessMark} ListenerState
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
  *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
@@ -81,7 +85,10 @@ export function dropPendingKey(home, record) {
   if (record !== null && pendingKeyRecord(home) === record) rmSync(pendingKeyFile(home), { force: true })
 }
 
-/** True while `pid` names a live process (EPERM: alive but owned by someone else). */
+/**
+ * True while `pid` names a live process (EPERM: alive but owned by someone else): for a process this call started or has just told
+ * apart. Whether a recorded one still lives, `isSameProcess` says.
+ */
 export function isPidAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false
   try {
@@ -152,6 +159,14 @@ export function listenerFailure(state) {
   return ok ? { stage: state.stage, reason: state.reason, at: state.at } : null
 }
 
+/** The listener of `state` as `process-identity.mjs` takes it: one of an older Kovo left no mark, only when it wrote the file. */
+const listenerOf = (home, state) =>
+  /** @type {const} */ ([{ ...state, startedAt: state.expiresAt }, () => mtimeOrNull(signInStatePath(home)) ?? NaN])
+
+/** Can the link of `state` still be used: it has time left, and its very listener lives. */
+const isLinkOpen = (home, state, nowMs) =>
+  state.kind === 'waiting' && nowMs < state.expiresAt && isSameProcess(...listenerOf(home, state))
+
 /**
  * The background sign-in as it stands now: `waiting` only while its link can still be used. A listener writes how it ended and then
  * exits, so what a gone one left is read once more. One that is gone without a word (the computer slept or restarted) left a link
@@ -159,11 +174,10 @@ export function listenerFailure(state) {
  * @param {string} home @param {number} nowMs @returns {ListenerState | null}
  */
 export function signInNow(home, nowMs) {
-  const open = state => state.kind === 'waiting' && nowMs < state.expiresAt && isPidAlive(state.pid)
   const first = readSignInState(home)
-  if (first?.kind !== 'waiting' || open(first)) return first
+  if (first?.kind !== 'waiting' || isLinkOpen(home, first, nowMs)) return first
   const last = readSignInState(home)
-  if (last?.kind !== 'waiting' || open(last)) return last
+  if (last?.kind !== 'waiting' || isLinkOpen(home, last, nowMs)) return last
   const { pid, sink, way, expiresAt } = last
   const at = new Date(expiresAt).toISOString()
   return { kind: 'needs_human', pid, sink, way, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
@@ -183,13 +197,21 @@ export function recordListenerFailure(home, nowMs) {
 /** Real OS process port; tests inject a fake `{ kill, isAlive }`. */
 export const osProcessPort = { kill: (pid, sig) => process.kill(pid, sig), isAlive: isPidAlive }
 
-/** Stop a running listener and forget its progress, and a line for a typed key: another key or link takes its place, or none is wanted. */
+/**
+ * Stop a running listener and forget its progress, and a line for a typed key: another key or link takes its place, or none is wanted.
+ * @param {string} home @returns {boolean} whether a listener was stopped; a process that only has its number is left alone
+ */
 export function stopSignInListener(home, port = osProcessPort) {
   const state = readSignInState(home)
-  // Only an unexpired listener: after its lifetime the pid may belong to an unrelated process.
-  if (state?.kind === 'waiting' && Date.now() < state.expiresAt && port.isAlive(state.pid)) {
+  let isStopped = false
+  // One whose link has ended ends by itself.
+  if (
+    state?.kind === 'waiting' && Date.now() < state.expiresAt &&
+    isSurelySameProcess(...listenerOf(home, state), { ...HOST_PROCESSES, answers: port.isAlive })
+  ) {
     try {
       port.kill(state.pid)
+      isStopped = true
     } catch {
       // Already gone between the liveness check and the signal.
     }
@@ -198,6 +220,7 @@ export function stopSignInListener(home, port = osProcessPort) {
   rmSync(pidPath(home), { force: true })
   rmSync(codePath(home), { force: true })
   forgetKeyLine(home)
+  return isStopped
 }
 
 /**
@@ -285,7 +308,8 @@ export async function readStagedModel(ctx, home) {
  */
 export async function runSignInListener(ctx, config, pid = process.pid) {
   const { home, sink, way } = config
-  const publish = state => writeState(home, { pid, sink, way, ...state })
+  const mark = processMark(pid)
+  const publish = state => writeState(home, { pid, ...mark, sink, way, ...state })
   const at = () => new Date(ctx.now()).toISOString()
   /** @param {import('./openrouter-auth.mjs').ConnectNeedsHuman | import('./openrouter-auth.mjs').ConnectBlocked} r */
   const fail = r =>
@@ -400,7 +424,7 @@ export async function browserSignIn(ctx, home, options) {
         stopSignInListener(home)
         return { kind: 'staged' }
       case 'waiting':
-        if (!options.inChat && state.way === way && isPidAlive(state.pid) && ctx.now() < state.expiresAt)
+        if (!options.inChat && state.way === way && isLinkOpen(home, state, ctx.now()))
           return waitingResult(ctx, state, false)
         break
       case 'needs_human':

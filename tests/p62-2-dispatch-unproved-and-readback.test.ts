@@ -149,11 +149,3 @@ await kovo.probe(() => kovo.user('mia').fetch('${REPORT}'))`)
     assert.ok(!hint.includes(RECIPE), hint)
   })
 })
-
-test('the text-only end notice stays', () => {
-  const notice = new WorkerTurnShape().endWarning() ?? ''
-  assert.match(
-    notice,
-    /^\[host notice\] Text-only reply .* your next text-only reply ends this session\./,
-  )
-})

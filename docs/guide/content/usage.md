@@ -113,7 +113,7 @@ npx.cmd @kovo-sh/cli@latest setup
 ```
 :::
 
-If the new version does not work, run `kovo upgrade --back`. Kovo asks first, puts back the copy of its database from before the update, and shows the command that installs the version before. What you did in Kovo since the update is lost to the older version.
+If the new version does not work, run `kovo upgrade --back`. Kovo asks first, puts back the copy of its database from before the update, and shows the command that installs the version before. What you did in Kovo since the update is lost to the older version. If a lab would stay off after that, Kovo names it first, with the command that settles it.
 
 ### Remove Kovo {#remove}
 

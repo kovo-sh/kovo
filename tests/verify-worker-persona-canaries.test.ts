@@ -52,7 +52,7 @@ function seamWith(personas: ReturnType<typeof grantPersona>[]): V9Option7Executi
 
 function promptFor(
   personas: readonly SwarmFloorPersona[],
-  kind: SwarmSessionKind = 'child_verify',
+  kind: SwarmSessionKind = 'child_prover',
 ) {
   const counters = new Map<string, number>()
   const rt: WorkerPromptRuntime = {
@@ -111,7 +111,7 @@ describe('buildWorkerSystemPrompt: canary markers never reach the prompt', () =>
 
   test('the prompt is byte-identical with and without registered markers', () => {
     const bare = summaries.map(({ canaryMarkers: _m, ...rest }) => rest)
-    for (const kind of ['root', 'child_verify'] as const)
+    for (const kind of ['root', 'child_prover'] as const)
       assert.equal(promptFor(summaries, kind).prompt, promptFor(bare, kind).prompt, kind)
   })
 })

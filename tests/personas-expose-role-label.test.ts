@@ -144,7 +144,7 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => undefined },
       }
-      return buildWorkerSystemPrompt(rt, 'https://app.test', 'child_verify')
+      return buildWorkerSystemPrompt(rt, 'https://app.test', 'child_prover')
     }
     const plain = promptOf('member')
     assert.equal(promptOf(DISPOSABLE_LABEL), plain)

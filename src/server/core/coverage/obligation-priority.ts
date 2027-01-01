@@ -84,7 +84,7 @@ const VERSION_SEGMENT_RE = /^v\d+(?:[.\w-]*)$/i
  */
 const isObjectIdSegment = (s: string): boolean =>
   isPlaceholderSegment(s) ||
-  normalizeRouteTemplate(`/${s}`, { literalDigitBearingWords: true }) === '/:id'
+  isPlaceholderSegment(normalizeRouteTemplate(`/${s}`, { literalDigitBearingWords: true }).slice(1))
 
 function segmentsOf(pathTemplate: string): string[] {
   return pathOnly(pathTemplate)

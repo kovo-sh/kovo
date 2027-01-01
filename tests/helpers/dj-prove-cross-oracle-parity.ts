@@ -167,7 +167,7 @@ export interface RoundRow {
   readonly universal: readonly string[]
   /** Each settled candidate's oracle id, from the set settlement's per-candidate rejection line. */
   readonly settledCandidates: readonly string[]
-  /** Each settled candidate's own rejection reason, keyed by its oracle id. */
+  /** Each settled candidate's own rejection reason, keyed by its oracle id (`<oracle> (<mode>)` when judged in several). */
   readonly candidateReasons: Readonly<Record<string, string>>
 }
 
@@ -337,7 +337,8 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
     script: REPLAY_SCRIPT,
     args: replayArgs(fx, v),
   })
-  const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
+  // The whole line: a candidate judged in several modes is labelled `<oracle> (<mode>)`, so the list nests parentheses.
+  const rejected = /^universal candidates rejected \((.*)\)$/m.exec(out.hint ?? '')?.[1]
   const lines =
     rejected?.split('; ').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]) ?? []
   return {
@@ -345,7 +346,7 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
     confirmed: out.confirmed,
     reasonCode: out.reasonCode ?? '',
     universal: [...counters].sort(),
-    settledCandidates: lines.map(([oracle]) => oracle!),
+    settledCandidates: [...new Set(lines.map(([label]) => label!.split(' (')[0]!))],
     candidateReasons: Object.fromEntries(lines),
   }
 }

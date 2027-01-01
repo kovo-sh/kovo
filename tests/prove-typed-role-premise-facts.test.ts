@@ -19,7 +19,9 @@ import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const CODE = 'effect_policy_open'
 
-const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
+const gap = (
+  over: Partial<Omit<RolePremiseGapFacts, 'wireEffectSealed'>>,
+): RolePremiseGapFacts => ({
   kind: 'role_premise_gap',
   probeMethod: 'PATCH',
   probeIsReadOperation: false,

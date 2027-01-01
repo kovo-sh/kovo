@@ -358,7 +358,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
     assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
-    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [])
+    assert.deepEqual(boardLeadRows(board.leads.rows()), [])
     assert.deepEqual(counters, ['board.refused_write_registered'])
   })
 
@@ -381,7 +381,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       'the whole-target lead reaches the running sub-area verify worker',
     )
     assert.deepEqual(
-      boardLeadRows(board.readDeltaSince(0).events).map(l => l.targetArea),
+      boardLeadRows(board.leads.rows()).map(l => l.targetArea),
       [WHOLE_TARGET_LEASE_AREA],
     )
   })
@@ -442,6 +442,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3085,"child_verify":1951/)
+    assert.match(r.stdout, /"root":3238,"child_auditor":406,"child_prover":2072/)
   })
 })

@@ -346,7 +346,8 @@ describe('a shell that stays dead through its replacements', () => {
       (v, rootText) => {
         if (!isRoot(v)) {
           if (workerOf(v) === 'w1') return bashReply('doomed', 'ls src # doomed')
-          if (outputs(v).includes('CONFIRMED')) return textReply('done', 'area covered')
+          if (outputs(v).includes('CONFIRMED'))
+            return toolReply('done', 'end_task', { summary: 'area covered' })
           return retired
             ? proveReply('sibling-prove', 'GET /api/items/{id}')
             : bashReply('sibling', 'sleep 0.02; ls src')

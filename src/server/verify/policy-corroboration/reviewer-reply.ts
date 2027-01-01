@@ -49,6 +49,24 @@ export type AcquittalGrant =
       readonly decides: AcquittalClaimKind
     }
 
+/** Where the fact an undecided reviewer lacks would be found. */
+export const MISSING_FACT_KINDS = ['recorded_exchange', 'source_fact', 'unrecorded'] as const
+export type MissingFactKind = (typeof MISSING_FACT_KINDS)[number]
+
+/** The one fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks; `detail` is never blank. */
+export type MissingFact =
+  | {
+      /** Part of a recorded exchange: a body the broker cut, or one the reviewer could not settle. */
+      readonly kind: 'recorded_exchange'
+      /** Its name in the case file (`x<n>`, or `r<n>` for one left out); `null`: it named none. */
+      readonly exchangeId: string | null
+      readonly detail: string
+    }
+  /** Code, policy or configuration that `/repos` does not hold. */
+  | { readonly kind: 'source_fact'; readonly detail: string }
+  /** A runtime fact that no recorded exchange shows. */
+  | { readonly kind: 'unrecorded'; readonly detail: string }
+
 /**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
  * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
@@ -72,8 +90,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
    */
   readonly citedDefectClass?: string
   readonly label: DefenseAttorneyLabel
-  /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
-  readonly missingFact: string | null
+  /** What an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named nothing, or decided). */
+  readonly missingFact: MissingFact | null
   readonly citations: readonly RoledCitation[]
   /**
    * Committed document lines an acquittal says excuse this access (`[]`: it claims none). Never evidence of a restriction,
@@ -92,7 +110,7 @@ export type MalformedReplyReason =
   | 'primary_entity_not_a_name'
   | 'effect_data_class_not_offered'
   | 'label_not_offered'
-  | 'missing_fact_not_string'
+  | 'missing_fact_malformed'
   | 'citations_not_array'
   | 'citation_malformed'
   | 'policy_disclaimer_citations_malformed'

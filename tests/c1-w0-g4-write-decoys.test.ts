@@ -108,7 +108,12 @@ test('truth stub: an open reply claims no restriction; only a conviction carries
   const brief = { leadId: 'lead' } as AttorneyBrief
   const basisOf = async (item: (typeof BASE)[number]) => {
     const { argue } = truthStubAttorney(() => item)
-    const reply = await argue(brief, new AbortController().signal, async () => null)
+    const reply = await argue(
+      brief,
+      new AbortController().signal,
+      async () => null,
+      () => undefined,
+    )
     assert.equal(reply.kind, 'submitted')
     return reply.kind === 'submitted'
       ? (reply.args as { restrictionBasis: string }).restrictionBasis

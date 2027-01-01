@@ -120,7 +120,10 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     })
     assert.deepEqual(unbacked(rootBrief, offered), [])
     const brief = renderRootWorkerBrief('w1', { area: 'src/auth', brief: 'verify tenancy' })
-    assert.deepEqual(unbacked(brief, names(sessionTools({ kind: 'subworker', brief: '' }))), [])
+    assert.deepEqual(
+      unbacked(brief, names(sessionTools({ kind: 'subworker', duty: 'prover', brief: '' }))),
+      [],
+    )
     assert.ok(brief.includes('verify tenancy'))
     assert.equal(mentions(brief, 'kovo-run'), false)
   })
@@ -128,10 +131,10 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
   for (const caps of CAPABILITY_MATRIX) {
     test(`verification worker (${label(caps)}): bash exposes the shell builtins`, () => {
       const rt = fakeRuntime(caps)
-      const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child_verify')
-      const tools = sessionTools({ kind: 'subworker', brief: '' })
+      const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child_prover')
+      const tools = sessionTools({ kind: 'subworker', duty: 'prover', brief: '' })
       const offered = names(tools)
-      assert.deepEqual(offered, ['bash'])
+      assert.deepEqual(offered, ['bash', 'end_task'])
       assert.deepEqual(unbacked(prompt, offered), [])
       assert.ok(mentions(prompt, 'kovo-run'))
       const bash = tools.find(tool => tool.function.name === 'bash')

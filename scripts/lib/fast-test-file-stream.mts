@@ -31,6 +31,7 @@
  * `<cwd>/.kovo/gate-batches/<token>` (inside the gate worktree, removed on close and by the remote cleanup trap).
  * No batch within BATCH_WAIT_MS (coordinator gone, or its delivery failed) is announced `STARVED <token> <n>` and
  * rejects `next()`: the runner exits 1, and the marker tells the coordinator that exit is no verdict on the tests.
+ * A coordinator that has no batch for it yet says so (`batchHoldPath`): that wait ends with a batch, END or the gate.
  *
  * Idle telemetry (`PoolTiming`, handed to `close`): over `slots` = max(1, jobs) worker slots for `wallMs`,
  * `busyWorkerMs` (slot-ms inside `run`, child spawn included) + `idleWorkerMs` = slots x wall. Idle slot-ms split
@@ -476,7 +477,7 @@ export interface GateBatchSourceOptions {
 export async function openGateBatchSource<R extends PoolResult>(
   o: GateBatchSourceOptions,
 ): Promise<UnitSource<R>> {
-  const { BATCH_END, GATE_BATCH_TOKEN_RE, gateBatchInbox } =
+  const { BATCH_END, GATE_BATCH_TOKEN_RE, batchHoldPath, gateBatchInbox } =
     await import('./gate-batch-dispatch.mts')
   const { SAFE_TEST_PATH_RE } = await import('./gate-shard-balance.mts')
   if (!GATE_BATCH_TOKEN_RE.test(o.token))
@@ -517,7 +518,7 @@ export async function openGateBatchSource<R extends PoolResult>(
       const since = Date.now()
       while (!existsSync(path)) {
         if (closed) return null
-        if (Date.now() - since > waitMs) {
+        if (Date.now() - since > waitMs && !existsSync(batchHoldPath(path))) {
           signal(`STARVED ${o.token} ${n}`)
           throw new Error(`no batch ${n} within ${waitMs}ms`)
         }

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { WORKER_WORKFLOW_LINE } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { SHARED_REJECT_CODES } from '../src/server/verify/leads/reject-codes/shared.ts'
 import {
@@ -16,6 +16,8 @@ import {
   isKernelRefutation,
   readRejectCode,
 } from '../src/server/verify/leads/reject-lattice.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'mounted')
 
 const CODE = 'owner_planted_content_not_served'
 
@@ -43,7 +45,7 @@ test('it never refutes and never admits a lead, even beside every admitting witn
 })
 
 test('the area worker brief, and not the shared head, asks for a host canary in the owner create body', () => {
-  const brief = AREA_WORKER_LINE
+  const brief = PROVER_LINE
   const kind = /put a host canary \(`kovo\.mint\('(\w+)'\)`\)/.exec(brief)?.[1]
   assert.ok(kind !== undefined && Object.hasOwn(SDK_SURFACE_SPEC.mints, kind), String(kind))
   assert.match(brief, /in principal_b's create body/)

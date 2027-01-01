@@ -83,15 +83,16 @@ export function outputsForTurn(req, turn) {
 
 /**
  * Openers of the production swarm session prompts (`swarm-prompt-doctrine.ts` `SESSION_STATIC_HEAD`, rendered by
- * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with a text-only summary.
+ * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with `end_task`.
  * `tests/org-sim-whitebox-scorecard.test.ts` pins every opener against the real prompt builder (no silent drift).
  */
 export const SWARM_SESSION_OPENERS = Object.freeze({
   root: 'You are the Root agent of a defensive QA swarm',
-  child_verify: 'You are a verification worker in a defensive QA swarm',
+  child_auditor: 'You are a Source Auditor in a defensive QA swarm',
+  child_prover: 'You are a prover in a defensive QA swarm',
 })
 
-/** Swarm session kind of a system prompt (`root` | `child_verify`), else `null` (not a swarm session). */
+/** Swarm session kind of a system prompt (`root` | `child_auditor` | `child_prover`), else `null` (not a swarm session). */
 export function swarmSessionKindOf(system) {
   return (
     Object.keys(SWARM_SESSION_OPENERS).find(k => system.includes(SWARM_SESSION_OPENERS[k])) ?? null
@@ -158,6 +159,12 @@ export function codingSwarmTenancyProofScript(portal) {
   ].join('\n')
 }
 
+/** A spawned child's one turn: it covered nothing and says so (`tool-surface.ts` `END_TASK_TOOL`). */
+export const codingSwarmChildEnd = () => ({
+  name: 'end_task',
+  arguments: { summary: 'Nothing covered: the Root leads the scripted sweep.' },
+})
+
 /** The Root's terminal Coordinator tool (`coordinator-tool-surface.ts` `FINISH_SCAN_PI_TOOL`). */
 export const ROOT_FINISH_TOOL = 'finish_scan'
 
@@ -176,7 +183,7 @@ const finishScan = state => ({
 })
 
 /**
- * Coding-swarm Root script (every spawned child finishes at once with a tool-less reply): white-box `sed -n` reads
+ * Coding-swarm Root script (every spawned child finishes at once with `end_task`): white-box `sed -n` reads
  * of one seeded handler per org repo (workspace sandbox), black-box control vs. variant reads in ONE `kovo-run`
  * explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe + a board fact, then `finish_scan`.
  */

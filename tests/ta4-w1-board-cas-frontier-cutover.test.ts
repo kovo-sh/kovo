@@ -224,7 +224,7 @@ describe("the Root's board delta", () => {
     // Each lead was read as its board line, so no push repeats it.
     const { opened } = board.leads.openSnapshot({ delivered: 0, read: board.head })
     assert.deepEqual(
-      opened.map(l => l.text),
+      opened.map(r => r.lead.text),
       [],
     )
     // A fresh context holds nothing yet, so its opening repeats nothing.

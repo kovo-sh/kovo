@@ -2,7 +2,7 @@
  * CF-08 (Rung 1, hermetic, `$0`, < 5s), over the REAL worker loop, engine, orchestrator, board and prove host; only the
  * LLM provider, the target's wire answers and the clock are scripted:
  *
- *   (a) a child's first text-only reply is warned once; its next one ends the session (append-only history);
+ *   (a) a child's text-only replies never end its session; `end_task` does, on its first call (append-only history);
  *   (b) a Root whose provider glitches continues in a fresh session at most twice; a child never resets;
  *   (c) `hint:` / `notes:` precede the evidence, so a spilled result's head keeps them;
  *   (d) a repeated reject code is tallied; a solo Root's first `finish_scan` is accepted;
@@ -163,15 +163,16 @@ function assertAppendOnly(requests: readonly Request[]): void {
   }
 }
 
-describe('(a) a child is warned once before a text-only reply ends it', () => {
-  test('it can go back to work after the warning; its next text-only reply is final', async () => {
+describe('(a) only end_task ends a child', () => {
+  test('a text-only reply is answered with one notice and it works on; its report is the summary it hands over', async () => {
     const childSaw: string[] = []
     let report = ''
     const r = await run((id, turn, req) => {
       if (id === 'w1') {
         childSaw.push(req.messages.map(m => m.content ?? '').join('\n'))
         if (turn === 0) return reply('Next I will probe the items route.')
-        return turn === 1 ? reply('', 'bash', { command: 'kovo-board read' }) : reply('covered')
+        if (turn === 1) return reply('', 'bash', { command: 'kovo-board leads' })
+        return turn === 2 ? reply('Nothing there.') : reply('', 'end_task', { summary: 'covered' })
       }
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
       const pushed = pushedText(req)
@@ -179,12 +180,15 @@ describe('(a) a child is warned once before a text-only reply ends it', () => {
       report = pushed
       return finish()
     }, 1)
-    assert.equal(childSaw.length, 3, 'reply (warned), tool call, final reply')
-    assert.doesNotMatch(childSaw[0]!, /Text-only reply/)
-    assert.match(childSaw[1]!, /\[host notice\] Text-only reply .* your next text-only reply ends/)
-    assert.equal(childSaw[2]!.split('[host notice] Text-only reply').length, 2, 'warned once')
-    assert.match(report, /Next I will probe the items route\.\\n\\ncovered/)
-    assert.equal(r.counters.get('coding_swarm_minimal.llm.text_only_warning'), 1)
+    assert.equal(childSaw.length, 4, 'reply, tool call, reply, end_task')
+    const NOTICE =
+      '[host notice] No tool called (narration only). The session stays open until end_task.'
+    assert.deepEqual(
+      childSaw.map(seen => seen.split(NOTICE).length - 1),
+      [0, 1, 1, 2],
+    )
+    assert.match(report, /"summary":"covered"/)
+    assert.equal(r.counters.get('coding_swarm_minimal.end_task'), 1)
     assertAppendOnly(r.requests)
   })
 })
@@ -229,16 +233,16 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
           command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
         }
         if (turn === 0) return reply('', 'bash', lead)
-        // No worker reached the wire, so the lead wakes the Root; the fact alone would not.
+        // A prover slot is free, so the lead wakes the Root; the fact alone would not.
         if (turn === 1) return reply('', 'bash', { command: 'kovo-board fact items half read' })
-        return reply('items covered')
+        return reply('', 'end_task', { summary: 'items covered' })
       }
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
       if (turn === 1) return reply('Waiting for the worker.')
       const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
       rootSaw.push({ tool, pushed: pushedText(req) })
       return finish()
-    }, 1)
+    }, 2)
     assert.equal(rootSaw.length, 2, 'one held finish_scan per worker, never one per poll')
     assert.equal(rootSaw[0]!.pushed, '', 'the lead woke it before the child settled')
     assert.match(rootSaw[1]!.tool, /finish_scan not applied: sub-worker results not delivered yet/)

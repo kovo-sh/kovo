@@ -23,6 +23,7 @@ import type { SpanClaimProbe } from './span-claim-check.ts'
 export type BodyRef =
   | 'probe'
   | `x${number}`
+  | `r${number}`
   | `actorIdentity[${number}]`
   | `ownerIdentity[${number}]`
 
@@ -97,7 +98,7 @@ export const FACT_CHECK_READ_TOOLS = [
       exchangeId: {
         type: 'string',
         description:
-          'probe, the x<n> of a timeline step, actorIdentity[i] or ownerIdentity[i] (i counts from 0).',
+          'probe, the x<n> or r<n> of a timeline step, actorIdentity[i] or ownerIdentity[i] (i counts from 0).',
       },
       side: { type: 'string', enum: [...BODY_SIDES], description: 'Which body of that exchange.' },
       offset: integer('The first character to read, counted from 0.', 0),
@@ -126,7 +127,7 @@ const isIndex = (text: string): boolean => text !== '' && String(Number(text)) =
 function isBodyRef(text: string): text is BodyRef {
   if (text === 'probe') return true
   const open = text.indexOf('[')
-  if (open < 0) return text[0] === 'x' && isIndex(text.slice(1))
+  if (open < 0) return (text[0] === 'x' || text[0] === 'r') && isIndex(text.slice(1))
   const list = text.slice(0, open)
   const isList = list === 'actorIdentity' || list === 'ownerIdentity'
   return isList && text.endsWith(']') && isIndex(text.slice(open + 1, -1))
@@ -154,7 +155,7 @@ export function decodeFactCheckRead(name: string, rawArguments: string): Decoded
     const { exchangeId, offset, maxChars } = args
     const side = BODY_SIDES.find(s => s === args['side'])
     if (typeof exchangeId !== 'string' || !isBodyRef(exchangeId))
-      return malformed('exchangeId must be probe, x<n>, actorIdentity[i] or ownerIdentity[i]')
+      return malformed('exchangeId must be probe, x<n>, r<n>, actorIdentity[i] or ownerIdentity[i]')
     if (side === undefined) return malformed('side must be request or response')
     if (!isCount(offset, 0) || !isCount(maxChars, 1))
       return malformed('offset must be an integer from 0, and maxChars one from 1')

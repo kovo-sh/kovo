@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SANDBOX_REPL_POOL_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { resolveLiveSandboxReplCapacity } from '../src/server/engine/live-adapters.ts'
+import { resolveLiveSandboxReplCapacity } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../src/server/run-safety-budgets.ts'
 import { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
