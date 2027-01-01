@@ -307,6 +307,7 @@
     "src/server/kernel/support/attested-actor.ts",
     "src/server/kernel/support/auth-refusal.ts",
     "src/server/kernel/support/auth-state-machine-readback.ts",
+    "src/server/kernel/support/auth-state-machine-request-sig.ts",
     "src/server/kernel/support/bare-object-action-get.ts",
     "src/server/kernel/support/batch-control-binding.ts",
     "src/server/kernel/support/binding-ledger-types.ts",
@@ -4746,6 +4747,14 @@
     },
     {
       "file": "src/server/kernel/support/auth-state-machine-readback.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/auth-state-machine-request-sig.ts",
       "reasons": [
         "kernel_directory"
       ],
