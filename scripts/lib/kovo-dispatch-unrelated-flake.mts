@@ -17,12 +17,13 @@
  *     isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
  *     ratchet tests fail on branches that never touch them. Timeout evidence never counts beside an assertion /
  *     `ENOBUFS` / `maxBuffer` / tsc line, a non-timeout case, or a case that failed before a wall-cap kill;
+ *   - every failure names a file (gate-failure-naming.mts): a STALE entry or a bare `FAIL:` is the branch's to repair;
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
  */
 import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { gateExcerptLines, readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
 
 export const UNRELATED_GATE_FLAKE = 'unrelated_gate_flake'
@@ -52,9 +53,6 @@ function assertNever(x: never): never {
   throw new Error(`unexpected variant: ${JSON.stringify(x)}`)
 }
 
-const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-/** worker-gate / pre-enqueue phase-tail prefix (`   | <line>`): the runner line follows it verbatim. */
-const TAIL_PREFIX_RE = /^\s*\| ?/
 /** Per-file verdict lines: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` are flake evidence, `TEST_TIMEOUT` is timeout evidence,
  *  `FLAKE_RETRY_FAIL:` / `TEST_FAIL` are hard fails (deterministic). */
 const FILE_VERDICT_RE =
@@ -98,11 +96,6 @@ export function isGateTimingLine(line: string): boolean {
 const HARD_FAIL_RE =
   /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
 const FAST_TEST_PHASE_RE = /^fast behavioral suites\b/
-
-/** Log lines with ANSI codes and the phase-tail `| ` prefix stripped. */
-function logLines(text: string): string[] {
-  return text.split('\n').map(l => l.replace(ANSI_RE, '').replace(TAIL_PREFIX_RE, ''))
-}
 
 /** One run-fast-tests FAIL row: whether its listed cases are all timeouts, and those timeout case names. */
 interface FailBlock {
@@ -165,7 +158,7 @@ interface FileEvidence {
  * `TEST_TIMEOUT` line says a case that is no listed timeout case failed before the kill. Pure.
  */
 export function gateTimeoutFiles(text: string): ReadonlySet<string> {
-  const lines = logLines(text)
+  const lines = gateExcerptLines(text)
   const blocks = failBlocks(lines)
   const timeoutCases = new Set([...blocks.values()].flatMap(b => b.timeoutCases))
   const timeouts = new Set<string>()
@@ -187,14 +180,14 @@ export function gateTimeoutFiles(text: string): ReadonlySet<string> {
  * The runner types that `failure` like any other throw (`GATE_FILE_FAIL_CAUSE`): only the row says it is a timeout. Pure.
  */
 export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
-  const rows = [...failBlocks(logLines(text))]
+  const rows = [...failBlocks(gateExcerptLines(text))]
   return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
 }
 /** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` always count, then `gateTimeoutFiles`. */
 function fileEvidence(text: string): FileEvidence {
   const flaky = new Set<string>(gateTimeoutFiles(text))
   const hardFail = new Set<string>()
-  for (const line of logLines(text)) {
+  for (const line of gateExcerptLines(text)) {
     const m = FILE_VERDICT_RE.exec(line)
     if (m && FLAKE_EVIDENCE_TOKENS.has(m[1])) flaky.add(m[2])
     else if (m && HARD_FAIL_TOKENS.has(m[1])) hardFail.add(m[2])
@@ -212,9 +205,10 @@ export function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
   return (root.length ? root : phases).every(p => FAST_TEST_PHASE_RE.test(p.label))
 }
 
-/** The log's failing files when each has flake evidence and none a hard fail, else null. */
+/** The log's failing files when they are its only failures and each has flake evidence and none a hard fail, else null. */
 function flakyFailingFiles(text: string): readonly string[] | null {
-  const failing = [...new Set(failingTestFilesFromGateLog(logLines(text).join('\n')))].sort()
+  const { named: failing, unattributed } = readGateFailures(text, 'excerpt')
+  if (unattributed.length > 0) return null
   const { flaky, hardFail } = fileEvidence(text)
   return failing.length > 0 && failing.every(f => flaky.has(f) && !hardFail.has(f)) ? failing : null
 }
@@ -230,7 +224,7 @@ function untouchedBy(
     case 'unknown':
       return null
     case 'known': {
-      const excerpt = withoutInventoryLines(logLines(text).join('\n'))
+      const excerpt = withoutInventoryLines(gateExcerptLines(text).join('\n'))
       const touched = scope.files.some(f => failing.includes(f) || excerpt.includes(f))
       return touched ? null : { repairable: false, reason: UNRELATED_GATE_FLAKE, files: failing }
     }
