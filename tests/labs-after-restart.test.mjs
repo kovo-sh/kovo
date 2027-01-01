@@ -461,7 +461,14 @@ async function waiting(t) {
   assert.deepEqual(envelope.data.labs, [pc.shop, pc.app, pc.zoo, mono], said)
   const isOn = repo => pc.labs.runs(pc.project(repo))
   const kill = name => process.kill(readJob(pc.home, name).pid, 'SIGKILL')
-  return { pc, mono, web, isOn, kill, warnings: async () => (await pc.cli('status', '--json')).envelope.warnings }
+  return {
+    pc,
+    mono,
+    web,
+    isOn,
+    kill,
+    warnings: async () => (await pc.cli('status', '--json')).envelope.warnings,
+  }
 }
 
 test('what the user says about a lab that waits is done at once, and it is called waiting until then', async t => {
@@ -494,9 +501,13 @@ test('what the user says about a lab that waits is done at once, and it is calle
   kill(labJobName(pc.shop))
   await settled(pc)
   assert.deepEqual([pc.app, pc.zoo, mono, web].map(isOn), [false, false, false, true])
-  const about = async () => (await warnings()).filter(({ message }) => message.includes(`of ${mono},`))
+  const about = async () =>
+    (await warnings()).filter(({ message }) => message.includes(`of ${mono},`))
   const [once, ...more] = await about()
-  assert.match(once.message, /stays off until it is started with .* contains the folder of another lab that runs/)
+  assert.match(
+    once.message,
+    /stays off until it is started with .* contains the folder of another lab that runs/,
+  )
   assert.deepEqual([more, await about()], [[], []])
   const again = await up(pc)
   assert.deepEqual(again.envelope.data.labs, [pc.shop], again.said)
@@ -508,7 +519,10 @@ test('kovo down ends the wait, and of two labs in one folder the one that ran la
   const { code, said } = await pc.cli('down')
   assert.equal(code, 0, said)
   for (const repo of [pc.app, pc.zoo, mono])
-    assert.ok(said.includes(`The lab of ${repo} had not started again yet. The next \`kovo up\``), said)
+    assert.ok(
+      said.includes(`The lab of ${repo} had not started again yet. The next \`kovo up\``),
+      said,
+    )
   assert.ok(said.includes(`Stopped the lab of ${web}.`), said)
   assert.deepEqual([isStartingLabs(pc.home, Date.now()), isOn(web)], [false, false])
   assert.deepEqual(waitingLabs(contextOf(pc), pc.home), [])
@@ -526,7 +540,8 @@ test('after a restart of the computer the labs that still waited come back with 
   assert.deepEqual(
     said.map(({ message }) => message),
     [pc.app, pc.zoo, mono].map(
-      repo => `The lab of ${repo} still has to come back. The next \`kovo setup --json\` starts it.`,
+      repo =>
+        `The lab of ${repo} still has to come back. The next \`kovo setup --json\` starts it.`,
     ),
   )
   await setup(pc)
