@@ -2,8 +2,9 @@
 // profile is set, before the run is registered active) must not report `stopped: true` and then leave a running
 // lab behind. Real LabRunner + Docker CLI emulator; the primary `docker run` is held open to pin the window.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -193,5 +194,31 @@ test(
     assert.equal(runner.getTarget(runId), undefined)
     assert.equal(runner.fsSentinelMountFor(runId), undefined)
     assert.equal(docker.live.size, 0)
+  },
+)
+
+test(
+  'a full disk during the cancelled boot teardown still releases the stop waiting on it',
+  { timeout: 5_000 },
+  async t => {
+    const { docker, runner, boot } = startGatedBoot(t, 'kovo-lab-stop-disk-full-')
+    const bootRejected = assert.rejects(boot, /ENOSPC/)
+    await docker.primaryReached
+    // Only the disk is scripted: every run-record write (its atomic rename) fails from here on.
+    const disk = t.mock.method(fs, 'renameSync', () => {
+      throw new Error('ENOSPC: no space left on device')
+    })
+    syncBuiltinESMExports()
+    try {
+      const stopping = Promise.allSettled([runner.stopLabTarget(runId)])
+      docker.releasePrimary()
+      await bootRejected
+      await stopping
+      assert.ok(disk.mock.callCount() > 0, 'the teardown hit the full disk')
+      assert.equal(runner.supervisor.isBooting(runId), false)
+    } finally {
+      disk.mock.restore()
+      syncBuiltinESMExports()
+    }
   },
 )
