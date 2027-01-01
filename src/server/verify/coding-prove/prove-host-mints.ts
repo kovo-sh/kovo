@@ -566,7 +566,7 @@ export function roundMintApi(
         oob.kind === 'minted' ? oob.mint.value : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
       // Length-matched to the callback URL / token, so a binary carrier (an archive, an image) substitutes in place.
       const handle = mintHandle(plaintext)
-      state.mints.set(handle, { handle, kind, plaintext })
+      state.mints.set(handle, { handle, kind, plaintext, reply })
       return handle
     }
     if (kind === 'mathChallenge') {

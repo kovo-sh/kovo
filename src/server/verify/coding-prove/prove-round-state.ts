@@ -51,6 +51,7 @@ import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { BracketedPostRead } from './prove-post-read-bracket.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -149,6 +150,8 @@ interface MintEntry {
   readonly handle: string
   readonly kind: ProveMintKind | RoundLedgerMintKind | ChainValueMintKind
   readonly plaintext: string
+  /** What an `oobCanary` callback URL serves whoever fetches it; absent: another kind of mint. */
+  readonly reply?: ReadbackReplyBody
 }
 
 /** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
