@@ -112,7 +112,11 @@ test('a scan that an answer about a job only named as over still gets its files 
   writeFileSync(record, JSON.stringify({ ...made, pid: GONE, identity: null }))
   publishJob(h.home, 'start', {
     ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now() },
-    ...{ task: { kind: 'start' }, kind: 'finished', result: { kind: 'ready', origin: URL_, note: null } },
+    ...{
+      task: { kind: 'start' },
+      kind: 'finished',
+      result: { kind: 'ready', origin: URL_, note: null },
+    },
   })
 
   const named = await h.cli(['wait', '--json'], online)
@@ -128,10 +132,11 @@ test('a scan that `kovo scan --timeout` has stopped still gets its files from `k
   world.run = runOf('waiting', { phase: 'review', candidates: [{ id: PROJECT, origin: ORIGIN }] })
   let late = 0
   const args = ['--project', PROJECT, '--budget', 'quick', '--timeout', '10', '--json']
-  const out = await h.cli(
-    ['scan', ...args, '--sarif', files.sarif, '--markdown', files.markdown],
-    { ...online, now: () => Date.now() + late, sleep: async () => void (late += 11_000) },
-  )
+  const out = await h.cli(['scan', ...args, '--sarif', files.sarif, '--markdown', files.markdown], {
+    ...online,
+    now: () => Date.now() + late,
+    sleep: async () => void (late += 11_000),
+  })
   assert.match(out.data.message, new RegExp(`timed out after 10s; run ${RUN} was stopped`))
   const end = { thing: `scan:${RUN}`, mark: 'over stopped 0 0' }
   assert.ok(isTold(h.home, end), 'that answer told the end')
