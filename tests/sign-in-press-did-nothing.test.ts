@@ -253,7 +253,8 @@ describe('a press that opens a page which comes slowly', { concurrency: 4 }, () 
 
   test('a form that hides once it is sent is no page that arrived', async t => {
     if (SKIP !== null) return t.skip(SKIP)
-    const hides = '<script>document.forms[0].onsubmit = event => { event.target.hidden = true }</script>'
+    const hides =
+      '<script>document.forms[0].onsubmit = event => { event.target.hidden = true }</script>'
     const { ended, writes } = await signIn(t, post('/enter', EMAIL + PASSWORD + BUTTON) + hides, {
       routes: { 'POST /enter': IN, 'GET /home': { afterMs: SLOW_MS } },
     })
@@ -287,11 +288,15 @@ describe('a press that opens a page which comes slowly', { concurrency: 4 }, () 
     if (SKIP !== null) return t.skip(SKIP)
     // What its page took before it showed the button is gone from the time of the press, and not from the time of what follows.
     const [shownAfterMs, timeoutMs] = [2_500, SLOW_MS + 1_500]
-    const idp = await formPostIdp(t, origin => ({
-      ...{ status: 302, headers: { location: `${origin}/callback?code=c-1` } },
-      afterMs: SLOW_MS,
-    }), `<style>button { visibility: hidden }</style><script>setTimeout(() => {
-      document.querySelector('button').style.visibility = 'visible' }, ${shownAfterMs})</script>`)
+    const idp = await formPostIdp(
+      t,
+      origin => ({
+        ...{ status: 302, headers: { location: `${origin}/callback?code=c-1` } },
+        afterMs: SLOW_MS,
+      }),
+      `<style>button { visibility: hidden }</style><script>setTimeout(() => {
+      document.querySelector('button').style.visibility = 'visible' }, ${shownAfterMs})</script>`,
+    )
     const app = await signInFlowApp(t, {
       'GET /login': { body: post('/start', BUTTON) },
       'POST /start': { status: 303, headers: { location: idp.signInUrl }, afterMs: SLOW_MS },
