@@ -339,6 +339,7 @@
     "src/server/kernel/support/custody-view.ts",
     "src/server/kernel/support/declared-policy-binding.ts",
     "src/server/kernel/support/decoded-request-plane.ts",
+    "src/server/kernel/support/decoded-sentinel-scan.ts",
     "src/server/kernel/support/delete-held.ts",
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/entity-handle.ts",
@@ -5138,6 +5139,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/decoded-sentinel-scan.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/delete-held.ts",

@@ -17,6 +17,7 @@
  * differs from the control readback must be handed back by the variant trigger's response on the same response leaf
  * (JSON / form field, header, Location segment) that handed a legitimate trigger the control readback's id, and named by
  * no earlier arm or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
+ * A trigger that redirects to one job list instead names its job by the list's single new id (`readJobListDiff`).
  * C60-S6h: "after" / "before" is the round's sealed `EvidenceView` host order (`probes.before`) and response text is the
  * view's complete raw wire (`probes.wireResponseText`); this module reads no raw custody field. It also owns the arm
  * binding both directions share: the read mounts and the write triggers (staged upload-then-process chains).
@@ -29,6 +30,8 @@ import {
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import type { DecodedSentinelScan } from '../support/decoded-sentinel-scan.ts'
+import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import {
   decodeComponentOrNull,
@@ -52,14 +55,24 @@ export interface FileBoundaryAsyncReadback {
   readonly controlSeries: readonly WitnessedWireExchange[]
   /** Settle series of the same readback surface after the variant trigger; its last read is the witness. */
   readonly variantSeries: readonly WitnessedWireExchange[]
+  /** Two reads of one job list around the variant, for a trigger whose response names no job; absent: none were sent. */
+  readonly jobListDiff?: FileBoundaryJobListDiff
+}
+
+/** The job list before and after the variant, and everything else the round sent ({@link readJobListDiff}). */
+export interface FileBoundaryJobListDiff {
+  readonly preVariantList: WitnessedWireExchange
+  readonly postVariantList: WitnessedWireExchange
+  /** Every other exchange the round recorded: the arms, both series and the two lists are left out. */
+  readonly otherExchanges: readonly WitnessedWireExchange[]
 }
 
 /** The `file_boundary` sentinel / recording predicates the readback checks reuse (owned by `file-boundary.ts`). */
 export interface FileBoundaryReadbackProbes {
   /** A request plane carries the sentinel in any decoding. */
   readonly echoes: (ex: WitnessedWireExchange) => boolean
-  /** The response (body or headers) carries the sentinel in any decoding. */
-  readonly leaks: (ex: WitnessedWireExchange) => boolean
+  /** The response (body and headers) scanned in every decoding: only `absent` credits a clean control. */
+  readonly scan: (ex: WitnessedWireExchange) => DecodedSentinelScan
   readonly binding: (ex: WitnessedWireExchange) => string
   readonly recorded: (ex: WitnessedWireExchange) => RecordedRequest
   readonly requestRecorded: (ex: WitnessedWireExchange) => boolean
@@ -331,6 +344,140 @@ function readbackIdUnbound(
   return null
 }
 
+type JobListReading =
+  | { readonly kind: 'unneeded' }
+  | { readonly kind: 'named'; readonly preVariantList: WitnessedWireExchange }
+  | {
+      readonly kind: 'rejected'
+      readonly detail:
+        | 'readback_id_not_from_variant'
+        | 'job_list_unusable'
+        | 'job_list_window_not_quiet'
+        | 'job_list_not_one_new_id'
+    }
+
+/** Leaf values by path with every array / element index dropped (one list column), or `null` when not decoded whole. */
+function listColumns(ex: WitnessedWireExchange): ReadonlyMap<string, ReadonlySet<string>> | null {
+  const leaves = wholeWireLeaves(responseWireLeaves(ex))
+  if (leaves === null) return null
+  const out = new Map<string, Set<string>>()
+  for (const l of leaves.filter(isBodyLeaf)) {
+    // @syntactic-regex: lexer the kernel's own leaf-path grammar: `[n]` is an array / element index
+    const column = l.path.replace(/\[\d+\]/g, '[]')
+    const values = out.get(column) ?? new Set<string>()
+    out.set(column, values.add(l.value.trim().toLowerCase()))
+  }
+  return out
+}
+
+/**
+ * The variant's job named by a job list instead of by the trigger's response (a Post-Redirect-Get app redirects every
+ * trigger to one list page). The round read one list surface after the control readbacks and again between the variant
+ * and its first readback. It binds the one path segment in which the two readbacks differ only when:
+ *   - both lists are whole 2xx reads of one request, sent as the variant's principal, neither request
+ *     naming the sentinel, and the first list free of it;
+ *   - the window is quiet: between the two lists the round sent only the variant and re-reads of that list, and since
+ *     the baseline it sent no other write (an earlier job could surface late and pass for the variant's);
+ *   - in every list column that names the control's job before and the readback's job after, all earlier values are
+ *     still there and every new value names that one id, which no earlier response had shown.
+ */
+function readJobListDiff(
+  probes: FileBoundaryReadbackProbes,
+  diff: FileBoundaryJobListDiff | undefined,
+  arms: {
+    readonly baseline: WitnessedWireExchange
+    readonly benignControl: WitnessedWireExchange
+    readonly variant: WitnessedWireExchange
+  },
+  series: Pick<FileBoundaryAsyncReadback, 'controlSeries' | 'variantSeries'>,
+): JobListReading {
+  const reject = (detail: Extract<JobListReading, { kind: 'rejected' }>['detail']) =>
+    ({ kind: 'rejected', detail }) as const
+  if (diff === undefined) return reject('readback_id_not_from_variant')
+  if (diff === null || typeof diff !== 'object' || !Array.isArray(diff.otherExchanges))
+    return reject('job_list_unusable')
+  const { baseline: b, benignControl: c, variant: v } = arms
+  const { controlSeries: cs, variantSeries: vs } = series
+  const { preVariantList: pre, postVariantList: post, otherExchanges: others } = diff
+  const sealed = witnessedExchangesError(
+    [b, c, v, ...cs, ...vs, pre, post, ...others].map((x, k) => [x, `round_${k}`] as const),
+  )
+  if (sealed !== null) return reject('job_list_unusable')
+  const sameList = (x: WitnessedWireExchange): boolean =>
+    isReadMethod(x.method) &&
+    exchangeSurface(x) === exchangeSurface(pre) &&
+    operationUnbound(probes, pre, x) === null &&
+    probes.binding(x) === probes.binding(v)
+  const usable = [pre, post].every(
+    x =>
+      sameList(x) &&
+      normalizeWireOrigin(x.origin) === normalizeWireOrigin(v.origin) &&
+      exchangeSucceeded(x) &&
+      probes.requestRecorded(x) &&
+      probes.bodyRecorded(x) &&
+      !probes.echoes(x),
+  )
+  if (!usable) return reject('job_list_unusable')
+  const ordered =
+    probes.before(cs[cs.length - 1]!, pre) &&
+    probes.before(pre, v) &&
+    probes.before(v, post) &&
+    probes.before(post, vs[0]!)
+  const quiet = others.every(
+    x =>
+      probes.before(x, b) ||
+      probes.before(post, x) ||
+      sameList(x) ||
+      (isReadMethod(x.method) && probes.before(x, pre)),
+  )
+  if (!ordered || !quiet) return reject('job_list_window_not_quiet')
+  const [cSeg, vSeg] = [pathSegments(cs[0]!), pathSegments(vs[0]!)]
+  const moved = vSeg.flatMap((s, k) => (s === cSeg[k] ? [] : [[cSeg[k]!, s] as const]))
+  const [was, now] = [listColumns(pre), listColumns(post)]
+  if (cSeg.length !== vSeg.length || moved.length !== 1 || was === null || now === null)
+    return reject('job_list_not_one_new_id')
+  const [controlId, id] = moved[0]!.map(s => s.toLowerCase()) as [string, string]
+  const seen = [b, c, ...cs, pre].map(x => responseText(probes, x))
+  if (seen.some(t => t === null || hasToken(t, id))) return reject('job_list_not_one_new_id')
+  const columns = [...now].flatMap(([column, after]) => {
+    const before = was.get(column)
+    return before !== undefined &&
+      [...before].some(x => names(x, controlId)) &&
+      [...after].some(x => names(x, id))
+      ? [{ before, after }]
+      : []
+  })
+  const oneNew = columns.every(
+    ({ before, after }) =>
+      [...before].every(x => after.has(x)) && [...after].every(x => before.has(x) || names(x, id)),
+  )
+  return columns.length > 0 && oneNew
+    ? { kind: 'named', preVariantList: pre }
+    : reject('job_list_not_one_new_id')
+}
+
+/**
+ * A write trigger answered by a Post-Redirect-Get bounce: one `Location`, `302` / `303` only, on its own origin, naming
+ * neither a login / SSO sink nor the same path re-spelled (the shared wire-outcome reading). It proves no read by itself.
+ */
+export function isPostRedirectTrigger(ex: WitnessedWireExchange): boolean {
+  const { values, malformed } = wireHeaderValues(ex.responseHeaders)
+  const [location, ...repeated] = values.get('location') ?? []
+  return (
+    !malformed &&
+    location !== undefined &&
+    repeated.length === 0 &&
+    !isReadMethod(ex.method) &&
+    exchangeIsPostRedirectGet({
+      status: ex.status,
+      origin: ex.origin,
+      method: ex.method,
+      pathAndQuery: ex.path,
+      responseHeaders: { location },
+    })
+  )
+}
+
 /** Each read follows its predecessor, the first every `floor` arm, in sealed host order (never raw `seq`). */
 const inOrderAfter = (
   probes: FileBoundaryReadbackProbes,
@@ -407,15 +554,22 @@ export function assessFileBoundaryAsyncReadback(
   if (!sameReadback) return no('control_surface_mismatch', cite(v0))
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
   const unboundId = readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs])
-  if (unboundId !== null)
-    return no('control_surface_mismatch', { ...cite(v0), detail: 'readback_id_not_from_variant' })
-  const leaked = cs.find(probes.leaks)
+  const lists: JobListReading =
+    unboundId === null
+      ? { kind: 'unneeded' }
+      : readJobListDiff(probes, r.jobListDiff, arms, { controlSeries: cs, variantSeries: vs })
+  if (lists.kind === 'rejected')
+    return no('control_surface_mismatch', { ...cite(v0), detail: lists.detail })
+  const controlReads = lists.kind === 'named' ? [...cs, lists.preVariantList] : cs
+  const leaked = controlReads.find(x => probes.scan(x).kind !== 'absent')
   if (leaked) return no('sentinel_in_baseline', cite(leaked))
   const settledControl = cs[cs.length - 1]!
   if (!exchangeSucceeded(settledControl))
     return no('baseline_not_2xx', { status: settledControl.status })
   const witness = vs[vs.length - 1]!
-  if (readWitnessOf(probes, witness) === null)
+  // A redirect only says the server moved the browser on: the job's own readback has to settle 2xx.
+  const redirected = [b, v].some(x => !exchangeSucceeded(x))
+  if (readWitnessOf(probes, witness) === null || (redirected && !exchangeSucceeded(witness)))
     return no('variant_not_2xx', { status: witness.status })
   return { ok: true, witness, controlSettled: settledControl }
 }

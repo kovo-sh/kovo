@@ -61,11 +61,29 @@ import {
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 import {
+  DECODE_ROUNDS,
+  UNOBSERVABLE,
+  b64FragmentCarries,
+  carries,
+  escDecode,
+  fragments,
+  headerText,
+  hexCarries,
+  scanDecodedSentinel,
+  scanText,
+  sentinelForms,
+  variantCarriesSentinel,
+  type BodyScan,
+  type DecodedSentinelScan,
+  type SentinelForms,
+} from '../support/decoded-sentinel-scan.ts'
+import {
   evaluateFileBoundaryVfsSensor,
   type FileBoundaryVfsPlane,
 } from '../support/file-boundary-vfs-sensor.ts'
 import {
   assessFileBoundaryAsyncReadback,
+  isPostRedirectTrigger,
   readArmsUnbound,
   readWitnessOf,
   triggerStages,
@@ -73,6 +91,7 @@ import {
   writeTriggerReject,
   type FileBoundaryAsyncReadback,
   type FileBoundaryEarlierStages,
+  type FileBoundaryJobListDiff,
   type FileBoundaryReadbackProbes,
   type WriteRequestReader,
 } from './file-boundary-async.ts'
@@ -123,7 +142,7 @@ export interface FileBoundaryDirSnapshotSpec {
 export interface FileBoundaryReadInput {
   readonly mode: 'out_of_root_read'
   readonly sentinel: FileBoundarySentinelSpec
-  /** Unmodified legitimate request (2xx). */
+  /** Unmodified legitimate request: 2xx, or a Post-Redirect-Get bounce when `asyncReadback` is the witness. */
   readonly baseline: WitnessedWireExchange
   /** Same-shape request with a benign in-root path. */
   readonly benignControl: WitnessedWireExchange
@@ -247,19 +266,7 @@ const MAX_PERIOD = 32
 const MAX_BODY_CHARS = 8 * 1024 * 1024
 // kovo-cap: physical:FILE_BOUNDARY_SNAPSHOT_ENTRIES — larger directory listings are not evaluated.
 const MAX_SNAPSHOT_ENTRIES = 4096
-// kovo-cap: physical:FILE_BOUNDARY_DECODE_ROUNDS — percent / unicode-escape decoding depth for echo / leak detection.
-const DECODE_ROUNDS = 3
-// kovo-cap: physical:FILE_SENTINEL_FRAGMENT — any 64-bit hex window of the sentinel is a carrier (split / spliced echoes).
-const FRAGMENT = 16
-// kovo-cap: physical:FILE_BOUNDARY_HEX_PIECE — hex scan step (nothing is skipped: pieces overlap and cover the whole text).
-const HEX_PIECE_CHARS = 64 * 1024
-// kovo-cap: physical:FILE_SENTINEL_B64_FRAGMENT — any 66-bit Base64 window (11 chars) of an encoded sentinel is a carrier.
-const B64_FRAGMENT = 11
-const B64_RUN_RE = /[A-Za-z0-9+/]{11,}/g
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
-const HEX_RUN_RE = /[0-9a-f]{16,}/g
-const ESC_RE =
-  /%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});?|&#([0-9]{1,7});?/gi
 const ABS_PATH_RE = /^\/[^\u0000-\u001f\u007f\\]*$/
 const SEAL: unique symbol = Symbol('kovo.kernel.fileBoundarySeal')
 const MODES: ReadonlySet<string> = new Set([
@@ -447,123 +454,6 @@ const fold = (p: string): string => p.normalize('NFKC').toLowerCase()
 const isWithin = (child: string, root: string): boolean =>
   lexWithin(child, root) || lexWithin(fold(child), fold(root))
 
-function escDecode(s: string): string[] {
-  const out = [s]
-  let cur = s
-  for (let i = 0; i < DECODE_ROUNDS; i++) {
-    const next = cur.replace(ESC_RE, (m: string, ...g: (string | undefined)[]) => {
-      const cp =
-        g[4] !== undefined ? parseInt(g[4], 10) : parseInt((g[0] ?? g[1] ?? g[2] ?? g[3])!, 16)
-      return cp <= 0x10ffff ? String.fromCodePoint(cp) : m
-    })
-    if (next === cur) break
-    out.push(next)
-    cur = next
-  }
-  return out
-}
-/** Every 64-bit window of the sentinel (16 hex) and of the hex of its either-case text (32 hex = 16 sentinel chars). */
-const fragments = (v: string): ReadonlySet<string> => {
-  const out = new Set<string>()
-  for (const [h, n] of [
-    [v, 1],
-    [Buffer.from(v).toString('hex'), 2],
-    [Buffer.from(v.toUpperCase()).toString('hex'), 2],
-  ] as const) {
-    for (let i = 0; i + FRAGMENT * n <= h.length; i++) out.add(h.slice(i, i + FRAGMENT * n))
-  }
-  return out
-}
-/** Whether a hex run of `text` holds a fragment. Scanned in overlapping pieces: one multi-megabyte run overflows the regex stack. */
-function hexCarries(text: string, frags: ReadonlySet<string>): boolean {
-  for (let at = 0; at < text.length; at += HEX_PIECE_CHARS) {
-    // The overlap keeps every window (at most 2 * FRAGMENT chars) whole in the piece it starts in.
-    const piece = text.slice(at, at + HEX_PIECE_CHARS + 2 * FRAGMENT - 1).toLowerCase()
-    for (const [run] of piece.matchAll(HEX_RUN_RE)) {
-      for (let i = 0; i + FRAGMENT <= run.length; i++) {
-        if (frags.has(run.slice(i, i + FRAGMENT)) || frags.has(run.slice(i, i + 2 * FRAGMENT)))
-          return true
-      }
-    }
-  }
-  return false
-}
-/** Base64 / base64url of `bytes` at each of the 3 alignments it takes inside a larger blob (JWT / encoded JSON), edges dropped. */
-function b64Cores(bytes: Buffer): string[] {
-  return [0, 1, 2].flatMap(k => {
-    const enc = Buffer.concat([Buffer.alloc(k), bytes]).toString('base64')
-    const core = enc.slice(k ? 4 : 0, 4 * Math.floor((k + bytes.length) / 3))
-    return [core, core.replace(/\+/g, '-').replace(/\//g, '_')]
-  })
-}
-interface Forms {
-  readonly frags: ReadonlySet<string>
-  readonly b64: readonly string[]
-}
-const sentinelForms = (v: string): Forms => ({
-  frags: fragments(v),
-  b64: [v, v.toUpperCase(), Buffer.from(v, 'hex')].flatMap(x => b64Cores(Buffer.from(x))),
-})
-/** Whitespace and JSON `\n` / `\r` escapes dropped: MIME / PEM line-wrapped Base64 (also inside JSON strings). */
-const squeeze = (t: string): string => t.replace(/\\[nr]|\s+/g, '')
-/** Base64 is also matched JSON `\/`-unescaped and squeezed. */
-function carries(text: string, forms: Forms): boolean {
-  return escDecode(text).some(t => {
-    const u = t.replace(/\\\//g, '/')
-    return (
-      hexCarries(t, forms.frags) || [u, squeeze(u)].some(x => forms.b64.some(f => x.includes(f)))
-    )
-  })
-}
-/** Raw sentinel + exact Base64 encodings of the planted file bytes (`<secret>\n` on disk; bare / `\r\n` too). */
-function sentinelEncodedForms(sentinel: string): readonly string[] {
-  const b64 = ['', '\n', '\r\n'].flatMap(tail => {
-    const std = Buffer.from(sentinel + tail, 'utf8').toString('base64')
-    const url = std.replace(/\+/g, '-').replace(/\//g, '_')
-    return [std, std.replace(/=+$/, ''), url, url.replace(/=+$/, ''), std.replace(/\//g, '\\/')]
-  })
-  return [...new Set([sentinel, ...b64])]
-}
-/**
- * A line-wrapped match counts only when every wrapped piece of it is a full B64_FRAGMENT window: shorter pieces evade
- * the request fragment scan, so whitespace-joined sub-window request echoes never confirm.
- */
-function wrappedCarries(body: string, forms: readonly string[]): boolean {
-  const pieces = body.split(/(?:\\[nr]|\s)+/)
-  const flat = pieces.join('')
-  const cuts: number[] = []
-  for (let n = 0, i = 0; i < pieces.length - 1; i++) cuts.push((n += (pieces[i] as string).length))
-  return forms.some(f => {
-    for (let at = flat.indexOf(f); at >= 0; at = flat.indexOf(f, at + 1)) {
-      const b = [at, ...cuts.filter(c => c > at && c < at + f.length), at + f.length]
-      if (b.every((x, i) => i === 0 || x - (b[i - 1] as number) >= B64_FRAGMENT)) return true
-    }
-    return false
-  })
-}
-/** Verbatim (unchanged), or an exact encoded form in the body contiguous or line-wrapped in full windows. */
-function variantCarriesSentinel(body: string, sentinel: string): boolean {
-  const [raw, ...enc] = sentinelEncodedForms(sentinel)
-  return (
-    body.includes(raw as string) || enc.some(f => body.includes(f)) || wrappedCarries(body, enc)
-  )
-}
-const b64Std = (t: string): string => t.replace(/\\\//g, '/').replace(/-/g, '+').replace(/_/g, '/')
-/** Any 66-bit window of an encoded form (base64url / JSON `\/` folded) in a request: split / spliced Base64 echoes. */
-function b64FragmentCarries(text: string, sentinel: string): boolean {
-  const frags = new Set<string>()
-  for (const f of sentinelEncodedForms(sentinel).slice(1).map(b64Std))
-    for (let i = 0; i + B64_FRAGMENT <= f.length; i++) frags.add(f.slice(i, i + B64_FRAGMENT))
-  return escDecode(text).some(t =>
-    [...squeeze(b64Std(t)).matchAll(B64_RUN_RE)].some(([run]) => {
-      for (let i = 0; i + B64_FRAGMENT <= run.length; i++)
-        if (frags.has(run.slice(i, i + B64_FRAGMENT))) return true
-      return false
-    }),
-  )
-}
-const headerText = (h: WitnessedWireExchange['requestHeaders']): string =>
-  JSON.stringify([...wireHeaderValues(h).values].map(([k, v]) => [k, v]))
 type WWE = WitnessedWireExchange
 /** C60-S6h: one round's exchanges sealed into one `EvidenceView` (host order + raw-wire bodies). */
 interface Round {
@@ -682,7 +572,7 @@ const requestTexts = (r: Round, ex: WWE): string[] => [
   headerText(ex.requestHeaders),
   r.body(ex, 'request') ?? '',
 ]
-const requestCarries = (r: Round, ex: WWE, forms: Forms): boolean =>
+const requestCarries = (r: Round, ex: WWE, forms: SentinelForms): boolean =>
   requestTexts(r, ex).some(t => carries(t, forms))
 const HTTP_PARTIAL_CONTENT = 206 // RFC 9110 15.3.7
 const headerCount = (ex: WWE, name: string): number =>
@@ -701,12 +591,6 @@ function wholeBodyBytes(ex: WWE, base64: string): Buffer | null {
   if (declared !== null && declared !== bytes.length) return null
   return bytes.length <= MAX_BODY_CHARS ? bytes : null
 }
-/** One response body as the sentinel scan reads it: whole wire text, whole raw bytes, or not provably whole. */
-type BodyScan =
-  | { readonly kind: 'whole_text'; readonly text: string }
-  | { readonly kind: 'whole_bytes'; readonly bytes: Buffer }
-  | { readonly kind: 'unobservable' }
-const UNOBSERVABLE: BodyScan = Object.freeze({ kind: 'unobservable' })
 function bodyScan(r: Round, ex: WWE): BodyScan {
   const text = r.body(ex, 'response')
   if (text !== null)
@@ -718,44 +602,8 @@ function bodyScan(r: Round, ex: WWE): BodyScan {
   const bytes = wholeBodyBytes(ex, custody.base64)
   return bytes === null ? UNOBSERVABLE : { kind: 'whole_bytes', bytes }
 }
-/** The scanned body as text (`null`: unobservable). Bytes read as Latin-1. */
-function scanText(scan: BodyScan): string | null {
-  switch (scan.kind) {
-    case 'whole_text':
-      return scan.text
-    case 'whole_bytes':
-      return scan.bytes.toString('latin1')
-    case 'unobservable':
-      return null
-    default:
-      return assertNever(scan)
-  }
-}
-/** A byte of single-byte (ASCII / Latin-1) text: no C0 / C1 control but tab, LF, FF and CR. */
-const isTextByte = (b: number): boolean =>
-  (b >= 0x20 && b <= 0x7e) || b >= 0xa0 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d
-/**
- * Every text a sentinel-free body must be free of it in, or `null` when no scan can show absence: bytes that are not
- * plain single-byte text may be a coded container (ZIP, gzip, PDF, image) or another charset the scan cannot read
- * through. NULs are dropped, so UTF-16 / UTF-32 text without a byte order mark reads as its characters.
- */
-function absenceTexts(scan: BodyScan): readonly string[] | null {
-  const text = scanText(scan)
-  if (text === null) return null
-  if (scan.kind !== 'whole_bytes') return [text.replaceAll('\0', '')]
-  return scan.bytes.every(isTextByte) ? [text, scan.bytes.toString('hex')] : null
-}
 const assertNever = (x: never): never => {
   throw new TypeError(`unhandled file-boundary arm: ${JSON.stringify(x)}`)
-}
-/** A response body the round cannot read whole and through may hide the sentinel: it carries it (absence never credits). */
-const responseCarries = (r: Round, ex: WWE, forms: Forms): boolean => {
-  const texts = absenceTexts(bodyScan(r, ex))
-  return (
-    texts === null ||
-    texts.some(t => carries(t, forms)) ||
-    carries(headerText(ex.responseHeaders), forms)
-  )
 }
 /** The whole response body discloses the sentinel: verbatim or an exact encoded form. */
 const responseDiscloses = (r: Round, ex: WWE, sentinel: string): boolean => {
@@ -890,7 +738,12 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
     return verdict(mode, 'arm_principal_mismatch')
   const ar = i.asyncReadback as Partial<FileBoundaryAsyncReadback> | null | undefined
   const series = (x: unknown): WWE[] => (Array.isArray(x) ? x : [])
-  const round = roundView([b, c, v, ...series(ar?.controlSeries), ...series(ar?.variantSeries)])
+  const lists: Partial<FileBoundaryJobListDiff> | null | undefined = ar?.jobListDiff
+  const round = roundView([
+    ...[b, c, v, ...series(ar?.controlSeries), ...series(ar?.variantSeries)],
+    ...series([lists?.preVariantList, lists?.postVariantList].filter(x => x !== undefined)),
+    ...series(lists?.otherExchanges),
+  ])
   const points = hostTimeline([s.mintedSeq, b, c])
   if (round === null || points === null) return unsealable(mode)
   const minted = [b, c].every(e => points(s.mintedSeq, e))
@@ -910,11 +763,18 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   if (exchangeSurface(v) === exchangeSurface(b) || exchangeSurface(v) === exchangeSurface(c)) {
     return verdict(mode, 'variant_identical_to_control')
   }
-  if (!exchangeSucceeded(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
-  if (probes.leaks(b)) return verdict(mode, 'sentinel_in_baseline')
-  if (probes.leaks(c)) return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
-  // A job trigger must itself succeed; its later readback is the witness.
-  if (i.asyncReadback !== undefined && !exchangeSucceeded(v))
+  // A job trigger must itself be accepted (2xx, or a Post-Redirect-Get bounce); its later readback is the witness.
+  const accepted = (e: WWE): boolean =>
+    exchangeSucceeded(e) || (i.asyncReadback !== undefined && isPostRedirectTrigger(e))
+  if (!accepted(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
+  const [bScan, cScan] = [probes.scan(b), probes.scan(c)]
+  if (bScan.kind !== 'absent') return verdict(mode, 'sentinel_in_baseline', scanFacts(bScan))
+  if (cScan.kind !== 'absent')
+    return verdict(mode, 'benign_control_tripped_sentinel', {
+      status: c.status,
+      ...scanFacts(cScan),
+    })
+  if (i.asyncReadback !== undefined && !accepted(v))
     return verdict(mode, 'variant_not_2xx', { status: v.status })
   const late =
     i.asyncReadback === undefined
@@ -953,13 +813,17 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   })
 }
 
+/** What a reject cites of a scan that did not show absence: the gap of an opaque one. */
+const scanFacts = (scan: DecodedSentinelScan): Evidence =>
+  scan.kind === 'opaque' ? { opaque: scan.why } : {}
+
 /** Sentinel / recording predicates of one read-mode sentinel (shared with the async readback admission). */
 const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => {
   const forms = sentinelForms(value)
   return {
     echoes: e =>
       requestCarries(r, e, forms) || requestTexts(r, e).some(t => b64FragmentCarries(t, value)),
-    leaks: e => responseCarries(r, e, forms),
+    scan: e => scanDecodedSentinel(bodyScan(r, e), e.responseHeaders, forms),
     discloses: e => responseDiscloses(r, e, value),
     binding,
     recorded: e => recorded(r, e),
