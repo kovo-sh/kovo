@@ -25,15 +25,16 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { waitClip } from './_gates.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
 const HOOK_TIMEOUT_MS = 90_000 * CI_MULT
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 
-const UP = 'https://upload-logs.dyad.sh'
-const XF = 'https://api.ratelimit-fux.example'
-const BO = 'https://tools.bola-fux.example'
+const UP = 'https://upload-logs.dyad.localhost'
+const XF = 'https://api.ratelimit-fux.localhost'
+const BO = 'https://tools.bola-fux.localhost'
 /** Exchange ids are validated as UUIDs by `readExchange`. */
 const exId = (prefix: string, i: number) => `${prefix}-0000-4000-8000-00000000000${i}`
 const EX_UP = [exId('fa11fa11', 0), exId('fa11fa11', 1)]
@@ -364,8 +365,10 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
     await waitHydrated(page).catch(() => undefined)
     await page.getByLabel('Project name').fill('Findings UX 5B')
     await page.getByLabel('Sites').fill([UP, XF, BO].join('\n'))
+    await chooseLocalLab(page)
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible' })
@@ -433,7 +436,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
           const card = aside.locator('[data-slot="upload-policy-card"]')
           await card.waitFor({ state: 'visible' })
           const txt = await card.innerText()
-          for (const want of ['storage.googleapis.com/dyad-chat-upload', 'Unauthenticated', 'dyad-sh/dyad-chat-uploader/index.js', 'POST /generate-upload-url', 'upload-logs.dyad.sh', 'GCS v4', 'content-length-range', 'Policies checked: 0', '15 min']) {
+          for (const want of ['storage.googleapis.com/dyad-chat-upload', 'Unauthenticated', 'dyad-sh/dyad-chat-uploader/index.js', 'POST /generate-upload-url', 'upload-logs.dyad.localhost', 'GCS v4', 'content-length-range', 'Policies checked: 0', '15 min']) {
             assert.ok(txt.includes(want), `upload card shows "${want}":\n${txt}`)
           }
           assert.ok(!txt.includes('<anonymous>'))
@@ -508,7 +511,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
       await curl.waitFor({ state: 'visible' })
       const cmd = await curl.innerText()
       assert.match(cmd, /^# Step 1\. As `user_b`, send `POST \/v1\/tools\/web-search`\./)
-      assert.match(cmd, /^curl -i -X 'POST' 'https:\/\/tools\.bola-fux\.example\/v1\/tools\/web-search'/m)
+      assert.match(cmd, /^curl -i -X 'POST' 'https:\/\/tools\.bola-fux\.localhost\/v1\/tools\/web-search'/m)
       assert.ok(!cmd.includes('canary-session-cookie-value'), 'inline cURL is redacted')
       await repro.getByTestId('repro-copy').click()
       await waitClip(page, '# Step 1.')
@@ -625,8 +628,8 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
         assert.match(await promptBtn.innerText(), /Copied/)
         const md = await readClip(page)
         for (const want of [
-          '# Fix: X-Forwarded-For spoofing resets the login rate limit', '| Affected endpoint | `POST /v1/auth/login` |', '| Origin | https://api.ratelimit-fux.example |',
-          '903 → 902 → 901', '986 → 985', '## Reproduction (redacted cURL)', "curl -i -X 'POST' 'https://api.ratelimit-fux.example/v1/auth/login'",
+          '# Fix: X-Forwarded-For spoofing resets the login rate limit', '| Affected endpoint | `POST /v1/auth/login` |', '| Origin | https://api.ratelimit-fux.localhost |',
+          '903 → 902 → 901', '986 → 985', '## Reproduction (redacted cURL)', "curl -i -X 'POST' 'https://api.ratelimit-fux.localhost/v1/auth/login'",
           '198.51.100.77', '## Required fix', 'trusted proxies', '## Acceptance criteria', 'Verify Fix', 'kovo_verify_fix', '| Category | Rate-limit bypass |',
         ]) assert.ok(md.includes(want), `fix prompt includes ${JSON.stringify(want)}:\n${md}`)
         assert.ok(!md.includes('canary-token'), 'authorization bearer token is redacted')
@@ -648,7 +651,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
         await aside.getByTestId('copy-menu').click()
         await aside.getByRole('menuitem', { name: 'Copy as cURL' }).click()
         await waitClip(page, '# Step 1.')
-        assert.match(await readClip(page), /^curl -i -X 'POST' 'https:\/\/api\.ratelimit-fux\.example\/v1\/auth\/login'/m)
+        assert.match(await readClip(page), /^curl -i -X 'POST' 'https:\/\/api\.ratelimit-fux\.localhost\/v1\/auth\/login'/m)
         assert.ok(!(await readClip(page)).includes('canary-token'), 'cURL clipboard export is redacted')
       } finally { await ctx.close() }
     }
