@@ -16,7 +16,7 @@ import { markStoppedByDown, recordStart, yesTo } from '../packages/cli/src/lab-f
 import { labContainers } from '../packages/cli/src/lab-stop.mjs'
 import { leaveDocker } from '../packages/cli/src/lab-without-record.mjs'
 import { labBootTask, labJobName } from '../packages/cli/src/setup-jobs.mjs'
-import { labsComingBack } from '../packages/cli/src/nested-labs.mjs'
+import { labsComingBack } from '../packages/cli/src/lab-now.mjs'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { runtimeChoiceDeps, stopSandboxBeforeReset } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -497,7 +497,7 @@ test(
       assert.match(note, /Labs in the Kovo VM stay there with their data/)
       assert.equal(isMarked(pc), false)
       await pc.world.settled()
-      assert.deepEqual(labsComingBack(contextOf(pc), pc.home), { starting: [], off: [] })
+      assert.deepEqual(labsComingBack(contextOf(pc), pc.home), [])
       assert.equal(pc.labs.look(pc.shopProject).length, 4)
     }
   },
