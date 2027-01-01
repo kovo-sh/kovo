@@ -405,6 +405,8 @@ async function closeScan(
   })
   board.dispose()
   await bridge.close()
+  // What the scan stored is on the disk, so a close that still waits does so for something else.
+  await storage.forceBlobs(runId)
   const closing = closeRunSession(
     session,
     {
@@ -947,6 +949,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         writtenRecordOwner: 'not_settled_as_actor',
         operation,
         effectPlane: 'state',
+        gatedCredential: 'none',
         acquittalObligation: 'operation_grant',
         conflictingDenials: [],
       },
@@ -962,7 +965,9 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     assert.deepEqual(properties['executedBranchPolicy']!.enum, EXECUTED_BRANCH_POLICIES)
     assert.deepEqual(
       properties['restrictionBasis']!.enum,
-      RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink'),
+      RESTRICTION_BASES.filter(
+        b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
+      ),
     )
     assert.deepEqual(properties['requirementBasis']!.enum, REQUIREMENT_BASES)
     const order = Object.keys(properties)
@@ -989,8 +994,8 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       for (const value of FACT_VALUES[key]) {
         const decoded = decode({ [key]: value })
         const acquitted = decode({ [key]: value, label: OPEN })
-        if (value === 'unescaped_stored_sink') {
-          // No stored script ran here: the value is not offered under any label, and stating it admits nothing.
+        if (value === 'unescaped_stored_sink' || value === 'shipped_source_credential') {
+          // No stored script ran here, and no value gated the probe: the value is not offered under any label, and stating it admits nothing.
           for (const refused of [decoded, acquitted]) {
             assert.ok(refused.kind === 'fact_rejected' && refused.fault === 'not_offered')
             assert.equal(selfContradictionOf(refused), null)

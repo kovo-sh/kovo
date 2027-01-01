@@ -7,7 +7,8 @@
  *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`): the convicting label
  *     and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
  *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span,
- *     and a `consistent` span-claim check;
+ *     a `consistent` span-claim check, and, on a shipped credential, the presented value found as a literal of the cited
+ *     production source (`shipped-credential-literal.ts`);
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded;
  *   - the written record was not the actor's own where the stated basis spares its owner (`actorOwnsRestrictedRecord`), and
@@ -162,6 +163,7 @@ function actorOwnsRestrictedRecord(
     case 'self_privilege_elevation':
     case 'same_entity_same_operation_restricted':
     case 'unescaped_stored_sink':
+    case 'shipped_source_credential':
     case 'explicit_read_grant_or_write_only':
     case 'narrower_dedicated_surface':
     case 'other_operation_kind_only':
