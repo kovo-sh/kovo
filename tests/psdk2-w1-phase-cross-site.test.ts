@@ -105,7 +105,9 @@ interface Hop {
   readonly redirectFollowUp?: boolean
 }
 let tick = 0
+let chain = 0
 const hopOf = ({ url, status = 200, location, initiator = XS, redirectFollowUp = false }: Hop) => ({
+  requestId: `chain-${redirectFollowUp ? chain : ++chain}`,
   redirectFollowUp,
   exchange: {
     sealed: true,

@@ -75,8 +75,12 @@ export interface CrossSiteWireExchange {
   readonly hostSpan: CrossSiteHostSpan
 }
 
-/** One recorded exchange plus whether CDP created it as a redirect follow-up of an earlier hop. */
+/**
+ * One recorded exchange plus whether CDP created it as a redirect follow-up of an earlier hop. Every hop of one redirect
+ * chain shares its CDP `requestId`, in order, so a follow-up's cause is the entry of its `requestId` just before it.
+ */
 export interface CrossSiteRecordedWireExchange {
+  readonly requestId: string
   readonly exchange: CrossSiteWireExchange
   readonly redirectFollowUp: boolean
 }
