@@ -103,7 +103,8 @@ export async function useOnly(ctx, home, before, details, deps, say) {
 }
 
 /**
- * Why the scan of `conn` got no answers from its AI model, in the provider's own meaning: no money left, or a key it no longer takes.
+ * Why the scan of `conn` got no answers from its AI model, in the provider's own meaning: no money left, or a key it no longer takes; or
+ * that the server has lost the key.
  * The server forgets that with the next call that works. '': nothing is wrong, or the server does not say.
  * @param {any} ctx @param {any} conn @returns {Promise<string>}
  */
@@ -121,6 +122,10 @@ export async function refusedCalls(ctx, conn) {
   const used = new Set(models.filter(model => model?.enabled === true).map(model => model.providerId))
   return providers
     .filter(({ id, keyHealth }) => used.has(id) && typeof keyHealth?.error === 'string')
-    .map(({ name, keyHealth }) => `${redactText(name)} refused Kovo's last call to the AI model: ${redactText(keyHealth.error)}`)
+    .map(({ name, keyHealth }) => {
+      const why = redactText(keyHealth.error)
+      const did = keyHealth.state === 'unreadable' ? '' : " refused Kovo's last call to the AI model"
+      return `${redactText(name)}${did}: ${why}`
+    })
     .join(' ')
 }

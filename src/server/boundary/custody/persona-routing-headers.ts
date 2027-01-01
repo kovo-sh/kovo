@@ -11,7 +11,7 @@
  *
  * Persisted in a 0600 `<credential>.routing` sidecar beside the credential file. Errors name the header only.
  */
-import { chmodSync, writeFileSync } from 'node:fs'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
@@ -68,9 +68,10 @@ export function writePersonaRoutingHeadersFile(
   headers: CustodyHeaderMap | undefined,
 ): void {
   if (!headers || Object.keys(headers).length === 0) return
-  const path = credentialPath + PERSONA_SIDECARS.routing.suffix
-  writeFileSync(path, JSON.stringify({ v: 1, headers }), { mode: 0o600, flag: 'wx' })
-  chmodSync(path, 0o600)
+  writeFileDurable(
+    credentialPath + PERSONA_SIDECARS.routing.suffix,
+    JSON.stringify({ v: 1, headers }),
+  )
 }
 
 /**

@@ -514,6 +514,8 @@ test('a scan says what the provider in use answered when the money is gone, and 
     await refusedCalls(ctx, conn),
     `DeepInfra refused Kovo's last call to the AI model: ${POOR_SAYS}`,
   )
+  said.listProviders[0].keyHealth = { state: 'unreadable', error: 'The saved key is gone.' }
+  assert.equal(await refusedCalls(ctx, conn), 'DeepInfra: The saved key is gone.')
   const older = { ...ctx, request: async () => ({ status: 404, headers: {}, text: 'no' }) }
   assert.equal(await refusedCalls(older, conn), '')
 })

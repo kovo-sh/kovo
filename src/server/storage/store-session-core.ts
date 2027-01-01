@@ -10,7 +10,7 @@ import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
-import { DbContext } from './db-context.ts'
+import { DbContext, type DbWriteOptions } from './db-context.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
 import type {
@@ -368,7 +368,7 @@ export abstract class StoreSessionCore {
     this.dbContext.afterCommit(fn)
   }
 
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T {
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T {
     return this.dbContext.write(() => fn(), options)
   }
 
