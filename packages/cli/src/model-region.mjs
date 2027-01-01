@@ -106,7 +106,8 @@ export function notedLimit(saved, state) {
  * In which region the next model in use runs, and what to say before Kovo goes over to it: the one the user asks for now, else a limit that
  * holds already, that of the model in use first. One that is off can add a limit, never lift one. Only OpenRouter has a choice of single hosts.
  * @param {readonly SavedModel[]} saved @param {SavedModel | undefined} there the model of before at `place`
- * @param {ModelPlace} place @param {KeyState} state @returns {{ region: string, said: string | null }}
+ * @param {ModelPlace} place @param {KeyState} state @returns {{ region: string, said: string | null, lifted: string | null }}
+ *   `lifted`: what to say once Kovo has gone over to it: that a limit has ended
  */
 export function nextRegion(saved, there, place, state) {
   const used = modelInUse(saved, state)
@@ -121,24 +122,23 @@ export function nextRegion(saved, there, place, state) {
   const lost = hosts === null || place.isAsked ? [] : [hosts]
   if (used?.providerRouting && placeOfModel(used)?.provider === 'openrouter' && !isOpenRouter(place)) lost.push('single hosts')
   const { name } = providerAt(place)
-  const said = [
-    // The user can have asked in an earlier call, and set the limit in the dashboard since.
-    ...(hosts !== null && place.isAsked && region === 'any' ? [`The AI model is not limited to ${hosts} any more, as you asked.`] : []),
-    ...(lost.length === 0 ? [] : [`${name} has no choice of ${lost.join(' or of ')}, so what you set for the AI model does not hold there.`]),
-  ]
-  return { region, said: said.length === 0 ? null : said.join(' ') }
+  const said = `${name} has no choice of ${lost.join(' or of ')}, so what you set for the AI model does not hold there.`
+  // The user can have asked in an earlier call, and set the limit in the dashboard since.
+  const isLifted = hosts !== null && place.isAsked === true && region === 'any'
+  const lifted = isLifted ? `The AI model is not limited to ${hosts} any more, as you asked.` : null
+  return { region, said: lost.length === 0 ? null : said, lifted }
 }
 
 /**
  * Region, prompt storage and choice of hosts for a new key at `place`. The last two are those of the model of before there; its hosts only
  * for the same model, as others need not have it.
  * @param {readonly SavedModel[]} saved @param {ModelPlace} place @param {KeyState} state
- * @returns {{ limits: Pick<SavedModel, 'region'> & Partial<Pick<SavedModel, 'retention' | 'providerRouting'>>, said: string[] }}
- *   `said`: what the user has to know before the key is saved
+ * @returns {{ limits: Pick<SavedModel, 'region'> & Partial<Pick<SavedModel, 'retention' | 'providerRouting'>>, said: string[], lifted: string | null }}
+ *   `said`: what the user has to know before the key is saved; `lifted`: after it ({@link nextRegion})
  */
 export function keptLimits(saved, place, state) {
   const there = modelAt(saved, place, state)
-  const { region, said } = nextRegion(saved, there, place, state)
+  const { region, said, lifted } = nextRegion(saved, there, place, state)
   const { model } = modelProfile(place)
   const hosts = there?.providerRouting ? there : null
   const isSameModel = hosts?.model === model
@@ -152,5 +152,6 @@ export function keptLimits(saved, place, state) {
       ...(hosts !== null && isSameModel ? { providerRouting: hosts.providerRouting } : {}),
     },
     said: [...(said === null ? [] : [said]), ...lostHosts],
+    lifted,
   }
 }

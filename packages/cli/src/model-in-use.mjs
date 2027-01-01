@@ -129,7 +129,7 @@ export async function switchToSaved(ctx, home, state, place, deps, say) {
   const known = knownProfile(state, place.provider)
   const saved = modelAt(models.filter(model => model.id === known || !hasLostKey(lost, model)), place, state)
   if (saved === undefined || hasLostKey(lost, saved)) return null
-  const { region, said } = nextRegion(models, saved, place, state)
+  const { region, said, lifted } = nextRegion(models, saved, place, state)
   const moves = regionOf(saved) !== region
   if (moves && addressOf(saved.endpoint)?.fixed) return null
   if (said !== null) say(said)
@@ -146,6 +146,7 @@ export async function switchToSaved(ctx, home, state, place, deps, say) {
       remediation('Go on with the AI model of before', STEP_COMMAND_RESUME),
     ])
   }
+  if (lifted !== null) say(lifted)
   return completed({
     ...{ source: 'saved_before', profileId: saved.id, profileName: saved.name, model: saved.model },
     ...{ credit: { kind: 'ok', balanceUsd: null }, ...placeRecord({ provider: place.provider, region: region === 'us' ? 'us' : 'any' }) },

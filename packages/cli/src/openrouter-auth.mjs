@@ -659,7 +659,7 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
  * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace}} prepared
  * @param {{ state: import('./setup-state.mjs').SetupState, say: (text: string) => void }} before `state`: which model is of the key
- *   before; `say`: takes what the user has to know before the key is saved
+ *   before; `say`: takes what the user has to know of it
  * @returns {Promise<ConnectReady | SaveBlocked>}
  */
 export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
@@ -667,13 +667,16 @@ export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
   const { name } = providerAt(place)
   /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>['limits']) | undefined} */
   let profile
+  /** @type {string | null} */
+  let lifted = null
   let saved
   try {
     const models = await rpcCall(ctx, conn, 'listModels', undefined)
     if (!Array.isArray(models)) throw new CliError('The server does not say which AI models it has.')
-    const { limits, said } = keptLimits(models, place, state)
-    profile = { ...modelProfile(place), ...limits }
-    said.forEach(say)
+    const next = keptLimits(models, place, state)
+    profile = { ...modelProfile(place), ...next.limits }
+    next.said.forEach(say)
+    lifted = next.lifted
     saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null
@@ -698,6 +701,7 @@ export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
       answered: true,
     }
   }
+  if (lifted !== null) say(lifted)
   return {
     kind: 'ready',
     source,

@@ -83,13 +83,15 @@ async function savedModelsIfSaid(ctx, home, deps) {
  * @returns {Promise<{ state: import('./setup-state.mjs').SetupState, warnings: { code: string, message: string }[] }>}
  */
 export async function settleRegionWish(ctx, home, state, deps) {
-  const wish = state.modelProvider
-  const isRegionAsked = wish?.region === 'us' || wish?.isAsked
-  if (!isRegionAsked || placeInUse(state)?.provider !== wish?.provider) return { state: withoutMetWish(state), warnings: [] }
+  const { modelProvider: wish, ...rest } = state
+  // An open key step looks for a wish itself.
+  if (wish === undefined || state.steps.model_key.status !== 'done') return { state, warnings: [] }
+  const isRegionAsked = wish.region === 'us' || wish.isAsked
+  if (!isRegionAsked || placeInUse(state)?.provider !== wish.provider) return { state: withoutMetWish(state), warnings: [] }
   const saved = await savedModelsIfSaid(ctx, home, deps)
   const used = saved === null ? undefined : modelAt(saved, wish, state)
   if (used === undefined) return { state, warnings: [] }
-  if (regionOf(used) === wish.region) return { state: withoutMetWish(state), warnings: [] }
+  if (regionOf(used) === wish.region) return { state: rest, warnings: [] }
   const where = wish.region === 'us' ? 'only on hosts in the United States' : 'on hosts in any region'
   const message = `You asked that the AI model runs ${where}. That does not hold yet: \`${kovoCommand(['setup', ...placeArgs(wish)])}\`.`
   return { state, warnings: [{ code: 'model_region_waits', message }] }

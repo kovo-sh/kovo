@@ -1142,14 +1142,14 @@ test('the region of the next model, for each region before, at its provider, off
     const wide = next('any', { isAsked: true })
     assert.equal(wide.region, 'any', what)
     const isLimited = [used, there, other].some(region => !['any', '-'].includes(region))
-    assert.equal(wide.said !== null, isLimited, `${what}: ${wide.said}`)
+    assert.deepEqual([wide.said, wide.lifted !== null], [null, isLimited], what)
     if (isLimited)
       assert.match(
-        wide.said,
+        wide.lifted,
         /^The AI model is not limited to hosts in the .+ any more, as you asked\.$/,
       )
     if (provider === US)
-      assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null }, what)
+      assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null, lifted: null }, what)
   }
 })
 
@@ -1660,4 +1660,115 @@ test('the server refuses the session of the command line: `--model-region` names
   const out = await h.cli(['setup', '--json', '--model-region', 'us'], { request })
   assert.equal(out.envelope.status, 'error', out.stdout)
   assert.match(out.envelope.remediation[0].message, /kovo login/)
+})
+
+const ENDS = /not limited to hosts in the United States any more/
+const regionWarnings = out =>
+  (out.envelope.warnings ?? []).filter(({ code }) => code === 'model_region_waits')
+
+for (const [noted, asked] of [
+  ['us', 'any'],
+  ['any', 'us'],
+]) {
+  /** Setup noted `noted`; the key is refused, the user asks for `asked`, the key works again, the dashboard moves the model there. */
+  const metInDashboard = async t => {
+    const h = await withModelServer(t, [...TOGETHER, '--model-region', noted])
+    h.loseKey(h.own)
+    const asks = await h.run([...TOGETHER, '--model-region', asked])
+    assert.equal(asks.envelope.status, 'needs_human', asks.stdout)
+    const { listProviders } = h.answers
+    h.answers.listProviders = data => listProviders(data).map(({ keyHealth: _, ...rest }) => rest)
+    await h.edit(h.own, { region: asked })
+    const plain = await h.run([])
+    done(plain)
+    assert.deepEqual(regionWarnings(plain), [])
+    return h
+  }
+
+  test(`noted ${noted}, asked ${asked}, met in the dashboard: the wish ends`, async t => {
+    const h = await metInDashboard(t)
+    assert.equal(h.state().modelProvider, undefined)
+  })
+
+  test(`noted ${noted}, asked ${asked}, met, a plain setup, then the dashboard says ${noted}: the next key keeps ${noted}`, async t => {
+    const h = await metInDashboard(t)
+    await h.edit(h.own, { region: noted })
+    const out = await h.pipe(THIRD)
+    done(out)
+    assert.deepEqual(regionsOn(h), [noted], out.data.message)
+  })
+
+  test(`noted ${noted}, asked ${asked}, met, a plain setup, then the dashboard says ${noted}: no warning about the old wish`, async t => {
+    const h = await metInDashboard(t)
+    await h.edit(h.own, { region: noted })
+    assert.deepEqual(regionWarnings(await h.run([])), [])
+  })
+
+  for (const first of ['a start that is still at work', 'no call before'])
+    test(`reinstalled with a kept ${noted} model, ${asked} asked for, ${first}: the call that moves it does not say it waits`, async t => {
+      const h = await withModelServer(t, [...TOGETHER, '--model-region', noted])
+      // What `kovo uninstall` without `--purge` does to the setup state.
+      resetKeepingAnswers(h.home, Date.now(), false)
+      const wish = [...TOGETHER, '--model-region', asked]
+      let args = [...wish, '--app-current']
+      if (first !== 'no call before') {
+        // The background job goes on after the first call has answered, and the server runs when the second one comes.
+        const { spawnJob } = h.setup
+        /** @type {(() => Promise<number>) | null} */
+        let goOn = null
+        let isHeld = true
+        h.setup.spawnJob =
+          (...ctx) =>
+          async (...job) => {
+            const work = () => spawnJob(...ctx)(...job)
+            if (!isHeld) return work()
+            goOn = work
+            return process.pid
+          }
+        const { listModels } = h.answers
+        h.answers.listModels = () => assert.fail('The server does not run yet.')
+        let at = Date.now()
+        const clock = { now: () => at, sleep: async ms => void (at += ms) }
+        const starts = await h.run(args, clock)
+        assert.equal(starts.data.next.kind, 'running', starts.stdout)
+        assert.deepEqual(regionWarnings(starts), [])
+        h.answers.listModels = listModels
+        isHeld = false
+        await goOn()
+        args = []
+      }
+      const out = await h.run(args)
+      done(out)
+      assert.deepEqual(regionsOn(h), [asked], out.stdout)
+      assert.equal(h.state().modelProvider, undefined)
+      assert.deepEqual(regionWarnings(out), [])
+    })
+}
+
+test('the move to any region fails: no word that the limit has ended', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  h.answers.saveModel = () => assert.fail('HTTP 503: try later')
+  const out = await h.run([...TOGETHER, '--model-region', 'any'])
+  assert.deepEqual([out.data.complete, regionsOn(h)], [false, ['us']], out.stdout)
+  assert.match(out.data.message, /Nothing was changed/)
+  assert.doesNotMatch(out.data.message, ENDS)
+})
+
+test('the new key is refused: no word that the limit has ended', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  h.answers.saveModel = () => assert.fail('HTTP 401: no such key')
+  const out = await h.pipe(THIRD, ...TOGETHER, '--model-region', 'any')
+  assert.deepEqual([out.data.complete, regionsOn(h)], [false, ['us']], out.stdout)
+  assert.doesNotMatch(out.data.message, ENDS)
+})
+
+test('a key from the environment is refused by the server: no word that the limit has ended', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  h.loseKey(h.own)
+  h.answers.saveModel = () => assert.fail('HTTP 401: no such key')
+  const env = { TOGETHER_API_KEY: THIRD }
+  const out = await h.run([...TOGETHER, '--model-region', 'any', '--model-key'], { env })
+  assert.deepEqual([out.data.complete, regionsOn(h)], [false, ['us']], out.stdout)
+  assert.match(out.data.message, /does not use the key/)
+  assert.doesNotMatch(out.data.message, ENDS)
 })
