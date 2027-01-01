@@ -252,25 +252,17 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       return
     const targetPathAndQuery = `${target.pathname}${target.search}`
     const multipart = Array.isArray(req.multipartParts) && req.multipartParts.length > 0
+    // `toAdmissionRequest` is the one builder: host-stamped facts (`hopCustody`, upload mints) ride every re-admission.
+    const hop = { ...req, origin: target.origin, method: activeMethod, headers: s.activeHeaders }
     const hopDecision = this.admissionEngine.admit(
       {
-        kind: 'http',
-        origin: target.origin,
-        method: activeMethod,
-        pathAndQuery: targetPathAndQuery,
-        headers: s.activeHeaders,
+        ...this.toAdmissionRequest({ ...hop, pathAndQuery: targetPathAndQuery }, options, grant),
         normalizedHeaders: s.activeHeaders,
         checkCallerHeaders: false,
         body: multipart || typeof bodyForHop !== 'string' ? undefined : bodyForHop,
-        multipartParts: multipart ? req.multipartParts : undefined,
         personaHandle: includePersona ? (personaHandle ?? null) : null,
-        scopeHook: req.scopeHook ?? null,
+        authMutation: undefined, // screened on the first hop; the target is judged on what it is sent
         redirectHop: true,
-        isRaceBurst: options.raceBurst === true,
-        runId: req.runId,
-        assignmentId: req.assignmentId,
-        // The redirect target's write is judged under the same host-stamped custody as the original hop.
-        hopCustody: req.hopCustody,
       },
       grant,
     )
