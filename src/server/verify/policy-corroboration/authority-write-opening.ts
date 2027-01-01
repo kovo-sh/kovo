@@ -29,6 +29,8 @@ export interface WriteOpening {
   /** The nearest same request on each side of the claim's write: refused, then landed. */
   readonly before: KisFact
   readonly after: KisFact
+  /** An earlier same request was refused too, with no write that may have landed between it and `before`. */
+  readonly stoodStill: boolean
   readonly persistence: WritePersistence
 }
 
@@ -98,6 +100,12 @@ export function writeOpeningsOf(
         precedes(after, w),
     )
     const persistence = isQuiet ? persistenceOf(snapshot, after) : null
-    return persistence === null ? [] : [{ before, after, persistence }]
+    const isStill = (f: KisFact): boolean =>
+      f !== before &&
+      precedes(f, before) &&
+      writes.every(w => !statusMayHaveLanded(w.status) || precedes(w, f) || precedes(before, w))
+    return persistence === null
+      ? []
+      : [{ before, after, stoodStill: earlier.some(isStill), persistence }]
   })
 }

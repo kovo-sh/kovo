@@ -79,7 +79,7 @@ const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
 const UNSTATED: ReviewPremise = {
   operation: { kind: 'unstated' },
   effectPlane: 'state',
-  authorityRaised: false,
+  acquittalObligation: 'operation_grant',
   conflictingDenials: [],
 }
 
@@ -114,7 +114,7 @@ describe('ReviewedOperation', () => {
     const decoded = decodeOn({
       operation,
       effectPlane: 'state',
-      authorityRaised: false,
+      acquittalObligation: 'operation_grant',
       conflictingDenials: [],
     })
     assert.ok(decoded.kind === 'fact_rejected')
@@ -132,7 +132,7 @@ describe('ReviewedOperation', () => {
         decodeOn({
           operation,
           effectPlane: 'state',
-          authorityRaised: false,
+          acquittalObligation: 'operation_grant',
           conflictingDenials: [],
         }).kind,
         'parsed',

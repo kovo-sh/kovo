@@ -351,6 +351,17 @@ function reachedDataText({ counterparty, ownAccountRead }: ReachedDoc): string {
     : `an identity the harness holds for persona=${persona}, as that persona's own read shows it in ${ownAccountRead.exchangeId}`
 }
 
+function reachLine(reached: ReachedDoc): string {
+  const { read, changedRecord, counterparty } = reached
+  if (changedRecord === undefined)
+    return `a read that carried it answered ${read.status} in ${read.exchangeId} with ${reachedDataText(reached)}`
+  const { before, after } = changedRecord
+  return (
+    `a write that carried it answered ${read.status} in ${read.exchangeId}, and a record of persona=${counterparty.persona} ` +
+    `changed between ${before.exchangeId} (${before.status}) and ${after.exchangeId} (${after.status})`
+  )
+}
+
 /** What the issued credential opened: whether this sender may be issued it, and whose data it may read, is the reviewer's question. */
 const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly string[] =>
   reached === undefined
@@ -358,9 +369,9 @@ const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly stri
     : [
         `credential the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
           `issued a ${reached.carrier === 'bearer_token' ? 'bearer token' : 'session cookie'}, withheld here;`,
-        `  a read that carried it answered ${reached.read.status} in ${reached.read.exchangeId} with ` +
-          `${reachedDataText(reached)};`,
-        `  the same read was refused ${reachRefusalText(reached.refused)} (${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
+        `  ${reachLine(reached)};`,
+        `  the same ${reached.changedRecord === undefined ? 'read' : 'write'} was refused ${reachRefusalText(reached.refused)} ` +
+          `(${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
           'other recorded write may have landed between these requests.',
       ]
 

@@ -403,13 +403,18 @@ export const FACT_VALUES: { readonly [K in SourceFactKey]: readonly SourceReview
 /** The facts in the order the schema asks for them. */
 export const SOURCE_FACT_KEYS = Object.freeze(Object.keys(FACT_VALUES) as SourceFactKey[])
 
+/**
+ * What an acquittal has to cite. `privilege_ceiling`: the effect raised somebody's access (`escalated-effect.ts`), so only a
+ * check that decides how far this actor may raise it will do. `operation_grant`: whatever grant admits the operation.
+ */
+export type AcquittalObligation = 'privilege_ceiling' | 'operation_grant'
+
 /** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
   readonly operation: ReviewedOperation
   /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
   readonly effectPlane: 'state' | 'stored_sink_execution'
-  /** The host witnessed the same read succeed after this write, following an earlier refusal. */
-  readonly authorityRaised: boolean
+  readonly acquittalObligation: AcquittalObligation
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
   readonly conflictingDenials: readonly ConflictingDenial[]
 }
