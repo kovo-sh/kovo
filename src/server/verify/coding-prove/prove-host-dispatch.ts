@@ -62,6 +62,7 @@ import {
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
+import { harmlessRequestOf } from './prove-browser-exec-sibling-pass.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import { hopCarriersOf, wirePlanesOf } from './prove-hop-carriers.ts'
 import {
@@ -277,12 +278,10 @@ async function prepareHop(
   recipientOf: (persona: string) => NonceRecipient,
   ride: HopRide = PERSONA_RIDE,
 ): Promise<PreparedExchange> {
-  const rawReq = snapshotRealmInput(
-    scriptReq,
-    'req',
-    NO_REALM_HANDLES,
-    httpMisuse,
-  ) as ProveHttpRequest
+  const rawReq = harmlessRequestOf(
+    state,
+    snapshotRealmInput(scriptReq, 'req', NO_REALM_HANDLES, httpMisuse) as ProveHttpRequest,
+  )
   if (followRedirects && !state.explore) {
     throw new ProveSandboxApiMisuseError(
       "user.fetch: redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response",

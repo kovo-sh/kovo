@@ -124,6 +124,8 @@ import {
   settleFromRealm,
 } from './prove-realm-microtasks.ts'
 import { missingBodyReaderNote } from './prove-sdk-misuse-hints.ts'
+import { runHarmlessSiblingPass } from './prove-browser-exec-sibling-replay.ts'
+import { roundRenderSweepOf } from './prove-browser-exec-settlement.ts'
 import { runRaceTwinPasses } from './prove-twin-race.ts'
 import { ORACLE_AVAILABLE } from './prove-host-helpers.ts'
 import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
@@ -216,22 +218,27 @@ async function runRoundScriptPhase(
   try {
     const { script } = compileProveScript(input.script, filename, false)
     const runScript = (): unknown => script.runInContext(vmContext, { timeout: timeoutMs })
-    const { raceTwins } = state.fork
+    const { raceTwins, sibling } = state.fork
+    // One pass of a replay: every hop of it lands before its fork is disposed.
+    const runPass = async (): Promise<void> => {
+      try {
+        await settleFromRealm(vmContext, runScript())
+      } finally {
+        opts.clearTimers()
+        await scope.drain()
+      }
+    }
+    const start = (): unknown => {
+      if (raceTwins.kind === 'replaying')
+        return runRaceTwinPasses(core, state, raceTwins, runPass)
+      if (sibling.kind !== 'harmless_sibling') return runScript()
+      const sweepOf = () => roundRenderSweepOf(core, state)
+      return runHarmlessSiblingPass(core, state, sibling, sweepOf, runPass)
+    }
     await runRoundScriptWithTimeout({
       round,
       timeoutMs,
-      start: () =>
-        raceTwins.kind === 'replaying'
-          ? runRaceTwinPasses(core, state, raceTwins, async () => {
-              try {
-                await settleFromRealm(vmContext, runScript())
-              } finally {
-                opts.clearTimers()
-                // Every hop of the pass lands before its fork is disposed.
-                await scope.drain()
-              }
-            })
-          : runScript(),
+      start,
       scope,
       abort: roundAbort,
       driven: { realm: vmContext, clock: state.clock },

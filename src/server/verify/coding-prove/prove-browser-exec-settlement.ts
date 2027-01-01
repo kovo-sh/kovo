@@ -18,7 +18,6 @@
  * host mint-ledger attestation (never script-supplied), and its class is host-derived (`judgedVulnClassOf`): a
  * script-supplied class never skips stored writer / viewer separation.
  */
-import { randomBytes } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   browserExecVulnClassOf,
@@ -59,6 +58,11 @@ import {
   storedNonceEgressOf,
   XSS_STORED,
 } from './prove-browser-exec-judged-class.ts'
+import {
+  demandSiblingReplay,
+  harmlessPageText,
+  nextSinkNonceOf,
+} from './prove-browser-exec-sibling-pass.ts'
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { personaPrivilegeLookup, storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
@@ -135,15 +139,10 @@ export function mintBrowserExecNonce(
   runId: string,
   nowMs: number,
 ): BrowserExecNonceMintRecord {
-  const nonce = randomBytes(24).toString('base64url')
-  const rec: BrowserExecNonceMintRecord = {
-    handle: mintHandle(nonce),
-    runId,
-    nonce,
-    mintedAtMs: nowMs,
-  }
-  const { handle } = rec
-  state.mints.set(handle, { handle, kind: 'browserExecNonce', plaintext: rec.nonce })
+  const { nonce, plaintext } = nextSinkNonceOf(state.fork)
+  const handle = mintHandle(nonce)
+  const rec: BrowserExecNonceMintRecord = { handle, runId, nonce, mintedAtMs: nowMs }
+  state.mints.set(handle, { handle, kind: 'browserExecNonce', plaintext })
   state.browserExecNonces.push(rec)
   return rec
 }
@@ -202,14 +201,16 @@ export function roundBrowserCustody(
     openWriteSeal,
     resolveUrl: (href: string, recipient: NonceRecipient) => {
       admitRelease(href)
-      const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
+      const sent = harmlessPageText(state, href)
+      const url = new URL(substituteUrlHandles(sent, targetOrigin, state.mints))
       // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
       url.hash = replaceHandlesRaw(url.hash, state.mints)
       return released(url.href, recipient, 'page_url')
     },
     resolveText: (text: string, recipient: NonceRecipient) => {
       admitRelease(text)
-      return released(replaceHandlesRaw(text, state.mints), recipient, 'page_value')
+      const sent = replaceHandlesRaw(harmlessPageText(state, text), state.mints)
+      return released(sent, recipient, 'page_value')
     },
     resolveMatcher: (text: string) => ({ hostMatcher: replaceHandlesRaw(text, state.mints) }),
     releaseReplay: (planes: readonly string[], recipient: NonceRecipient) =>
@@ -400,6 +401,7 @@ function sealBrowserExecNavigations(
     return reject('browser_exec_write_actor_ambiguous', fallbackPath, hint)
   }
   const vulnClass = judgedVulnClassOf(state, input, probe, mint, write)
+  demandSiblingReplay(state, { vulnClass, probe, twin, write, writer: writerPrivilegeOf })
   // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys).
   const drift = twin === null ? null : storedTwinParityDrift(probe, twin, mint.nonce)
   if (vulnClass === XSS_STORED && drift !== null) {
