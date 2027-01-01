@@ -270,7 +270,7 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
   // Setup asks for it before any step that is still open, and before it checks a scan worker.
   if (keys.kind === 'open' && !isAsked()) {
     const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
-    const text = `Setup is not complete: ${keys.said} Run setup: it asks for a new ${keyName(keyPlace(home, state))}.`
+    const text = `Setup is not complete. ${keys.said} Run setup: it asks for a new ${keyName(keyPlace(home, state))}.`
     const answer = { ...data, complete: false, next, modelKey: openKeyState(ctx, home) }
     const says = labSays.filter(({ code }) => code !== KEY_LOST)
     return emit('ok', text, answer, [...keys.fixes, ...updateFixes], [...says, ...restsSay()])

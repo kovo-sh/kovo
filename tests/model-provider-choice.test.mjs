@@ -596,7 +596,7 @@ for (const [what, fault, said, stays] of [
     const h = await finishedWith(t, fault)
     const status = await h.status()
     assert.equal(status.data.complete, false, status.stdout)
-    assert.ok(status.data.message.startsWith(`Setup is not complete: ${said} `), status.stdout)
+    assert.ok(status.data.message.startsWith(`Setup is not complete. ${said} `), status.stdout)
     assert.deepEqual(status.data.next, {
       ...{ kind: 'run', step: 'model_key' },
       command: 'kovo setup --json',
@@ -623,7 +623,10 @@ for (const [what, fault, said, stays] of [
     )
     for (const out of [await h.status(), await h.agent()]) {
       assert.equal(out.data.complete, true, out.stdout)
-      assert.ok(!out.stdout.includes(fault.error), 'of a model that is switched off nothing is said')
+      assert.ok(
+        !out.stdout.includes(fault.error),
+        'of a model that is switched off nothing is said',
+      )
     }
   })
 
@@ -667,7 +670,10 @@ test('one of two keys is lost: while the other is in use setup stays complete, a
     // The other way round: the one that the user added. Only the dashboard can change that.
     h.faults.clear()
     h.faults.set('own', fault)
-    assert.match(warned(await h.status())[0], /^Mine.* in the dashboard, under Settings, Providers\.$/)
+    assert.match(
+      warned(await h.status())[0],
+      /^Mine.* in the dashboard, under Settings, Providers\.$/,
+    )
     h.models.at(-1).enabled = false
     assert.deepEqual(warned(await h.status()), [])
   }

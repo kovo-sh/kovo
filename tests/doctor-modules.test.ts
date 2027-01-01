@@ -111,7 +111,9 @@ test('a buildx that does not run fails with the first line it said and the fix o
 })
 
 test('a lost key has a row with the command for the reader, and none when nothing is wrong or the server does not say', async t => {
-  const { initialSetupState, saveSetupState } = await import('../packages/cli/src/setup-state.mjs' as string)
+  const { initialSetupState, saveSetupState } = await import(
+    '../packages/cli/src/setup-state.mjs' as string
+  )
   const { encodePayload, serverFnId } = await import('../packages/cli/src/wire.mjs' as string)
   const user = homeOf(t)
   const home = join(user, '.kovo')
@@ -125,7 +127,11 @@ test('a lost key has a row with the command for the reader, and none when nothin
     const request = async (url: string) => {
       const isKeys = url.includes(serverFnId('listProviders'))
       if (isKeys && keyHealth === null) return { status: 404, headers: {}, text: 'no' }
-      const result = [isKeys ? { id: 'p', name: 'OpenRouter', keyHealth } : { id: 'm', providerId: 'p', enabled: true }]
+      const result = [
+        isKeys
+          ? { id: 'p', name: 'OpenRouter', keyHealth }
+          : { id: 'm', providerId: 'p', enabled: true },
+      ]
       return { status: 200, headers: {}, text: JSON.stringify(encodePayload({ result }).t) }
     }
     const env = { KOVO_TOKEN: 'b'.repeat(64) }
@@ -133,8 +139,14 @@ test('a lost key has a row with the command for the reader, and none when nothin
     return checks.lostKeyCheck(ctx, home, flags, { ok: true })
   }
   for (const [keyHealth, said] of [
-    [{ state: 'unreadable', error: 'The saved API key is gone.' }, 'OpenRouter: The saved API key is gone.'],
-    [{ state: 'rejected', error: 'HTTP 401', at: 1 }, "OpenRouter refused Kovo's last call to the AI model: HTTP 401."],
+    [
+      { state: 'unreadable', error: 'The saved API key is gone.' },
+      'OpenRouter: The saved API key is gone.',
+    ],
+    [
+      { state: 'rejected', error: 'HTTP 401', at: 1 },
+      "OpenRouter refused Kovo's last call to the AI model: HTTP 401.",
+    ],
   ] as const) {
     const [forAgent] = await rows(keyHealth, { json: true })
     assert.deepEqual([forAgent.status, forAgent.required, forAgent.detail], ['FAIL', true, said])
