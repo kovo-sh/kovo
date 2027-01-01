@@ -139,10 +139,10 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
   const { createProjectPersona } = await import('../../src/server/boundary/custody/vault.ts')
   const s = new Store(dataDir)
   const mk = (name: string, seeds: string[]) =>
-    s.createProject({ requestId: randomUUID(), name, seeds, environment: 'public', includeSubdomains: false } as never)
+    s.createProject({ requestId: randomUUID(), name, seeds })
   const mkRun = (projectId: string, goal: string) =>
     s.createRun({
-      requestId: randomUUID(), projectId, goal, sourceMode: 'public', capabilityTier: 1, budgetUsd: 25,
+      requestId: randomUUID(), projectId, goal, capabilityTier: 1, budgetUsd: 25,
       budgetRequests: 0, maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 4,
     } as never)
   try {
@@ -787,7 +787,7 @@ function defineSuite(): void {
 
         // Forced server failure: the error renders in the sticky footer, in view, and takes focus (A-057).
         await page.route('**/_serverFn/**', async route => {
-          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('sourceMode')) {
+          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('capabilityTier')) {
             await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Simulated run creation failure' })
             return
           }

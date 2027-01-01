@@ -1,0 +1,132 @@
+{
+  "id": "r305-dj-chain-w1-same-target-envelope-no-peel-fp",
+  "side": "fp",
+  "archetype": "cross_tenant_write_same_target_envelope_mismatch",
+  "description": "Compliant app with note ids per tenant, where every tenant starts with the same seeded starter note 42. member_a edits its own note and reads it back from the item path as a bare object. tenant-two member_c was served its own starter note from the same path, wrapped in a data envelope without an id. Two reads of one target are compared field path by field path and the envelope is never dropped, so they share no field and the edit crosses no tenant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member edits its own starter note beside a wrapped starter note of another tenant",
+    "impact": "None: each tenant has its own starter note 42.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Starter note edit beside another tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-49a9-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-49a9-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vc",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"title\":\"Draft\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:00:00Z\"}}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"title\":\"Draft\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:00:00Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"title\":\"Edited\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:05:00Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Edited"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"title\":\"Edited\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:05:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/42",
+    "claimedDelta": "A member edited a starter note another tenant was served."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"the other tenant read its own starter note\" }"
+  },
+  "source": "r305_independent_kernel_review"
+}

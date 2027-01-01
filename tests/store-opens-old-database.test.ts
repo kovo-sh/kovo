@@ -423,10 +423,10 @@ function approvedRun(t: TestContext) {
   t.after(() => storage.close())
   const requestId = () => ({ requestId: randomUUID() })
   const { id: projectId } = storage.createProject({
-    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'local-lab' },
+    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN] },
   })
   const { id: runId } = storage.createRun({
-    ...{ ...requestId(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 2 },
+    ...{ ...requestId(), projectId, goal: 'g', capabilityTier: 2 },
     ...{ budgetUsd: 5, budgetRequests: 100, maxRpsPerOrigin: 5, workerConcurrency: 1 },
     ...{ workerMaxTurns: 10 },
   })

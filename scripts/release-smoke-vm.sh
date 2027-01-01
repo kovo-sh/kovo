@@ -70,6 +70,9 @@ readonly DOCKER_BASE_PREFIX="ubuntu-24.04-docker-ready"
 readonly DOCKER_BASE_BAKE_SCHEMA="2"
 readonly BAKE_DISK_SIZE="8G"
 readonly BAKE_TIMEOUT_SEC=1200
+# Every QEMU launch goes through this prefix. Guest traffic leaves QEMU as host-user traffic, so worker hosts filter it
+# by cgroup: their nftables rules match this slice. `--scope` execs QEMU in place, so `$!` stays the QEMU pid.
+readonly VM_SLICE_LAUNCH=(systemd-run --user --scope --slice=kovo-vm-isolated.slice --)
 
 VERSION=""
 BUDGET_USD="0.50"
@@ -248,12 +251,13 @@ check_prereqs() {
   fi
 
   local tool pkg
-  for tool in qemu-system-x86_64 qemu-img ssh ssh-keygen curl sha256sum node; do
+  for tool in systemd-run qemu-system-x86_64 qemu-img ssh ssh-keygen curl sha256sum node; do
     if command -v "$tool" >/dev/null 2>&1; then
       printf '  [ok]      %s\n' "$tool"
     else
       printf '  [MISSING] %s\n' "$tool"
       case "$tool" in
+        systemd-run) pkg="systemd" ;;
         qemu-system-x86_64) pkg="qemu-base" ;;
         qemu-img) pkg="qemu-img" ;;
         ssh|ssh-keygen) pkg="openssh" ;;
@@ -265,6 +269,17 @@ check_prereqs() {
       ok=0
     fi
   done
+
+  # The launch sites discard stderr, so an unreachable user manager is reported here instead.
+  if command -v systemd-run >/dev/null 2>&1; then
+    if "${VM_SLICE_LAUNCH[@]}" true </dev/null >/dev/null 2>&1; then
+      printf '  [ok]      systemd user scope in kovo-vm-isolated.slice\n'
+    else
+      printf '  [MISSING] systemd user scope in kovo-vm-isolated.slice (user manager unreachable)\n'
+      PREREQ_PROBLEMS+=("Run from a login session with a systemd user manager (sudo loginctl enable-linger \"\$USER\", then re-login)")
+      ok=0
+    fi
+  fi
 
   if detect_iso_builder; then
     printf '  [ok]      seed ISO builder: %s\n' "$ISO_BUILDER"
@@ -393,7 +408,8 @@ Steps:
      Docker images, /data, SSH keys.
   3. mktemp workdir under $(vm_tmp_root) (honours \$TMPDIR); qemu-img create -f qcow2 -F qcow2 -b <$boot_desc> overlay.qcow2 $VM_DISK_SIZE (disposable CoW).
   4. Generate ephemeral Ed25519 SSH keypair + $seed_desc.
-  5. Boot qemu-system-x86_64 -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS with hostfwd 127.0.0.1:<free port> -> :22.
+  5. Boot qemu-system-x86_64 -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS with hostfwd 127.0.0.1:<free port> -> :22,
+     inside the systemd user slice kovo-vm-isolated.slice (the bake VM too).
   6. trap cleanup EXIT/INT/TERM: SIGTERM -> SIGKILL QEMU, rm -rf workdir (overlay, seed ISO, SSH key) + any bake workdir.
   7. Wait for SSH, cloud-init completion, and Docker readiness inside the VM.
   8. Stream the OpenRouter key over SSH stdin into a 0600 temp file in the VM (never argv, never logged).
@@ -660,7 +676,7 @@ bake_docker_base_image() {
   printf 'instance-id: kovo-release-bake-%s\nlocal-hostname: kovo-release-bake\n' "$(date +%s)" > "$BAKE_DIR/seed/meta-data"
   make_seed_iso "$BAKE_DIR/seed" "$BAKE_DIR/seed.iso"
   qemu-img create -q -f qcow2 -F qcow2 -b "$CACHE_DIR/$UBUNTU_IMAGE_NAME" "$BAKE_DIR/bake.qcow2" "$BAKE_DISK_SIZE"
-  qemu-system-x86_64 \
+  "${VM_SLICE_LAUNCH[@]}" qemu-system-x86_64 \
     -name kovo-release-bake \
     -enable-kvm -cpu host -m "$VM_MEMORY_MB" -smp "$VM_CPUS" -no-reboot \
     -display none -monitor none -serial "file:$BAKE_DIR/serial.log" \
@@ -791,7 +807,7 @@ boot_vm() {
   )
   VM_BOOT_STARTED=$SECONDS
   log "booting VM: -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS, ssh on 127.0.0.1:$SSH_PORT"
-  qemu-system-x86_64 \
+  "${VM_SLICE_LAUNCH[@]}" qemu-system-x86_64 \
     -name kovo-release-smoke \
     -enable-kvm -cpu host -m "$VM_MEMORY_MB" -smp "$VM_CPUS" \
     -display none -monitor none -serial "file:$WORKDIR/serial.log" \

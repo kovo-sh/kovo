@@ -94,8 +94,7 @@ const REQ: LivePageRequest = {
   ...PLAIN_LIVE_PAGE,
 }
 
-const GRANT = (t: TestContext) =>
-  realGrant(t, { environment: 'public', origins: [APP], environmentMode: 'staging_isolated' }).grant
+const GRANT = (t: TestContext) => realGrant(t, { environment: 'public', origins: [APP] }).grant
 
 async function openAbortedAt(t: TestContext, abortAt: Stage): Promise<Ledger> {
   const ledger: Ledger = {

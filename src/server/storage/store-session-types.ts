@@ -130,8 +130,6 @@ export type ChainStep = typeof tables.chainSteps.$inferSelect
 export type Fact = typeof tables.facts.$inferSelect
 export type GraphEdge = typeof tables.graphEdges.$inferSelect
 export type BrokerExchange = typeof tables.brokerExchanges.$inferSelect
-export type ApprovalRequest = typeof tables.approvalRequests.$inferSelect
-export type ApprovalLeaseRow = typeof tables.approvalLeases.$inferSelect
 export type ReplaySpecRow = typeof tables.replaySpecs.$inferSelect
 
 /**
@@ -316,7 +314,6 @@ export interface RecoveryReport {
   requeuedAssignments: number
   canceledAssignments: number
   resetBoardMembers: number
-  expiredApprovals: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>
   changed: boolean
 }

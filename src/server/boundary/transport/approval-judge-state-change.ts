@@ -3,7 +3,7 @@ import { computeApprovalHeadersDigest, normalizeOriginKey } from '../../approval
 import type { LeaseEligibilityCode } from '../../approval-pattern.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { EnvironmentMode } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { ApprovalRiskLevel } from './approval-judge-types.ts'
 import {
   detectMultipartRequest,
@@ -50,7 +50,7 @@ export interface StateChangeApprovalContext {
   /** Optional mutation-classification hints passed from RequestAdmissionEngine (`R3-03`). */
   isStructuralMutation?: boolean | undefined
   mutationKind?: RequestMutationKind | undefined
-  environmentMode?: EnvironmentMode | null | undefined
+  environmentMode?: ScopePolicy['mode'] | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */
   assignmentId?: string | undefined

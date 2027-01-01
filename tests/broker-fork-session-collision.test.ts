@@ -80,10 +80,10 @@ async function runOver(
   const store = openPrimedStore(mkdtempSync(join(scratch, 'store-')))
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [live], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [live] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'sibling clones', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'sibling clones' },
     ...{ capabilityTier: 3, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 1_000, workerConcurrency: 1, workerMaxTurns: 1 },
   })

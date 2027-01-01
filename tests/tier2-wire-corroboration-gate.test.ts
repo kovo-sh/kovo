@@ -24,7 +24,7 @@ import {
   WIRE_ONLY,
   NO_SOURCE_FACTS,
 } from './helpers/review-offer.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   parseProveHeader,

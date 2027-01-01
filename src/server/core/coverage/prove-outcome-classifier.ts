@@ -15,6 +15,7 @@ import {
   type ObligationOutcome,
   type ProofDecisiveProbe,
   type ProofScriptErrorClass,
+  type ProofScriptTimelineExchange,
 } from '../ports/kovo-scan-runtime.ts'
 import {
   EFFECT_POLICY_OPEN,
@@ -27,7 +28,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { circuitOutcomeOfFact, type BrokerCircuitOutcome } from './broker-circuit-outcome.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
-import type { ProofSettlementState } from './surface-ledger-types.ts'
+import type { ProofSettlementState, SealedClaims } from './surface-ledger-types.ts'
 
 /** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
@@ -51,6 +52,8 @@ export interface ProveOutcomeEvidence {
   readonly decisive?:
     | { readonly probe: Pick<ProofDecisiveProbe, 'accessDecision'> | null }
     | undefined
+  /** The rejecting round's exchanges: they name a sealed round, and settle nothing. */
+  readonly timeline?: readonly ProofScriptTimelineExchange[] | undefined
 }
 
 /**
@@ -744,6 +747,12 @@ export function sealedClaimsOf(evidence: ProveOutcomeEvidence): readonly string[
   return named.length === 0 ? null : named
 }
 
+function sealedRoundOf(evidence: ProveOutcomeEvidence) {
+  const claims = sealedClaimsOf(evidence)
+  const sealed: SealedClaims = claims === null ? { kind: 'unnamed' } : { kind: 'named', claims }
+  return { sealed, rounds: [(evidence.timeline ?? []).map(x => x.exchangeId)] }
+}
+
 /** How the round ended on its operation: the ledger's record of a settled round, never a verdict or a settlement input. */
 export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSettlementState {
   const { outcome, receiptId } = classifyProveSettlement(evidence)
@@ -760,7 +769,8 @@ export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSet
       return { kind: 'host_unarmed', outcome }
     case 'open':
       if (proveGapKindOf(evidence) !== 'kernel_open') return { kind: 'host_unarmed', outcome }
-      return { kind: isPolicySealed(evidence) ? 'policy_sealed' : 'kernel_judged', outcome }
+      if (!isPolicySealed(evidence)) return { kind: 'kernel_judged', outcome }
+      return { kind: 'policy_sealed', outcome, ...sealedRoundOf(evidence) }
     default:
       return assertNever(outcome, 'ObligationOutcome')
   }

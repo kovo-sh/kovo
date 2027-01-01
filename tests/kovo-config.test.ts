@@ -28,14 +28,12 @@ import { withEnv } from './helpers/with-env.ts'
 describe('KovoConfig schema', () => {
   it('loadKovoConfig builds a typed config from an injected env', () => {
     const config = loadKovoConfig({
-      KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1',
       KOVO_ALLOWED_PORTS: '8443, 99999, x, 3000',
       KOVO_DATA_DIR: '/data',
       KOVO_BROKER_LOOPBACK_IN_FLIGHT: ' 12 ',
       KOVO_PHASE0_ORIGIN_CONCURRENCY: 'nope',
     })
     assert.deepEqual(config.safety, {
-      allowLoopbackSlackWebhook: true,
       allowedPorts: [8443, 3000],
       dataDir: '/data',
       dockerHost: null,
@@ -82,15 +80,6 @@ describe('KovoConfig schema', () => {
 
   it('defaults are fail-closed for an empty env', () => {
     const config = loadKovoConfig({})
-    assert.equal(config.safety.allowLoopbackSlackWebhook, false)
-    for (const [raw, allowed] of [
-      ['1', true],
-      ['true', false],
-      ['yes', false],
-    ] as const) {
-      const { safety } = loadKovoConfig({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: raw })
-      assert.equal(safety.allowLoopbackSlackWebhook, allowed)
-    }
     assert.deepEqual(config.safety.allowedPorts, [])
     assert.equal(
       config.safety.dataDir,
@@ -113,7 +102,7 @@ describe('KovoConfig schema', () => {
       assert.ok(Object.isFrozen(node))
     }
     assert.throws(() => {
-      ;(config.safety as { allowLoopbackSlackWebhook: boolean }).allowLoopbackSlackWebhook = true
+      ;(config.safety as { dataDir: string }).dataDir = '/elsewhere'
     }, TypeError)
     assert.throws(() => {
       ;(config.safety.allowedPorts as number[]).push(1)
@@ -131,24 +120,20 @@ describe('KovoConfig schema', () => {
   it('AppRuntime loads the frozen config once at the composition root', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-config-rt-'))
     using _env = withEnv({
-      KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1',
+      KOVO_ALLOWED_PORTS: '8443',
       KOVO_DATA_DIR: dataDir,
     })
     const runtime = new AppRuntime({ maintenance: false })
     try {
-      assert.equal(runtime.config.safety.allowLoopbackSlackWebhook, true)
+      assert.deepEqual(runtime.config.safety.allowedPorts, [8443])
       assert.ok(Object.isFrozen(runtime.config) && Object.isFrozen(runtime.config.safety))
       assert.equal(runtime.config.safety.dataDir, dataDir)
       assert.equal(runtime.dataDir, dataDir, 'dataDir defaults to config.safety.dataDir')
-      using _off = withEnv({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: undefined })
-      assert.equal(
-        runtime.config.safety.allowLoopbackSlackWebhook,
-        true,
-        'config is a boot-time snapshot',
-      )
-      assert.equal(
-        readRuntimeConfig().safety.allowLoopbackSlackWebhook,
-        false,
+      using _off = withEnv({ KOVO_ALLOWED_PORTS: undefined })
+      assert.deepEqual(runtime.config.safety.allowedPorts, [8443], 'config is a boot-time snapshot')
+      assert.deepEqual(
+        readRuntimeConfig().safety.allowedPorts,
+        [],
         'lower layers keep reading the live env',
       )
     } finally {
@@ -159,14 +144,6 @@ describe('KovoConfig schema', () => {
 })
 
 describe('canonical parsers', () => {
-  it('safety flags accept exactly "1"', () => {
-    const allow = (raw: string | undefined) =>
-      resolveSafetyConfig({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: raw }).allowLoopbackSlackWebhook
-    assert.equal(allow('1'), true)
-    for (const raw of [undefined, '', '0', 'true', 'yes', 'on', ' 1', '1 '])
-      assert.equal(allow(raw), false, String(raw))
-  })
-
   it('clamped target-load knobs keep the fallback on blank / invalid / below-min input', () => {
     const inFlight = (raw: string) =>
       resolveBrokerPerOriginConcurrencyCap({ KOVO_BROKER_LOOPBACK_IN_FLIGHT: raw })
@@ -243,11 +220,11 @@ describe('AppRuntime config does not leak into lower layers', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-config-nobind-'))
     const runtime = new AppRuntime({ dataDir, maintenance: false })
     try {
-      withEnv({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1' }, () => {
-        assert.equal(readRuntimeConfig().safety.allowLoopbackSlackWebhook, true)
+      withEnv({ KOVO_ALLOWED_PORTS: '8443' }, () => {
+        assert.deepEqual(readRuntimeConfig().safety.allowedPorts, [8443])
       })
-      withEnv({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: undefined }, () => {
-        assert.equal(readRuntimeConfig().safety.allowLoopbackSlackWebhook, false)
+      withEnv({ KOVO_ALLOWED_PORTS: undefined }, () => {
+        assert.deepEqual(readRuntimeConfig().safety.allowedPorts, [])
       })
     } finally {
       await runtime.dispose()

@@ -35,7 +35,7 @@ function tempDir(t: TestContext): string {
 
 function createRun(store: Store, projectId: string): string {
   return store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   }).id
@@ -173,7 +173,7 @@ test('step details open in the side panel beside the timeline', async t => {
   const dataDir = tempDir(t)
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const runId = createRun(store, projectId)
   recordTurnZero(store, runId)

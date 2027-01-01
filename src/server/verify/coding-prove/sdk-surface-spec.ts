@@ -368,6 +368,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
     "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
   ),
+  forgeSession: member(
+    "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
+    'Open a host-custodied forged session signed inside the host from a secret recovered by a proven `file_boundary`',
+    '`out_of_root_read` hop (`secret.from`, never a raw string secret). Never returns the signed token; automatically',
+    'replays the safe readback to attest `emittedCapabilities`, runs all 3 required negative controls (anon, wrong-key',
+    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar.',
+  ),
   sync: member(
     'KovoSync',
     'Explicit release barrier: each thunk issues exactly one request (`user.fetch`), captured unsent;',

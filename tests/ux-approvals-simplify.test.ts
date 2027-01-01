@@ -58,14 +58,12 @@ function createRunOf(
     requestId: randomUUID(),
     name: `UX Approvals ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment,
     ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify simplified Tier + Approval Policy behavior',
-    sourceMode: opts.tier === 0 ? 'prepared' : 'public',
     capabilityTier: opts.tier,
     ...(opts.approvalPolicy ? { approvalPolicy: opts.approvalPolicy } : {}),
   } as Parameters<Store['createRun']>[0])
@@ -115,15 +113,14 @@ function buildScopedExecutionGrant(
 }
 
 // ---------------------------------------------------------------------------
-// 1. Default environmentMode derivation & explicit lock preservation
+// 1. Scope mode derivation
 // ---------------------------------------------------------------------------
 
 test('Tier 0/1/2 public runs remain prod_readonly and refuse writes', async t => {
   const storage = makeStorage(t)
   for (const tier of [0, 1, 2] as const) {
     const { runId } = createPublicRun(storage, { tier })
-    assert.equal(storage.run(runId).environmentMode, 'prod_readonly', `Tier ${tier} public run must default to prod_readonly`)
-    assert.equal(storage.scopePolicy(runId).mode, 'prod_readonly')
+    assert.equal(storage.scopePolicy(runId).mode, 'prod_readonly', `Tier ${tier} public run must default to prod_readonly`)
   }
 
   // Tier 2 public run still blocks state-changing POST with BrokerDenied
@@ -149,43 +146,29 @@ test('Tier 0/1/2 public runs remain prod_readonly and refuse writes', async t =>
   assert.equal(calls.length, 0)
 })
 
-test('Tier 3 (createRun, setScope upgrade, or setApprovalPolicy yolo) derives staging_isolated unless explicitly locked', t => {
+test('Tier 3 (createRun, setScope upgrade, or setApprovalPolicy yolo) derives staging_isolated', t => {
   const storage = makeStorage(t)
 
   // A. createRun with Tier 3 -> staging_isolated
   const t3 = createPublicRun(storage, { tier: 3, approvalPolicy: 'auto_review' })
-  assert.equal(storage.run(t3.runId).environmentMode, 'staging_isolated')
   assert.equal(storage.scopePolicy(t3.runId).mode, 'staging_isolated')
 
   // B. createRun with Tier 1 -> prod_readonly; upgrading via setScope to Tier 3 -> staging_isolated
   const upgraded = createPublicRun(storage, { tier: 1 })
-  assert.equal(storage.run(upgraded.runId).environmentMode, 'prod_readonly')
+  assert.equal(storage.scopePolicy(upgraded.runId).mode, 'prod_readonly')
   approveScopeForRun(storage, upgraded.runId, { capabilityTier: 3, approvalPolicy: 'auto_review' })
-  assert.equal(storage.run(upgraded.runId).environmentMode, 'staging_isolated')
+  assert.equal(storage.scopePolicy(upgraded.runId).mode, 'staging_isolated')
 
   // C. Switching approvalPolicy to yolo unlocks staging_isolated
   const switched = createPublicRun(storage, { tier: 2 })
-  assert.equal(storage.run(switched.runId).environmentMode, 'prod_readonly')
+  assert.equal(storage.scopePolicy(switched.runId).mode, 'prod_readonly')
   storage.command(runCommand.parse({
     requestId: randomUUID(),
     runId: switched.runId,
     action: 'set_approval_policy',
     approvalPolicy: 'yolo',
   }))
-  assert.equal(storage.run(switched.runId).environmentMode, 'staging_isolated')
-
-  // D. Explicit setEnvironmentMode(run, 'prod_readonly') lock is NEVER overridden by setScope or yolo switch
-  const locked = createPublicRun(storage, { tier: 1 })
-  storage.setEnvironmentMode(storage.run(locked.runId), 'prod_readonly')
-  approveScopeForRun(storage, locked.runId, { capabilityTier: 3, approvalPolicy: 'yolo' })
-  assert.equal(storage.run(locked.runId).environmentMode, 'prod_readonly', 'explicit prod_readonly lock survives setScope')
-  storage.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: locked.runId,
-    action: 'set_approval_policy',
-    approvalPolicy: 'yolo',
-  }))
-  assert.equal(storage.run(locked.runId).environmentMode, 'prod_readonly', 'explicit prod_readonly lock survives setApprovalPolicy(yolo)')
+  assert.equal(storage.scopePolicy(switched.runId).mode, 'staging_isolated')
 })
 
 // ---------------------------------------------------------------------------
@@ -252,34 +235,4 @@ test('Tier 3 + strict asks every write of a lab, and one recorded approval admit
   await assert.rejects(send('POST', '/api/items', body), BrokerApprovalRequired, 'the approval is spent')
   await assert.rejects(send('DELETE', '/api/items/42'), BrokerApprovalRequired)
   assert.equal(calls.length, 1)
-})
-
-test('approveSimilarEndpoint creates consistent approved pattern + durable lease matching trailing-slash & ID variants', t => {
-  const storage = makeStorage(t)
-  const { runId } = createPublicRun(storage, { tier: 3, approvalPolicy: 'auto_review' })
-  const run = approveScopeForRun(storage, runId)
-  const worker = storage.makeWorker(run, 'investigation', run.candidates[0], 'Delete probe', 'Test approve similar')
-  const card = storage.createApprovalRequest(run, worker, {
-    origin: APP_ORIGIN,
-    method: 'DELETE',
-    pathAndQuery: '/api/items/12345?dryRun=1',
-    rationale: 'Verify DELETE authorization',
-    requestPreview: 'DELETE /api/items/12345',
-    riskLevel: 'high',
-  })
-
-  storage.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId,
-    action: 'approve_similar_endpoint',
-    approvalId: card.id,
-  }))
-
-  // Durable lease matches numeric IDs, UUIDs, Mongo IDs, query variants, and trailing slashes
-  assert.equal(storage.leaseAuthorizes(runId, APP_ORIGIN, 'DELETE', '/api/items/67890'), true)
-  assert.equal(storage.leaseAuthorizes(runId, APP_ORIGIN, 'DELETE', '/api/items/67890/'), true)
-  assert.equal(storage.leaseAuthorizes(runId, APP_ORIGIN, 'DELETE', '/api/items/507f1f77bcf86cd799439011?v=2'), true)
-  // Different method or sibling literal verb never matches
-  assert.equal(storage.leaseAuthorizes(runId, APP_ORIGIN, 'POST', '/api/items/67890'), false)
-  assert.equal(storage.leaseAuthorizes(runId, APP_ORIGIN, 'DELETE', '/api/items/purge'), false)
 })

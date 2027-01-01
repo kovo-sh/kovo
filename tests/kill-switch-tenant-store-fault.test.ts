@@ -31,7 +31,6 @@ function runningRun(store: Store, tenantId: string): string {
     requestId: randomUUID(),
     name: `App of ${tenantId}`,
     seeds: ['https://app.example.test'],
-    environment: 'public',
   })
   store.setProjectTenant(project.id, tenantId)
   const { id } = store.createRun({

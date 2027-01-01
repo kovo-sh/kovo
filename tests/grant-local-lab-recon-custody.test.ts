@@ -33,13 +33,11 @@ function labGrant(t: { after(fn: () => void): void }, origin = LAB_ORIGIN) {
     requestId: randomUUID(),
     name: `Lab custody ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment: 'local-lab',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'v9 local-lab recon custody',
-    sourceMode: 'public',
     capabilityTier: 3,
   } as Parameters<Store['createRun']>[0])
   storage.command(
@@ -133,7 +131,7 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
       ),
       'approved',
     )
-    const denials = storage.listApprovalRequests(runId).filter(a => a.status === 'denied')
+    const denials = storage.eventsOfKinds(runId, ['approval.auto_denied'])
     assert.ok(denials.length >= 2, 'each refused recon write is audited')
   })
 

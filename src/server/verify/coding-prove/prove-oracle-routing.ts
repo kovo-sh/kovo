@@ -490,6 +490,12 @@ export function proofFamiliesOf(label: string): readonly ProofFamily[] {
   return [...new Set(routesOfLabel(label).map(r => r.proofFamily))]
 }
 
+/** Whether every route the sealed claim speaks for proves an access-control defect (a claim no route names does not). */
+export function isAuthzClaim(claim: string): boolean {
+  const families = proofFamiliesOf(claim)
+  return families.length > 0 && families.every(f => f === 'authz')
+}
+
 /**
  * Where the effect an oracle or sealed label claims shows (its routes' `effectPlane`). A label no route speaks for, or
  * whose routes disagree, claims `state`.

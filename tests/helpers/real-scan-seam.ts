@@ -151,13 +151,13 @@ export function realRoundLedger(
     ...{ target, ledger: srt.surfaceLedger, counter },
     ...{ personas: srt.personas ?? [], onAnomaly: () => {} },
   }),
-) {
-  const provesRun: RunRoundLedgerDeps['provesRun'] = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
-  const liveness = new OriginLivenessMonitor({
+  liveness = new OriginLivenessMonitor({
     ...{ target, counter },
     onLost: ({ origin }) => assert.fail(`${origin} is lost`),
     awaitRecovery: origin => assert.fail(`${origin} does not answer`),
-  })
+  }),
+) {
+  const provesRun: RunRoundLedgerDeps['provesRun'] = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
   const rounds = new RunRoundLedger({
     ...{ srt, liveness, routeLedger, provesRun, counter },
     receiptCapsules: new SharedReceiptCapsules({

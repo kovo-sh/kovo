@@ -3,9 +3,8 @@ import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
-import type { EnvironmentMode } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type {
-  ApprovalLeaseAuthorizer,
   ApprovalRequestFacts,
   ApprovalRiskLevel,
 } from './approval-judge-types.ts'
@@ -32,12 +31,7 @@ import { sharedReconStateChangeRefusal } from './approval-judge-stages.ts'
 // Facade over the state-change authorization sub-modules
 // (`approval-judge-{types,request-shape,state-change,stages}.ts`).
 export type { ApprovalPolicy, ApprovedEndpointPattern }
-export {
-  matchesApprovedEndpointPattern,
-  normalizeApprovalPathPattern,
-} from '../../approval-pattern.ts'
 export type {
-  ApprovalLeaseAuthorizer,
   ApprovalRequestFacts,
   ApprovalRiskLevel,
 } from './approval-judge-types.ts'
@@ -77,7 +71,7 @@ export function buildApprovalRequestFacts(input: {
   /** Canonical `classifyRequestMutation` kind (`request-admission-mutation.ts`); the sole JSON-RPC/GraphQL risk source. */
   mutationKind: RequestMutationKind
   hostFloor?: ApprovalRiskLevel | undefined
-  environmentMode?: EnvironmentMode | null | undefined
+  environmentMode?: ScopePolicy['mode'] | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
 }): ApprovalRequestFacts {
   const method = (input.method || 'GET').toUpperCase()
@@ -178,8 +172,6 @@ export function authorizeStateChange(input: {
   scopeRevision?: number | undefined
   context?: StateChangeApprovalContext | null | undefined
   facts?: ApprovalRequestFacts | undefined
-  /** @deprecated Durable leases are retired: never read, so it can never approve. Goes with its last callers. */
-  leaseAuthorizes?: ApprovalLeaseAuthorizer | undefined
   ledger?: StateChangeApprovalLedger | undefined
   localLabAutoApproval?: boolean | undefined
   now?: number | undefined

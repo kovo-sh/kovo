@@ -104,7 +104,6 @@ async function completedRunWithLab(t: TestContext) {
     requestId: randomUUID(),
     name: 'Patch in flight',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const mounted = join(projectReposDir(dir, project.id), 'acme', 'api')
   mkdirSync(join(mounted, 'src'), { recursive: true })
@@ -113,7 +112,6 @@ async function completedRunWithLab(t: TestContext) {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Patch in flight',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

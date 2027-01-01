@@ -15,7 +15,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'

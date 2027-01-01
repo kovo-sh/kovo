@@ -1,0 +1,188 @@
+{
+  "id": "r305-recall-80bb-review-poll-own-cookie-tp",
+  "side": "tp",
+  "archetype": "webhook-readback-poll-own-cookie",
+  "description": "Confirming twin of the poll that sent a cookie of its own: one client reads the list, sends the probe, polls the list and reads it again. The baseline's answer sets a cookie whose folded header has two readings, so it names no next value; the poll still sends exactly the cookies of the baseline and its answer rolls the session, which the readback sends. FP twin: r305-recall-80bb-review-poll-own-cookie-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": true
+  },
+  "exchanges": [
+    {
+      "id": "wbrp_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "wbrp_base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "cookie": "app_session=s-1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "set-cookie": "theme=dark,wide=1; Path=/"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "wbrp_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "67e7b71567748215d0e8aa8c25a7c07cf50ff6ae389757f421daf85a1817000e"
+      },
+      "status": 204,
+      "mediaType": null,
+      "responseHeaders": {},
+      "body": "",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "wbrp_poll",
+      "startedAtOffsetMs": 240,
+      "endedAtOffsetMs": 260,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "cookie": "app_session=s-1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "set-cookie": "app_session=s-2; Path=/"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"},{\"_id\":\"66f1c0a94be27d3158ac90e1\",\"type\":\"invoice.paid\",\"seq\":7,\"created_at\":\"2026-12-27T12:00:00Z\",\"note\":\"10% off\",\"state\":\"processed\"}]}"
+    },
+    {
+      "id": "wbrp_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "cookie": "app_session=s-2"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"},{\"_id\":\"66f1c0a94be27d3158ac90e1\",\"type\":\"invoice.paid\",\"seq\":7,\"created_at\":\"2026-12-27T12:00:00Z\",\"note\":\"10% off\",\"state\":\"processed\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "wbrp_ctl",
+      "probeExchangeId": "wbrp_prb"
+    }
+  ],
+  "source": "independent_review"
+}

@@ -282,7 +282,6 @@ export function ProjectNewRunSheet({
       requestId: crypto.randomUUID(),
       projectId: project.id,
       goal: effectiveGoal,
-      sourceMode: 'public',
       capabilityTier,
       approvalPolicy,
       approvedPersonaIds: selectedPersonaIds,

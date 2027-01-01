@@ -62,13 +62,11 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake transient read',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Transient read fault keeps live job',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
   placeRun(store, runId, { phase: 'investigation', status: 'running' })

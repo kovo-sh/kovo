@@ -33,13 +33,11 @@ async function failVerification(
     requestId: randomUUID(),
     name: 'Verification read fault',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Record a failed verification',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
   // A baseline verification is only queued for an approved target.

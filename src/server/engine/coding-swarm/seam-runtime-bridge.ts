@@ -58,7 +58,7 @@ import {
   COUNTERS_CHECKPOINT_INTERVAL_MS,
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
-import { ForkWaitStalls, type ForkWaitPort } from './fork-wait-stalls.ts'
+import { ForkWaitStalls } from './fork-wait-stalls.ts'
 import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
@@ -91,7 +91,12 @@ import {
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import { createFindingPlaceReader } from './finding-place.ts'
-import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
+import {
+  createSeamKernelPort,
+  type KernelBindings,
+  type RelabelVerdict,
+  type SeamKernelPort,
+} from './seam-kernel-port.ts'
 import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import { createConfirmedEscalation } from './seam-confirmed-escalation.ts'
 import {
@@ -109,14 +114,12 @@ import {
 
 export type { SeamBrokerRefusalCode }
 
-export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
+export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts, KernelBindings {
   readonly runId: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
   /** Every agent hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
   readonly hopTap: RouteHopTap
-  /** Where the engine binds the credit of an agent's fork-checkout waits (`fork-wait-stalls.ts`). */
-  readonly forkWaits: ForkWaitPort
   readonly recordProofAttempt: MinimalSwarmRuntime['recordProofAttempt']
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
@@ -525,6 +528,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     responseBodyOf: id => factLog.getExchange(id)?.rawResponseBody ?? null,
   })
   const forkWaits = new ForkWaitStalls(st.bump)
+  let relabel: RelabelVerdict = verdict => verdict
   const runtime: SeamCodingSwarmRuntime = {
     hostRuntime: seam.hostRuntime,
     runId: run.id,
@@ -533,6 +537,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
     forkWaits,
+    relabelVerdicts: by => void (relabel = by),
     recordProofAttempt: end => seam.storage.recordProofAttempt(run.id, end),
     timeline,
     loopTimeline,
@@ -562,6 +567,7 @@ export function buildCodingSwarmRuntimeFromSeam(
               held: () => seam.routes ?? [],
             },
             (request, formPairs) => surfaceLedger.identityOf(request, formPairs),
+            verdict => relabel(verdict),
           ),
         ),
       ),

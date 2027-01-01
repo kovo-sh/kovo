@@ -1,19 +1,10 @@
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { EnvironmentMode } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
 
 export type { ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
-
-export type ApprovalLeaseAuthorizer = (
-  origin: string,
-  method: string,
-  pathAndQuery: string,
-  personaHandle?: string | null,
-  context?: LeaseMatchContext,
-) => boolean
 
 /**
  * Canonical host-assembled facts for a single Tier-3 approval evaluation (`R3-03`).
@@ -37,7 +28,7 @@ export interface ApprovalRequestFacts {
   isStructuralMutation?: boolean
   mutationKind: RequestMutationKind
   hostFloor: ApprovalRiskLevel
-  environmentMode?: EnvironmentMode | null
+  environmentMode?: ScopePolicy['mode'] | null
   confirmedGraphqlEndpoints?: readonly string[]
 }
 

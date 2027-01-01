@@ -92,7 +92,6 @@ export function startReconCoordinatorChat(
     facts: detail.facts.filter(f => !f.tainted).length,
     confirmedFindings: detail.findings.filter(f => f.status === 'confirmed').length,
     pendingFindings: detail.findings.filter(f => f.status === 'pending').length,
-    pendingApprovals: detail.approvals.filter(a => a.status === 'pending').length,
     spentUsd: run.spentUsd,
     budgetUsd: run.budgetUsd,
     spentRequests: run.spentRequests,

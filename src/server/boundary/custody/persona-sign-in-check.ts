@@ -2,6 +2,7 @@
  * The recorded outcome of a persona's last sign-in check (`PersonaSignInCheck`): account coverage counts only accounts
  * whose last check was `ok`, whichever client (CLI or dashboard) ran it.
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import { join } from 'node:path'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -174,7 +175,7 @@ export function forgetLabSignIns(
 ): { id: string; sessions: number } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    if (project.environment !== 'local-lab')
+    if (!isLabProject(project))
       throw new Error('Only the sessions of a local-lab project go with the data of its lab.')
     let sessions = 0
     for (const { id, credentialId } of storage.boundaryRows.listProjectPersonaRows(project.id)) {

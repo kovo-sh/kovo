@@ -36,7 +36,7 @@ import {
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
 import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
-import { leadStateLabel } from './lead-state-machine.ts'
+import { formatAcquittedLeadLabel, leadStateLabel } from './lead-state-machine.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -557,13 +557,14 @@ function acquitBoardLead(
       `kovo-board acquit: nothing was acquitted; #${seq} is now ${leadStateLabel(out.state)}. ` +
         'That answer is evidence for the lead, not against it: prove it with kovo-run --prove',
     )
-  const { route, oracle, scope } = out.acquittal
+  const { route, oracle, scope, basis } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text:
       `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
-      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
+      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review); ' +
+      `kovo-board leads shows [${formatAcquittedLeadLabel(workerId, basis.kind, basis.summary)}]`,
   }
 }
 

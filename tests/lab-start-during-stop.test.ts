@@ -66,7 +66,6 @@ async function runningLab(t: TestContext) {
   const { store, projectId } = realRunStore(fn => void closeStore.push(fn), {
     runs: [{ id: runId, status: 'complete', phase: 'complete' }],
     project: {
-      environment: 'local-lab',
       labConfig: {
         ...{ enabled: true, image: 'node:24-bookworm-slim', startCommand: 'node server.js' },
         ...{ internalPort: 8080, healthPath: '/health' },

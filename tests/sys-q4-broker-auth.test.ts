@@ -485,7 +485,7 @@ test('Q4.3: buildImportedBundle and scopeToPersona isolate storageByOrigin & per
   const storage = new Store(dir)
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Q4 Multi-Origin', seeds: [APP_ORIGIN], environment: 'public',
+    requestId: randomUUID(), name: 'Q4 Multi-Origin', seeds: [APP_ORIGIN], 
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),

@@ -40,7 +40,7 @@ export async function probeRunningApp(ctx, origin) {
 
 /**
  * Register the running app as a project seeded with its origin, so the dashboard opens on it instead of an empty workspace.
- * `local-lab`: `resolveChoice` takes only an app on this computer, and the server takes such an origin in no other project.
+ * `resolveChoice` takes only an app on this computer, so the project is a lab.
  * @param {object} ctx @param {object} conn local stack connection @param {string} origin
  * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
  */
@@ -51,6 +51,7 @@ export async function registerRunningApp(ctx, conn, origin) {
       requestId: randomUUID(),
       name,
       seeds: [origin],
+      // For a server from before a project was a lab by its addresses; a newer one ignores it.
       environment: 'local-lab',
     })
     if (typeof project?.id !== 'string' || project.id === '')

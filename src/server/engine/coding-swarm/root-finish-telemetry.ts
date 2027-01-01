@@ -205,6 +205,8 @@ export interface RootFooterFacts {
   readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
   readonly confirmed: OracleClassSplit
+  /** The rows of `confirmed` not graded Critical (`formatConfirmedFootholdsLine`, `null` when none). */
+  readonly confirmedFootholds: string | null
   /** The proofs sealed for policy review (`formatPolicySealedFootholdsLine`, `null` when none); none is in `confirmed`. */
   readonly policySealedFootholds: string | null
   readonly transportErrorUnresolved: number
@@ -297,7 +299,7 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
  * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
- * `policy_sealed_footholds`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `confirmed_footholds`, `policy_sealed_footholds`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `probed_unserved_ops`, `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none`
  * (`route_coverage` is elided before the first spill). `active_children`, `proves_run`, `anchored_dirs`,
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
@@ -320,6 +322,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
     { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
+    ...spaced('confirmed_footholds', f.confirmedFootholds ?? ''),
     ...spaced('policy_sealed_footholds', f.policySealedFootholds ?? ''),
     ...counted('transport_error_unresolved', f.transportErrorUnresolved),
     ...(rejects === 0

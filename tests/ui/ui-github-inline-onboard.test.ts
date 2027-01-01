@@ -174,7 +174,7 @@ async function seedOneProject(dataDir: string): Promise<void> {
   const { Store } = await import('../../src/server/store.ts')
   const s = new Store(dataDir)
   try {
-    s.createProject({ requestId: randomUUID(), name: 'Existing project', seeds: ['https://existing.example.com'], environment: 'public', includeSubdomains: false } as never)
+    s.createProject({ requestId: randomUUID(), name: 'Existing project', seeds: ['https://existing.example.com'] })
   } finally {
     s.close()
   }

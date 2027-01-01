@@ -331,7 +331,7 @@ async function writeOperatorFiles(lab: Lab, out: string, modelUrl: string) {
       ...{ name: 'loopback', endpoint: modelUrl, model: 'kovo-synth', key: 'sk-synth-0123456789' },
       ...{ protocol: 'responses', thinkingLevel: 'medium', roleAffinity: 'any' },
       ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
-      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.1 },
     },
     store,
     { skipConnectionCheck: true },
@@ -582,6 +582,10 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      // The review went on after the stop, so part of its money was charged while the scan was already being exported.
+      const { spentUsd, judgingUsd } = s.store.run(s.runId)
+      assert.ok(judgingUsd > 0, s.report)
+      assert.equal(s.summary['spentUsd'], spentUsd, s.report)
       assert.deepEqual(sentDuringReview(s), [], s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)

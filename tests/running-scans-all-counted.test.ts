@@ -53,14 +53,14 @@ function server(t: TestContext) {
   })
   const projectOf = (name: string, origin: string) =>
     store.createProject({
-      ...{ requestId: randomUUID(), name, seeds: [origin], environment: 'local-lab' as const },
+      ...{ requestId: randomUUID(), name, seeds: [origin] },
     }).id
   const scanned = projectOf('app-a', PLAIN)
   const starting = projectOf('app-b', 'http://127.0.0.1:9')
   type Run = ReturnType<typeof store.run>
   const run = (projectId: string, state: Pick<Run, 'status' | 'phase'>) => {
     const { id } = store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public' as const },
+      ...{ requestId: randomUUID(), projectId, goal: 'g' },
       ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
       ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [] },
     })

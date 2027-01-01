@@ -28,7 +28,6 @@ function setup(t: TestContext, loginConfig: Partial<PersonaLoginConfig> = {}) {
     requestId: randomUUID(),
     name: 'Challenge Envelope',
     seeds: [APP],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

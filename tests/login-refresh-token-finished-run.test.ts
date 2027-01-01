@@ -27,7 +27,7 @@ async function renewingRuns(t: TestContext, runs: readonly string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-finished-run-'))
   const storage = new Store(dir)
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Finished run', seeds: [APP], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Finished run', seeds: [APP] },
   })
   const { id } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'alice', roleLabel: 'Member' },

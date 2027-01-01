@@ -79,7 +79,6 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Owner App',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const persona = createBrowserSessionPersona(store, {
     requestId: randomUUID(),
@@ -94,7 +93,6 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Owner-scoped refresher QA',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [persona.id],
     budgetUsd: 5,

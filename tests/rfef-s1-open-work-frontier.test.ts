@@ -43,7 +43,10 @@ const FILES: Readonly<Record<string, string>> = {
   'modules/Accounts/AccountController.php': CLASS('AccountController'),
 }
 const FINISH = { disposition: 'verified', summary: 'done' }
-const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
+const SEALED: ProofSettlementState = {
+  ...{ kind: 'policy_sealed', outcome: 'open' },
+  ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+}
 /** The counts of the two other families over `appA`, whose rounds are all access-control ones. */
 const OTHER_FAMILIES =
   'unproved_input_execution=3 unproved_header_contract=3 ' +

@@ -213,7 +213,6 @@ describe('seeded persona admission (src/server, not scripts/)', () => {
       requestId: randomUUID(),
       name: 'Seeded lab',
       seeds: [ORIGIN],
-      environment: 'local-lab',
     })
     return { storage, projectId }
   }

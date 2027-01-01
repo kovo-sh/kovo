@@ -38,8 +38,6 @@ export {
 export type {
   AgentScriptProofRecord,
   AppendTenantAuditLogInput,
-  ApprovalLeaseRow,
-  ApprovalRequest,
   Assignment,
   BenchmarkRunRow,
   BoardMemberRow,
@@ -107,7 +105,6 @@ export {
 export {
   assessmentAssignments,
   dataDirectory,
-  evidenceTitle,
   inconclusiveReasons,
   inventoryTitle,
   normalizeFactKind,
@@ -603,6 +600,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
       // Legacy pre-cascade DB fallback: delete in strict child-before-parent order for PRAGMA foreign_keys = ON.
       // `run_persona_keyring` is deliberately not listed: its append-only guard refuses deletes while the run row
       // exists, and its own AFTER DELETE ON runs trigger clears it.
+      // `approval_requests` and `approval_leases` are retired: only an older Kovo put rows there, and they go with their run.
       if (this.ftsTableExists) {
         this.client.prepare(`DELETE FROM broker_exchanges_fts WHERE run_id = ?`).run(runId)
       }

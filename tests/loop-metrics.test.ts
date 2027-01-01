@@ -21,7 +21,10 @@ const UNMEASURED: Rate = { kind: 'unmeasured' }
 
 /** How a round ended, each as the host records it. */
 const ENDINGS = {
-  sealed: [{ kind: 'policy_sealed', outcome: 'open' }, 'effect_policy_open'],
+  sealed: [
+    { kind: 'policy_sealed', outcome: 'open', sealed: { kind: 'unnamed' }, rounds: [] },
+    'effect_policy_open',
+  ],
   confirmed: [{ kind: 'confirmed', receiptId: 'rc-1' }, null],
   refuted: [{ kind: 'kernel_judged', outcome: 'open' }, 'public_operation_veto'],
   attempt_defect: [{ kind: 'kernel_judged', outcome: 'open' }, 'probe_not_ok_or_empty_data'],
@@ -73,14 +76,15 @@ function run() {
         oracle = 'intra_tenant_rbac',
         ids = [],
       } = r
-      const [verdict, reasonCode] = ENDINGS[ending]
+      const [ended, reasonCode] = ENDINGS[ending]
+      const sealed = { kind: 'named', claims: r.claims ?? [oracle] } as const
+      const verdict = ended.kind === 'policy_sealed' ? { ...ended, sealed } : ended
       const params = r.varied?.map(name => ({ plane: 'query', name }) as const)
       const out = ledger.recordProve({
         ...{ origin: ORIGIN, method, path, oracle, persona, verdict, reasonCode },
         ...{ attestedOwners: [], wireObservedServedIdParams: ids },
         probedInput: params === undefined ? { kind: 'unattributed' } : { kind: 'params', params },
         ...(r.carriers === undefined ? {} : { anonymousCarriers: r.carriers }),
-        ...(ending === 'sealed' ? { sealedClaims: r.claims ?? [oracle] } : {}),
       })
       assert.ok(out.kind === 'recorded')
       return out.key

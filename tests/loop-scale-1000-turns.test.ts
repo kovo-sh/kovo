@@ -35,11 +35,11 @@ test('SYNTHETIC run of 1,000 turns: page load, longest chat, scrolling to its fi
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a' },
     seeds: ['https://app-a.example'],
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'A synthetic run', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'A synthetic run' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

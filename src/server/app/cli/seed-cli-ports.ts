@@ -23,6 +23,7 @@
  * explores through `createSeedExploreSession` (the deterministic applier's step executor). Its spend lands on a
  * synthesis run row in that store, so the store's budget check and the synthesizer's operator budget agree.
  */
+import { labAssetOrigin } from '../../../domain/project-inputs.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readFile, readlink } from 'node:fs/promises'
@@ -560,14 +561,12 @@ function openSeedSynthSession(
   const project = storage.createProject({
     requestId: randomUUID(),
     name,
-    seeds: [origin],
-    environment: 'local-lab',
+    seeds: [labAssetOrigin.parse(origin)],
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: `${name}: clean-room seed recipe synthesis for ${origin}`,
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: req.budgetUsd,
     budgetRequests: 0,

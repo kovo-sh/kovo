@@ -8,7 +8,7 @@ import type {
   LeaseEligibilityResult,
   LeaseMatchContext,
 } from '../../approval-pattern.ts'
-import type { EnvironmentMode } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { isPrivilegeOrCredentialPath, routeNamesDestructiveAction } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
@@ -59,7 +59,7 @@ function isLabUlaRedirectAddress(ip: ValidatedIpLiteral): boolean {
 function leaseMatchContext(
   origin: string,
   facts: ApprovalRequestFacts,
-  environmentMode: EnvironmentMode | null | undefined,
+  environmentMode: ScopePolicy['mode'] | null | undefined,
 ): LeaseMatchContext {
   return {
     origin,

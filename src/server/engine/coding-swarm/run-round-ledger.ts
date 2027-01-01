@@ -71,6 +71,7 @@ export class RunRoundLedger {
 
   constructor(d: RunRoundLedgerDeps) {
     this.d = d
+    d.srt.relabelVerdicts(verdict => d.liveness.classifyProve(verdict))
   }
 
   /** The run's raw surface rows, the source directories a verified anchor names and the roots none reaches. */
@@ -114,10 +115,10 @@ export class RunRoundLedger {
     input: Parameters<SwarmKernel['runProofScript']>[0],
     sessionWorkerId: string,
   ): ReturnType<SwarmKernel['runProofScript']> {
-    const { srt, liveness, provesRun, receiptCapsules, refusedWrites, routeLedger } = this.d
+    const { srt, provesRun, receiptCapsules, refusedWrites, routeLedger } = this.d
     // a static dry run proves nothing
     if (input.dryRun === true) return srt.kernel.runProofScript(input)
-    const outcome = liveness.classifyProve(await srt.kernel.runProofScript(input))
+    const outcome = await srt.kernel.runProofScript(input)
     // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
     if (outcome.preflightRefused === true) provesRun.refusedUnsent += 1
     else if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1

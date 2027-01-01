@@ -127,7 +127,7 @@ async function server(
   })
   const seeds = [origin, ...signInAt.filter(at => !faked.includes(new URL(at).hostname))]
   const project = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds, environment },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds },
   })
   mountSourceRepo(dir, project.id)
   for (const at of signInAt) storeLegacyLabScope(store, project.id, at)
@@ -161,7 +161,6 @@ async function server(
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Shared name',
-      sourceMode: 'public' as const,
     },
     ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
     ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [account.id] },

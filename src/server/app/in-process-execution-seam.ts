@@ -26,6 +26,7 @@ import { basename, join, resolve } from 'node:path'
 import {
   createPersona,
   newProject,
+  projectEnvironment,
   newRun,
   runCommand,
   type PersonaPlantedRow,
@@ -331,12 +332,13 @@ function createApprovedRun(
   repoMount: string | null
 } {
   const { storage } = opts
+  if (projectEnvironment({ seeds: [opts.target] }) !== opts.environment)
+    throw new Error(`in-process cell target ${opts.target} is not a ${opts.environment} address`)
   const project = storage.createProject(
     newProject.parse({
       requestId: randomUUID(),
       name: `in-process-cell-${randomUUID().slice(0, 8)}`,
       seeds: [opts.target],
-      environment: opts.environment,
     }),
   )
   let repoMount: string | null = null

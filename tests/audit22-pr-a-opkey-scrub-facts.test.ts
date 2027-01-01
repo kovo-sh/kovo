@@ -214,6 +214,7 @@ describe('(c) uncollected_reports footer fact', () => {
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
+    confirmedFootholds: null,
     policySealedFootholds: null,
     transportErrorUnresolved: 0,
     rejectSplit: {

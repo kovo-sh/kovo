@@ -67,9 +67,11 @@ function surface(ledger = new RunSurfaceLedger()) {
         ...{ origin: ORIGIN, method: 'GET', path, oracle: 'intra_tenant_rbac', persona },
         ...{ attestedOwners: [], wireObservedServedIdParams: servedIdParams, probedInput },
         ...(anonymousCarriers === undefined ? {} : { anonymousCarriers }),
-        verdict: { kind: 'policy_sealed', outcome: 'open' },
+        verdict: {
+          ...{ kind: 'policy_sealed', outcome: 'open' },
+          ...{ sealed: { kind: 'named', claims }, rounds: [] },
+        },
         reasonCode: 'effect_policy_open',
-        sealedClaims: claims,
       })
       assert.equal(out.kind, 'recorded')
     },

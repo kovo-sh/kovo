@@ -206,7 +206,7 @@ describe('a signed-out write answered by Post/Redirect/Get', () => {
       const [method = '', path = ''] = op.split(' ')
       const route = { origin: APP, method, path }
       s.ledger.recordDiscovery({ source: 'source_attested', ...route })
-      assert.equal(s.ledger.recordSourceHandler(route, at).kind, 'recorded')
+      assert.equal(s.ledger.recordSourceHandler(route, at, '').kind, 'recorded')
     }
     return {
       ...s,

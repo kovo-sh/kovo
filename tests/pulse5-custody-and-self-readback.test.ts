@@ -46,7 +46,6 @@ function openStore(t: test.TestContext): { store: Store; projectId: string; dir:
     requestId: randomUUID(),
     name: 'Pulse5 custody',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   return { store, projectId, dir }
 }

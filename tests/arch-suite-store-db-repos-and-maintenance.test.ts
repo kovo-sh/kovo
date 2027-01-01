@@ -740,7 +740,6 @@ describe('S1+S2 store database contracts', () => {
     const proj = store.createProject(newProject.parse({
       requestId: randomUUID(),
       name,
-      environment: 'public',
       seeds: [origin],
     }))
     if (tenantId) {
@@ -773,7 +772,6 @@ describe('S1+S2 store database contracts', () => {
       const defaultProj = store.createProject(newProject.parse({
         requestId: randomUUID(),
         name: 'Default App',
-        environment: 'public',
         seeds: ['https://default.example.test'],
       }))
       const defaultRun = store.createRun(newRun.parse({
@@ -785,7 +783,6 @@ describe('S1+S2 store database contracts', () => {
       const alphaProj = store.createProject(newProject.parse({
         requestId: randomUUID(),
         name: 'Alpha App',
-        environment: 'public',
         seeds: ['https://alpha.example.test'],
       }))
       store.setProjectTenant(alphaProj.id, 'tenant-alpha')
@@ -1069,18 +1066,7 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(merged.counterevidence, 'Checked header variants')
       assert.equal(merged.confidenceRationale, 'Consistent differential behavior')
       assert.equal(merged.operatorTriage?.status, 'confirmed_by_operator', 'operatorTriage must survive updateProposedFinding')
-      // 5. SQL-atomic counters: leaseAuthorizes uses & boardMembers postsCount.
-      store.setEnvironmentMode(staleRun, 'staging_isolated')
-      store.grantApprovalLease(staleRun, {
-        origin: 'https://conc.example.test',
-        method: 'POST',
-        pathAndQuery: '/api/orders/1',
-      })
-      for (let i = 0; i < 5; i += 1) {
-        assert.equal(store.leaseAuthorizes(runId, 'https://conc.example.test', 'POST', `/api/orders/${i + 10}`), true)
-      }
-      const lease = store.listApprovalLeases(runId, 'active')[0]
-      assert.equal(lease?.uses, 5)
+      // 5. SQL-atomic counter: boardMembers postsCount.
       for (let i = 0; i < 4; i += 1) {
         store.postBoardMessage(staleRun, {
           authorHandle: 'coordinator',
@@ -1215,7 +1201,6 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const proj = store.createProject(newProject.parse({
       requestId: randomUUID(),
       name,
-      environment: 'public',
       seeds: [origin],
     }))
     const createdRun = store.createRun(newRun.parse({

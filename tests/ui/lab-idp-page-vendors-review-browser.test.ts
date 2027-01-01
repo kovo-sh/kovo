@@ -379,7 +379,7 @@ describe('a page that goes on or changes after Kovo read it', () => {
     origin = app.origin
     const requestId = randomUUID
     const { id: projectId } = store.createProject({
-      ...{ requestId: requestId(), name: 'Lab', seeds: [origin], environment: 'local-lab' },
+      ...{ requestId: requestId(), name: 'Lab', seeds: [origin] },
     })
     register = routes =>
       void registerLabVendorRoutes(

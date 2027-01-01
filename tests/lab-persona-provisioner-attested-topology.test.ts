@@ -93,7 +93,6 @@ function signInFixture(t: { after: (fn: () => void) => void }, killSwitch?: Glob
     requestId: randomUUID(),
     name: 'Probe',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),

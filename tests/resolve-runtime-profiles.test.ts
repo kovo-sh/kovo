@@ -97,14 +97,12 @@ test('wake fails a zero-profile store before launch and ignores an ambient KOVO_
     requestId: randomUUID(),
     name: 'Runtime profile admission test',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   mountSourceRepo(storage.directory, project.id)
   const { id } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify runtime profile admission',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
   placeRun(storage, id, { phase: 'investigation', status: 'running' })

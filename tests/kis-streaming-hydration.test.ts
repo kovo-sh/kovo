@@ -217,7 +217,6 @@ function storeHarness(t: TestContext) {
     requestId: randomUUID(),
     name: 'kis-stream',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const runId = store.createRun(
     newRun.parse({

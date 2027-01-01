@@ -348,7 +348,6 @@ export abstract class ProjectsRepositoryCore {
         (SELECT count(*) FROM findings f WHERE f.run_id = r.id AND ${opConfirmedSql}) AS confirmedCount,
         (SELECT count(*) FROM assignments a WHERE a.run_id = r.id AND a.status = 'running') AS runningAssignments,
         (SELECT count(*) FROM assignments a WHERE a.run_id = r.id AND a.status = 'waiting_approval') AS parkedApprovals,
-        (SELECT count(*) FROM approval_requests ar WHERE ar.run_id = r.id AND ar.status = 'pending') AS pendingApprovals,
         (SELECT count(*) FROM lab_containers lc WHERE lc.run_id = r.id AND lc.status = 'running') AS activeLabContainers
       FROM runs r
       LEFT JOIN projects p ON p.id = r.project_id
@@ -361,7 +360,6 @@ export abstract class ProjectsRepositoryCore {
       confirmedCount: number
       runningAssignments: number
       parkedApprovals: number
-      pendingApprovals: number
       activeLabContainers: number
     }[]
     const findingCounts = new Map(
@@ -372,7 +370,6 @@ export abstract class ProjectsRepositoryCore {
           confirmedCount: Number(r.confirmedCount),
           runningAssignments: Number(r.runningAssignments),
           parkedApprovals: Number(r.parkedApprovals),
-          pendingApprovals: Number(r.pendingApprovals),
           activeLabContainers: Number(r.activeLabContainers),
         },
       ]),
@@ -392,7 +389,6 @@ export abstract class ProjectsRepositoryCore {
           status: r.status,
           runningAssignments: counts?.runningAssignments ?? 0,
           parkedApprovalAssignments: counts?.parkedApprovals ?? 0,
-          pendingApprovals: counts?.pendingApprovals ?? 0,
           runningLabContainers: counts?.activeLabContainers ?? 0,
         })
         return {

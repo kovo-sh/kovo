@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import test, { after, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
-  computeHostApprovalRiskFloor, matchesApprovedEndpointPattern, normalizeApprovalPathPattern
+  computeHostApprovalRiskFloor
 } from '../src/server/boundary/transport/approval-judge.ts'
 import type {
   ApprovalRiskLevel,
@@ -270,7 +270,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
   // 3. Admission explicit-environment-mode lookup + fail-closed catch
   // ============================================================================
 
-  test('R2-01 admission env-mode: uses storage.hasExplicitEnvironmentMode and catch NEVER grants allowed_environment_contract', () => {
+  test('R2-01 admission env-mode: reads the live run, and a failed read NEVER grants allowed_environment_contract', () => {
     const runId = 'run-r2-01-env-mode'
     const scopePolicy: ScopePolicy = {
       runId,
@@ -282,28 +282,29 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     }
     const engine = new RequestAdmissionEngine({ env: {} })
 
-    // 1. Asks for the operator's choice directly: a scan of the first 500 events would miss it here.
-    const run = { id: runId, approvalPolicy: 'auto_review', environmentMode: 'staging_isolated' } as const
-    const explicit = realRunStore(after, { runs: [run] })
-    for (let i = 0; i < 500; i++) explicit.store.event(runId, 'filler', '')
-    explicit.store.setEnvironmentMode(explicit.store.run(runId), 'staging_isolated')
-    const explicitCtx = resolveGrantApprovalContext({
-      approvalPolicy: 'auto_review',
+    // 1. A stored run answers with its live policy and mode, and its grant never carries an explicit contract.
+    const run = { id: runId, approvalPolicy: 'strict', capabilityTier: 3 } as const
+    const project = { seeds: [APP_ORIGIN] }
+    const live = resolveGrantApprovalContext({
+      approvalPolicy: undefined,
       scopePolicy,
-      storage: explicit.store,
+      storage: realRunStore(after, { runs: [run], project }).store,
     })
-    assert.equal(explicitCtx.explicitEnvironmentMode, true)
-    assert.equal(explicitCtx.degradation, undefined)
+    assert.deepEqual(live, {
+      ...{ effectivePolicy: 'strict', liveEnvironmentMode: 'staging_isolated' },
+      explicitEnvironmentMode: false,
+    })
 
-    // 2. When storage throws (either in run() or hasExplicitEnvironmentMode()), catch MUST set
-    //    explicitEnvironmentMode=false EVEN WHEN grant.approvalPolicy === undefined, emit a
-    //    structured degradation event, and admission MUST NOT grant `allowed_environment_contract`.
-    for (const failAt of ['run', 'hasExplicitEnvironmentMode'] as const) {
-      const broken = realRunStore(after, { runs: [run] })
-      broken.store.setEnvironmentMode(broken.store.run(runId), 'staging_isolated')
-      if (failAt === 'run')
-        broken.store.client.exec(`UPDATE runs SET approved = 'damaged' WHERE id = '${runId}'`)
-      else broken.store.client.exec('ALTER TABLE events RENAME TO events_gone')
+    // 2. When storage throws (either in run() or scopePolicy()), explicitEnvironmentMode stays false EVEN WHEN
+    //    grant.approvalPolicy === undefined, a structured degradation event is emitted, and admission MUST NOT grant
+    //    `allowed_environment_contract`.
+    for (const failAt of ['run', 'scopePolicy'] as const) {
+      const broken = realRunStore(after, { runs: [run], project })
+      broken.store.client.exec(
+        failAt === 'run'
+          ? `UPDATE runs SET approved = 'damaged' WHERE id = '${runId}'`
+          : `UPDATE projects SET seeds = 'damaged'`,
+      )
 
       const degradedCtx = resolveGrantApprovalContext({
         approvalPolicy: undefined,
@@ -313,13 +314,10 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       assert.equal(degradedCtx.explicitEnvironmentMode, false, `${failAt}: catch must ALWAYS fail closed`)
       assert.equal(degradedCtx.degradation?.kind, 'admission.env_mode_lookup_degraded')
       assert.equal(degradedCtx.degradation?.runId, runId)
-      assert.match(degradedCtx.degradation?.error ?? '', failAt === 'run' ? /JSON/ : /events/)
-      // A store that lost its events table cannot record the failure either; the grant still fails closed.
-      if (failAt === 'run') {
-        const emitted = broken.events('admission.env_mode_lookup_degraded')
-        assert.equal(emitted.length, 1, 'must emit structured degradation event')
-        assert.equal(emitted[0]?.detail.explicitEnvironmentMode, false)
-      }
+      assert.match(degradedCtx.degradation?.error ?? '', /JSON/)
+      const emitted = broken.events('admission.env_mode_lookup_degraded')
+      assert.equal(emitted.length, 1, 'must emit structured degradation event')
+      assert.equal(emitted[0]?.detail.explicitEnvironmentMode, false)
 
       // End-to-end admission check: a non-lab write with approvalPolicy=undefined + throwing store is refused outright
       // and NEVER returns `allowed_environment_contract`!
@@ -618,37 +616,6 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     assert.equal(res.status, 200)
     assert.equal(hookCalls, 1)
     assert.deepEqual(wire.map(r => `${r.method} ${r.path}`), ['POST /api/query'])
-  })
-
-  // ---------------------------------------------------------------------------
-  // C. Operator patterns: segment-aware, fixed depth, never before hard escalation
-  // ---------------------------------------------------------------------------
-
-  test('C: a pattern derived from an item-ID path does not cover a sibling verb or a deeper path', () => {
-    const pathPattern = normalizeApprovalPathPattern('/api/items/123')
-    assert.equal(pathPattern, '/api/items/*')
-    const patterns = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern }]
-
-    const match = (pathAndQuery: string) =>
-      matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery }, patterns)
-
-    assert.ok(match('/api/items/123'), 'the exact ID-shaped target still matches')
-    assert.ok(match('/api/items/456'), 'a different ID-shaped target matches')
-    assert.equal(match('/api/items/delete'), undefined, 'a wildcard must not cover a sibling destructive verb')
-    assert.equal(match('/api/items/123/settings'), undefined, 'fixed segment count: no arbitrary-depth match')
-    assert.equal(match('/api/items/123/456'), undefined, 'fixed segment count: no arbitrary-depth match')
-  })
-
-  test('C: exact literal segments still match, and a prefix match requires an explicit operator `**`', () => {
-    const exact = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/update' }]
-    assert.ok(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/update' }, exact))
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/update/9' }, exact), undefined)
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/delete' }, exact), undefined)
-
-    const prefix = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/**', source: 'operator_explicit' as const }]
-    assert.ok(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/123/settings' }, prefix),
-      'an explicit `**` prefix is the only arbitrary-depth form')
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/other/items/123' }, prefix), undefined)
   })
 })
 

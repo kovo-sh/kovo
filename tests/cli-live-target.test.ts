@@ -24,7 +24,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { HARDENED_NODE_FLAGS } from './helpers/kovo-server.ts'
-import { isScanTargetOrigin, newProject } from '../src/domain/project-inputs.ts'
+import { isLabProject, isScanTargetOrigin, newProject } from '../src/domain/project-inputs.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -32,7 +32,7 @@ const load = (rel: string): Promise<any> =>
 const { runCli } = await load('src/cli.mjs')
 const wire = await load('src/wire.mjs')
 const setupState = await load('src/setup-state.mjs')
-const { isLabOrigin } = await load('src/lab-origin.mjs')
+const { isLabOrigin, isLabProject: isLabProjectRow } = await load('src/lab-origin.mjs')
 const { resolveChoice } = await load('src/app-pick.mjs')
 const { registerRunningApp } = await load('src/setup-app.mjs')
 
@@ -257,17 +257,17 @@ test('with no runs yet, a lab project with accounts is told the scan that names 
   const dir = home(t)
   const fake = await fakeKovo(t)
   const at = ['--dir', dir, '--url', fake.url, '--token', TOKEN]
-  const next = async (environment: string, handles: string[]) => {
+  const next = async (seed: string, handles: string[]) => {
     const personas = handles.map(handle => ({ id: `id-${handle}`, handle }))
-    fake.handlers.projectData = () => ({ project: { environment }, personas, assets: [] })
+    fake.handlers.projectData = () => ({ project: { seeds: [seed] }, personas, assets: [] })
     const { stdout } = await cli(['runs', 'list', '--project', PROJECT_ID, ...at, '--json'])
     return /`(kovo scan [^`]+)`/.exec(JSON.parse(stdout).data.message)?.[1]
   }
   const named = `kovo scan --project ${PROJECT_ID} --persona ada --persona bob --json`
-  assert.equal(await next('local-lab', ['ada', 'bob']), named)
+  assert.equal(await next(LAB_ORIGIN, ['ada', 'bob']), named)
   const anyAddress = 'kovo scan --origin <url> --json'
-  assert.equal(await next('local-lab', []), anyAddress)
-  assert.equal(await next('staging', ['ada']), anyAddress)
+  assert.equal(await next(LAB_ORIGIN, []), anyAddress)
+  assert.equal(await next('https://app-a.example', ['ada']), anyAddress)
   fake.fail('projectData', 'Project not found.')
   const text = await cli(['runs', 'list', '--project', PROJECT_ID, ...at])
   assert.deepEqual([text.code, text.stdout.includes('kovo scan --origin <url>')], [0, true])
@@ -363,8 +363,8 @@ test('the server takes the project of every running app that setup takes', async
   const created: unknown[] = []
   // The validator of the real server function, so a request it refuses fails here too.
   fake.handlers.createProject = data => {
-    const { seeds, environment } = newProject.parse(data)
-    created.push({ seeds, environment })
+    const { seeds } = newProject.refine(isLabProject).parse(data)
+    created.push({ seeds })
     return { id: PROJECT_ID }
   }
   const conn = { url: fake.url, origin: fake.url, token: TOKEN }
@@ -387,7 +387,7 @@ test('the server takes the project of every running app that setup takes', async
   }
   assert.deepEqual(
     created,
-    origins.map(origin => ({ seeds: [origin], environment: 'local-lab' })),
+    origins.map(origin => ({ seeds: [origin] })),
   )
 })
 
@@ -417,6 +417,17 @@ test('a run may scan loopback and lab names, with no environment switch, and not
     'ftp://localhost',
   ])
     assert.deepEqual([isScanTargetOrigin(origin), isLabOrigin(origin)], [false, false], origin)
+  for (const [seeds, lab] of [
+    [[], true],
+    [[LAB_ORIGIN], true],
+    [['https://app-a.example'], false],
+    [[LAB_ORIGIN, 'https://app-a.example'], false],
+  ] as const)
+    assert.deepEqual(
+      [isLabProject({ seeds }), isLabProjectRow({ seeds })],
+      [lab, lab],
+      seeds.join(),
+    )
 })
 
 test('the engine CLI refuses the removed --local-lab, and a scan without source', () => {
