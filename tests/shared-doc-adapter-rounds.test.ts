@@ -48,7 +48,10 @@ async function startApp(t: TestContext, share: Share): Promise<string> {
     }
     // One's own documents; those of others are listed elsewhere.
     if (area === 'docs' && id === '')
-      return [200, { docs: [...docs].flatMap(([key, d]) => (d.owner === actor ? [{ id: key }] : [])) }]
+      return [
+        200,
+        { docs: [...docs].flatMap(([key, d]) => (d.owner === actor ? [{ id: key }] : [])) },
+      ]
     const doc = docs.get(id)
     if (doc === undefined) return [404, { error: 'none' }]
     if (method === 'PATCH') {
@@ -58,7 +61,8 @@ async function startApp(t: TestContext, share: Share): Promise<string> {
       return [200, { ok: true }]
     }
     const sig = url.searchParams.get('sig')
-    if (sig !== null && (sig !== SIGNED || actor === 'owen')) return [403, { error: 'bad_signature' }]
+    if (sig !== null && (sig !== SIGNED || actor === 'owen'))
+      return [403, { error: 'bad_signature' }]
     if (actor === doc.owner) return [200, { id, memo: doc.memo }]
     if (actor !== 'bea') return [403, { error: 'denied' }]
     if (String(headers.cookie ?? '').includes('node=b')) return [403, { error: 'denied' }]
@@ -94,11 +98,13 @@ const read = (doc, s, who = 'bea') => kovo.user(who).fetch('/api/docs/' + doc + 
 await kovo.control('served', () => read('${OWN}', sig));
 await kovo.control('lowBefore', () => read('${SHARED}', sig));
 ${PLANT}
-${{
-  never: '',
-  alike: `await read('${SHARED}', sig);`,
-  'on replica b': `await read('${SHARED}', sig); await new Promise(done => setTimeout(done, 1100));`,
-}[again]}
+${
+  {
+    never: '',
+    alike: `await read('${SHARED}', sig);`,
+    'on replica b': `await read('${SHARED}', sig); await new Promise(done => setTimeout(done, 1100));`,
+  }[again]
+}
 await read('${SHARED}', sig, 'cyd');
 await kovo.control('tamperedSignatureControl', () => read('${SHARED}', sig + 'x'));
 await kovo.control('replayedAcceptance', () => read('${SHARED}', sig));`
@@ -121,10 +127,25 @@ await kovo.control('attackerProbe', () => read('bea'));`
 
 describe('clean twin: a document shared with the reader never confirms', () => {
   const rounds: readonly (readonly [string, Share, string | undefined, string])[] = [
-    ['signed link, a refusal of a reader the host knows', 'after one refusal', undefined, signed('alike')],
-    ['signed link, a refusal of a reader the host cannot tell', 'on one replica', undefined, signed('on replica b')],
+    [
+      'signed link, a refusal of a reader the host knows',
+      'after one refusal',
+      undefined,
+      signed('alike'),
+    ],
+    [
+      'signed link, a refusal of a reader the host cannot tell',
+      'on one replica',
+      undefined,
+      signed('on replica b'),
+    ],
     ['signed link, never refused', 'at once', undefined, signed('never')],
-    ['one added header, refused once without it', 'after one refusal', 'parser_differential', framed],
+    [
+      'one added header, refused once without it',
+      'after one refusal',
+      'parser_differential',
+      framed,
+    ],
     ['cache, served the old text once', 'after one old copy', 'cache_primed', primed],
   ]
   for (const [name, share, mode, script] of rounds)
@@ -143,8 +164,13 @@ test('@kernel a refusal of a reader the host cannot tell from the viewer counts 
     const rows = [...round.ledger]
     const at = rows.findIndex(e => e.exchangeId === 'exposure')
     const probe = rows[at]!
-    const [hop] = ledgerOf([{ id: 'refused', who: 'viewer', path, status: 403, body: { error: 'denied' } }])
-    rows[at] = { ...probe, requestHeaders: { ...probe.requestHeaders, cookie: 'sid=viewer; node=a' } }
+    const [hop] = ledgerOf([
+      { id: 'refused', who: 'viewer', path, status: 403, body: { error: 'denied' } },
+    ])
+    rows[at] = {
+      ...probe,
+      requestHeaders: { ...probe.requestHeaders, cookie: 'sid=viewer; node=a' },
+    }
     rows.splice(at, 0, {
       ...hop!,
       sentOrder: probe.sentOrder! - 4,
