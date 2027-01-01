@@ -18,6 +18,7 @@
  * attestation of the round canaries those bytes carry, so a retest settles an upload on the facts it was confirmed on.
  */
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import { hostCustodyFactStamps } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import {
   type BrokerRawCapture,
   currentWireSecrets,
@@ -225,7 +226,11 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     origin: res.origin || req.origin,
     pathAndQuery: res.pathAndQuery || req.pathAndQuery,
     status: res.status,
-    requestHeaders: recordedRequestHeaders(req, res.reqHeaders),
+    ...hostCustodyFactStamps(
+      hop.scriptRequest.hostCookieCustody,
+      recordedRequestHeaders(req, res.reqHeaders),
+      { status: res.status, body: res.bodyTruncated ? '' : factBody },
+    ),
     rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,

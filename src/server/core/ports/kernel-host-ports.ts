@@ -79,6 +79,8 @@ export type WireCredentialSource =
   | 'caller_self_minted'
   | 'ephemeral_observed'
   | 'persona_and_jar'
+  /** The host signed the session token itself (`kovo.forgeSession`): nobody's credential. */
+  | 'host_forged_session'
 
 /**
  * H-14: Non-secret wire credential provenance emitted by `RequestBroker` so proof-kernel
@@ -92,7 +94,12 @@ export interface WireCredentialProvenance {
   source: WireCredentialSource
   /** Distinct contributing credential sources on the wire. */
   sources: Array<
-    'persona_vault' | 'session_jar' | 'caller_self_minted' | 'ephemeral_observed' | 'csrf_bind'
+    | 'persona_vault'
+    | 'session_jar'
+    | 'caller_self_minted'
+    | 'ephemeral_observed'
+    | 'csrf_bind'
+    | 'host_forged_session'
   >
   /** Declared persona handle if persona credentials were transmitted on the final hop. */
   personaHandle: string | null

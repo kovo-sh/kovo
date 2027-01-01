@@ -22,6 +22,7 @@ import type {
   RuntimeHostCookieSlotSwap,
   RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeForgedSession,
   RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
@@ -184,6 +185,12 @@ export interface BrokerHttpRequest {
    * credentials of that persona or signed-in jar, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.
    */
   readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read presents the JWS
+   * the host signed as its one credential (`forgedSessionBindingOf`). A hop that holds any other credential, or a JWS a
+   * persona vault already holds, is denied, and nothing is sent.
+   */
+  readonly hostForgedSession?: Pick<RuntimeForgedSession, 'carrier' | 'jws'>
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
