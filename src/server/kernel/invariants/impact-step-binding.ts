@@ -11,6 +11,7 @@ import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { decodeRawWireJson, parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
@@ -307,21 +308,45 @@ function isCreateShapedProbe(step: Pick<BindingStep, 'method' | 'route'>): boole
   return !/\d/.test(last)
 }
 
+/**
+ * What a match leads to: `veto` refuses a finding on it, `credit` supports one with it or lifts a veto. A caller that
+ * lifts a veto on a match (a client-chosen id, a peer's claim to the object) is `credit`, whatever rule it sits in.
+ */
+export type MatchPolarity = 'veto' | 'credit'
+
+/**
+ * The readings of one path segment. One whose escapes all decode has one reading, exactly decoded. Servers disagree on a
+ * broken `%` escape: a `credit` reads the segment as sent, a `veto` that and every other reading, so a veto match never
+ * does less than a credit match. `&` is plain text in a path, so it is escaped for the query-plane reader.
+ */
+export function segmentReadings(
+  segment: string,
+  polarity: MatchPolarity,
+): readonly [first: string, ...others: string[]] {
+  try {
+    return [decodeURIComponent(segment)]
+  } catch (err) {
+    if (!(err instanceof URIError)) throw err
+  }
+  if (polarity === 'credit') return [segment]
+  const [kept, , units = kept] = partReadings(segment.replaceAll('&', '%26'), 'literal')
+  return [kept, segment, units]
+}
+
+/**
+ * A path segment of `pathAndQuery` names `id`. The default is `credit`, so a caller that states no polarity never
+ * confirms on a second spelling; a caller that refuses on a match must pass `veto`.
+ */
 export function pathAddressesResource(
   pathAndQuery: string | null | undefined,
   id: string,
+  polarity: MatchPolarity = 'credit',
 ): boolean {
   if (!pathAndQuery) return false
   return pathAndQuery
     .split('?')[0]!
     .split('/')
-    .some(segment => {
-      try {
-        return decodeURIComponent(segment) === id
-      } catch {
-        return segment === id
-      }
-    })
+    .some(segment => segmentReadings(segment, polarity).includes(id))
 }
 
 type IdsOf = (json: unknown) => ReadonlySet<string>
@@ -349,8 +374,14 @@ const stripFragment = (raw: string): string => {
   return at < 0 ? raw : raw.slice(0, at)
 }
 
-const targetPathAddressesResource = (raw: string | undefined, id: string): boolean =>
-  !!raw && (pathAddressesResource(raw, id) || pathAddressesResource(stripFragment(raw), id))
+const targetPathAddressesResource = (
+  raw: string | undefined,
+  id: string,
+  polarity: MatchPolarity,
+): boolean =>
+  !!raw &&
+  (pathAddressesResource(raw, id, polarity) ||
+    pathAddressesResource(stripFragment(raw), id, polarity))
 
 const stripLeadingQuestions = (raw: string): string => {
   let s = raw.trim()
@@ -363,6 +394,7 @@ function jsonMayNameId(
   id: string,
   idsOf: IdsOf,
   numericKeyedOnly: boolean,
+  polarity: MatchPolarity,
 ): boolean {
   if (value === undefined || value === null) return false
   const numeric = isAllDigits(id),
@@ -387,9 +419,14 @@ function jsonMayNameId(
           if (!numeric || !numericKeyedOnly || idsOf({ [key.trim()]: v }).has(id)) found = true
         } else if (
           (v.includes('?') &&
-            queryMayNameId(v, id, idsOf, { failClosedOnUndecodable: false, numericKeyedOnly })) ||
+            queryMayNameId(v, id, idsOf, {
+              polarity,
+              failClosedOnUndecodable: false,
+              numericKeyedOnly,
+            })) ||
           (!numeric &&
-            ((v.includes('/') && targetPathAddressesResource(v, id)) || textContainsToken(v, id)))
+            ((v.includes('/') && targetPathAddressesResource(v, id, polarity)) ||
+              textContainsToken(v, id)))
         ) {
           found = true
         }
@@ -399,12 +436,16 @@ function jsonMayNameId(
           const k = key.trim()
           if (
             (k.includes('?') &&
-              queryMayNameId(k, id, idsOf, { failClosedOnUndecodable: false, numericKeyedOnly })) ||
+              queryMayNameId(k, id, idsOf, {
+                polarity,
+                failClosedOnUndecodable: false,
+                numericKeyedOnly,
+              })) ||
             ((!numeric || !numericKeyedOnly) &&
               (key === id ||
                 k === id ||
                 (!numeric &&
-                  ((k.includes('/') && targetPathAddressesResource(k, id)) ||
+                  ((k.includes('/') && targetPathAddressesResource(k, id, polarity)) ||
                     textContainsToken(k, id)))))
           ) {
             found = true
@@ -422,12 +463,17 @@ function queryMayNameId(
   target: string | undefined,
   id: string,
   idsOf: IdsOf,
-  opts: { readonly failClosedOnUndecodable?: boolean; readonly numericKeyedOnly?: boolean } = {},
+  opts: {
+    readonly polarity: MatchPolarity
+    readonly failClosedOnUndecodable?: boolean
+    readonly numericKeyedOnly?: boolean
+  },
 ): boolean {
   if (!target) return false
   const numeric = isAllDigits(id),
     failClosed = opts.failClosedOnUndecodable ?? true,
-    numericKeyedOnly = opts.numericKeyedOnly ?? true
+    numericKeyedOnly = opts.numericKeyedOnly ?? true,
+    { polarity } = opts
   const pairHits = ([k, v]: readonly [string, string]): boolean => {
     const nk = stripLeadingQuestions(k),
       nv = v.trim(),
@@ -437,13 +483,17 @@ function queryMayNameId(
       return !numeric || !numericKeyedOnly || idsOf({ [nk]: nvNoFrag }).has(id)
     if (
       nvNoFrag.includes('?') &&
-      queryMayNameId(nvNoFrag, id, idsOf, { failClosedOnUndecodable: false, numericKeyedOnly })
+      queryMayNameId(nvNoFrag, id, idsOf, {
+        polarity,
+        failClosedOnUndecodable: false,
+        numericKeyedOnly,
+      })
     )
       return true
     return (
       !numeric &&
-      (targetPathAddressesResource(nv, id) ||
-        targetPathAddressesResource(nk, id) ||
+      (targetPathAddressesResource(nv, id, polarity) ||
+        targetPathAddressesResource(nk, id, polarity) ||
         textContainsToken(nv, id) ||
         textContainsToken(nk, id))
     )
@@ -473,6 +523,7 @@ function headersMayNameId(
   headers: Readonly<Record<string, string>> | null | undefined,
   id: string,
   idsOf: IdsOf,
+  polarity: MatchPolarity,
 ): boolean {
   const numeric = isAllDigits(id)
   return Object.entries(headers ?? {}).some(([k, v]) => {
@@ -480,16 +531,21 @@ function headersMayNameId(
     if (!t) return false
     if (
       (t.includes('?') &&
-        queryMayNameId(t, id, idsOf, { failClosedOnUndecodable: false, numericKeyedOnly: true })) ||
+        queryMayNameId(t, id, idsOf, {
+          polarity,
+          failClosedOnUndecodable: false,
+          numericKeyedOnly: true,
+        })) ||
       (t.includes('=') &&
         queryMayNameId(`?${t}`, id, idsOf, {
+          polarity,
           failClosedOnUndecodable: false,
           numericKeyedOnly: true,
         }))
     )
       return true
     if (numeric) return t === id && idsOf({ [k.trim().toLowerCase()]: t }).has(id)
-    return targetPathAddressesResource(t, id) || textContainsToken(t, id)
+    return targetPathAddressesResource(t, id, polarity) || textContainsToken(t, id)
   })
 }
 
@@ -502,14 +558,20 @@ function headersMayNameId(
  * `observedCustodyText`: the hashed bytes may hold `id`), a body repeating a JSON key (folded reading), an
  * undecodable declared form body, or an over-ceiling JSON body fails closed (names every id). An all-digit id names a
  * query value only under a key the caller's `idsOf` reads as a resource id (`?page=1` never names created id `1`;
- * `?id=1` / `??id=1` do).
+ * `?id=1` / `??id=1` do). A caller that lifts a veto on `true` passes `credit`:
+ * every plane then reads a path with a broken escape as sent.
  */
-export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): boolean {
+export function requestMayNameId(
+  s: BindingStep,
+  id: string,
+  idsOf: IdsOf,
+  polarity: MatchPolarity = 'veto',
+): boolean {
   const target = s.pathAndQuery ?? s.route
   if (
-    targetPathAddressesResource(target, id) ||
-    queryMayNameId(target, id, idsOf) ||
-    headersMayNameId(s.requestHeaders, id, idsOf)
+    targetPathAddressesResource(target, id, polarity) ||
+    queryMayNameId(target, id, idsOf, { polarity }) ||
+    headersMayNameId(s.requestHeaders, id, idsOf, polarity)
   )
     return true
   const body = custodyBody(stepRequestBody({ step: s }))
@@ -521,6 +583,7 @@ export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): bool
     ?.toLowerCase()
   if (
     queryMayNameId(`?${body}`, id, idsOf, {
+      polarity,
       failClosedOnUndecodable: Boolean(ct?.includes('application/x-www-form-urlencoded')),
       numericKeyedOnly: false,
     })
@@ -534,7 +597,7 @@ export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): bool
     captureTruncated: false,
   })
   return decoded.ok
-    ? jsonMayNameId(decoded.value, id, idsOf, false)
+    ? jsonMayNameId(decoded.value, id, idsOf, false, polarity)
     : decoded.reason === 'envelope_truncated' || decoded.reason === 'json_duplicate_key'
 }
 
@@ -542,7 +605,12 @@ export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): bool
  * Unparsed response text names `id` raw, or as a JSON key/leaf once decoded (escaped spellings); fails closed on
  * truncation and on a repeated JSON key (two readings).
  */
-function responseTextMayNameId(body: string, id: string, idsOf: IdsOf): boolean {
+function responseTextMayNameId(
+  body: string,
+  id: string,
+  idsOf: IdsOf,
+  polarity: MatchPolarity,
+): boolean {
   if (!body) return false
   if (body.includes(id)) return true
   const decoded = decodeRawWireJson({
@@ -553,7 +621,7 @@ function responseTextMayNameId(body: string, id: string, idsOf: IdsOf): boolean 
     captureTruncated: false,
   })
   return decoded.ok
-    ? jsonMayNameId(decoded.value, id, idsOf, true)
+    ? jsonMayNameId(decoded.value, id, idsOf, true, polarity)
     : decoded.reason === 'envelope_truncated' || decoded.reason === 'json_duplicate_key'
 }
 
@@ -562,23 +630,25 @@ function responseMayNameId(
   s: BindingStep & { readonly json?: unknown },
   id: string,
   idsOf: IdsOf,
+  polarity: MatchPolarity,
 ): boolean {
   if (
     idsOf(s.json).has(id) ||
     repeatsJsonKey(s.body) ||
-    headersMayNameId(s.responseHeaders, id, idsOf)
+    headersMayNameId(s.responseHeaders, id, idsOf, polarity)
   )
     return true
   for (const [k, v] of Object.entries(s.responseHeaders ?? {})) {
     const lk = k.trim().toLowerCase()
     if (
       (lk === 'location' || lk === 'content-location') &&
-      (targetPathAddressesResource(v, id) || queryMayNameId(v, id, idsOf))
+      (targetPathAddressesResource(v, id, polarity) || queryMayNameId(v, id, idsOf, { polarity }))
     )
       return true
   }
-  if (s.json !== undefined && s.json !== null) return jsonMayNameId(s.json, id, idsOf, true)
-  return responseTextMayNameId(s.body ?? '', id, idsOf)
+  if (s.json !== undefined && s.json !== null)
+    return jsonMayNameId(s.json, id, idsOf, true, polarity)
+  return responseTextMayNameId(s.body ?? '', id, idsOf, polarity)
 }
 
 /** PMR-92B358965831: any request or response plane of `s` may name `id` (see `requestMayNameId`). */
@@ -586,8 +656,9 @@ export function stepMayNameId(
   s: BindingStep & { readonly json?: unknown },
   id: string,
   idsOf: IdsOf,
+  polarity: MatchPolarity = 'veto',
 ): boolean {
-  return requestMayNameId(s, id, idsOf) || responseMayNameId(s, id, idsOf)
+  return requestMayNameId(s, id, idsOf, polarity) || responseMayNameId(s, id, idsOf, polarity)
 }
 
 /**
@@ -611,15 +682,16 @@ export function readsCreatedObject<S extends BindingStep & { readonly json?: unk
   if (!steps.includes(probe)) return false
   const ids = [...idsOf(probe.json)].filter(
     id =>
-      pathAddressesResource(read.pathAndQuery ?? read.route, id) &&
-      !requestMayNameId(probe, id, idsOf),
+      pathAddressesResource(read.pathAndQuery ?? read.route, id, 'credit') &&
+      !requestMayNameId(probe, id, idsOf, 'credit'),
   )
   if (ids.length === 0) return false
   // R3-05 (C78-W3E): this feeds nominations (`anyBaseline`, `readBindsProbe`), so pre-probe stays the citation split
   // (`citedBefore`); narrowing it by host order would move a pick. The host-order freshness veto is `unseenBeforeProbe`.
+  // A second spelling of a broken escape moves a pick the same way, so ids compare as sent here and every way there.
   const { citedBefore } = chainHostOrder(steps),
     prior = steps.filter(s => citedBefore(s, probe))
-  return ids.some(id => !prior.some(s => stepMayNameId(s, id, idsOf)))
+  return ids.some(id => !prior.some(s => stepMayNameId(s, id, idsOf, 'credit')))
 }
 
 /** Last key of a flattened JSON path (`a.b[0].owner_id` -> `owner_id`). */

@@ -18,12 +18,14 @@ import {
   chainHostOrder,
   citedHostOrder,
   type HostOrderOf,
+  type MatchPolarity,
   normalizedReadTarget,
   pathAddressesResource,
   readbackPairInOrder,
   sameImpactPrincipal,
   sameImpactTarget,
   sameReadTarget,
+  segmentReadings,
 } from './impact-step-binding.ts'
 import { orderDomains, type OrderStep } from './impact-step-custody.ts'
 
@@ -230,15 +232,20 @@ function freshRecordId<S extends RecordStep & { readonly method: string }>(
   if (id === null || probe.method.toUpperCase() !== 'POST' || (foreign && /^\d+$/.test(id)))
     return null
   const rec = recordById(read.json, id)
-  if (rec === null || !carriesWrite(probe, rec, foreign) || pathAddressesResource(where(probe), id))
+  if (
+    rec === null ||
+    !carriesWrite(probe, rec, foreign) ||
+    pathAddressesResource(where(probe), id, 'credit')
+  )
     return null
   // R3-05 (C78-W3E): a null here drops `rec.fresh` and with it the created-id veto (`unseenBeforeProbe`), so pre-probe
-  // stays the citation split (`citedBefore`), never a host-order narrowing.
+  // stays the citation split (`citedBefore`), never a host-order narrowing. For the same reason a path match lifts a veto
+  // (`credit`): a broken escape read a second way is judged by that veto, which reads every spelling.
   const { citedBefore } = chainHostOrder(steps)
   return steps.some(
     s =>
       citedBefore(s, probe) &&
-      (servesScalarValue(s.json, id) || pathAddressesResource(where(s), id)),
+      (servesScalarValue(s.json, id) || pathAddressesResource(where(s), id, 'credit')),
   )
     ? null
     : id
@@ -299,23 +306,32 @@ export function baselineObserves<S extends RecordStep & { readonly method: strin
  * A control write's request carries one of `values` (the probe readback's changed values): a scalar anywhere in its sealed
  * raw-wire JSON body (a full walk, any key, empty strings included: a bulk or JSON-Patch body), or inside a decoded JSON
  * string leaf or object key (QA-9F2B16C94: `{"ids":"42,43"}`, `{"target":"items/42"}`, `{"42":{..}}` name the id
- * embedded), its raw (form / text) body or query string, each also URI-decoded whole and per form field (one malformed
- * escape in another field leaves the rest decoded). R3-05: a JSON integer past 2^53 (a 64-bit id the one reading
+ * embedded), its raw (form / text) body or query string, each also URI-decoded whole and per form field (every reading of
+ * a malformed escape). R3-05: a JSON integer past 2^53 (a 64-bit id the one reading
  * rounds) carries every value that rounds to it. BH73: the host fact log projects a non-JSON body as a raw
  * `requestJson` string, so that string is raw body text too. C60 (a veto: fail closed): a body the view cannot read one
- * way (kept only pre-parsed, a repeated JSON key, cut) may carry any value.
+ * way (kept only pre-parsed, a repeated JSON key, cut) may carry any value. A caller that lifts a veto on `true` passes
+ * `credit`: a part with a malformed escape is then read only as sent.
  */
-export function requestCarriesValue(control: RequestStep, values: readonly string[]): boolean {
+export function requestCarriesValue(
+  control: RequestStep,
+  values: readonly string[],
+  polarity: MatchPolarity = 'veto',
+): boolean {
   const plane = sealedRequestPlane(control)
   if (plane.kind === 'unseen') return values.length > 0
   const text = plane.kind === 'text' ? plane.text : ''
   const leaves = plane.kind === 'json' ? jsonLeaves(plane.value) : []
   const fields = (part: string) => part.split('&').flatMap(f => f.split('='))
+  const readings = (part: string): readonly string[] => {
+    const all = segmentReadings(part.replaceAll('+', ' '), 'veto')
+    return polarity === 'veto' || all.length === 1 ? all : []
+  }
   const hay = [
     text,
     normalizedReadTarget(control).split('?')[1] ?? '',
     ...leaves.filter(l => typeof l === 'string'),
-  ].flatMap(part => [part, uriDecoded(part), ...fields(part).map(uriDecoded)])
+  ].flatMap(part => [part, ...[part, ...fields(part)].flatMap(readings)])
   const lossy = leaves.filter(l => typeof l === 'number')
   return values.some(
     v =>
@@ -324,16 +340,6 @@ export function requestCarriesValue(control: RequestStep, values: readonly strin
         : plane.kind === 'text' && text === v) ||
       (v.trim() !== '' && (hay.some(h => h.includes(v)) || lossy.includes(Number(v)))),
   )
-}
-
-/** Form / URI decoding (`+` is a space); a malformed escape keeps the undecoded text. */
-function uriDecoded(text: string): string {
-  try {
-    return decodeURIComponent(text.replaceAll('+', ' '))
-  } catch (err) {
-    if (!(err instanceof URIError)) throw err
-    return text
-  }
 }
 
 /**
@@ -361,30 +367,37 @@ function jsonLeaves(json: unknown): (string | number)[] {
  * A control write may touch the probe object: it targets the probe path or a route below it (`/c/<id>/approve`, any
  * query), or its request carries the probe target's last segment (a bulk id list) or one of the changed `values`.
  */
-function touchesProbe(control: RequestStep, probe: RecordStep, values: readonly string[]): boolean {
+function touchesProbe(
+  control: RequestStep,
+  probe: RecordStep,
+  values: readonly string[],
+  polarity: MatchPolarity,
+): boolean {
   const [c, p] = [control, probe].map(s => normalizedReadTarget(s).split('?')[0] ?? '')
   const last = p?.split('/').at(-1) ?? ''
   return (
     !!p &&
     (c === p ||
       !!c?.startsWith(`${p}/`) ||
-      requestCarriesValue(control, last ? [...values, last] : values))
+      requestCarriesValue(control, last ? [...values, last] : values, polarity))
   )
 }
 
 /**
  * R3-05 review 16: `touchesProbe` against the probe target and, when `read` binds the probe as the item an action acts on,
  * also against that item (a control write to a sibling action route under it touches the object the read serves).
+ * `credit`: the caller lifts a veto on `true` (a later write that excuses a reverted readback).
  */
 export function touchesProbeObject(
   control: RequestStep,
   probe: RecordStep,
   read: RecordStep,
   values: readonly string[],
+  polarity: MatchPolarity = 'veto',
 ): boolean {
   return (
-    touchesProbe(control, probe, values) ||
-    touchesProbe(control, actedOnTarget(probe, read) ?? probe, values)
+    touchesProbe(control, probe, values, polarity) ||
+    touchesProbe(control, actedOnTarget(probe, read) ?? probe, values, polarity)
   )
 }
 
@@ -488,14 +501,18 @@ function readBindsProbe<S extends RecordStep & { readonly method: string }>(
  * array row) with an own-id key (`id` / `_id` / `uuid`) equal to the target's addressed key, its decoded last path
  * segment (never a parent segment, a collection name or a query value). An empty or other-object 2xx is not.
  */
-function servesAddressedRecord(json: unknown, target: RecordStep): boolean {
+function servesAddressedRecord(
+  json: unknown,
+  target: RecordStep,
+  polarity: MatchPolarity,
+): boolean {
   const last = normalizedReadTarget(target).split('?')[0]!.split('/').at(-1) ?? '',
     stack: Array<readonly [unknown, number]> = [[json, 0]]
   while (stack.length > 0) {
     const [v, depth] = stack.pop()!
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue
     const ids = OWN_ID_KEYS.map(k => ownId({ [k]: (v as Record<string, unknown>)[k] }))
-    if (ids.some(id => id !== null && pathAddressesResource(`/${last}`, id))) return true
+    if (ids.some(id => id !== null && pathAddressesResource(`/${last}`, id, polarity))) return true
     if (depth < 2) for (const child of Object.values(v)) stack.push([child, depth + 1])
   }
   return false
@@ -526,7 +543,8 @@ type RemovalInput<S> = {
  * credential custody (`sameCredentialReader`: label plus recorded credential custody) (`seen`), and no 2xx serving the
  * object by anyone after the probe contradicts it (`contradicted`). The lookup binds by `sameImpactPrincipal` first so
  * a pre-probe 404 under a rotated session, extra cookie, or repeated header name is never skipped over to a stale 2xx
- * (R3-05 monotonic tightening). A not-found the reader always got, or already got before the probe, is no deletion.
+ * (R3-05 monotonic tightening). A 2xx that serves the object only in another reading of a broken `%` escape is still
+ * judged as a removal, and contradicts it. A not-found the reader always got, or already got before the probe, is no deletion.
  * A read that is no removal readback is `removal: false`.
  */
 function removalReadback<S extends RecordStep & BindingStep & { readonly id: string }>(
@@ -538,13 +556,13 @@ function removalReadback<S extends RecordStep & BindingStep & { readonly id: str
     indexOf = (x: S) => log.findIndex(s => s === x || s.id === x.id),
     [at, after] = [indexOf(probe), indexOf(read)],
     rec = probeRecord(input.steps, probe, read),
-    serves = (s: S) =>
+    serves = (s: S, polarity: MatchPolarity) =>
       isHttp2xx(s.status) &&
-      (rec ? recordById(s.json, rec.id) !== null : servesAddressedRecord(s.json, read)),
+      (rec ? recordById(s.json, rec.id) !== null : servesAddressedRecord(s.json, read, polarity)),
     del = probe.method.toUpperCase() === 'DELETE'
   if (
     !outcomeIsNotFound(foldStatus(read.status)) &&
-    !(del && isHttp2xx(read.status) && !serves(read))
+    !(del && isHttp2xx(read.status) && !serves(read, 'credit'))
   )
     return { removal: false, seen: true, contradicted: false }
   const prior = log
@@ -552,8 +570,8 @@ function removalReadback<S extends RecordStep & BindingStep & { readonly id: str
     .findLast(s => sameImpactPrincipal(s, read) && sameImpactTarget(s, read))
   return {
     removal: true,
-    seen: !!prior && after > at && serves(prior) && sameCredentialReader(prior, read),
-    contradicted: log.slice(at + 1).some(s => serves(s) && sameImpactTarget(s, read)),
+    seen: !!prior && after > at && serves(prior, 'credit') && sameCredentialReader(prior, read),
+    contradicted: log.slice(at + 1).some(s => serves(s, 'veto') && sameImpactTarget(s, read)),
   }
 }
 

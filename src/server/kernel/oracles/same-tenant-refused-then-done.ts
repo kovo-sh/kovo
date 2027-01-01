@@ -99,6 +99,7 @@ import {
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
 import { isPageStore, pageStoreError, storeJsonOf } from '../support/html-store-readback.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
@@ -642,18 +643,9 @@ function recordOf(leaf: JsonLeaf, all: readonly JsonLeaf[]) {
   const members = new Map(all.filter(inside).map(l => [l.path.slice(at.length), l.value]))
   return { at, collection: at.slice(0, open), members }
 }
-/** Raw and percent-decoded spellings of `segments` (an undecodable segment keeps its raw spelling only). */
-function spellings(segments: readonly string[]): ReadonlySet<string> {
-  const out = new Set<string>(segments)
-  for (const s of segments) {
-    try {
-      out.add(decodeURIComponent(s))
-    } catch {
-      out.add(s)
-    }
-  }
-  return out
-}
+/** Raw and percent-decoded spellings of `segments` (veto polarity: every reading of a broken escape). */
+const spellings = (segments: readonly string[]): ReadonlySet<string> =>
+  new Set(segments.flatMap(s => [s, ...segmentReadings(s, 'veto')]))
 /**
  * Condition C' over one response: both records at one collection position, and every member either record holds at a
  * dropped-segment value equal in the other (the alternate never dropped a persisted scope).
@@ -742,11 +734,17 @@ function scopeKeptError(d: Fx, read: Fx): string | null {
   const prefix = own.length > 0 && rs.length >= own.length && own.every((s, n) => s === rs[n])
   if (!(originGap(d, read) === null && prefix)) return 'read_route_scope_dropped'
   // A `;` path parameter (RFC 2396 §3.3) never hides a dot segment (`..;` climbs on servers that strip it).
-  const climbs = (s: string): boolean => {
+  const dots = (s: string): boolean => {
     const head = s.split(';')[0]!
-    return head === '.' || head === '..' || s.includes('/') || s.includes('\\')
+    return head === '.' || head === '..'
   }
-  if ([...spellings(rs.slice(own.length))].some(climbs)) return 'read_route_scope_dropped'
+  const parts = (s: string): readonly string[] => s.replaceAll('\\', '/').split('/')
+  // Beside a broken escape a decoded separator alone is text (`50%%2Foff`): there only a dot segment climbs.
+  const climbs = (segment: string): boolean =>
+    parts(segment).length > 1 ||
+    parts(segmentReadings(segment, 'credit')[0]).length > 1 ||
+    segmentReadings(segment, 'veto').some(s => parts(s).some(dots))
+  if (rs.slice(own.length).some(climbs)) return 'read_route_scope_dropped'
   const pairs = [...queryPairs(read.pathAndQuery)]
   const keys: string[] = []
   for (const p of queryPairs(d.pathAndQuery)) {
