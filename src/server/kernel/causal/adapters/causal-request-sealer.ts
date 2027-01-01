@@ -43,7 +43,7 @@ import {
   adaptJwtOauthBypass,
   adaptMixedOpRace,
   adaptTemporalRevocation,
-  dischargeForgedJwt,
+  refuseUnbaselinedJwt,
   mapRevocationScope,
   type RevocationScope,
   type WireJwtCarrier,
@@ -664,9 +664,7 @@ function settleSealed(
       const cited: unknown = read === null && 'baseline' in req ? req.baseline : undefined
       const baseline = read?.baseline ?? (typeof cited === 'string' ? cite.arm(cited) : null)
       if (baseline !== null) return tag(adaptJwtOauthBypass({ ...floored, baseline }, p))
-      // A request recorded before D3 cites none: it never confirms, and an evaluator miss keeps its own reason.
-      const unbaselined = dischargeForgedJwt(floored, p)
-      return unbaselined.ok ? malformed(req.family, 'baseline_uncited') : tag(unbaselined)
+      return tag(refuseUnbaselinedJwt(floored, p))
     }
     case 'mixed_op_race': {
       const [first, second, ...rest] = req.racers

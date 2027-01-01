@@ -222,7 +222,7 @@ export function d3CorpusPins() {
   return [
     // 1. the required genuine baseline
     tp('write-genuine-baseline', writeRound('ex-2')),
-    fp('write-baseline-missing', 'causal_spec_malformed:baseline_uncited', writeRound()),
+    fp('write-baseline-missing', 'causal_boundary_uncontrolled:baseline_uncited', writeRound()),
     fp(
       'write-baseline-anonymous',
       'causal_boundary_uncontrolled:baseline_not_genuine',

@@ -226,7 +226,6 @@ describe('corpus cc0405-d3-jwt-baseline-companion-withheld-fp', () => {
       assert.equal(v.confirmed, pin.expected.confirmed, String(v.rejectedBy))
       if ('reason' in pin.expected)
         assert.equal(v.rejectedBy, `${pin.expected.rejectCode}:${pin.expected.reason}`)
-      if (pin.id === 'write-baseline-missing-fp') return // unrepresentable live: see the upcast test below
       const { live, replayed } = await liveAndReplayed(
         pin.request as unknown as JwtOauthBypassCausalRequest,
       )

@@ -728,7 +728,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectCode": "causal_spec_malformed",
+        "rejectCode": "causal_boundary_uncontrolled",
         "reason": "baseline_uncited"
       }
     },

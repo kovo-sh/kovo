@@ -541,7 +541,9 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isJwtWireCarrier(v.carrier) &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
-        ((isEffect(v.effect) && isStr(v.baseline)) || isPrivateLeafReadEffect(v.effect))
+        // An absent write baseline is read as recorded: the kernel, never this gate, refuses it (`baseline_uncited`).
+        ((isEffect(v.effect) && (v.baseline === undefined || isStr(v.baseline))) ||
+          isPrivateLeafReadEffect(v.effect))
       )
     case 'missing_authentication':
       return isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation)

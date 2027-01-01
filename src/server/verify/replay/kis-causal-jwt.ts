@@ -28,8 +28,14 @@ export const isPrivateLeafReadEffect = (v: unknown): boolean =>
 /**
  * CC0405-D3: a forged write recorded before its request cited a genuine baseline, re-encoded with the one owner read its
  * own effect already cites (a delta round's or a dose's baseline read). The kernel judges it like any cited baseline.
+ * `failedStage` is the capsule's recorded kernel reason: a request the D3 kernel itself refused as `baseline_uncited` is
+ * no older recording, so it keeps its gap and replays to that refusal, never to a confirmation it did not have.
  */
-export function upcastJwtBaseline(request: Record<string, unknown>): Record<string, unknown> {
+export function upcastJwtBaseline(
+  request: Record<string, unknown>,
+  failedStage: unknown,
+): Record<string, unknown> {
+  if (failedStage === 'baseline_uncited') return request
   const e = request.effect
   if (request.family !== 'jwt_oauth_bypass' || request.baseline !== undefined || !isRec(e))
     return request

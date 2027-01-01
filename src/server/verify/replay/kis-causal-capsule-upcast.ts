@@ -14,7 +14,8 @@
  *    and refused whole by the gate (never coerced);
  *  - FN6-K5: a `secret_mint` disclosure's `lowBefore` read becomes its `observed` viewer baseline (`upcastDisclosure`)
  *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded;
- *  - CC0405-D3: a forged write naming no genuine baseline cites its effect's own baseline read (`upcastJwtBaseline`);
+ *  - CC0405-D3: a forged write naming no genuine baseline cites its effect's own baseline read, unless the
+ *    kernel refused it for that very gap (`upcastJwtBaseline`);
  *  - an `exported_artifact_read` round's top-level other-tenant refusals move into its probe custody
  *    (`upcastExportedArtifactRead`), where a single-tenant scope cites none.
  */
@@ -148,10 +149,10 @@ function upcastMember(
 }
 
 /** The capsule's request with every retired member re-encoded (`causal` itself when there is none). */
-function upcastCausalRequest(request: unknown): unknown {
+function upcastCausalRequest(request: unknown, failedStage: unknown): unknown {
   if (!isRec(request)) return request
   const onEffect = (e: unknown) => (isRec(e) ? upcastMember(e, 'disclosure', upcastDisclosure) : e)
-  const artifact = upcastJwtBaseline(upcastExportedArtifactRead(request))
+  const artifact = upcastJwtBaseline(upcastExportedArtifactRead(request), failedStage)
   const disclosed = upcastMember(artifact, 'disclosure', upcastDisclosure)
   const causal = upcastMember(upcastMember(disclosed, 'effect', onEffect), 'race', upcastRace)
   if (causal.dbRowDiff === undefined) return causal
@@ -170,7 +171,7 @@ function upcastCausalRequest(request: unknown): unknown {
 export function upcastKisCausalCapsule(v: Record<string, unknown>): Record<string, unknown> | null {
   if (v.schemaVersion !== KIS_CAUSAL_SCHEMA_VERSION && v.schemaVersion !== KIS_CAUSAL_V2)
     return null
-  const causal = upcastCausalRequest(v.causal)
+  const causal = upcastCausalRequest(v.causal, v.failedStage)
   if (v.schemaVersion === KIS_CAUSAL_SCHEMA_VERSION && causal === v.causal) return v
   return { ...v, schemaVersion: KIS_CAUSAL_SCHEMA_VERSION, causal }
 }

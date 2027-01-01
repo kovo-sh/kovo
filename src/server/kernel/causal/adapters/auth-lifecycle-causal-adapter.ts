@@ -58,6 +58,7 @@ import {
   carrierLine,
   companionsAblated,
   jwtForgeryGate,
+  unbaselinedForgeryMiss,
   type WireJwtForgery,
 } from './jwt-forgery-gate.ts'
 import {
@@ -100,11 +101,8 @@ export interface JwtOauthBypassEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
-/**
- * The evaluator's own discharge of a forged round, before the forgery gate: never a confirmation by itself. Exported for
- * the sealer alone, which names the evaluator's reason of a recorded request that cites no baseline.
- */
-export function dischargeForgedJwt(
+/** The evaluator's own discharge of a forged round, before the forgery gate: never a confirmation by itself. */
+function dischargeForgedJwt(
   e: Omit<JwtOauthBypassEvidence, 'baseline'>,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
@@ -133,6 +131,28 @@ export function dischargeForgedJwt(
     p,
     slot,
   )
+}
+
+/**
+ * CC0405-D3: a recorded write request that cites no genuine baseline (the live type has no such form) never confirms: an
+ * evaluator miss keeps its own reason, and a discharged round is refused by `unbaselinedForgeryMiss`.
+ */
+export function refuseUnbaselinedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
+  p: FactEvidenceProjection,
+): Extract<CausalAdapterEvaluation, { readonly ok: false }> {
+  const r = dischargeForgedJwt(e, p)
+  if (!r.ok) return r
+  if (e.forgery.kind !== 'host_forged')
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      'jwt_oauth_bypass',
+      'jwt_not_host_forged',
+      'host_forge_credential',
+    )
+  const { probe, carrier, forgery, control } = e
+  const anon = control.kind === 'anon_denied' ? control.ctrl : null
+  return unbaselinedForgeryMiss(p, { probe, carrier, forgery, anon, withheld: null, canary: null })
 }
 
 export function adaptJwtOauthBypass(

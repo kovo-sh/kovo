@@ -312,21 +312,22 @@ export type ForgedJws =
 
 const BASELINE_UNCITED = 'alg_none_baseline_uncited'
 
-/** The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. */
+/**
+ * The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. `baseline` is a read's
+ * own (`null`: a write, whose baseline is another request and says nothing about the probed route's token scheme).
+ */
 function forgedJwsOf(
   p: FactEvidenceProjection,
   token: string,
   carrier: JwtWireCarrier,
-  baseline: CustodyArm,
-  sameRequest: boolean,
+  baseline: CustodyArm | null,
 ): ForgedJws | string {
   const jws = readJws(token)
   // Not a compact JWS, or a non-canonical segment (`unsecured: null`): a re-spelled served token witnesses nothing.
   if (jws === null || jws.unsecured === null) return 'tamper_kind_unwitnessed'
   if (!jws.unsecured) return { kind: 'signed' }
   if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
-  // A write's baseline is no read of the probe's own request: its carrier plane says nothing about that route's scheme.
-  if (!sameRequest) return BASELINE_UNCITED
+  if (baseline === null) return BASELINE_UNCITED
   const gap = isRequestSlot(carrier)
     ? slotBaselineSignedGap(p, carrier, baseline)
     : headerBaselineSignedGap(carrier, baseline)
@@ -473,15 +474,47 @@ export interface JwtForgeryGateInput {
   readonly canary: string | null
 }
 
+const fam = 'jwt_oauth_bypass'
+const miss = (reason: string): CausalAdapterFail =>
+  adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
+const uncited = (reason: string): CausalAdapterFail =>
+  adapterMiss('causal_boundary_uncontrolled', fam, reason, 'cite_projected_arms')
+
 /** First forgery-custody gap of a discharged `jwt_oauth_bypass` spec, or `null` (the forgery is witnessed). */
 export function jwtForgeryGate(
   p: FactEvidenceProjection,
   g: JwtForgeryGateInput,
 ): CausalAdapterFail | null {
-  const fam = 'jwt_oauth_bypass'
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, g.withheld === null ? null : g.baseline)
+  const gap = forgeryControlGap(p, g, forged)
+  if (gap !== null) return gap
+  if (!baselineGenuine(p, g.baseline, g.probe)) return miss('baseline_not_genuine')
+  // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
+  return typeof forged === 'string' ? uncited(forged) : null
+}
+
+/**
+ * CC0405-D3: why a discharged write that cites no baseline is refused, always: any other custody gap keeps its own reason,
+ * an unsecured token the narrower one (`alg: none` may be the app's own scheme), else the baseline itself is missing.
+ */
+export function unbaselinedForgeryMiss(
+  p: FactEvidenceProjection,
+  g: Omit<JwtForgeryGateInput, 'baseline'>,
+): CausalAdapterFail {
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, null)
+  return (
+    forgeryControlGap(p, g, forged) ??
+    uncited(typeof forged === 'string' ? forged : 'baseline_uncited')
+  )
+}
+
+/** The gaps no baseline decides: served-token custody, the token's own shape, and both denied controls. */
+function forgeryControlGap(
+  p: FactEvidenceProjection,
+  g: Omit<JwtForgeryGateInput, 'baseline'>,
+  forged: ForgedJws | string,
+): CausalAdapterFail | null {
   const { probe, forgery, carrier } = g
-  const miss = (reason: string) =>
-    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
   // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
   const c: JwtTokenCustody | undefined = forgery.custody
   if (
@@ -496,7 +529,6 @@ export function jwtForgeryGate(
     return miss('probe_token_target_served')
   const labelGap = recordedLabelGap(forgery)
   if (labelGap !== null) return miss(labelGap)
-  const forged = forgedJwsOf(p, forgery.token, carrier, g.baseline, g.withheld !== null)
   // An uncited baseline is refused last, so every other custody gap keeps its own reason.
   if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
   if (g.anon === null || !(deniedStatusOnWire(p, g.anon) || guestWithheld(p, g.anon, g.canary)))
@@ -519,10 +551,5 @@ export function jwtForgeryGate(
     return miss('invalid_control_not_withheld')
   // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
   const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
-  if (!denied) return miss('invalid_control_not_auth_denied')
-  if (!baselineGenuine(p, g.baseline, probe)) return miss('baseline_not_genuine')
-  // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
-  return typeof forged === 'string'
-    ? adapterMiss('causal_boundary_uncontrolled', fam, forged, 'cite_projected_arms')
-    : null
+  return denied ? null : miss('invalid_control_not_auth_denied')
 }
