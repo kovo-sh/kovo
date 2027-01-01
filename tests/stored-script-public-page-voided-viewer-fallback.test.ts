@@ -143,7 +143,7 @@ describe('a stored script on a public page whose signed-in viewer was voided', (
       'the writer is nobody',
       {},
       scriptOf({ writer: 'anonymous' }),
-      'browser_exec_clean_twin_missing',
+      'xss_stored_writer_undeclared',
     ],
     [
       'the writer is an administrator',
