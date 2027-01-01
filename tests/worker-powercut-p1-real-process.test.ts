@@ -40,7 +40,11 @@ const BOOT = spawnSync(
   ['-p', `require(${JSON.stringify(join(ROOT, 'scripts/lib/file-lock.mts'))}).currentBootId()`],
   { encoding: 'utf8' },
 ).stdout.trim()
-assert.match(BOOT, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, 'this host has a readable boot id')
+assert.match(
+  BOOT,
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  'this host has a readable boot id',
+)
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const HOURS = 3600 * 1000
 const BRANCH = 'agents/p1-job'
