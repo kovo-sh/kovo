@@ -38,7 +38,7 @@ import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { LIVE_EFFECT } from './helpers/review-offer.ts'
+import { QUOTES_RECORD, SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -64,6 +64,7 @@ export function typeLocks(advisory: AdvisorySpec, custody: InternalLeadCustody):
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {
@@ -112,7 +113,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         },
         executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
       })),
-      spanClaim: { kind: 'consistent' },
+      spanClaim: QUOTES_RECORD,
     },
   })
   assert.equal(verdict.tier, 'judged')

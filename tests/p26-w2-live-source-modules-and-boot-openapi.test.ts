@@ -58,7 +58,7 @@ async function runToTurn0(t: TestContext, order: string[]): Promise<unknown> {
     res.writeHead(404).end('not found')
   })
   const { rt } = await realSwarmRuntime(t, {
-    ...{ target: origin, withoutSource: true },
+    target: origin,
     personas: { alice: account(null) },
   })
   const runtime = { ...rt, llm }
@@ -73,7 +73,7 @@ async function runToTurn0(t: TestContext, order: string[]): Promise<unknown> {
 describe('coordinator: what exists before the Root Turn 0', () => {
   it('route-coverage.json is already spilled, and the host sent no request of its own', async t => {
     const order: string[] = []
-    assert.deepEqual(await runToTurn0(t, order), EMPTY_COVERAGE)
+    assert.deepEqual(await runToTurn0(t, order), { ...EMPTY_COVERAGE, unvisitedDirs: ['src/'] })
     assert.deepEqual(order, ['llm turn0'])
   })
 })

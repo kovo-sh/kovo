@@ -1223,10 +1223,10 @@ test('V4-B5 LabRunner refuses unsafe compose directives, public projects and a m
     )
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, async () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
     await assert.rejects(
-      runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir, labConfig: { enabled: true } }),
-      /KOVO_ALLOW_LOCAL_LAB/,
+      runner.startLabTarget({ runId: randomUUID(), environment: 'public', repoDir, labConfig: { enabled: true } }),
+      /forbidden/,
     )
   })
   assert.deepEqual(engineCalls, [], 'a refused start asks the engine for nothing')

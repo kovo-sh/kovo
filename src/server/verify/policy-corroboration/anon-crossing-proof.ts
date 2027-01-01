@@ -5,8 +5,9 @@
  *
  * An anonymous `2xx` marks its object public, and the probe's own answer is one. That reading is wrong only where the same
  * operation refused an anonymous request without what the probe presented: the value it presented opened the operation. Or
- * it refused, just before the probe, the same request naming nobody where the probe named the owner (`decoy-selector-control.ts`).
- * So the exemption covers the probe alone, and needs that refusal: any other anonymous serve still shows a public object.
+ * it refused, just before the probe, the same request naming nobody where the probe named the owner, or made a new empty
+ * record for it (`decoy-selector-control.ts`). So the exemption covers the probe and that decoy alone: any other anonymous
+ * serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
@@ -17,9 +18,10 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { guardedDisclosureOf } from './anonymous-read-corroboration.ts'
+import { guardedDisclosureOf, guardedHandleDecoyOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
-import { decoySelectorRefusalOf } from './decoy-selector-control.ts'
+import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
+import { issuedHandleReachOf } from './issued-handle-reach.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -30,7 +32,10 @@ import {
   publicServeRefutes,
 } from './wire-facts.ts'
 
-/** A sealed effect on another principal, beside the anonymous request the operation refused without the probe's value. */
+/**
+ * A sealed effect on another principal, beside the anonymous request the operation answered without the probe's value:
+ * `bareRefusalId` was refused, or answered with a new empty record (`DecoyBaseline`).
+ */
 export type TokenGatedCrossing = {
   readonly kind: 'credential_takeover' | 'minted_credential_reach'
   readonly bareRefusalId: string
@@ -42,7 +47,7 @@ export type AnonCrossingProof =
   | { readonly kind: 'anonymous_write_effect' }
   /**
    * A request that is no read answered with an owner's data once it named that owner: `bareRefusalId` named nobody and was
-   * refused, and the same data is kept back from a read (`guardedDisclosureOf`).
+   * refused or given a new empty record, and the same data is kept back from a read (`guardedDisclosureOf`).
    */
   | { readonly kind: 'decoy_gated_disclosure'; readonly bareRefusalId: string }
   /** A sealed refusal shows that the disclosed object is kept back (`objectExposureOf`). */
@@ -67,14 +72,25 @@ export function tokenGatedCrossingOf(
   const takeover = credentialTakeoverEffectOf(snapshot, probe)
   if (takeover !== null)
     return { kind: 'credential_takeover', bareRefusalId: takeover.unauthWriteDeniedExchangeId }
-  // A `request_handle` is left out: it says nothing of who may ask for one (`issued-handle-reach.ts`).
   const reach = mintedReachEffectOf(snapshot, probe)
-  if (reach === null) return null
-  const owner = new Set([reachedPersonaOf(reach.counterparty)])
-  const refusal = bareRefusalOf(snapshot, probe) ?? decoySelectorRefusalOf(snapshot, probe, owner)
-  return refusal === null
+  const baseline =
+    reach === null
+      ? handleBaselineOf(snapshot, probe)
+      : (bareRefusalOf(snapshot, probe) ??
+        decoyBaselineOf(snapshot, probe, new Set([reachedPersonaOf(reach.counterparty)])))
+  return baseline === null
     ? null
-    : { kind: 'minted_credential_reach', bareRefusalId: refusal.exchangeId }
+    : { kind: 'minted_credential_reach', bareRefusalId: baseline.exchangeId }
+}
+
+/**
+ * The decoy beside a `request_handle` the probe was issued. The handle says nothing of who may ask for one
+ * (`issued-handle-reach.ts`), so only a probe that named the owner, against a decoy that did not, crosses on it.
+ */
+function handleBaselineOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DecoyBaseline | null {
+  const reach = issuedHandleReachOf(snapshot, probe)
+  const read = snapshot.facts.find(f => f.exchangeId === reach?.readExchangeId)
+  return read === undefined ? null : guardedHandleDecoyOf(snapshot, probe, read)
 }
 
 /**
@@ -129,11 +145,14 @@ export function bareRefusalIdOf(proof: AnonCrossingProof | null): string | null 
   return proof !== null && 'bareRefusalId' in proof ? proof.bareRefusalId : null
 }
 
-/** {@link probedObjectServedAnonymously}, unless the only anonymous serve is the probe's own token-gated crossing. */
+/** {@link probedObjectServedAnonymously}, unless the only anonymous serves are the probe's own token-gated crossing and its decoy. */
 export function isPublicObjectOf(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
   if (!probedObjectServedAnonymously(snapshot, probe)) return false
+  const crossing = tokenGatedCrossingOf(snapshot, probe)
   return (
-    anonymousServesOf(snapshot, probe).some(f => f !== probe) ||
-    tokenGatedCrossingOf(snapshot, probe) === null
+    crossing === null ||
+    anonymousServesOf(snapshot, probe).some(
+      f => f !== probe && f.exchangeId !== crossing.bareRefusalId,
+    )
   )
 }

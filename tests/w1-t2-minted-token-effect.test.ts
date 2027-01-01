@@ -251,6 +251,7 @@ describe('a write on a minted token, sealed by the production prove host', () =>
         ...{ executedBranchPolicy: 'restricted_or_bypassed', effectDataClass: 'metadata' },
         restrictionBasis: 'same_entity_same_operation_restricted',
         ...{ requirementBasis: 'executable_production_code', citedSpans: [] },
+        readImpact: 'settled_by_wire',
       } as ConvictionClaims,
       'standard',
     )

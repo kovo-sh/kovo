@@ -529,6 +529,7 @@ function tier2Of(c: Tier2Case): string {
     outcome: { kind: 'replied' as const, reply, checks, spanClaim },
     thinWire: LIVE_EFFECT,
     preWriteOwner: 'none' as const,
+    probeResponse: { kind: 'none' as const },
     premise: WRITE_PREMISE,
     intakeCommitSha: INTAKE,
     spanClaim,

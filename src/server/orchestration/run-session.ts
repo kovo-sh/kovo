@@ -49,6 +49,7 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { requireRunSource } from './execution-grants.ts'
 import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { parityRunOf, withForkParity } from './run-fork-parity.ts'
@@ -70,7 +71,8 @@ import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { priorConfirmedOperationsOf } from './run-session-leads.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
-import { sessionSourceOf } from '../engine/multirepo-layout.ts'
+import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
@@ -342,6 +344,7 @@ export function openRunSession(
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
 ): RunSession {
   const { storage, trace } = graph
+  const repoDir = requireRunSource(storage, run.projectId) // before the session holds anything to release
   const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
@@ -490,7 +493,6 @@ export function openRunSession(
       },
     },
   })
-  const { repoDir, mountedRepos } = sessionSourceOf(storage, run)
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
@@ -498,7 +500,7 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    mountedRepos,
+    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId), undefined),
     deadlineMs,
   })
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
