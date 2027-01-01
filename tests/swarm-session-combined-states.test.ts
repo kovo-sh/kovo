@@ -118,6 +118,8 @@ function workerInShell(
     hostRuntime: o.hostRuntime ?? liveHostRuntime,
     workspaces: {
       kind: 'provisioned',
+      leaseModeOf: () => 'sticky_workspace',
+      containerOpen: () => true,
       open: async () => ({
         ...{ scratchDir, mountedAt: '/kovo-scratch' },
         shared: { hostDir: shared, mountedAt: '/kovo-shared' },
@@ -132,7 +134,7 @@ function workerInShell(
         },
       }),
     },
-  } as MinimalSwarmRuntime
+  }
   const board = new SwarmBoard()
   const run = new AbortController()
   const pool = new SwarmWorkerPool({
@@ -181,7 +183,8 @@ const stoppedLines = (board: SwarmBoard) =>
 
 describe('sub-worker: a stop meets proof rounds', () => {
   it('waits for the last of two rounds, and the first of two stops names the cause', async () => {
-    const f = workerInShell()
+    const clock = virtualHostRuntime()
+    const f = workerInShell({ hostRuntime: clock })
     const [first, second] = [await f.prove(), await f.prove()]
     assert.equal(f.pool.stop('w1', 'covered'), 'stop_requested')
     assert.equal(f.pool.stop('w1', 'again'), 'already_stopping')
@@ -190,6 +193,7 @@ describe('sub-worker: a stop meets proof rounds', () => {
     second.end()
     await settle()
     assert.equal(third.signal.aborted, false)
+    assert.equal(clock.pendingTimers(), 0, 'without a deadline no timer bounds the wait')
     assert.equal(f.pool.isRunning('w1'), true)
     third.end()
     await settle()
@@ -276,6 +280,27 @@ describe('sub-worker: the drain gives one up', () => {
     const [report] = f.pool.events.peekEvents()!.reports
     assert.deepEqual([report?.status, report?.summary], ['aborted', 'last words'])
     assert.equal(stoppedLines(f.board).length, 1)
+  })
+
+  it('which the main session had stopped before, and keeps that cause', async () => {
+    const clock = virtualHostRuntime(1_000)
+    const answer = Promise.withResolvers<SwarmLlmResponse>()
+    const f = workerInShell({ answer: answer.promise, hostRuntime: clock })
+    await until(() => f.state.handlers !== null)
+    f.pool.stop('w1', 'covered')
+    answer.resolve(served('last words'))
+    await until(() => f.state.releasing) // and the workspace hangs
+    f.run.abort()
+    const drained = f.pool.drain()
+    await clock.advance(SWARM_DRAIN_FLUSH_GRACE_MS)
+    await drained
+    f.release()
+    await until(() => f.pool.uncollected > 0)
+    const [report] = f.pool.events.peekEvents()!.reports
+    assert.deepEqual(
+      [report?.status, report?.summary],
+      ['stopped_by_root', 'stopped_by_root (reason: covered)\nlast words'],
+    )
   })
 
   it('and which writes nothing once the run is over', async () => {

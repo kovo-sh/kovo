@@ -35,7 +35,7 @@ const DST_SCOPE: readonly string[] = [
   `${SWARM}/seam-surface.ts`,
   `${SWARM}/swarm-worker-loop.ts`,
   `${SWARM}/worker-loop.ts`,
-  `${SWARM}/worker-settlement-grace.ts`,
+  `${SWARM}/worker-life-machine.ts`,
   'src/server/engine/live-adapters.ts',
   'src/server/engine/live-egress.ts',
   'src/server/engine/live-transcript-writer.ts',
