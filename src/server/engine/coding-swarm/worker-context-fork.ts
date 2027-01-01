@@ -88,6 +88,10 @@ export function publisherOf(context: WorkerContext): ContextPublisher | null {
   }
 }
 
+/** Whether a worker opens on a prover's history: its handoff is then written from the brief it is launched with. */
+export const forksProver = (context: WorkerContext): boolean =>
+  context.kind === 'forked' && context.fork.snapshot.parentKind === 'prover'
+
 /** Whether a history ends on an assistant turn that called tools, with every one of its calls answered. */
 export function endsOnAnsweredBatch(messages: readonly SwarmLlmMessage[]): boolean {
   const at = messages.findLastIndex(m => m.role === 'assistant')
@@ -176,7 +180,7 @@ function handoffOf(
     case 'prover':
       return {
         handoff: proverForkHead(snapshot.workerId, r),
-        rest: buildProverForkHandoffText(snapshot.workerId, r.brief),
+        rest: `\n\n${buildProverForkHandoffText(snapshot.workerId, renderRootWorkerBrief(r.workerId, r))}`,
       }
     default:
       return assertNever(snapshot, 'WorkerContextSnapshot')

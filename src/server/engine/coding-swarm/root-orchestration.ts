@@ -116,7 +116,7 @@ import {
 } from './root-worker-slots.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import type { RootWorkerSpec } from './root-worker-spec.ts'
-import { ContextSnapshots, type ActiveForks } from './worker-context-fork.ts'
+import { ContextSnapshots, forksProver, type ActiveForks } from './worker-context-fork.ts'
 import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
 import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
@@ -476,7 +476,7 @@ export class RootOrchestrator {
       duty: focus.duty,
       area,
       // An auditor's fork reads this one only after a rollover, which leaves that auditor's reading behind.
-      brief: focusedWorkerBrief(focus, lease, brief),
+      brief: forksProver(opened.context) ? request.brief : focusedWorkerBrief(focus, lease, brief),
       lead: focus.lead ?? UNANCHORED_LEAD,
       start: {
         toolCallId,

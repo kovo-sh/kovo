@@ -110,7 +110,7 @@ export const focusedWorkerBrief = (
   brief: string,
 ): string => briefOn(workerDutyLine(f.duty, f.source), f, lease, brief)
 
-/** The same for a prover whose history already holds its auditor's source reading: no step of it reads that again. */
+/** The same for a prover whose history already holds the source reading of the worker it forks: no step of it reads that again. */
 export const forkedProverBrief = (
   f: SpawnFocus,
   lease: AttemptLease | null,
