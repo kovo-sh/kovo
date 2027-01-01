@@ -15,7 +15,7 @@ import { holdAndTell } from './lab-without-record.mjs'
 import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
-import { refusedError, watchRefusal } from './server-refusal.mjs'
+import { followWork, refusedError, watchRefusal } from './server-refusal.mjs'
 import { beforeNewServer, cmdBack, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
@@ -25,7 +25,7 @@ import {
   writeState,
 } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { assertNever, CliError, isQuestion, parseIntOption, readState } from './util.mjs'
+import { assertNever, CliError, isQuestion, parseIntOption, readState, StillRunning } from './util.mjs'
 import { DEFAULT_IMAGE_TAG, installSource } from './version.mjs'
 
 /**
@@ -76,6 +76,7 @@ const sameVersion = ({ healthy, tag }) =>
  * the CLI before, that comes first: an error with `kovo up --pull --json`, as in `kovo doctor`.
  * A release install whose server already had the version of this CLI is `ok` with `kind: 'unchanged'`, never "upgraded", and
  * `remediation` has the command that gets a newer Kovo.
+ * While the new server is still at work on its database after the wait, that is `ok` too, with `next.kind: 'running'`.
  * `--back` takes an update back instead (`stack-back.mjs`), whatever way this Kovo was installed.
  */
 export async function cmdUpgrade(ctx, flags, overrides = {}) {
@@ -104,6 +105,7 @@ export async function cmdUpgrade(ctx, flags, overrides = {}) {
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
     if (error.status === 'needs_human') return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
+    if (error instanceof StillRunning) return emitWithNews(ctx, envelope('ok', { message, next: error.next }, error.remediation))
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
     return emitWithNews(ctx, envelope(status, { message }, [...error.remediation, ...fixes]))
   }
@@ -210,7 +212,7 @@ async function upgradeStack(ctx, flags) {
   let healthy = null
   if (flags.wait !== false) {
     log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
-    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused)
+    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused, followWork(ctx, config, flags))
     if (health.refusal) throw await refusedError(ctx, config, health.refusal)
     if (!health.ok) {
       const last = describeHealth(health)
@@ -221,7 +223,7 @@ async function upgradeStack(ctx, flags) {
       }
       const failure = `Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last})`
       throw await stoppedDistroError(ctx, config, failure) ??
-        await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo`.')
+        await unhealthyError(ctx, config, 'upgrade', flags, failure, 'Inspect `kovo logs --service kovo`.')
     }
     healthy = true
     newServerWorks(config)

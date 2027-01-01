@@ -96,7 +96,8 @@ export function shownSteps({ lines, headOf, keyTitle, plainLine, isOpen, now }) 
       const starting = progress.label === JOB_STARTING.label && progress.step === JOB_STARTING.step
       // A job that has not published progress yet has nothing to show under its own step.
       if (starting && again === null) return
-      const label = again === null ? progress.label : starting ? again.text : `${again.text}: ${progress.label}`
+      const now = 'database' in progress ? `${progress.label}; ${progress.database}` : progress.label
+      const label = again === null ? now : starting ? again.text : `${again.text}: ${now}`
       lines.progress(label, 'amount' in progress ? progress.amount : null, startedAt)
     },
   }
