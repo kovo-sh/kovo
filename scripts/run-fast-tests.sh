@@ -11,13 +11,15 @@
 #      Node flags, with TAP per-case drift detection and 2-pass stale-entry verification.
 #
 # UI tier (Test-Suite v2 Move 2a): real Playwright/Chromium suites live in tests/ui/*.test.ts and are
-# NOT part of the default backend fast gate (zero Chromium launches there). `--ui-only` runs just the
+# NOT part of the default backend fast gate (no Chromium there unless asked for, see below). `--ui-only` runs just the
 # UI tier and `--include-ui` runs both; UI suites never share a process (always isolated) and at most
 # KOVO_UI_TEST_JOBS (default 4, also capped by --jobs) run concurrently so Chromium never stampedes.
 # UI_TIER_PINNED lists top-level real-Chromium suites that belong to the UI tier but cannot be git mv'd
-# yet. Backend suites run with PLAYWRIGHT_BROWSERS_PATH pointed at a missing sentinel, so any backend
-# Chromium launch fails loudly (CI fast-tests installs no browser); KOVO_FAST_TEST_ALLOW_CHROMIUM=1
-# opts out. tests/t2-ui-tier-split.test.ts guards that no top-level suite imports Playwright again.
+# yet. Backend suites run with PLAYWRIGHT_BROWSERS_PATH pointed at a missing sentinel, so a backend case that
+# needs Chromium skips itself here; KOVO_FAST_TEST_ALLOW_CHROMIUM=1 lets it find the host's browser. GitHub has a
+# browser in fast-tests and e2e-ui and says so with KOVO_REQUIRE_BROWSER_TESTS=1: backend suites find it, and a case that
+# skips for want of a browser fails its file (scripts/lib/fast-test-required-browser.mts).
+# tests/t2-ui-tier-split.test.ts guards that no top-level suite imports Playwright again.
 #
 # Scheduling: CPU/memory-aware default concurrency (4..24 from os.availableParallelism());
 # longest-expected-first (LPT) ordering from per-file timing history; shared NODE_COMPILE_CACHE for
@@ -59,6 +61,7 @@
 #   bash scripts/run-fast-tests.sh --suites-only --include-ui --quarantine tests/QUARANTINE.json
 #   KOVO_UI_TEST_JOBS=2 ...                 # max concurrent tests/ui Chromium suites (default 4)
 #   KOVO_FAST_TEST_ALLOW_CHROMIUM=1 ...     # let backend suites find the host Playwright Chromium
+#   KOVO_REQUIRE_BROWSER_TESTS=1 ...        # the same, and a case that skips for want of a browser fails its file
 #   KOVO_FAST_TEST_JOBS=12 bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json
 #   KOVO_FAST_TEST_COMPILE_CACHE=0 ...      # disable the shared V8/TS compile cache
 #   KOVO_FAST_TEST_TIMINGS=0 ...            # ignore/skip updating host timing history (seed only)
@@ -173,6 +176,12 @@ if [[ -n "$FILES_STREAM" ]]; then
 fi
 if (( BATCH_RECEIPTS == 1 )) && [[ -z "$FILES_STREAM" || "$JSON_OUT" != 1 ]]; then
   echo "FAIL: --batch-receipts requires --files-stream and --json" >&2
+  exit 2
+fi
+
+# Neither the scoped runner nor another machine applies KOVO_REQUIRE_BROWSER_TESTS, so they refuse it.
+if [[ "${KOVO_REQUIRE_BROWSER_TESTS:-}" == 1 ]] && (( SCOPED_MODE == 1 || POOL_MODE == 1 )); then
+  echo "FAIL: KOVO_REQUIRE_BROWSER_TESTS=1 cannot be combined with --files or --pool (use --file)" >&2
   exit 2
 fi
 
@@ -460,9 +469,13 @@ const jobs = Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8)
 const uiMode = ['only', 'include'].includes(process.env.FAST_TEST_UI_MODE || '') ? process.env.FAST_TEST_UI_MODE : 'exclude'
 // Max concurrent tests/ui Chromium suites (never above the overall job count).
 const uiJobs = Math.max(1, Math.min(jobs, Number(process.env.FAST_TEST_UI_JOBS) || 4))
-// Backend suites get a missing Playwright browsers dir so a leaked Chromium launch fails loudly
-// (parity with CI fast-tests, which installs no browser). UI-tier suites keep the real browsers.
-const allowBackendChromium = process.env.FAST_TEST_ALLOW_CHROMIUM === '1'
+// A run that must have a browser turns a skip for want of one into a failure (null: such a skip stays a skip).
+const requiredBrowser = process.env.KOVO_REQUIRE_BROWSER_TESTS === '1'
+  ? await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-required-browser.mts')).href)
+  : null
+// Backend suites get a missing Playwright browsers dir, so a node with a browser runs the same cases as one without.
+// UI-tier suites keep the real browsers, and so does every suite of a run that allows or requires one.
+const allowBackendChromium = requiredBrowser !== null || process.env.FAST_TEST_ALLOW_CHROMIUM === '1'
 const NO_CHROMIUM_SENTINEL = '/nonexistent/kovo-backend-fast-gate-has-no-chromium--move-real-browser-suites-to-tests-ui'
 // GHA runners are ~2x slower than dev hosts: CI gets 2x the stuck limit and the UI case timeout so a
 // slow shared runner never red-locks main on a test that passes locally.
@@ -1446,6 +1459,7 @@ function evaluateFileExecution(file, execRes) {
       unlistedFailures.push(c)
     }
   }
+  unlistedFailures.push(...(requiredBrowser?.missingBrowserFailures(parsed.cases, file) ?? []))
 
   // A kill at a limit (stuck, or the outer wall cap) is a timing verdict (classifyFileRun), first in the FAIL reason even
   // when a case failed before it: a starved child's assertion (`null !== 0`) never names the timeout, so the verdict line

@@ -22,6 +22,7 @@ const VERIFY_YML = join(REPO_ROOT, '.github/workflows/verify.yml')
 const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
 
 type Step = { id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, unknown> }
+const INSTALL_CHROMIUM = './.github/actions/install-chromium'
 type Job = {
   needs?: string[] | string
   if?: string
@@ -30,16 +31,21 @@ type Job = {
   steps?: Step[]
 }
 
-function loadWorkflow(): { raw: string; jobs: Record<string, Job> } {
-  const raw = readFileSync(VERIFY_YML, 'utf8')
+function loadYaml(path: string): { raw: string; doc: unknown } {
+  const raw = readFileSync(path, 'utf8')
   const py = spawnSync('python3', ['-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))'], {
     input: raw,
     encoding: 'utf8',
   })
-  assert.equal(py.status, 0, `verify.yml is not valid YAML: ${py.stderr}`)
-  const doc = JSON.parse(py.stdout) as { jobs?: Record<string, Job> }
-  assert.ok(doc.jobs, 'verify.yml must define jobs')
-  return { raw, jobs: doc.jobs }
+  assert.equal(py.status, 0, `${path} is not valid YAML: ${py.stderr}`)
+  return { raw, doc: JSON.parse(py.stdout) }
+}
+
+function loadWorkflow(): { raw: string; jobs: Record<string, Job> } {
+  const { raw, doc } = loadYaml(VERIFY_YML)
+  const { jobs } = doc as { jobs?: Record<string, Job> }
+  assert.ok(jobs, 'verify.yml must define jobs')
+  return { raw, jobs }
 }
 
 const steps = (job: Job | undefined): Step[] => job?.steps ?? []
@@ -75,7 +81,7 @@ test('fast-tests is 14-way and e2e-ui 4-way sharded with a matching --shard deno
   // Every shard needs the SSR bundle + Chromium before the UI tier.
   const ui = steps(jobs['e2e-ui'])
   const build = ui.findIndex(s => s.run === 'npm run build')
-  const install = ui.findIndex(s => s.run?.includes('npx playwright install chromium'))
+  const install = ui.findIndex(s => s.uses === INSTALL_CHROMIUM)
   const uiTier = ui.indexOf(uiRuns[0]!)
   assert.ok(build >= 0 && install >= 0 && build < uiTier && install < uiTier, 'e2e-ui must build + install Chromium before the UI tier')
   const shardGated = ui.filter(s => s.if !== undefined && /matrix\.shard/.test(s.if)).map(s => s.name)
@@ -132,7 +138,7 @@ test('test:boundaries runs in its own parallel job; docker-smoke is Docker-only 
   const boundaries = steps(jobs.boundaries)
   const workerBuild = boundaries.findIndex(s => s.uses?.startsWith('docker/build-push-action@') && s.with?.context === './worker')
   const run = boundaries.findIndex(s => s.run === 'npm run test:boundaries')
-  const chromium = boundaries.findIndex(s => s.run?.includes('npx playwright install-deps chromium'))
+  const chromium = boundaries.findIndex(s => s.uses === INSTALL_CHROMIUM)
   assert.ok(workerBuild >= 0 && chromium >= 0 && workerBuild < run && chromium < run, 'boundaries needs kovo-worker:local + Chromium first')
   const bw = boundaries[workerBuild]!.with!
   assert.match(String(bw.tags), /kovo-worker:local/)
@@ -141,7 +147,7 @@ test('test:boundaries runs in its own parallel job; docker-smoke is Docker-only 
   assert.equal(boundaries[run]!.env?.KOVO_ALLOW_LOCAL_MODEL, '1')
 
   const docker = stepText(jobs['docker-smoke'])
-  assert.doesNotMatch(docker, /playwright/i, 'docker-smoke must not install Playwright/Chromium')
+  assert.doesNotMatch(docker, /playwright|install-chromium/i, 'docker-smoke must not install Playwright/Chromium')
   assert.match(docker, /bash scripts\/docker-smoke\.sh/)
   assert.match(docker, /bash scripts\/docker-prod-smoke\.sh/)
   for (const s of steps(jobs['docker-smoke']).filter(x => x.uses?.startsWith('docker/build-push-action@'))) {
@@ -218,6 +224,30 @@ test('fast-tests installs ripgrep before the suites, mirroring the worker image 
   assert.ok(install < suites, 'ripgrep must be installed before the fast suites run')
   const dockerfile = readFileSync(join(REPO_ROOT, 'worker/Dockerfile'), 'utf8')
   assert.match(dockerfile, /apt-get install[^\n]*\bripgrep\b/, 'worker image is the runtime ripgrep contract CI mirrors')
+})
+
+test('fast-tests and e2e-ui get Chromium from the one shared action, and a skip for want of it fails them', () => {
+  const { raw, jobs } = loadWorkflow()
+  for (const name of ['fast-tests', 'e2e-ui']) {
+    const all = steps(jobs[name])
+    const install = all.findIndex(s => s.uses === INSTALL_CHROMIUM)
+    const suites = all.findIndex(s => (s.run ?? '').includes('bash scripts/run-fast-tests.sh'))
+    assert.ok(install > all.findIndex(s => s.run === 'npm ci') && install < suites, `${name} must install Chromium before the suites`)
+    assert.equal(all[install]!.if, undefined, `${name} must install it in every part`)
+    assert.equal(jobs[name]?.env?.KOVO_REQUIRE_BROWSER_TESTS, '1', `${name} must say that the browser is there`)
+  }
+  assert.doesNotMatch(raw, /playwright install/, 'no job may have its own copy of the steps')
+
+  type Action = { runs: { using: string; steps: (Step & { shell?: string })[] } }
+  const action = loadYaml(join(REPO_ROOT, INSTALL_CHROMIUM, 'action.yml')).doc as Action
+  assert.equal(action.runs.using, 'composite')
+  const own = action.runs.steps
+  for (const s of own) assert.ok(s.uses ? /@[0-9a-f]{40}$/.test(s.uses) : s.shell === 'bash', `step '${s.name}'`)
+  const at = (re: RegExp) => own.findIndex(s => re.test(s.run ?? ''))
+  const cache = own.findIndex(s => s.uses?.startsWith('actions/cache@'))
+  const order = [cache, at(/playwright install-deps chromium/), at(/playwright install chromium/), at(/unprivileged_userns=0/), at(/launchPlaywrightChromium/)]
+  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1]!)), `steps missing or out of order: ${order.join(', ')}`)
+  assert.equal(own[order[2]!]!.if, `steps.${own[cache]!.id}.outputs.cache-hit != 'true'`)
 })
 
 test('plain-docker-suites lifts the userns restriction before the suites, as the preflight of `kovo up` demands', () => {

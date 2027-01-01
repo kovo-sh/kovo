@@ -1,6 +1,6 @@
 /**
- * `.github/workflows/browser-tests.yml` is the only place where the tests outside `tests/ui` meet a real Chromium, so a file that its
- * rule misses runs nowhere. The workflow's own commands run here: the choice of files on a small tree and on this one, and the step
+ * `.github/workflows/browser-tests.yml` is the only place where the tests outside `tests/ui` meet both a real Chromium and Docker, so
+ * such a file that its rule misses runs nowhere. The workflow's own commands run here: the choice of files on a small tree and on this one, and the step
  * for the tests that need Docker on files that pass, skip and fail. No browser, no Docker.
  */
 import assert from 'node:assert/strict'
