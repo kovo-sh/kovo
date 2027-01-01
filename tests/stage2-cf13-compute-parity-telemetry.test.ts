@@ -46,6 +46,8 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -374,13 +376,11 @@ describe('runs end on operator budgets, never on a turn count', () => {
     assert.equal(cancelled.metrics.terminationReason, 'aborted')
   })
 
-  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', () => {
-    let [spend, now] = [0, 0]
-    const rt = {
-      hostRuntime: { ...liveHostRuntime, wallNow: () => now },
-      telemetry: { recordCounter: () => undefined, spendUsd: () => spend, elapsedSec: () => 0 },
-    } as unknown as KovoScanRuntime
+  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', t => {
+    let now = 0
     const open = (deadlineMs?: number) => {
+      const { runtime, stored, run } = realScanRuntime(t, { origins: ['http://127.0.0.1:9'] })
+      const rt: KovoScanRuntime = { ...runtime, hostRuntime: liveRuntimeAtWall(() => now) }
       const gate = new RunStopGate(rt, {
         target: 'http://127.0.0.1:9',
         budgetUsd: 1,
@@ -392,13 +392,13 @@ describe('runs end on operator budgets, never on a turn count', () => {
         onTurnBudget: () => assert.fail('no operator turn budget was set'),
       })
       for (let n = 0; n < TURNS; n += 1) assert.equal(admit(), true)
-      return { gate, admit }
+      const spend = (usd: number) => stored.store.recordLlmSpend(run.id, { usd })
+      return { gate, admit, spend }
     }
     const usd = open()
-    spend = 1
+    usd.spend(1)
     assert.equal(usd.admit(), false)
     assert.equal(usd.gate.first, 'usd_budget')
-    spend = 0
     const timed = open(10_000)
     now = 10_000
     assert.equal(timed.admit(), false)

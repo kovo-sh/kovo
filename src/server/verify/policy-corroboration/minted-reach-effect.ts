@@ -17,7 +17,6 @@
  *   - all three ran on one attested state, and no other write that may have landed lies between them.
  */
 import { assertNever } from '../../run-status.ts'
-import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type {
   MintedCredentialReachWitness,
@@ -36,6 +35,7 @@ import {
 } from '../coding-prove/prove-pre-probe-jar-standing.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { attestedAccountOpenedBy } from './attested-account-opened.ts'
+import { custodyOf, isCredentialFree } from './credential-free.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
@@ -53,21 +53,10 @@ import {
   statusMayHaveLanded,
 } from './wire-facts.ts'
 
-const custodyOf = ({ wireAuthCustody: wire }: KisFact): HostWireAuthCustody | null =>
-  wire?.kind === 'projected' ? wire.custody : null
-
 /** The credentials `f` sent; `null`: not recorded. */
 function sentCredentialsOf(f: KisFact): ReadonlySet<string> | null {
   const custody = custodyOf(f)
   return custody === null ? null : new Set(custody.wireCredentialAtoms.map(a => a.valueHmac))
-}
-
-/** Sent under no account and with no credential but the cookies any visitor is handed. */
-export function isCredentialFree(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
-  const custody = custodyOf(f)
-  if (custody === null || !isAnonymousKisFact(snapshot, f)) return false
-  const guest = new Set<string>(custody.guestAtomHmacs ?? [])
-  return custody.wireCredentialAtoms.every(a => guest.has(a.valueHmac))
 }
 
 const jarHopOf = (f: KisFact): JarHopCustody => ({

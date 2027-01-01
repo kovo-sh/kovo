@@ -61,6 +61,8 @@ export interface RoundChoreographyState {
   readonly madeUpTwins: Map<string, MadeUpTwinOutcome>
   /** The (claim, probe) pairs whose made-up read was reported (`prepared-arm-settlement.ts`): a tactic pass repeats none. */
   readonly reportedTwins: Set<string>
+  /** The probes whose parent collection the host left unread, as a path in the owner's scope (`refuters.ts`). */
+  readonly unfetchedListings: Set<string>
   /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
   burstIntruder: string | null
 }
@@ -72,5 +74,6 @@ export const newRoundChoreographyState = (): RoundChoreographyState => ({
   measuredLimits: new Set(),
   madeUpTwins: new Map(),
   reportedTwins: new Set(),
+  unfetchedListings: new Set(),
   burstIntruder: null,
 })

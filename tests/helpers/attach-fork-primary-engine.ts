@@ -118,6 +118,7 @@ export async function attachedStack(
   }
   const ingress = withForkIngress(fromTest(t), engineCli, loopbackApp(health.port))
   const { docker } = ingress
+  const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -136,12 +137,13 @@ export async function attachedStack(
         },
       ],
     }),
-    supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
+    supervisor,
     healthTimeoutMs: 3_000,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })
   t.after(() => router.disposeAll())
-  return { router, port: router.portFor(ATTACH_RUN, ORIGIN), calls, pg, stateDir, ingress }
+  const port = router.portFor(ATTACH_RUN, ORIGIN)
+  return { router, port, calls, pg, stateDir, ingress, supervisor }
 }

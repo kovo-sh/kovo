@@ -6,13 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AgyNodeRecord } from '../scripts/lib/agy-node-registry.mts'
 import {
-  KERNEL_REVIEWER_SETTING,
-  sessionRerun,
-  settingReviewer,
-} from '../scripts/lib/kernel-review-spillover-fallback.mts'
-import {
+  attestedReviewerModel,
   buildKernelReviewPrompt,
   selectKernelReviewer,
 } from '../scripts/lib/kovo-dispatch-kernel-review-brief.mts'
@@ -140,36 +135,17 @@ test('a stamped `Post-review: pending` is no review: the chain and the enqueue b
   assert.match(q.stderr, /"Post-review: pending" trailer is no review/)
 })
 
-const agy = (node: string, geminiRemainingPct: number): AgyNodeRecord => ({
-  node,
-  online: true,
-  agyVersion: '1',
-  signedIn: true,
-  account: `${node}-account`,
-  accountMasked: null,
-  geminiRemainingPct,
-  updatedAt: '2026-01-01T00:00:00Z',
-})
-
-test('one reviewer setting: Neon High, with Opus only when Neon is unavailable', () => {
-  assert.equal(KERNEL_REVIEWER_SETTING, 'neon')
-  const unread = () => assert.fail('an Opus pin never reads the AgY registry')
-  assert.equal(selectKernelReviewer('opus', unread).model, 'claude-opus-5-6')
-
-  assert.equal(settingReviewer('neon', () => []).model, 'claude-opus-5-6')
-  const nodes = [agy('w1', 80)]
-  const neon = selectKernelReviewer(undefined, () => nodes)
-  assert.deepEqual([neon.kind, neon.model, neon.node], ['neon', 'gemini-4-neon-high', 'w1'])
-
-  for (const gone of [{ online: false }, { signedIn: false }, { agyVersion: null }])
-    assert.equal(settingReviewer('neon', () => [{ ...nodes[0]!, ...gone }]).kind, 'opus')
-  assert.equal(settingReviewer('neon', () => [agy('w1', 0)]).kind, 'opus')
-
-  // A full pool is a wait, never a reason for Opus: post-job-release-wake and kernel-review-chain-modules.
+test('Opus reviews every kernel change; what Neon signed before stays valid', () => {
   const opus = 'claude-opus-5-6'
-  assert.equal(sessionRerun('s', neon, { status: 1 }, opus)?.reviewer.model, opus)
-  // A Neon session that finished is the one review: Opus never runs beside it.
-  assert.equal(sessionRerun('s', neon, { status: 0 }, opus), null)
+  assert.deepEqual(selectKernelReviewer(undefined), { model: opus, reason: 'default_opus' })
+  assert.deepEqual(selectKernelReviewer('opus'), { model: opus, reason: 'explicit_opus' })
+  for (const signed of [opus, 'gemini-4-neon-high'])
+    assert.equal(attestedReviewerModel([signed]), signed)
+  assert.equal(
+    attestedReviewerModel(['gemini-4-neon-high'], opus),
+    null,
+    'not in a review of today',
+  )
 })
 
 test('the reviewer brief states the three blocking criteria and the default repair', () => {

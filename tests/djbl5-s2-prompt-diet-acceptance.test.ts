@@ -150,6 +150,7 @@ const fullFacts: RootFooterFacts = {
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
+  policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
   rejectSplit: {
     policySealed: 0,
@@ -180,7 +181,9 @@ const fullFacts: RootFooterFacts = {
     getOnlyPaths: 1,
     unsentAllowedPaths: 1,
     siblings: {
-      unsentMutating: [{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'] }],
+      unsentMutating: [
+        { op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+      ],
       unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
       unsentAllowed: [{ path: '/b', origin, methods: ['PUT', 'DELETE'], exchangeId: 'x1' }],

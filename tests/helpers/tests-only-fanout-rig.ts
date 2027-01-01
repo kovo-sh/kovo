@@ -3,17 +3,17 @@
  * `pool-scheduler.mjs remote-gate` and batch delivery; `ssh` / `scp` are PATH shims that run the "remote" side here, and
  * the node-side check is a stand-in whose answers per node the test writes (`script`). Its receipts have the shape the
  * real shard prints (tests/pre-enqueue-shard-stream.test.ts pins that shape on the real runner).
- *
- * With `here` the fan-out and the scheduler runs of its nodes are runs of their own entries in the test process
- * (scripts-in-test-process.ts); what the "remote" side starts is always a process.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
+  appendFileSync,
+  closeSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -23,17 +23,18 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { FanoutPorts } from '../../scripts/lib/pre-enqueue-sharded.mts'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { KERNEL_MANIFEST_REL } from '../../scripts/lib/kernel-lane.mts'
-import { main as fanOut } from '../../scripts/lib/pre-enqueue-sharded.mts'
+import { ensureKovoTmpEnv } from '../../scripts/lib/kovo-tmpdir.mjs'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
 import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
+import { spawnShardProcess } from '../../scripts/lib/remote-sharded-gate.mts'
 import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-failures.mts'
-import { main as scheduler } from '../../scripts/pool-scheduler.mjs'
 import { fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
 import { serveFromPool } from './pool-served-repo.ts'
-import { inTestProcess, type StartsHere } from './scripts-in-test-process.ts'
+import { runCliBeside } from './run-cli-in-process.ts'
 import { spawnAsync } from './spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
@@ -88,7 +89,7 @@ export interface NodeScript {
   readonly holdChecksFor?: string
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
-  /** In a rig that runs scripts `here`, its `remote-gate` runs are processes all the same: one of them will be stopped. */
+  /** Where shards run in the test process (`shardsHere`), its own are processes all the same. */
   readonly ownProcess?: true
 }
 /**
@@ -314,17 +315,6 @@ esac
 exec '${process.execPath}' "$@"
 `
 
-/** The entry of a scheduler run that a rig's script does not want as a process. */
-export const schedulerHere =
-  (script: Readonly<Record<string, { readonly ownProcess?: true } | undefined>>): StartsHere =>
-  (file, argv) => {
-    const node = argv[argv.indexOf('--node-name') + 1] ?? ''
-    if (file !== SCHEDULER || argv[0] !== 'remote-gate' || script[node]?.ownProcess) return null
-    const { stdout, stderr } = process
-    const io = { stdout, stderr, signalTarget: new EventEmitter() }
-    return { main: args => scheduler(args, io) }
-  }
-
 const gitIn = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
@@ -398,6 +388,35 @@ function repositories(o: Repositories): Prepared {
   return made
 }
 
+/**
+ * Starts a shard's `remote-gate` as a gate does, but runs the `main` of pool-scheduler.mjs here, unless the script of its node
+ * wants a process.
+ */
+export async function shardsHere(
+  script: Readonly<Record<string, { readonly ownProcess?: true } | undefined>>,
+): ReturnType<FanoutPorts['loadSpawn']> {
+  const { main } = (await import(SCHEDULER)) as {
+    main: (argv: readonly string[], io: object) => Promise<number>
+  }
+  return (argv, logPath) => {
+    const [node, file, ...args] = argv
+    assert.deepEqual([node, file], [process.execPath, SCHEDULER])
+    if (script[args[args.indexOf('--node-name') + 1]!]?.ownProcess)
+      return spawnShardProcess(argv, logPath)
+    const fd = openSync(logPath, 'a')
+    const log = (text: string) => appendFileSync(fd, text)
+    const signalTarget = new EventEmitter()
+    const run = (words: readonly string[]) =>
+      main(words, { stdout: process.stdout, stderr: process.stderr, signalTarget })
+    const at = { script: SCHEDULER, env: ensureKovoTmpEnv(process.env), cwd: process.cwd() }
+    const done = runCliBeside(run, args, { ...at, stdout: log, stderr: log })
+    return {
+      done: done.then(r => r.status).finally(() => closeSync(fd)),
+      cancel: () => void signalTarget.emit('SIGTERM'),
+    }
+  }
+}
+
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
   t: TestContext,
@@ -414,8 +433,8 @@ export function fanoutRig(
     readonly served?: true
     /** Keep every ssh / scp call, with its environment, for `calls`. */
     readonly keepsCalls?: true
-    /** Scripts of ours run in the test process where the case allows it. */
-    readonly here?: true
+    /** Its machines start no clean-up program that has nothing to do (`nodeOfMachines`). */
+    readonly quickCleanUp?: true
     /** Commits on top of the plan's files, which no node has. */
     readonly more?: readonly Readonly<Record<string, string>>[]
   } = {},
@@ -452,7 +471,7 @@ export function fanoutRig(
     mkdirSync(join(dir, 'bin'))
     fakeTool(join(dir, 'bin/ci-busy'), ciBusy)
   }
-  if (o.here && process.platform === 'linux') {
+  if (o.quickCleanUp && process.platform === 'linux') {
     mkdirSync(join(dir, '.local/bin'), { recursive: true })
     fakeTool(join(dir, '.local/bin/node'), nodeOfMachines(made.dir))
   }
@@ -474,7 +493,7 @@ export function fanoutRig(
   const env: NodeJS.ProcessEnv = {
     ...base,
     HOME: dir,
-    PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+    PATH: `${join(dir, 'bin')}:${base.PATH}`,
     KOVO_STATE_DIR: join(dir, 'state'),
     KOVO_GATE_STATE_DIR: join(dir, 'gate'),
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -492,30 +511,39 @@ export function fanoutRig(
     KOVO_SSH_BIN: transport('ssh', 'shift 2\nexec sh -c "$*"'),
     KOVO_SCP_BIN: transport('scp', 'shift\nexec cp "${1#*:}" "${2#*:}"'),
   }
-  /** The fan-out of this rig as the process it is in production, or its entry in here: exit code and output. */
-  const fanOutCli = async (script: Readonly<Record<string, NodeScript>>, input: string) => {
-    if (!o.here) {
-      const at = { cwd: local, env, signal: t.signal, input }
-      return spawnAsync(t, process.execPath, [CLI, 'pre-enqueue-fanout'], at)
-    }
-    const run = await inTestProcess({ env, cwd: local, startsHere: schedulerHere(script) }, () =>
-      fanOut(['pre-enqueue-fanout'], { readStdin: () => input, stdout: process.stdout }),
-    )
-    return { ...run, status: run.result }
-  }
-  const fanout = async (script: Readonly<Record<string, NodeScript>>) => {
+  type Script = Readonly<Record<string, NodeScript>>
+  type Ended = { status: number | null; stdout: string; stderr: string }
+  const run = async (script: Script, start: (input: string) => Promise<Ended>) => {
     writeFileSync(scriptPath, JSON.stringify(script))
     writeFileSync(runsLog, '')
     const primary = { node: PRIMARY, host: PRIMARY }
     const gateFailures = { kind: 'sent', overlap: [], recent: [], unreadable: 0 }
-    const input = JSON.stringify({ repo: local, main, tip, merged: tip, primary, gateFailures })
-    const { status, stdout, stderr } = await fanOutCli(script, input)
+    const { status, stdout, stderr } = await start(
+      JSON.stringify({ repo: local, main, tip, merged: tip, primary, gateFailures }),
+    )
     assert.equal(status, 0, stderr)
     const runs = readFileSync(runsLog, 'utf8')
       .split('\n')
       .filter(Boolean)
       .map(l => JSON.parse(l) as RigRun)
     return { out: JSON.parse(stdout) as Fanned, runs, stderr }
+  }
+  /** The fan-out and every `remote-gate` it starts, each as a process of its own. */
+  const fanout = (script: Script) =>
+    run(script, input =>
+      spawnAsync(t, process.execPath, [CLI, 'pre-enqueue-fanout'], {
+        ...{ cwd: local, env, signal: t.signal, input },
+      }),
+    )
+  /** The same two `main`s in this process; what runs on a node is still a process. */
+  const fanoutHere = async (script: Script) => {
+    const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
+    return run(script, input => {
+      const loadSpawn = () => shardsHere(script)
+      const ports = { readStdin: () => input, signalTarget: new EventEmitter(), loadSpawn }
+      const at = { cwd: local, env, script: CLI }
+      return runCliBeside(argv => main(argv, ports), ['pre-enqueue-fanout'], at)
+    })
   }
   const record = (): SecondRunRow[] => {
     try {
@@ -547,6 +575,7 @@ export function fanoutRig(
     runsLog,
     scriptPath,
     fanout,
+    fanoutHere,
     record,
     tip: () => tip,
     change: (files: Readonly<Record<string, string>>) => void (tip = commitIn(local, files)),

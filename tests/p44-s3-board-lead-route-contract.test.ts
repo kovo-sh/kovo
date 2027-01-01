@@ -51,7 +51,7 @@ function harness(t: TestContext) {
     routeLedger,
     spillRouteCoverage: () => {},
   })
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   return {
     board,
     run: (...argv: string[]) =>

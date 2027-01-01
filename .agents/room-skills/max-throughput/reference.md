@@ -13,7 +13,7 @@ for onboarding new nodes and credential custody. Remote nodes use Tailscale SSH 
 - **Heavy containers / VMs / browsers → remote pool:** `~/foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, Docker BuildKit builds, Layer 2 smoke, `release-smoke-vm.sh`, Playwright UI E2E, `kovo-bench`, warm OSS + clean-twin farms.
 - **Heavy test / fuzz / mutation compute → remote pool:** `scripts/worker-gate.sh` during bursts, 100k-case kernel property fuzzing, ablation sweeps.
 - **Overflow coding / bug-hunt fleet → highest-headroom node** (Claude only; `coding-worker` requires `claude`): git-bundle sync + `run-batch.mjs` on remote; branches pull back as bundles and land through the coalescing merge train (§2 item 4).
-- **Independent kernel review → placed by the host** on a Gemini-qualified node (Neon High), or as an Opus session when Neon cannot run ([`review-models.md`](../room-manager/rules/review-models.md)).
+- **Independent kernel review → placed by the host** as a fresh Opus session ([`review-models.md`](../room-manager/rules/review-models.md)).
 - **Codex (`sol`, `sol-fast`, `sol-6`, `sol-61`, `astra`) → `local`** when attested and not parked (default, any `--pool`); else a `codexAttested` remote node over SSH; else `CODEX_AUTH_MISSING` (`CODEX_LOCAL_DISABLED_NO_ATTESTED_REMOTE` when `local` is parked). Each attested node needs its own interactive sign-in; `~/.codex/**` is never synced (`pool-sync-creds` refuses it).
 - **Coordinator reasoning, merges, `main` ref updates → local only:** `refs/notes/merge-gate` and main-ref guard live strictly on the operator host.
 

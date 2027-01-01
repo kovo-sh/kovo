@@ -46,6 +46,7 @@ import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 import { tenancyInput } from './tenancy-kis-fixture.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 import { mountSourceRepo } from './source-repo.ts'
+import { placeRun } from './place-run.ts'
 
 /** A page of a round of its own, which holds nothing. */
 const OF_A_ROUND: BrowserQuiesceOf = async () => ({
@@ -75,7 +76,7 @@ export async function startScanRun(
     assetIds: store.runDetail(runId).run.candidates.map(c => c.id),
     approvedPersonaIds: personaIds,
   })
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
   const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'Scan', 'Check')
   const ended = new AbortController()

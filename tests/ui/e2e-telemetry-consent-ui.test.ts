@@ -19,6 +19,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { newRun } from '../../src/domain.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { placeRun } from '../helpers/place-run.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { settleUi } from './_gates.ts'
 
@@ -62,7 +63,7 @@ async function startKovo(seedRun: boolean): Promise<Kovo> {
         requestId: randomUUID(), name: 'Acme Web', seeds: ['https://app.example.com'], environment: 'public', includeSubdomains: false,
       })
       const run = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Telemetry UI QA', capabilityTier: 1 }))
-      store.client.prepare("UPDATE runs SET status = 'complete' WHERE id = ?").run(run.id)
+      placeRun(store, run.id, { status: 'complete' })
       runId = run.id
     } finally {
       store.close()

@@ -32,7 +32,7 @@ import {
   type MountedSpelling,
 } from './mounted-source-spelling.ts'
 import { assertNever } from './seam-contracts.ts'
-import { hasActed } from './unproved-operations.ts'
+import { distinctPairs, hasActed, type ProberOwnerPair } from './unproved-operations.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -50,6 +50,8 @@ export interface UnsentMutatingRow {
   readonly origin: CanonicalOrigin
   /** Personas that another operation on the same path answered `2xx`, first-seen order. */
   readonly sibling2xxPersonas: readonly string[]
+  /** Whose object a read on the same path served each persona ({@link PathSiblings.readOwners}). */
+  readonly siblingReadOwners: readonly ProberOwnerPair[]
 }
 
 /** The same for an operation that changes no state: something named it and no request reached it. */
@@ -152,8 +154,41 @@ type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
 const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
 
-/** The personas another operation on the same origin and path template answered `2xx`, first-seen order. */
-export type Sibling2xxReader = (at: OperationPlace) => readonly string[]
+/** What the other operations on an operation's origin and path template answered `2xx` this run, first-seen order. */
+interface PathSiblings {
+  readonly personas2xx: readonly string[]
+  /** Each persona a read there served, and each roster persona whose canary that answer's body showed. */
+  readonly readOwners: readonly ProberOwnerPair[]
+}
+
+/**
+ * Reads the {@link PathSiblings} of any operation on a path: unsent, refused or served itself. An admin counts: its `2xx`
+ * shows the path is live. What the operation asked about answered is left out.
+ */
+export function pathSiblingsOf(
+  operations: readonly SurfaceOperationRecord[],
+): (at: OperationPlace) => PathSiblings {
+  const served = operations.flatMap(({ identity, answers }) => {
+    const live = answers.filter(a => a.phase !== 'prior_run' && isServedAnswer(a))
+    return live.length === 0 ? [] : [{ identity, live }]
+  })
+  const servedAt = Map.groupBy(served, ({ identity }) => placeOf(identity))
+  return at => {
+    const siblings = (servedAt.get(placeOf(at)) ?? []).filter(
+      s => s.identity.operation.key !== at.operation.key,
+    )
+    const pairs = siblings
+      .filter(s => !isStateChangingMethod(s.identity.operation.method))
+      .flatMap(s => s.live)
+      .flatMap(({ persona: prober, attestedOwners }) =>
+        attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
+      )
+    return {
+      personas2xx: [...new Set(siblings.flatMap(s => s.live.map(a => a.persona)))],
+      readOwners: distinctPairs(pairs),
+    }
+  }
+}
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
@@ -201,26 +236,6 @@ export class MethodSiblingFrontier {
     })
   }
 
-  /**
-   * Who another operation on a path answered `2xx` this run, for any operation on it: unsent, refused or served itself.
-   * An admin counts: its `2xx` shows the path is live. What the operation asked about answered is left out.
-   */
-  sibling2xxOf(operations: readonly SurfaceOperationRecord[]): Sibling2xxReader {
-    const served = new Map<string, { readonly key: string; readonly persona: string }[]>()
-    for (const { identity, answers } of operations)
-      for (const answer of answers) {
-        if (answer.phase === 'prior_run' || !isServedAnswer(answer)) continue
-        const sighting = { key: identity.operation.key, persona: answer.persona }
-        const known = served.get(placeOf(identity))
-        if (known === undefined) served.set(placeOf(identity), [sighting])
-        else known.push(sighting)
-      }
-    return at => {
-      const siblings = (served.get(placeOf(at)) ?? []).filter(s => s.key !== at.operation.key)
-      return [...new Set(siblings.map(s => s.persona))]
-    }
-  }
-
   /** The five lists over the ledger's operations; the operations multiplexed on one path count as that path. */
   read(
     operations: readonly SurfaceOperationRecord[],
@@ -230,7 +245,7 @@ export class MethodSiblingFrontier {
     const catchAlls = catchAllProjectionOf(operations)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
-    const sibling2xxOf = this.sibling2xxOf(operations)
+    const siblingsOn = pathSiblingsOf(operations)
     const unsent = new Map<string, OperationPlace>()
     const listUnsent = (origin: CanonicalOrigin, spellings: readonly MountedSpelling[]): void => {
       for (const { operation, record } of spellings)
@@ -269,9 +284,16 @@ export class MethodSiblingFrontier {
     const [unsentMutating, unsentSourceReads]: [UnsentMutatingRow[], UnsentReadRow[]] = [[], []]
     for (const at of unsent.values()) {
       const row = { op: at.operation.key, origin: at.origin }
-      if (isStateChangingMethod(at.operation.method))
-        unsentMutating.push({ ...row, sibling2xxPersonas: sibling2xxOf(at) })
-      else unsentSourceReads.push(row)
+      if (!isStateChangingMethod(at.operation.method)) {
+        unsentSourceReads.push(row)
+        continue
+      }
+      const { personas2xx, readOwners } = siblingsOn(at)
+      unsentMutating.push({
+        ...row,
+        sibling2xxPersonas: personas2xx,
+        siblingReadOwners: readOwners,
+      })
     }
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)

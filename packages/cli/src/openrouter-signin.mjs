@@ -12,7 +12,8 @@
 // The code comes back in one of two ways (`SignInWay`): the browser calls the listener, or, where a browser cannot reach this computer
 // (SSH, a container), the page shows the code and the user brings it. Without the verifier nobody can use that code, and it works once.
 // The file is of the newest listener. One that lost its place, because the computer slept until its link had ended for example, writes
-// nothing any more: each look at whose file it is and the write after it are one turn (`inFileTurn`).
+// nothing any more and keeps no key: each look at whose file it is and the write after it are one turn (`inFileTurn`). Before it saves a
+// key through the server it looks as well, but that call is no part of a turn.
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +30,7 @@ import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mj
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
-import { SIGN_IN_STAGES } from './setup-state.mjs'
+import { aboutNow, SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
 
@@ -50,11 +51,12 @@ const LISTENER_START_MS = 10_000
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
  * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
- *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
+ *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile, setupId?:string|null}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
  *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay, madeAt?: number}
- *   & import('./process-identity.mjs').ProcessMark} ListenerState
+ *   & import('./process-identity.mjs').ProcessMark} ListenerState `saved.setupId`: whose server got the key (`aboutNow`), null
+ *   for that of the first setup; a listener of an older Kovo does not say it
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
  *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
@@ -86,7 +88,10 @@ export function pendingKeyRecord(home) {
 
 /** Forget the kept key `record`, unless a newer one has replaced it since. @param {string} home @param {string | null} record */
 export function dropPendingKey(home, record) {
-  if (record !== null && pendingKeyRecord(home) === record) rmSync(pendingKeyFile(home), { force: true })
+  if (record === null) return
+  inFileTurn(home, () => {
+    if (pendingKeyRecord(home) === record) rmSync(pendingKeyFile(home), { force: true })
+  })
 }
 
 /**
@@ -108,7 +113,7 @@ const TURN_LOOK_MS = 10
 const turnCell = new Int32Array(new SharedArrayBuffer(4))
 
 /**
- * Look at the sign-in's file and change it, one process at a time. One that died in its turn is taken over.
+ * Look at the sign-in's file or the kept key and change it, one process at a time. One that died in its turn is taken over.
  * @template T @param {string} home @param {() => T} change @returns {T}
  */
 function inFileTurn(home, change) {
@@ -130,6 +135,12 @@ function inFileTurn(home, change) {
 const writerOf = ({ pid, identity, processStart, madeAt }) => JSON.stringify([pid, identity, processStart, madeAt])
 
 /**
+ * Is the file, as it was read, of the listener `mine`? One that is gone, or that nobody can read, is nobody's.
+ * @param {ListenerState | null} there @param {Parameters<typeof writerOf>[0]} mine
+ */
+const isOwn = (there, mine) => there !== null && writerOf(there) === writerOf(mine)
+
+/**
  * A listener writes how it stands, unless the file is another one's by now.
  * @param {string} home @param {ListenerState} state @param {boolean} isFirst its first word: it takes the place of an older one then
  * @returns {boolean} whether the file is its own
@@ -137,9 +148,8 @@ const writerOf = ({ pid, identity, processStart, madeAt }) => JSON.stringify([pi
 const writeState = (home, state, isFirst) =>
   inFileTurn(home, () => {
     const there = readSignInState(home)
-    const isOwn = there !== null && writerOf(there) === writerOf(state)
     const isFree = there === null || (there.madeAt ?? 0) < (state.madeAt ?? 0)
-    if (!isOwn && !(isFirst && isFree)) return false
+    if (!isOwn(there, state) && !(isFirst && isFree)) return false
     writePrivateFile(signInStatePath(home), `${JSON.stringify(state)}\n`)
     return true
   })
@@ -187,9 +197,11 @@ export function dropSignInCode(home, record) {
 function takeSignInCode(home, pid) {
   const record = signInCodeRecord(home)
   if (record === null) return null
-  rmSync(codePath(home), { force: true })
   const given = JSON.parse(record)
-  return given.pid === pid ? given.code : null
+  // That of a newer listener stays for it.
+  if (given.pid !== pid) return null
+  rmSync(codePath(home), { force: true })
+  return given.code
 }
 
 /** The failure a finished listener published, else null. @returns {SignInFailure | null} */
@@ -208,13 +220,24 @@ const isLinkOpen = (home, state, nowMs) =>
   state.kind === 'waiting' && nowMs < state.expiresAt && isSameProcess(...listenerOf(home, state))
 
 /**
- * The background sign-in as it stands now: `waiting` only while its link can still be used. A listener writes how it ended and then
+ * Did this sign-in save its key in a server that Kovo has no more? One that does not say where is for the server to answer.
+ * @param {string} home @param {Extract<ListenerState, { kind: 'saved' }>} state
+ */
+export function isInOtherServer(home, { setupId }) {
+  const now = aboutNow(home)
+  return setupId !== undefined && now !== null && setupId !== (now.setupId ?? null)
+}
+
+/**
+ * The background sign-in as it stands now: `waiting` only while its link can still be used, `saved` only while Kovo has the server that got
+ * the key. A listener writes how it ended and then
  * exits, so what a gone one left is read once more. One that is gone without a word (the computer slept or restarted) left a link
  * that has ended.
  * @param {string} home @param {number} nowMs @returns {ListenerState | null}
  */
 export function signInNow(home, nowMs) {
   const first = readSignInState(home)
+  if (first?.kind === 'saved' && isInOtherServer(home, first)) return null
   if (first?.kind !== 'waiting' || isLinkOpen(home, first, nowMs)) return first
   const last = readSignInState(home)
   if (last?.kind !== 'waiting' || isLinkOpen(home, last, nowMs)) return last
@@ -300,11 +323,18 @@ async function protectedText(ctx, text) {
 /** The line above a kept key. @param {import('./model-providers.mjs').ModelPlace} place */
 export const pendingKeyHead = place => (place.provider === 'openrouter' ? '' : `${place.provider} ${place.region}\n`)
 
-/** Keep an accepted key until the server can save it; it replaces an older one. */
-export async function stageModel(ctx, home, { key, source, credit, place = OPENROUTER_PLACE }) {
+/**
+ * Keep an accepted key until the server can save it; it replaces an older one.
+ * @param {() => boolean} [mayKeep] asked in the turn of the write: a listener whose place is taken keeps no key
+ * @returns {Promise<boolean>} whether the key is kept
+ */
+export async function stageModel(ctx, home, { key, source, credit, place = OPENROUTER_PLACE }, mayKeep = () => true) {
   const text = `${pendingKeyHead(place)}${await protectedText(ctx, JSON.stringify({ key, source, credit }))}`
-  mkdirSync(home, { recursive: true, mode: 0o700 })
-  writePrivateFile(pendingKeyFile(home), text)
+  return inFileTurn(home, () => {
+    if (!mayKeep()) return false
+    writePrivateFile(pendingKeyFile(home), text)
+    return true
+  })
 }
 
 /**
@@ -312,11 +342,14 @@ export async function stageModel(ctx, home, { key, source, credit, place = OPENR
  * @param {string} home @param {import('./model-providers.mjs').ModelPlace} place
  */
 export function movePendingKey(home, place) {
-  const record = pendingKeyRecord(home)
-  if (record === null) return
-  const { place: before, text } = splitRecord(record)
-  if (before.provider !== place.provider) return dropPendingKey(home, record)
-  if (before.region !== place.region) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
+  if (pendingKeyRecord(home) === null) return
+  inFileTurn(home, () => {
+    const record = pendingKeyRecord(home)
+    if (record === null) return
+    const { place: before, text } = splitRecord(record)
+    if (before.provider !== place.provider) rmSync(pendingKeyFile(home), { force: true })
+    else if (before.region !== place.region) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
+  })
 }
 
 const UNREADABLE = 'The model key that Kovo kept is unreadable. Run kovo setup --reset to start again.'
@@ -355,10 +388,11 @@ export async function readStagedModel(ctx, home) {
  */
 export async function runSignInListener(ctx, config, pid = process.pid) {
   const { home, sink, way } = config
-  const mark = processMark(pid)
+  const self = { pid, ...processMark(pid), madeAt: config.madeAt }
+  const isMine = () => isOwn(readSignInState(home), self)
   let isFirst = true
   const publish = state => {
-    const isWritten = writeState(home, { pid, ...mark, madeAt: config.madeAt, sink, way, ...state }, isFirst)
+    const isWritten = writeState(home, { ...self, sink, way, ...state }, isFirst)
     isFirst = false
     return isWritten
   }
@@ -373,6 +407,11 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
   /** The browser tab that delivered the code; it waits until the key is saved (or staged) or fails. */
   let answer = null
   const connected = () => ({ kind: /** @type {const} */ ('connected'), agentWaits: agentWaits(home, 'model_key') })
+  /** Another one has the file, so nothing is written there either. */
+  const replaced = () => {
+    answer?.({ kind: 'replaced' })
+    return false
+  }
   try {
     const prepared = await prepareOpenRouter(ctx, {
       openRouterOrigin: config.openRouterOrigin,
@@ -386,18 +425,21 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
     answer = prepared.answer
     if (sink === 'stage') {
-      await stageModel(ctx, home, prepared)
+      if (!(await stageModel(ctx, home, prepared, isMine))) return replaced()
       answer(connected())
       return publish({ kind: 'staged' })
     }
     if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
     const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
+    if (!isMine()) return replaced()
     const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared)
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved
+      const now = aboutNow(home)
       return publish({
         kind: 'saved',
+        ...(now === null ? {} : { setupId: now.setupId ?? null }),
         profile: { source, profileId, profileName, model, credit },
       })
     }

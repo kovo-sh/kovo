@@ -52,7 +52,7 @@ function harness(t: TestContext) {
   })
   const sources = new SourceRouteSink()
   sources.bind({ repoRoot, plane, routeLedger: adapter, spillRouteCoverage: () => {} })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   let seq = 0
   return {
     adapter,

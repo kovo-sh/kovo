@@ -5,7 +5,12 @@
  * `formless` page has no `<form>`: Enter does nothing there, and only its one untyped button submits.
  */
 import assert from 'node:assert/strict'
-import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   PersonaAuthManager,
   type PersonaAuthManagerOptions,
@@ -15,7 +20,7 @@ import type { PlaywrightStorageState } from '../../src/server/boundary/custody/v
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
-import { evaluateFieldOf, inFormField } from './auth-browser-driver-fake.ts'
+import { evaluateFieldOf, inFormField, type FakeField } from './auth-browser-driver-fake.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
 /** Where a page signs in with a password at Firebase. */
@@ -89,7 +94,7 @@ export function scriptedSignInBrowser(
     }
     let signedIn = false
     let asksCode = false
-    let router: ((route: unknown) => Promise<void>) | null = null
+    let router: ((route: any) => Promise<void>) | null = null
     const askFirebase = async (typed: object) => {
       const body = Buffer.from(JSON.stringify({ ...typed, returnSecureToken: true }))
       const headers = { origin, 'content-type': 'application/json' }
@@ -153,20 +158,20 @@ export function scriptedSignInBrowser(
       const button = script.formless && selector === FORMLESS_BUTTON
       const shown = () =>
         !signedIn && (button || (field !== null && (field === 'code') === asksCode))
-      const self = {
+      const self: AuthBrowserLocator & FakeField = {
         count: async () => (shown() ? 1 : 0),
         ...{ first: () => self, and: () => self, filter: () => self },
         isVisible: async () => shown(),
-        waitFor: async ({ state }: { state: string }) => {
+        waitFor: async ({ state }) => {
           if (shown() !== (state === 'visible')) throw new Error(`not ${state}`)
         },
-        fill: async (value: string) => {
+        fill: async value => {
           if (field === 'code' && segmented) boxes[0] = value.slice(0, 1)
           else filled.set(field!, value)
         },
         evaluateAll: evaluateFieldOf(script.formless ? null : {}),
         elementHandle: inFormField.elementHandle,
-        pressSequentially: async (text: string) => typeKeys(text),
+        pressSequentially: async text => typeKeys(text),
         click: submit,
         press: script.formless ? async () => {} : submit,
       }
@@ -192,8 +197,8 @@ export function scriptedSignInBrowser(
     script.staysOpen?.answers?.(tell, lose)
     /** Chromium shows a page of its own where nobody answered. */
     let atErrorPage = false
-    const page = {
-      goto: async (url: string) => {
+    const page: AuthBrowserPage = {
+      goto: async url => {
         if (!signedIn || !script.staysOpen) return null
         const answer = script.staysOpen.openedAgain()
         atErrorPage = 'unanswered' in answer
@@ -207,12 +212,12 @@ export function scriptedSignInBrowser(
       url: () =>
         atErrorPage ? 'chrome-error://chromewebdata/' : `${origin}/${signedIn ? 'app' : ''}`,
       ...{ locator, getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
-      on: (event: string, listener: (value: unknown) => void) => {
+      on: (event, listener) => {
         if (event === 'response') listeners.push(listener)
         if (event === 'request') requestListeners.push(listener)
       },
       // Playwright's own snapshot has no `sessionStorage`: the page is asked for its origin's.
-      evaluate: async () =>
+      evaluate: async (): Promise<any> =>
         Object.fromEntries(
           (stored().find(entry => entry.origin === origin)?.sessionStorage ?? []).map(
             ({ name, value }) => [name, value],
@@ -226,25 +231,22 @@ export function scriptedSignInBrowser(
       now(jar).map(cookie => ({
         ...cookie,
         ...{ domain: new URL(origin).hostname, path: '/', expires: -1 },
-        ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
+        ...{ httpOnly: true, secure: false, sameSite: 'Lax' as const },
       }))
-    const context = {
-      route: async (_every: string, handle: typeof router) => void (router = handle),
+    const context: AuthBrowserContext = {
+      route: async (_every, handle) => void (router = async route => await handle(route)),
       ...{ addInitScript: async () => {}, routeWebSocket: async () => {} },
       storageState: async () => ({
         cookies: [],
         origins: stored().map(({ sessionStorage: _tabOnly, ...entry }) => entry),
       }),
-      on: (event: string, listener: (value: unknown) => void) => {
+      on: (event: string, listener: (value: any) => void) => {
         if (event === 'response' && script.staysOpen) contextListeners.push(listener)
         if (event === 'requestfailed' && script.staysOpen) failedListeners.push(listener)
       },
       ...{ newPage: async () => page, cookies: async () => cookies(), close: async () => {} },
     }
-    return {
-      newContext: async () => context,
-      close: async () => script.staysOpen?.closed(),
-    } as unknown as AuthBrowserDriver
+    return { newContext: async () => context, close: async () => script.staysOpen?.closed() }
   }
 }
 

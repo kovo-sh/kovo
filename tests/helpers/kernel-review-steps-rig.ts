@@ -32,10 +32,11 @@ import type { PreEnqueueFailReason } from '../../scripts/lib/pre-enqueue-check.m
 import { formatDispatchSummary } from '../../scripts/lib/dispatch-worker-summary.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { type Here, reviewStepsHere } from './review-steps-here.ts'
-import { inTestProcess } from './scripts-in-test-process.ts'
+import { runCliBeside } from './run-cli-in-process.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const LEASES = pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-leases.mjs')).href
+const JOB_DONE = join(REPO_ROOT, 'scripts/lib/kovo-dispatch-job-done.mts')
 export const BRANCH = 'agents/feat'
 const KERNEL_FILE = 'src/server/kernel/a.ts'
 const CASE_ID = 'fp-steps-case'
@@ -363,8 +364,9 @@ export function kernelStepsRig(t: TestContext, plan: Plan, o: { readonly here?: 
           }),
     }
     const run = () => runJobDoneWithResume(['--ctx', ctxFile], deps)
-    const at = { env: process.env, cwd: process.cwd(), startsHere: reviewStepsHere(here) }
-    assert.equal(here ? (await inTestProcess(at, run)).result : await run(), 0)
+    const at = { script: JOB_DONE, env: process.env, cwd: process.cwd() }
+    const beside = () => runCliBeside(run, [], { ...at, startsHere: reviewStepsHere(here) })
+    assert.equal(here ? (await beside()).status : await run(), 0)
     const result = JSON.parse(readFileSync(join(ctl, 'results', 'feat.json'), 'utf8'))
     return { result, log: lines.join(''), events: events(), checks }
   }

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { main as checkKernelReview } from '../../scripts/check-kernel-review.ts'
 import { main } from '../../scripts/lib/kovo-dispatch-kernel-steps.mts'
-import { inTestProcess, type StartsHere } from './scripts-in-test-process.ts'
+import { runCliBeside, type StartsHere } from './run-cli-in-process.ts'
 
 export interface ReviewStart {
   readonly argv: readonly string[]
@@ -21,6 +21,7 @@ export type HostLine = { readonly kind: 'says'; readonly text: string } | { read
 
 const SCRIPTS = join(import.meta.dirname, '../../scripts')
 const CHAIN = join(SCRIPTS, 'lib/kovo-dispatch-kernel-review.mjs')
+const STEPS = join(SCRIPTS, 'lib/kovo-dispatch-kernel-steps.mts')
 const { trainParityMain } = (await import(pathToFileURL(CHAIN).href)) as {
   trainParityMain: (argv: readonly string[]) => number
 }
@@ -30,8 +31,8 @@ const startsHere: StartsHere = script => {
   return null
 }
 const tell = (line: HostLine) => void writeSync(3, `${JSON.stringify(line)}\n`)
-const stderr = (chunk: string | Uint8Array) =>
-  tell({ kind: 'says', text: Buffer.from(chunk as string).toString('utf8') })
+const stderr = (text: string) => tell({ kind: 'says', text })
+const review = (argv: readonly string[]) => main(argv, process).then(() => 0)
 
 /** The next line, byte by byte: what follows it is for the review. */
 function nextLine(): string | null {
@@ -46,6 +47,6 @@ function nextLine(): string | null {
 
 for (let line = nextLine(); line !== null; line = nextLine()) {
   const { argv, ...at } = JSON.parse(line) as ReviewStart
-  await inTestProcess({ ...at, startsHere, stderr }, () => main(argv, process))
+  await runCliBeside(review, argv, { ...at, script: STEPS, startsHere, stderr })
   tell({ kind: 'end' })
 }

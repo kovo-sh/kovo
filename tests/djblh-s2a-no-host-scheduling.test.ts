@@ -133,7 +133,7 @@ function orchestrator() {
     elapsedSec: () => 0,
     counter: () => {},
   }
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const now = 1_000_000
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 20, deadlineMs: now + 1_800_000 },
@@ -190,7 +190,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
   it('appends outcome=rejected lines (held until the plane binds) beside outcome=confirmed rows', t => {
     const hostDir = tempDir('plane')
     const counts: Record<string, number> = {}
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     const capsules = new SharedReceiptCapsules({
       runId: 'run-djblh-s2a',
       secrets: () => [],

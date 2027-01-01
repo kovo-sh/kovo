@@ -19,8 +19,11 @@ import {
 } from '../packages/cli/src/setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS } from '../packages/cli/src/terminal-progress.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
+import { runLabStandstill } from '../src/server/app/rpc/run-lab-copies.ts'
 import { readRunProgress } from '../src/server/app/rpc/run-progress.ts'
+import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../src/server/runtime/lab/lab-copy-standstill.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -56,14 +59,15 @@ async function recordedRun(t) {
   }
   /** `runData` as the CLI gets it, at a time. */
   const dataAt = (ms, row, more = {}) => {
-    if (row !== undefined) store.updateRun(run.id, row)
+    if (row !== undefined) placeRun(store, run.id, row)
     const { assignments, run: stored } = store.runDetail(run.id)
     const { phase, progress } = readRunProgress(store, stored, assignments, T0 + ms)
     return { run: { ...stored, phase }, progress, approvals: [], findings: [], ...more }
   }
   const lines = (data, columns = Infinity, marks = CHAT_MARKS) =>
     scanLines(scanOverview(home, data), { columns, marks }).slice(2)
-  return { home, id: run.id, record, openSession, dataAt, lines }
+  const standstill = () => ({ labStandstill: runLabStandstill(store, run.id) })
+  return { home, id: run.id, record, openSession, dataAt, lines, standstill }
 }
 const RUNNING = { status: 'running', phase: 'investigation' }
 
@@ -225,6 +229,41 @@ test('a scan that lost its private copies says so in one sentence, and an agent 
   assert.equal(shownScans(scan.home, [used]).overviewChanged, false)
   assert.equal(shownScans(scan.home, [lost]).overviewChanged, true)
   assert.equal(shownScans(scan.home, [lost]).overviewChanged, false)
+})
+
+test('a scan says that the lab stands still while it does, and an agent shows it then', async t => {
+  const scan = await recordedRun(t)
+  begun(scan)
+  const look = (row = RUNNING) => scan.dataAt(2 * MINUTE, row, scan.standstill())
+  const says = data => scan.lines(data).join(' ').includes('stands still until that is done.')
+  const shown = [shownScans(scan.home, [look()]).overviewChanged, says(look())]
+  assert.deepEqual(shown, [true, false])
+
+  scan.record(90 * SECOND, LAB_STANDS_STILL)
+  const still = scan.lines(look())
+  assert.equal(
+    still.slice(still.indexOf('') + 1).join(' '),
+    "Kovo copies the lab's data; the app in the lab stands still until that is done.",
+  )
+  assert.equal(shownScans(scan.home, [look()]).overviewChanged, true)
+  // A run that ended stays ended, so another one is stopped while its lab stands still.
+  const ended = await recordedRun(t)
+  begun(ended)
+  ended.record(90 * SECOND, LAB_STANDS_STILL)
+  const endedAs = row => says(ended.dataAt(2 * MINUTE, row, ended.standstill()))
+  assert.equal(endedAs(RUNNING), true)
+  assert.equal(endedAs({ ...RUNNING, status: 'stopped' }), false)
+
+  scan.record(100 * SECOND, LAB_STOOD_STILL, { stoodMs: 10_000 })
+  assert.equal(says(look()), false)
+  assert.deepEqual(scan.standstill().labStandstill, { kind: 'over', ms: 10_000 })
+  assert.equal(shownScans(scan.home, [look()]).overviewChanged, false)
+
+  // The server went away in the middle of the next one.
+  scan.record(110 * SECOND, LAB_STANDS_STILL)
+  scan.record(115 * SECOND, 'run.resumed')
+  assert.equal(says(look()), false)
+  assert.deepEqual(scan.standstill().labStandstill, { kind: 'not_known' })
 })
 
 test('what an older server does not say is left out', t => {

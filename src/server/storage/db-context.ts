@@ -11,6 +11,9 @@
  *    transaction survives a caught inner failure).
  *  - `write(fn, { durable: true })` returns once the commit is on the disk. Every other commit is only in SQLite's log in memory of
  *    the system (`synchronous = NORMAL`), so a power cut soon after can take it back.
+ *  - `forceAtCommit()` forces the log once the outermost COMMIT is through, before any hook runs and before `write()` returns. It is
+ *    for a write that matters inside a transaction of somebody else (the end of a scan): SQLite takes no other `synchronous` there.
+ *    The log is one sequence, so everything committed before is on the disk too.
  *  - `afterCommit(fn)` (also on `DbTx`) queues a post-commit hook on the innermost frame. Hooks run in
  *    FIFO order strictly after the outermost `COMMIT` succeeds (committed state is visible to them);
  *    a rolled-back frame or savepoint discards its hooks. Outside a transaction the hook runs
@@ -24,6 +27,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { SQLITE_BUSY_RETRY_DEADLINE_MS } from '../core/budgets/run-safety-budgets-bounds.ts'
+import { forceFileSync } from '../core/fs/durable-file.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 
 /** SQLite transaction lock behavior for the outermost `write()`. */
@@ -58,6 +62,12 @@ export interface DbContextOptions {
   reportError?: (phase: DbContextErrorPhase, error: unknown) => void
   /** Default outermost BEGIN/COMMIT busy-retry deadline for `write` (default {@link SQLITE_BUSY_RETRY_DEADLINE_MS}). */
   busyDeadlineMs?: number | undefined
+}
+
+/** What one open transaction / savepoint asked for once it is committed. */
+interface CommitFrame {
+  readonly hooks: Array<() => void>
+  force: boolean
 }
 
 const busyRetrySleepBuffer = new Int32Array(new SharedArrayBuffer(4))
@@ -100,11 +110,15 @@ export class DbContext implements DbTx {
   private readonly beforeOuterBegin: (() => void) | undefined
   private readonly reportError: (phase: DbContextErrorPhase, error: unknown) => void
   private readonly busyDeadlineMs: number
-  /** One post-commit hook frame per open transaction / savepoint (innermost last). */
-  private readonly frames: Array<Array<() => void>> = []
+  /** One frame per open transaction / savepoint (innermost last). */
+  private readonly frames: CommitFrame[] = []
+  /** SQLite's log beside the database file; `null` for a database in memory. */
+  readonly logFile: string | null
 
   constructor(client: DatabaseSync, options: DbContextOptions = {}) {
     this.client = client
+    const file = client.location()
+    this.logFile = file === null ? null : `${file}-wal`
     this.beforeOuterBegin = options.beforeOuterBegin
     this.reportError = options.reportError ?? defaultReportError
     this.busyDeadlineMs = options.busyDeadlineMs ?? SQLITE_BUSY_RETRY_DEADLINE_MS
@@ -144,7 +158,7 @@ export class DbContext implements DbTx {
   private writeOuter<T>(fn: (tx: DbTx) => T, options: DbWriteOptions): T {
     const busy = { deadlineMs: options.busyDeadlineMs ?? this.busyDeadlineMs }
     withBusyRetry(() => this.begin(options.behavior ?? 'immediate'), busy)
-    const frame: Array<() => void> = []
+    const frame: CommitFrame = { hooks: [], force: false }
     this.frames.push(frame)
     let result: T
     try {
@@ -156,14 +170,31 @@ export class DbContext implements DbTx {
       throw error
     }
     this.frames.pop()
-    this.runHooks(frame)
+    try {
+      if (frame.force) this.forceLog()
+    } finally {
+      // Committed either way: whoever waits for this commit still hears of it.
+      this.runHooks(frame.hooks)
+    }
     return result
+  }
+
+  /** What the open transaction commits is on the disk before `write()` returns; outside one, what is committed is now. */
+  forceAtCommit(): void {
+    const frame = this.frames.at(-1)
+    if (frame) frame.force = true
+    else this.forceLog()
+  }
+
+  /** A disk that refuses throws, although the commit stays: nobody is to be told that it lasts. */
+  private forceLog(): void {
+    if (this.logFile !== null) forceFileSync(this.logFile)
   }
 
   afterCommit(fn: () => void): void {
     const frame = this.frames.at(-1)
     if (frame) {
-      frame.push(fn)
+      frame.hooks.push(fn)
       return
     }
     fn()
@@ -185,13 +216,15 @@ export class DbContext implements DbTx {
   private writeSavepoint<T>(fn: (tx: DbTx) => T): T {
     const depth = this.frames.length + 1
     this.client.exec(`SAVEPOINT sp_${depth}`)
-    const frame: Array<() => void> = []
+    const frame: CommitFrame = { hooks: [], force: false }
     this.frames.push(frame)
     try {
       const result = fn(this)
       this.client.exec(`RELEASE SAVEPOINT sp_${depth}`)
       this.frames.pop()
-      this.frames.at(-1)!.push(...frame)
+      const outer = this.frames.at(-1)!
+      outer.hooks.push(...frame.hooks)
+      outer.force ||= frame.force
       return result
     } catch (error) {
       if (this.frames.at(-1) === frame) this.frames.pop()

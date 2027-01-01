@@ -1,4 +1,3 @@
-// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * Tests-only machines in a merge gate (scripts/lib/tests-only-gate.mts), over the real gate engine, placement, lease
  * ledger, `remote-gate` and batch delivery with a scripted ssh (helpers/mac-gate-rig.ts). A file such a machine proved
@@ -334,7 +333,7 @@ describe('who joins', { concurrency: 4 }, () => {
   // No machine has Docker here, so the file skips cases wherever it runs. The check asks for its worker when it needs one.
   const skipsEverywhere = async (t: TestContext, text: string) => {
     const [, file = ''] = TESTS
-    const rig = checkRig(t, { here: true, taken: false, change: { [file]: text } })
+    const rig = checkRig(t, { quickCleanUp: true, taken: false, change: { [file]: text } })
     const skips = { skip: [file] }
     const script = {
       [MAC]: skips,
@@ -378,9 +377,9 @@ describe('who joins', { concurrency: 4 }, () => {
     const g = await rig.gate({})
     alone(g)
     assert.doesNotMatch(g.stderr, /TESTS_ONLY|tests-only|MAC_/)
-    const check = fanoutRig(t, { here: true })
+    const check = fanoutRig(t, { quickCleanUp: true })
     off(check)
-    const { out, runs, stderr } = await check.fanout({})
+    const { out, runs, stderr } = await check.fanoutHere({})
     assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
     assert.ok(ranOn(runs, MAC).length > 0, stderr)
   })

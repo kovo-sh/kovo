@@ -78,6 +78,7 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
 import { FindingCodec, PROMOTED_FINDING_COLUMNS, type RawFindingRow } from '../src/server/core/dedup/finding-codec.ts'
 import { DEFAULT_OPERATIONS_RETENTION_MS, StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Consolidated from tests/arch-p4-repo-mgr.test.ts.
 describe('P4 repository manager and source sync', () => {
@@ -263,7 +264,7 @@ describe('P4 repository manager and source sync', () => {
       projectId: project.id,
       goal: 'Verify repo re-sync and unlink succeed with active runs under immutable snapshots',
     }))
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, run.id)).run()
+    placeRun(store, run.id, { status: 'running' })
     assert.equal(store.isRunActive(run.id), true)
     // Because live workers mount immutable per-run staged snapshots (never the live checkout dir),
     // re-sync succeeds cleanly while the run is active and prunes stale repo-derived specs.
@@ -1338,7 +1339,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     assert.equal(activeCkpt.incrementalVacuumRan, false)
     // After disposing RunContext (and run not marked running in DB), checkpoint upgrades to TRUNCATE + incremental_vacuum.
     await runCtx.dispose()
-    st.updateRun(runId, { status: 'complete' })
+    placeRun(st, runId, { status: 'complete' })
     const idleCkpt = runtime.maintenance.runCheckpoint({ allowTruncate: true })
     assert.equal(idleCkpt.mode, 'truncate')
     assert.equal(idleCkpt.activeRuns, 0)
@@ -1355,8 +1356,8 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const now = Date.now()
     const idle = setupRun(store, 'Idle Sweep App', 'https://idle.example.test')
     const active = setupRun(store, 'Active Sweep App', 'https://active.example.test')
-    store.updateRun(idle.runId, { status: 'complete' })
-    store.updateRun(active.runId, { status: 'running' })
+    placeRun(store, idle.runId, { status: 'complete' })
+    placeRun(store, active.runId, { status: 'running' })
     // 1. Seed aged unreferenced exchange + aged finding-cited exchange + aged evidence (one protected by confirmed finding, one unprotected).
     const agedEx = store.recordExchange({
       runId: idle.runId,
@@ -1599,7 +1600,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     assert.equal(existsSync(commitFile), false, 'committed outer transaction must execute afterCommit file deletion')
     // 3. purgeExpiredArtifacts respects enclosing transaction rollback via session.afterCommit.
     const { runId, run, worker } = setupRun(store, 'TTL Rollback App')
-    store.updateRun(runId, { status: 'complete' })
+    placeRun(store, runId, { status: 'complete' })
     const art = store.addArtifact(run, worker, 'observation', 'Rollback-safe artifact', 'preserve-me')
     store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(Date.now() - 10 * DAY_MS, art.id)
     assert.throws(() => {

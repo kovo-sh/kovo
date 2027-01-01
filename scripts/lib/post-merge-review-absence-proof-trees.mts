@@ -26,7 +26,7 @@ export interface ProofTrees {
   readonly files: readonly { readonly path: string; readonly sha256: string }[]
 }
 
-type Git = (args: readonly string[], input?: Buffer | string) => Buffer
+export type Git = (args: readonly string[], input?: Buffer | string) => Buffer
 
 const gitIn =
   (root: string, env: NodeJS.ProcessEnv): Git =>
@@ -38,6 +38,48 @@ const gitIn =
   }
 
 const entries = (out: Buffer): string[] => out.toString('utf8').split('\0').filter(Boolean)
+
+/** `use` with a git whose index is a scratch file: it builds commits no ref names and leaves the checkout alone. */
+export function withScratchIndex<T>(root: string, env: NodeJS.ProcessEnv, use: (git: Git) => T): T {
+  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
+  try {
+    return use(
+      gitIn(root, {
+        ...{ ...env, ...OFFLOAD_IDENTITY },
+        ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
+      }),
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+export interface TreeFile {
+  readonly path: string
+  /** Its `ls-tree` line. */
+  readonly entry: string
+  readonly bytes: Buffer
+}
+
+/** Those of `paths` that `source` has; each must be a regular file. */
+export function filesIn(git: Git, source: string, paths: readonly string[]): TreeFile[] {
+  return entries(git(['ls-tree', '-r', '-z', source, '--', ...paths])).map(entry => {
+    const [meta, path] = entry.split('\t') as [string, string]
+    const [mode, , blob] = meta.split(' ') as [string, string, string]
+    if (!mode.startsWith('100')) throw new NoAbsenceProofError(`${path} is no regular file`)
+    return { path, entry, bytes: git(['cat-file', 'blob', blob]) }
+  })
+}
+
+/** A commit on top of `commit` that has `files` too. */
+export function commitWithFiles(git: Git, commit: string, files: readonly TreeFile[]): string {
+  git(['read-tree', commit])
+  git(['update-index', '-z', '--index-info'], files.map(f => `${f.entry}\0`).join(''))
+  const tree = git(['write-tree']).toString('utf8').trim()
+  return git(['commit-tree', tree, '-p', commit, '-m', 'tests of a fix on another commit'])
+    .toString('utf8')
+    .trim()
+}
 
 /** The test files the closing commit `fix` added or changed on its first parent `fault`. */
 function changedTests(git: Git, fault: string, fix: string): string[] {
@@ -66,6 +108,36 @@ function adaptedTree(git: Git, fix: string, tests: readonly string[], adaptation
   return tree
 }
 
+/** Where the checkout of the review has the trees it judges. */
+export const REVIEW_DIR = 'absence-review'
+
+/**
+ * The commit the review session starts from: this checkout's own, which has the launcher, and below `REVIEW_DIR` the
+ * whole release and, of the fault and the fix, the files in which they differ.
+ */
+export const reviewCommit = (root: string, trees: ProofTrees, env: NodeJS.ProcessEnv): string =>
+  withScratchIndex(root, env, git => {
+    git(['read-tree', 'HEAD'])
+    git(['read-tree', `--prefix=${REVIEW_DIR}/release/`, trees.release])
+    const raw = entries(git(['diff-tree', '-r', '-z', '--no-renames', trees.fault, trees.fix]))
+    const added: string[] = []
+    for (let i = 0; i < raw.length; i += 2) {
+      const [faultMode, fixMode, faultBlob, fixBlob] = raw[i]!.slice(1).split(' ') as string[]
+      const path = raw[i + 1]!
+      const sides = [
+        ['fault', faultMode, faultBlob],
+        ['fix', fixMode, fixBlob],
+      ] as const
+      for (const [side, mode, blob] of sides)
+        if (mode !== '000000') added.push(`${mode} ${blob}\t${REVIEW_DIR}/${side}/${path}\0`)
+    }
+    git(['update-index', '-z', '--index-info'], added.join(''))
+    const tree = git(['write-tree']).toString('utf8').trim()
+    return git(['commit-tree', tree, '-p', 'HEAD', '-m', 'absence proof review'])
+      .toString('utf8')
+      .trim()
+  })
+
 /** Builds the trees for `closing` and `release`, with the patch `adaptation` on the test files (null: none). */
 export function proofTrees(
   root: string,
@@ -73,39 +145,19 @@ export function proofTrees(
   adaptation: Buffer | null,
   env: NodeJS.ProcessEnv = process.env,
 ): ProofTrees {
-  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
-  try {
-    const git = gitIn(root, {
-      ...{ ...env, ...OFFLOAD_IDENTITY },
-      ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
-    })
+  return withScratchIndex(root, env, git => {
     const fault = git(['rev-parse', '--verify', `${closing}^1`])
       .toString('utf8')
       .trim()
     const tests = changedTests(git, fault, closing)
     const source = adaptation === null ? closing : adaptedTree(git, closing, tests, adaptation)
-    const listed = entries(git(['ls-tree', '-r', '-z', source, '--', ...tests]))
-    const files = listed.map(entry => {
-      const [meta, path] = entry.split('\t') as [string, string]
-      const [mode, , blob] = meta.split(' ') as [string, string, string]
-      if (!mode.startsWith('100')) throw new NoAbsenceProofError(`${path} is no regular file`)
-      return { path, entry, sha256: sha256(git(['cat-file', 'blob', blob])) }
-    })
+    const files = filesIn(git, source, tests)
     const gone = tests.filter(path => !files.some(f => f.path === path))
     if (gone.length > 0) throw new NoAbsenceProofError(`the adaptation deletes ${gone.join(', ')}`)
-    const withTests = (commit: string): string => {
-      git(['read-tree', commit])
-      git(['update-index', '-z', '--index-info'], files.map(f => `${f.entry}\0`).join(''))
-      const tree = git(['write-tree']).toString('utf8').trim()
-      return git(['commit-tree', tree, '-p', commit, '-m', 'tests of a fix on another commit'])
-        .toString('utf8')
-        .trim()
-    }
+    const withTests = (commit: string): string => commitWithFiles(git, commit, files)
     return {
       ...{ fault: withTests(fault), fix: withTests(closing), release: withTests(release) },
-      files: files.map(({ path, sha256: hash }) => ({ path, sha256: hash })),
+      files: files.map(({ path, bytes }) => ({ path, sha256: sha256(bytes) })),
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  })
 }

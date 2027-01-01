@@ -26,7 +26,7 @@ const { sealerPins } = loadAllCorpusSeeds()
 function twinWith(extra: Readonly<Record<string, unknown>>) {
   const pin = sealerPins.find(p => p.fixture === PIN)
   assert.ok(pin, PIN)
-  const subject = noiseSeedOf(pin.caseId, pin.pin).capture()
+  const { subject } = noiseSeedOf(pin.caseId, pin.pin).capture()
   assert.ok(subject.kind === 'kis')
   const snapshot = structuredClone(subject.snapshot) as KernelInputSnapshotV1
   const arm = snapshot.causal?.ledger.find(e => e.exchangeId === OFF_PROBE)

@@ -134,7 +134,7 @@ function sixteenSlotRoot() {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 50, deadlineMs: 600_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({

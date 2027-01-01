@@ -35,7 +35,7 @@ import {
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
-import { CliError } from './util.mjs'
+import { assertNever, CliError } from './util.mjs'
 
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 export const OPENROUTER_CREDITS_URL = 'https://openrouter.ai/settings/credits'
@@ -65,8 +65,9 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
  * @typedef {ConnectBlocked & { answered: boolean }} SaveBlocked `answered`: the server itself did not take the key, so trying the
  *   same one again is no use; else the server was not reached
- * @typedef {{ kind: 'connected', agentWaits: boolean } | { kind: 'failed', reason: string }} PageOutcome `agentWaits`: a `kovo wait`
- *   of the coding agent is there, which sees the key by itself
+ * @typedef {{ kind: 'connected', agentWaits: boolean } | { kind: 'replaced' } | { kind: 'failed', reason: string }} PageOutcome
+ *   `agentWaits`: a `kovo wait` of the coding agent is there, which sees the key by itself; `replaced`: the link had lost its place
+ *   when it was used, and its key is not saved
  * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
  *   (idempotent; a no-op for a piped or found key)
  * @typedef {{ kind: 'key', key: string, source: KeySource, answer: AnswerPage } | ConnectNeedsHuman | ConnectBlocked} KeyResult
@@ -180,17 +181,29 @@ const PAGE = (title, body) =>
   `<h1>${title}</h1><p>${body}</p></body>`
 /** Plain wording for the tab the user is looking at; `reason` is already redacted. @param {PageOutcome} outcome */
 export function callbackPage(outcome) {
-  return outcome.kind === 'connected'
-    ? {
+  switch (outcome.kind) {
+    case 'connected':
+      return {
         title: 'Connected',
         body: `Kovo is connected to OpenRouter. You can close this tab.${outcome.agentWaits ? ` ${AGENT_GOES_ON}` : ''}`,
       }
-    : {
+    case 'replaced':
+      return {
+        title: 'This link is no longer in use',
+        body:
+          'A newer sign-in or another choice in Kovo took the place of this link, so the key from it was not saved. ' +
+          'You can close this tab and go on in your terminal or coding agent.',
+      }
+    case 'failed':
+      return {
         title: 'Sign-in failed',
         body:
           `Kovo could not finish the OpenRouter sign-in: ${escapeHtml(outcome.reason)} ` +
           'Go back to your terminal or coding agent to try again.',
       }
+    default:
+      return assertNever(outcome, 'sign-in page')
+  }
 }
 
 /** The auth page's address; it carries only public PKCE values, so it is safe to show. @param {Record<string, string>} more */

@@ -59,6 +59,7 @@ import {
   type IntrospectionAnswer,
 } from './graphql-introspection-probe.ts'
 import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
+import { openWorkRowsOf } from './open-work-rows.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
@@ -102,7 +103,6 @@ import {
 } from './surface-spelling.ts'
 import type { RecordedExchange } from './fact-evidence-basis.ts'
 import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
-import { openOperationsOf } from './unproved-operations.ts'
 import { unplacedGraphqlRowsOf } from './unplaced-graphql-frontier.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 
@@ -520,14 +520,13 @@ export class RunSurfaceAdapter {
   /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
-    const open = openOperationsOf(operations, mounts, this.params, this.personas)
+    const open = openWorkRowsOf(operations, mounts, this.params, this.personas)
     const siblings = this.siblings.read(operations, mounts)
     const getOnlyPaths = getOnlyWorkOf(siblings.getOnlyPaths, open, operations)
     return frontierItemsOf({
       ...{ ...siblings, open, getOnlyPaths, wireAnomalies: this.settlement.openOn(operations) },
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
-      sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),
       personas: this.personas,
       rankOf: persona => this.ranks.get(persona) ?? null,
@@ -581,6 +580,7 @@ export class RunSurfaceAdapter {
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
       const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
       const locationTemplate = locationTemplateOf(redirectTarget)
+      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       lines.push(
         JSON.stringify({
           workerId,
@@ -593,13 +593,13 @@ export class RunSurfaceAdapter {
           bodyDigest,
           redirectLocationTemplate: locationTemplate,
           redirectTarget,
+          attestedOwners,
           ...hopFactsOf(hop),
           origin: url.origin,
         }),
       )
       const { identity } = identified
       this.openExchangeAnomalies(ex, identity, fold)
-      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },

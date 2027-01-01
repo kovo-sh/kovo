@@ -229,7 +229,7 @@ export async function answerLabIdp(
     page,
     press,
     stillAsked,
-    (button, leftMs) => button.click({ timeout: leftMs() }),
+    (button, leftMs) => button.click({ timeout: leftMs(), noWaitAfter: true }),
     timeoutMs,
   )
   await form.waitFor({ state: 'hidden', timeout: timeoutMs })

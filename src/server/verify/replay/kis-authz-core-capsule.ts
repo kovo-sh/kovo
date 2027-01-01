@@ -31,6 +31,7 @@ import type {
 } from './kernel-input-snapshot.ts'
 import { withJarTakeovers } from './kis-takeover-db-codecs.ts'
 import { withZeroMutationPosts } from './kis-zero-mutation-post-codec.ts'
+import { withUnfetchedListing } from './kis-unfetched-listing-codec.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisCapturedArmIdentityOf,
@@ -260,7 +261,7 @@ function captureCore(
   }
   if (!authzCoreParses({ ...snapshot }))
     throw refused('the ledger is not exactly the recorded exchanges')
-  return withZeroMutationPosts(withJarTakeovers(snapshot, meta), meta)
+  return withUnfetchedListing(withZeroMutationPosts(withJarTakeovers(snapshot, meta), meta), meta)
 }
 
 /** The kernel's claim with its handles bare; the DB stage must judge the round's own view. */

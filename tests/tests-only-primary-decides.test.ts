@@ -1,4 +1,3 @@
-// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * A pool of one ordinary machine (the primary) and one tests-only machine, over the real fan-out CLI: a file the
  * tests-only machine skipped cases of must still get a verdict, because the healthy primary can run it.
@@ -21,7 +20,7 @@ function without(rig: Rig, ...names: readonly string[]): Rig {
   rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes: nodes.filter(n => !names.includes(n.name)) })
   return rig
 }
-const primaryAndTestsOnly = (t: TestContext) => without(fanoutRig(t, { here: true }), LINUX)
+const primaryAndTestsOnly = (t: TestContext) => without(fanoutRig(t, { quickCleanUp: true }), LINUX)
 
 /** `single-node`: the fan-out stood aside, so its caller runs the whole check on the primary. */
 const verdictOf = (out: Fanned): string => {
@@ -37,7 +36,7 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
     const verdicts: string[] = []
     // Twice: a check that learned nothing hands the same file to the same machine again.
     for (let i = 0; i < 2; i++) {
-      const { out, stderr } = await rig.fanout({ [MAC]: { skip: 'first' } })
+      const { out, stderr } = await rig.fanoutHere({ [MAC]: { skip: 'first' } })
       t.diagnostic(stderr)
       verdicts.push(verdictOf(out))
     }
@@ -50,7 +49,7 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
 
   test('a file that fails on the primary is a conclusive branch failure', async t => {
     const rig = primaryAndTestsOnly(t)
-    const { out, runs, stderr } = await rig.fanout({
+    const { out, runs, stderr } = await rig.fanoutHere({
       [MAC]: { skip: 'first' },
       // As processes: the exit code of a red run is the scheduler's own.
       [PRIMARY]: { fail: 'first', ownProcess: true },
@@ -65,18 +64,18 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
 
   test('a file the tests-only machine skips and the primary fails never passes', async t => {
     const rig = primaryAndTestsOnly(t)
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const [file] = headOf((await rig.fanoutHere({})).runs, MAC)
     if (!file) return t.skip('the tests-only machine got no file')
-    const { out } = await rig.fanout({ [MAC]: { skip: [file] }, [PRIMARY]: { fail: [file] } })
+    const { out } = await rig.fanoutHere({ [MAC]: { skip: [file] }, [PRIMARY]: { fail: [file] } })
     t.diagnostic(verdictOf(out))
     assert.notEqual(verdictOf(out), 'pass')
   })
 
   test('a file that skips cases on both machines passes, as in a check without tests-only machines', async t => {
     const rig = primaryAndTestsOnly(t)
-    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const [file] = headOf((await rig.fanoutHere({})).runs, MAC)
     assert.ok(file, 'the tests-only machine got a file')
-    const { out, stderr } = await rig.fanout({
+    const { out, stderr } = await rig.fanoutHere({
       [MAC]: { skip: [file] },
       [PRIMARY]: { skip: [file] },
     })
@@ -90,8 +89,8 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
   })
 
   test('another machine is registered but offline: the primary decides after its own shard', async t => {
-    const rig = fanoutRig(t, { here: true, probes: { [LINUX]: null } })
-    const { out, runs, stderr } = await rig.fanout({ [MAC]: { fail: 'first' } })
+    const rig = fanoutRig(t, { quickCleanUp: true, probes: { [LINUX]: null } })
+    const { out, runs, stderr } = await rig.fanoutHere({ [MAC]: { fail: 'first' } })
     assert.equal(verdictOf(out), 'pass', stderr)
     const at = (kind: string, phase: string) =>
       runs.findIndex(r => r.node === PRIMARY && r.kind === kind && r.phase === phase)

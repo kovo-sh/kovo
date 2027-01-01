@@ -37,6 +37,7 @@ import { liveVerifiedCount } from './live-verified.mjs'
 import { reproduceLines, reproductionOf } from './report-steps.mjs'
 import { scanCoverage } from './scan-scope.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
+import { elapsedText } from './terminal-progress.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -76,6 +77,20 @@ function labCopiesOf(runData) {
   if (kind === 'used' && Number.isSafeInteger(copies) && copies > 0) return { kind, copies, refusals: reasons }
   if (kind === 'refused' && reasons.length > 0) return { kind, refusals: reasons }
   return kind === 'not_asked' || kind === 'not_offered' ? { kind } : { kind: 'not_recorded' }
+}
+
+/**
+ * How long the lab stood still for its private copies. @param {any} standstill `RunLabStandstill` of the server; an older one says nothing
+ * @returns {string} with a space before it; '' when it never did
+ */
+function standstillText(standstill) {
+  const { kind, ms } = standstill ?? {}
+  if (kind === 'over' && Number.isFinite(ms)) {
+    const long = ms < 1_000 ? 'less than a second' : elapsedText(ms)
+    return ` While Kovo copied its data, the app in the lab stood still: ${long} in all.`
+  }
+  const isOpen = kind === 'now' || kind === 'not_known'
+  return isOpen ? ' While Kovo copied its data, the app in the lab stood still; Kovo does not know for how long.' : ''
 }
 
 /** What working on the lab itself means for a scan. */
@@ -270,7 +285,7 @@ function buildFiles(input, repo) {
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
-        copies: copyLines(copies, gaps),
+        copies: copyLines(copies, gaps).map(line => `${line}${standstillText(data.labStandstill)}`),
         reproductions: input.reproductions,
         live,
       }),

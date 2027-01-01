@@ -52,6 +52,7 @@ import {
 } from './helpers/seam-test-factory.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { nextReports } from './helpers/worker-events.ts'
+import { realScanKernel, realScanSeam } from './helpers/real-scan-seam.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -342,41 +343,23 @@ test('drainProofs awaits an in-flight proof settlement and refuses rounds starte
   assert.equal(h.counters.get('kernel.proof_refused_after_close'), 1)
 })
 
-test('the run horizon signal aborts a running seam proof round as run_aborted (no round-timeout wait)', async () => {
+test('the run horizon signal aborts a running seam proof round as run_aborted (no round-timeout wait)', async t => {
   const aborted: string[] = []
+  const closed = Promise.withResolvers<void>()
   const run = new AbortController()
-  const kernel = createSeamKernelPort(
-    {
-      runId: 'esa-signal',
-      seam: {
-        hostRuntime: liveHostRuntime,
-        browser: null,
-        deadlineMs: Date.now() + 60_000,
-        signal: run.signal,
-        storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
-        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-      },
-      counters: new Map(),
-      bump: () => {},
-    } as unknown as Parameters<typeof createSeamKernelPort>[0],
-    async (_persona, req, signal) => {
-      await new Promise<void>((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => {
-            aborted.push(new URL(req.url).pathname)
-            reject(new Error('aborted'))
-          },
-          { once: true },
-        )
-        // Cancel once this send is in flight: a timer can fire before a loaded host has started the script.
-        setImmediate(() => run.abort(new Error('run cancelled')))
-      })
-      return { status: 200, headers: {}, body: '{}' }
-    },
-    ['http://127.0.0.1:9'],
-    [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} }],
-  )
+  const { origin } = await listenDisposable(t, (req, res) => {
+    res.on('close', () => {
+      aborted.push(new URL(req.url ?? '/', 'http://loopback').pathname)
+      closed.resolve()
+    })
+    // Cancel once this send is in flight: a timer can fire before a loaded host has started the script.
+    run.abort(new Error('run cancelled'))
+  })
+  const scan = realScanSeam(t, {
+    ...{ origins: [origin], stop: run.signal },
+    personas: [{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' }],
+  })
+  const { kernel } = realScanKernel(scan)
   const started = Date.now()
   const input: ProofScriptInput = {
     oracle: 'tenancy_canary',
@@ -392,6 +375,7 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
     ms: Date.now() - started,
     budgetMs: 5_000,
   })
+  await closed.promise
   assert.deepEqual(aborted, ['/api/slow'], 'the in-flight send saw the run abort')
 
   const late = await kernel.runProofScript(input)
@@ -431,7 +415,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
   const containerOpen = () => true
   const workspaces = { kind: 'provisioned', open, leaseModeOf, containerOpen } as const
   const rt: MinimalSwarmRuntime = { ...seam, workspaces }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
     llm: {

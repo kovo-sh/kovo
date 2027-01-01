@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { openRouterReturnOrigin, type SignedInKey } from '../src/domain.ts'
-import { actionContext, type ActionContext } from '../src/server/app/action-context.ts'
+import { actionContext, createActionContext } from '../src/server/app/action-context.ts'
 import { saveSignedInKey } from '../src/server/app/rpc/models.ts'
 import { activateLicense } from '../src/server/license.ts'
 import { listModelProviders, saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
@@ -179,7 +179,7 @@ test('the new key never goes to a provider at another address', async t => {
     { name: 'Other', endpoint, protocol: 'responses', key: own },
     store,
   )
-  const ctx = { store: () => store } as unknown as ActionContext
+  const ctx = createActionContext({ store: () => store })
   await assert.rejects(
     saveSignedInKey(ctx, { kind: 'replace', providerId }, KEY),
     /no longer an OpenRouter provider/,

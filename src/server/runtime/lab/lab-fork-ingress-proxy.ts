@@ -34,11 +34,10 @@ import {
   LAB_FORK_SOCKET_FILE,
   LAB_PROXY_SOCKET_WAIT_MS,
   removeLabForkTarget,
-  safeRemoveLabTempDir,
+  removeLabTempDirs,
   waitForLabProxySocket,
   writeLabForkTarget,
 } from './lab-proxy-relay.ts'
-import { LAB_PATHS } from './lab-proxy-spec.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { sharedWork } from './until-aborted.ts'
@@ -262,9 +261,12 @@ export class AttachRunIngress {
     await stopForkIsolation(this.#io, run.ledger)
     const { proxyDir } = run
     if (proxyDir === null) return
-    safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+    const { supervisor } = this.#io
+    // The run may open another proxy: a dir that could not be removed gives up the one `proxy_dir` slot, not its name.
+    for (const path of removeLabTempDirs([proxyDir]).left)
+      supervisor.claimArtifact(runId, { kind: 'left_dir', path, scope: 'fork' })
     const artifact = { kind: 'proxy_dir', path: proxyDir, scope: 'fork' } as const
-    this.#io.supervisor.releaseArtifact(runId, artifact, 'removed')
+    supervisor.releaseArtifact(runId, artifact, 'removed')
     run.proxyDir = null
   }
 }

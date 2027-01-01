@@ -46,6 +46,7 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
   const judged = buffer.settle(port => judgeBrowserExec(port, round))
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
+  const view = storedSinkViewOf(round)
   const plan = planStoredSinkArm({
     rejectCode: judged.confirmed ? null : judged.reasonCode,
     write,
@@ -62,11 +63,12 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
     surface: {
       kind: 'browser',
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
-      view: storedSinkViewOf(round),
+      view,
     },
   })
   const rearmed = await armStoredSink(state, plan, {
     write,
+    view,
     sweepAs: async (parent, persona) => {
       const sweep = roundRenderSweepOf(core, parent)
       // `principal_b` pinned to the planned persona; the parent round's pre-write twins pair its renders.

@@ -237,7 +237,7 @@ export function agyAutoRefreshLine(
 
 /**
  * kovo-dispatch hook, before any agy placement: refresh a stale registry when the dispatch places a Gemini job.
- * Hermetic like selectKernelReviewer: a test runner without its own KOVO_STATE_DIR never probes host nodes.
+ * Hermetic: a test runner without its own KOVO_STATE_DIR never probes host nodes.
  */
 export async function refreshStaleAgyNodesForDispatch(o: {
   env: Env

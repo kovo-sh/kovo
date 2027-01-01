@@ -35,7 +35,10 @@ const local = (cwd: string): FirstShard => ({
   release: () => {},
 })
 
-export async function runMacGate(o: DriverRequest): Promise<ShardedGateResult | null> {
+export async function runMacGate(
+  o: DriverRequest,
+  spawnShard: typeof spawnShardProcess,
+): Promise<ShardedGateResult | null> {
   const files = [...o.heads, ...o.batches].flat()
   const deps = defaultShardedGateDeps()
   return runShardedRemoteGate(
@@ -56,6 +59,7 @@ export async function runMacGate(o: DriverRequest): Promise<ShardedGateResult | 
     },
     {
       ...deps,
+      spawnShard,
       selectFiles: async () => ({
         kind: 'selected',
         lane: 'graph',

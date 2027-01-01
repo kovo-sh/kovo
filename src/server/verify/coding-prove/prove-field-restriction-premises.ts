@@ -11,12 +11,13 @@
  *     nothing and is rejected. `$ref`s resolve inside the document only; `oneOf` / `anyOf` fail closed. The operation
  *     must declare the concrete media type the probe sent, and every media type it declares must restrict the field.
  *   - `whitebox_declared_restriction`: an in-repo `file:line` anchor the host re-reads; the restricted field's leaf
- *     name must occur as a whole identifier token on the anchored line.
+ *     name (of an array element: the array's own name) must occur as a whole identifier token on the anchored line.
  *   - `cross_tenant_reference`: a host mint of a foreign-tenant object id owned by another persona.
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type ts from 'typescript-v6'
+import { isArrayIndexToken } from './prove-secondary-fk-leaves.ts'
 import { compiler } from './ts-compiler.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import {
@@ -148,11 +149,12 @@ export function resolveFieldRestrictionPremise(input: {
       if (!restriction) return reject('restriction_undeclared', 'restriction text is empty')
       const site = readSiteLine(evidence.site, source)
       if ('reason' in site) return reject(site.reason, site.detail)
-      const leaf = fieldPath.at(-1)!
-      if (!hasIdentifierToken(site.text, leaf))
+      // Source names the array an element sits in, never the element's position.
+      const leaf = fieldPath.findLast(s => !isArrayIndexToken(s))
+      if (leaf === undefined || !hasIdentifierToken(site.text, leaf))
         return reject(
           'field_token_absent',
-          `declared restriction line does not name field '${leaf}'`,
+          `declared restriction line does not name field '${leaf ?? fieldPath.join('.')}'`,
         )
       return {
         kind: 'resolved',

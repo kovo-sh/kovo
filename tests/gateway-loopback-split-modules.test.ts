@@ -32,7 +32,7 @@ import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../src/server/run-safety-budgets.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 
 type Denial = Parameters<NonNullable<EgressPolicy['onDenied']>>[0]
@@ -56,6 +56,7 @@ function clientLeg(): { leg: Duplex; written: () => string } {
 const statePolicy = (over: Partial<LoopbackProxyPolicy> = {}): LoopbackProxyPolicy => ({
   targetDial: CANONICAL_TARGET_DIAL,
   admitForward: admitAnyForward,
+  labTargetOrigin: noLabTarget,
   ...over,
 })
 

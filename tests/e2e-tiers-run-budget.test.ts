@@ -17,6 +17,7 @@ import {
   startMockLlmServer,
   withEnv,
 } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 for (const spent of ['spent_requests = budget_requests', 'spent_usd = budget_usd'])
   test(`a run with ${spent} is paused before it asks the model or the target`, async t => {
@@ -35,7 +36,7 @@ for (const spent of ['spent_requests = budget_requests', 'spent_usd = budget_usd
     )
     const { runId } = await setupApprovedRun(storage, { seeds: [origin] })
     storage.client.prepare(`UPDATE runs SET ${spent} WHERE id = ?`).run(runId)
-    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(storage, runId, { phase: 'investigation', status: 'running' })
     const settled = Promise.withResolvers<void>()
     storage.onRunEvent(runId, ({ kind }) => {
       if (kind === 'report.partial') settled.resolve()
@@ -54,7 +55,7 @@ for (const spent of ['spent_requests = budget_requests', 'spent_usd = budget_usd
 test('a raised budget lets a paused run go on', async t => {
   const { storage } = makeStore(t)
   const { runId } = await setupApprovedRun(storage, { budgetUsd: 1, budgetRequests: 10 })
-  storage.updateRun(runId, { status: 'budget_paused' })
+  placeRun(storage, runId, { status: 'budget_paused' })
   const raise = {
     action: 'raise_budget',
     budgetUsd: 10,

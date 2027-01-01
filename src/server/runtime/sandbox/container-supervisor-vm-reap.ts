@@ -4,7 +4,8 @@
  * is up to `ContainerSupervisorReaper`.
  */
 import { channel } from 'node:diagnostics_channel'
-import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { isOk } from '../../core/fx/result.ts'
 import { safeRemoveLabTempDir } from '../../lab-proxy.ts'
 import { LAB_VM_DIR_PREFIX } from './container-supervisor-contract.ts'
 import type {
@@ -112,8 +113,9 @@ export function* reapVms(
 ): Generator<void, VmReap> {
   let dirsRemoved = 0
   const removeDir = (dir: string): boolean => {
-    if (safeRemoveLabTempDir(dir, [LAB_VM_DIR_PREFIX])) dirsRemoved += 1
-    return !existsSync(dir)
+    const removal = safeRemoveLabTempDir(dir, [LAB_VM_DIR_PREFIX])
+    if (isOk(removal) && removal.value === 'removed') dirsRemoved += 1
+    return isOk(removal)
   }
   const keep = (what: string, why: string): void =>
     console.warn(`[container-supervisor] lab run ${runId}: ${what} retained: ${why}`)

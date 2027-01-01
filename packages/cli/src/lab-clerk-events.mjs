@@ -42,7 +42,7 @@ import { CliError } from './util.mjs'
  *   without a delivery for one that was not sent; `said`: what the message adds, with a space before it
  * @typedef {{ kind: 'sent', delivery: import('./lab-webhook-delivery.mjs').Delivery }
  *   | { kind: 'not_sent', type: ClerkEventType, why: string }} SentEvent
- * @typedef {{ code: 'clerk_users_not_in_app', message: string }} ForgottenUsersWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'clerk_users_not_in_app'>} ForgottenUsersWarning
  */
 
 const SECRET_PREFIX = 'whsec_'

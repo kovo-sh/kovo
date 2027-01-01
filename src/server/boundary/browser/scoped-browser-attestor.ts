@@ -72,9 +72,7 @@ const attachFailed = (reason: FailedAttachment['reason'], detail: string): Faile
 })
 
 /** The attached page's one host CDP session; `null` (no channel, or a failed open) never installs the binding. */
-async function attachedPageSession(
-  page: PlaywrightPage,
-): Promise<HostCdpSession | FailedAttachment> {
+async function attachedPageSession(page: object): Promise<HostCdpSession | FailedAttachment> {
   const contextOf: unknown = Reflect.get(page, 'context')
   if (typeof contextOf !== 'function') return attachFailed('no_cdp_session', 'page has no context')
   try {
@@ -514,7 +512,7 @@ export function createHostExecutionAttestor(options: {
     nonce,
     bindingName,
     shortBindingName,
-    async attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment> {
+    async attachToPage(page: object): Promise<RuntimeBrowserBindingAttachment> {
       const session = await attachedPageSession(page)
       return 'kind' in session ? receiptOf('page', session) : this.attachToCdp(session, 'page')
     },

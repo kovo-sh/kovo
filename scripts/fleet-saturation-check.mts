@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import type { FleetSnapshot } from './fleet-snapshot.mts'
 import { RECALL_FUNNEL_SNAPSHOT } from './recall-cliff-detector.mts'
 import { readBacklog } from './lib/coord-backlog.mts'
+import { readDrainerProgress } from './lib/coord-backlog-drainer-progress.mts'
 import {
   isPriorityZeroRecall,
   MERGE_SUBJECT,
@@ -33,10 +34,20 @@ import type { ChildExit, InfraVerdict } from './lib/merge-infra-verdict.mts'
 import { DEFAULT_ALERT_COOLDOWN_MS, routeAlerts } from './lib/fleet-saturation-alerts.mts'
 import type { AlertDedup, AlertRouting, Anomaly } from './lib/fleet-saturation-alerts.mts'
 import { fleetHandoffs, formatFleetHandoffs } from './lib/fleet-saturation-handoffs.mts'
+import { ADMISSION_FLOOR_PCT, readRemoteWorkers } from './lib/fleet-saturation-nodes.mts'
+import type { RemoteWorker } from './lib/fleet-saturation-nodes.mts'
 import { readSource, spawnSources } from './lib/fleet-saturation-sources.mts'
 import type { FleetCheckDeps } from './lib/fleet-saturation-sources.mts'
+import {
+  judgeStandstill,
+  readTicks,
+  recordFailedCheck,
+  TICKS_FILE,
+  writeTicks,
+} from './lib/fleet-standstill.mts'
+import type { SaturationTicks } from './lib/fleet-standstill.mts'
+import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import type { PinoMsg } from './lib/pino-msg.mts'
-import { loadPoolConfig } from './lib/pool-registry.mts'
 import { legacyPidOnlyAlive } from './lib/boot-safe-lock.mts'
 import {
   liveDispatchDeclares,
@@ -45,7 +56,6 @@ import {
 } from './lib/merge-train-dispatch-owners.mts'
 import { queuePath } from './lib/merge-train-queue-store.mts'
 import { streamKeyOf } from './lib/merge-train-stream-key.mts'
-import { SSH_KILL_GRACE_MS } from './lib/pool-remote-run.mts'
 
 /** The hourly wake contract (`--exit-nonzero-on-underutilized`): exit 10 wakes @coordinator, on an anomaly only. */
 const WAKE_EXIT = 10
@@ -57,17 +67,13 @@ const SELF_HEAL_EVENTS = 'fleet-saturation-self-heal.jsonl'
 const SELF_HEAL_STDERR = 'fleet-saturation-self-heal.log'
 /** Consecutive violating ticks (this check's invocations) before a violation is reported: more than one. */
 const VIOLATION_TICKS = 2
-const TICKS_FILE = 'fleet-saturation-ticks.json'
-const TICKS_SCHEMA = 'kovo.fleet-saturation-ticks/v1' as const
 // WAN-safe: a 15-40 ms cloud RTT plus SSH handshake jitter fits well inside 2s (LAN RTT is ~0.6 ms).
 const DEFAULT_SSH_TIMEOUT_MS = 2000
 // Accepted --ssh-timeout-ms range (the pool scheduler's own `--ssh-timeout-ms` contract).
 const MIN_SSH_TIMEOUT_MS = 100
 const MAX_SSH_TIMEOUT_MS = 999_999
-// Source process startup and output on top of the scheduler's ssh timeout plus its kill grace.
-const SOURCE_STARTUP_MARGIN_MS = 300
 // The fleet snapshot is local-only (no SSH): its slowest blocking read is the lease-ledger lock, which waits up to 5s
-// on its own and then fails that section by name. Bounding it by the SSH budget (~4.3s) killed it under contention.
+// on its own and then fails that section by name.
 const DEFAULT_SNAPSHOT_TIMEOUT_MS = 30_000
 /** Snapshot sections the check reads; an error in any other section is reported, never fatal. */
 const REQUIRED_SNAPSHOT_SECTIONS = ['git', 'pool', 'dag', 'train', 'backlog'] as const
@@ -93,7 +99,9 @@ const USAGE =
   'a wake (a live drainer daemon drains it, else one detached `coord-backlog-drainer --once` drain pass runs here).\n' +
   `Exit ${WAKE_EXIT} (wake @coordinator) only on a coordinator-owned anomaly: RECALL_MERGE_STALL, DRAINER_DEAD (no live\n` +
   'drainer daemon and the self-heal pass failed), DAG_BLOCKED (skipped-upstream-failed nodes in a live DAG) or\n' +
-  'UNENQUEUED_CLEAN_BRANCHES.\n' +
+  'UNENQUEUED_CLEAN_BRANCHES, or DISPATCH_STANDSTILL: a p0/p1 ticket could start and a machine is free, at two checks\n' +
+  'in a row, and the drainer has started nothing for an hour, alive or not. recall-factory-watchdog posts a standstill,\n' +
+  'and two failed checks in a row, to the coordinator room from the ticks file.\n' +
   'CANARY_STALE is routed to @foundry-warm-farm-ops (report `wakeRooms`), never a @coordinator wake. An unchanged\n' +
   'anomaly signature per room re-alerts at most once per cooldown (state <state-dir>/fleet-saturation-alert-state.json);\n' +
   'a suppressed repeat exits 0. --no-dedup alerts every tick.\n' +
@@ -101,28 +109,6 @@ const USAGE =
   '--un-enqueued-age-min, with no queued / in_flight / landed train ticket and no live kovo-dispatch declaring it.\n' +
   'Branch checks against a custom merge train queue require --repo.\n'
 
-type SchedulerStatus = {
-  /** The scheduler's standard (coding-worker) admission floor: the one admission bar a node must clear. */
-  minHeadroom: number
-  nodes: {
-    name: string
-    local: boolean
-    online: boolean
-    offlineReason?: string
-    headroom?: { effectiveFreeRatio: number; freeCpuRatio: number }
-  }[]
-}
-type RemoteWorker =
-  | {
-      name: string
-      online: true
-      headroomPct: number
-      cpuOccupancyPct: number
-      admissible: boolean
-    }
-  | { name: string; online: false; offlineReason: string }
-/** Persisted tick streak: consecutive invocations that observed the work-conservation violation condition. */
-type TickStreak = { schema: typeof TICKS_SCHEMA; violatingTicks: number; since: string | null }
 /**
  * Work-conservation invariant: open backlog, an admissible node, and zero admitted coding work is a violation.
  * One violating tick may be a dispatch in flight; it is reported only once it holds for more than one tick.
@@ -132,10 +118,10 @@ type WorkConservation =
   | { kind: 'violation_pending'; ticks: number; since: string }
   | { kind: 'violation'; ticks: number; since: string }
 
-/** Whether the idle-fleet condition (open backlog + admissible node + no coding work) has a drainer on it. */
+/** Who drains an idle fleet (open backlog + admissible node + no coding work). A running drainer proves no progress. */
 type DrainerHealth =
   | { kind: 'not_needed' }
-  | { kind: 'alive'; pid: number }
+  | { kind: 'running'; pid: number }
   | { kind: 'not_running'; why: string }
   | { kind: 'self_healed'; why: string; pass: 'completed' | 'dispatched'; log: string }
   | { kind: 'dead'; why: string; detail: string; log: string }
@@ -332,50 +318,29 @@ function parseCooldownMs(flag: string | undefined, env: string | undefined): num
   return sec * 1000
 }
 
-const pct = (ratio: number) => Math.round(ratio * 1000) / 10
-const validRatio = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
-
-/** Read the persisted streak (missing -> no prior violating tick; unreadable -> hard error, never reset). */
-function readStreak(path: string): TickStreak {
-  if (!existsSync(path)) return { schema: TICKS_SCHEMA, violatingTicks: 0, since: null }
-  const data = JSON.parse(readFileSync(path, 'utf8')) as Partial<TickStreak>
-  if (data.schema !== TICKS_SCHEMA || !Number.isInteger(data.violatingTicks))
-    throw new Error(`${path} has an unexpected schema; refusing to overwrite it`)
-  return data as TickStreak
-}
-
-function writeStreak(path: string, streak: TickStreak): void {
-  const tmp = `${path}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(streak)}\n`)
-  renameSync(tmp, path)
-}
-
 function classify(
   openBacklog: number,
   admissibleNodeCount: number,
   codingAdmitted: number,
-  streak: TickStreak,
+  streak: SaturationTicks,
   now: string,
-): { conservation: WorkConservation; next: TickStreak } {
+): { conservation: WorkConservation; next: Pick<SaturationTicks, 'violatingTicks' | 'since'> } {
   const conserving = (reason: Extract<WorkConservation, { kind: 'conserving' }>['reason']) => ({
     conservation: { kind: 'conserving', reason } as const,
-    next: { schema: TICKS_SCHEMA, violatingTicks: 0, since: null },
+    next: { violatingTicks: 0, since: null },
   })
   if (openBacklog === 0) return conserving('no_open_backlog')
   if (admissibleNodeCount === 0) return conserving('no_admissible_node')
   if (codingAdmitted > 0) return conserving('coding_admitted')
   const ticks = streak.violatingTicks + 1
   const since = streak.since ?? now
-  const next: TickStreak = { schema: TICKS_SCHEMA, violatingTicks: ticks, since }
   const kind = ticks >= VIOLATION_TICKS ? 'violation' : 'violation_pending'
-  return { conservation: { kind, ticks, since }, next }
+  return { conservation: { kind, ticks, since }, next: { violatingTicks: ticks, since } }
 }
 
 function assessFleet(
   env: NodeJS.ProcessEnv,
-  remoteWorkerNames: readonly string[],
-  status: SchedulerStatus,
+  remoteWorkers: readonly RemoteWorker[],
   snapshot: FleetSnapshot,
   sshTimeoutMs: number,
   unenqueuedAgeMs: number,
@@ -384,27 +349,7 @@ function assessFleet(
   const { git, pool, dag, train, backlog } = snapshot
   if (!git || !pool || !dag || !train || !backlog)
     throw new Error('fleet snapshot is missing required sections')
-  if (!validRatio(status.minHeadroom))
-    throw new Error('pool scheduler returned an invalid admission floor (minHeadroom)')
 
-  const remoteWorkers = remoteWorkerNames.map((name): RemoteWorker => {
-    const node = status.nodes.find(row => row.name === name && !row.local)
-    if (!node) throw new Error(`pool scheduler status is missing registered remote node ${name}`)
-    if (node.online === false)
-      return { name, online: false, offlineReason: node.offlineReason ?? 'unknown' }
-    const ratio = node.headroom?.effectiveFreeRatio
-    const cpu = node.headroom?.freeCpuRatio
-    if (node.online !== true || !validRatio(ratio) || !validRatio(cpu))
-      throw new Error(`pool scheduler returned invalid headroom for ${name}`)
-    return {
-      name,
-      online: true,
-      headroomPct: pct(ratio),
-      // Descriptive only: measured CPU occupancy never decides the verdict.
-      cpuOccupancyPct: pct(1 - cpu),
-      admissible: ratio >= status.minHeadroom,
-    }
-  })
   const admissibleNodes = remoteWorkers.flatMap(w => (w.online && w.admissible ? [w.name] : []))
   // Admitted coding work anywhere in the pool (local included): any of it means dispatch is placing work.
   const codingAdmitted = pool.nodes.reduce(
@@ -412,23 +357,32 @@ function assessFleet(
     0,
   )
   const openBacklog = backlog.open
-  const ticksPath = join(snapshot.stateDir, TICKS_FILE)
+  const prior = readTicks(snapshot.stateDir)
   const nowMs = Date.now()
   const now = new Date(nowMs).toISOString()
   const { conservation, next } = classify(
     openBacklog,
     admissibleNodes.length,
     codingAdmitted,
-    readStreak(ticksPath),
+    prior,
     now,
   )
-  writeStreak(ticksPath, next)
+  const waiting = judgeStandstill({
+    items: readBacklog(backlog.path),
+    freeNodes: admissibleNodes,
+    progress: readDrainerProgress(snapshot.stateDir),
+    prior,
+    nowMs,
+  })
+  // A check that fails past this point is counted on top of these facts (recordFailedCheck).
+  writeTicks(snapshot.stateDir, { ...prior, ...next, ...waiting })
 
   const branchBase = branchScanBase(env, git.repoDir, train.path, explicitRepo)
   return {
     verdict: conservation.kind === 'violation' ? 'UNDERUTILIZED' : 'WORK_CONSERVING',
     workConservation: conservation,
-    admissionFloorPct: pct(status.minHeadroom),
+    standstill: waiting.standstill,
+    admissionFloorPct: ADMISSION_FLOOR_PCT,
     remoteWorkers,
     admissibleNodes,
     codingAdmitted,
@@ -463,7 +417,7 @@ function runningDrainer(stateDir: string) {
   const cmdline = `/proc/${pid}/cmdline`
   if (existsSync(cmdline) && !readFileSync(cmdline, 'utf8').includes(basename(DRAINER_SCRIPT)))
     return absent(`PID ${pid} from ${DRAINER_PID_FILE} is not a coord-backlog-drainer`)
-  return { kind: 'alive', pid } as const
+  return { kind: 'running', pid } as const
 }
 
 /**
@@ -526,7 +480,7 @@ async function drainerHealth(
 ): Promise<DrainerHealth> {
   if (conservation.kind === 'conserving') return { kind: 'not_needed' }
   const running = runningDrainer(stateDir)
-  if (running.kind === 'alive') return running
+  if (running.kind === 'running') return running
   if (!selfHeal) return { kind: 'not_running', why: running.why }
   const log = join(stateDir, SELF_HEAL_EVENTS)
   return foldInfraVerdict(await selfHealDrain(env, stateDir), {
@@ -544,8 +498,8 @@ function formatDrainer(drainer: DrainerHealth): string {
   switch (drainer.kind) {
     case 'not_needed':
       return 'No idle-fleet drain needed.'
-    case 'alive':
-      return `Drainer daemon PID ${drainer.pid} is draining the idle fleet.`
+    case 'running':
+      return `Drainer daemon PID ${drainer.pid} is running beside the idle fleet.`
     case 'not_running':
       return `Drainer daemon not running (${drainer.why}); no self-heal outside the wake contract.`
     case 'self_healed':
@@ -616,6 +570,7 @@ function formatMarkdown(report: Report): string {
       ? `${slo.alarms.map(formatRecallAlarm).join('; ')}.`
       : `${slo.outstandingRecall} P0 recall row(s) outstanding; last Canary-10 score ${slo.canaryScoredAt}.`,
     formatDrainer(report.drainer),
+    ...(report.standstill ? [`DISPATCH_STANDSTILL: ${report.standstill.text}`] : []),
     ...(report.unenqueuedCleanBranches.length
       ? [
           `UNENQUEUED_CLEAN_BRANCHES: ${report.unenqueuedCleanBranches
@@ -698,20 +653,9 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
     return 0
   }
 
-  const sourceTimeoutMs = sshTimeoutMs + SSH_KILL_GRACE_MS + SOURCE_STARTUP_MARGIN_MS
   try {
-    // The registry (KOVO_COMPUTE_POOL, then compute-pool.json) is the one source of remote worker names.
-    const remoteWorkerNames = loadPoolConfig({ env })
-      .filter(node => !node.local)
-      .map(node => node.name)
-    const [status, snapshot] = await Promise.all([
-      readSource<SchedulerStatus>(
-        deps.runSource,
-        'pool-scheduler.mjs',
-        ['status', '--json', '--ssh-timeout-ms', String(sshTimeoutMs)],
-        sourceTimeoutMs,
-        (code, stdout) => (code === 0 ? (JSON.parse(stdout) as SchedulerStatus) : null),
-      ),
+    const [remoteWorkers, snapshot] = await Promise.all([
+      readRemoteWorkers(env, sshTimeoutMs),
       // --no-radar: the check never reads the bottleneck radar (a full scan of recent dispatch + merge logs).
       readSource<FleetSnapshot>(
         deps.runSource,
@@ -728,8 +672,7 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
     const wakeContract = options['exit-nonzero-on-underutilized'] === true
     const fleet = assessFleet(
       env,
-      remoteWorkerNames,
-      status,
+      remoteWorkers,
       snapshot,
       sshTimeoutMs,
       unenqueuedAgeMs,
@@ -743,6 +686,7 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
     )
     const anomalies: Anomaly[] = [
       ...fleet.recallSlo.alarms.map(alarm => alarm.kind),
+      ...(fleet.standstill ? (['DISPATCH_STANDSTILL'] as const) : []),
       ...(drainer.kind === 'dead' ? (['DRAINER_DEAD'] as const) : []),
       ...(fleet.skippedUpstreamFailed > 0 ? (['DAG_BLOCKED'] as const) : []),
       ...(fleet.unenqueuedCleanBranches.length ? (['UNENQUEUED_CLEAN_BRANCHES'] as const) : []),
@@ -754,6 +698,7 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
         : { kind: 'cooldown', cooldownMs }
     const routing = routeAlerts(anomalies, snapshot.stateDir, dedup, Date.now())
     const handoffs = fleetHandoffs({
+      standstill: fleet.standstill,
       underutilized:
         fleet.workConservation.kind === 'violation'
           ? { openBacklog: fleet.openBacklog, admissibleNodes: fleet.admissibleNodes }
@@ -765,11 +710,21 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
     const report: Report = { ...fleet, drainer, anomalies, ...routing, handoffs }
     const markdown = formatMarkdown(report)
     if (reportFile !== null) writeReportFile(reportFile, markdown)
+    writeTicks(snapshot.stateDir, { ...readTicks(snapshot.stateDir), failures: null })
     stdout.write(`${options.json ? JSON.stringify(report, null, 2) : markdown}\n`)
     // Exit 10 wakes @coordinator only: a Foundry-owned or cooldown-suppressed anomaly never re-wakes it.
     return wakeContract && routing.wakeRooms.includes('@coordinator') ? WAKE_EXIT : 0
   } catch (err) {
-    stderr.write(`fleet-saturation-check: ${(err as Error).message}\n`)
+    const { message } = err as Error
+    stderr.write(`fleet-saturation-check: ${message}\n`)
+    try {
+      const failed = recordFailedCheck(resolveKovoStateDir(env), message, new Date().toISOString())
+      if (reportFile !== null) writeReportFile(reportFile, `**UNKNOWN**: ${failed}`)
+    } catch (recordErr) {
+      stderr.write(
+        `fleet-saturation-check: failure not recorded: ${(recordErr as Error).message}\n`,
+      )
+    }
     return 1
   }
 }

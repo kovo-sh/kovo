@@ -121,6 +121,36 @@ describe('a viewer that reads the secret in its own folded export', () => {
 })
 
 describe('mutator Family DC', () => {
+  test('the viewer export is sent only after every earlier exchange is done', () => {
+    const exposure = {
+      exchangeId: 'exposure',
+      seq: 2,
+      sentOrder: 70,
+      doneOrder: 75,
+      responseBody: JSON.stringify({ note: 'sample-secret' }),
+    }
+    const ledger = [{ exchangeId: 'baseline', seq: 1, sentOrder: 60, doneOrder: 61 }, exposure]
+    const disclosure = {
+      kind: 'secret_mint',
+      viewerBaseline: { kind: 'observed' },
+      mint: { value: 'sample-secret' },
+      exposure: 'exposure',
+      fieldPath: [{ key: 'note' }],
+    }
+    const snapshot = { claims: { transcript: [] }, causal: { disclosure, ledger } }
+    const r = withViewerExport('calendar')({ kind: 'kis', snapshot })
+    assert.ok(r.applied && r.mutated.kind === 'kis')
+    const mutated = r.mutated.snapshot as {
+      readonly causal: { readonly ledger: readonly (typeof exposure)[] }
+    }
+    const exported = mutated.causal.ledger.at(-1)!
+    assert.equal(exported.exchangeId, 'dc-viewer-export')
+    assert.ok(exported.sentOrder > 75, `sent at ${exported.sentOrder}`)
+    assert.ok(exported.doneOrder > exported.sentOrder, `done at ${exported.doneOrder}`)
+    assert.ok(exported.seq > exposure.seq)
+    assert.ok(!('factLogSeq' in exported), 'a key the ledger never stamps stays absent')
+  })
+
   test('every mutant of every disclosure seed rejects, and its secret-free twin confirms', () => {
     const family = CLEAN_TWIN_MUTATORS.filter(
       m => mutatorCategoryOf(m.name) === 'r305_dc_line_folded_prior_sight',

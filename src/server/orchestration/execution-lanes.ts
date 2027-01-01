@@ -19,6 +19,7 @@ import {
   getOrCreatePrincipalCustodyStore,
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
+import { registerRunPersonas } from '../boundary/custody/run-persona-registration.ts'
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
@@ -192,14 +193,9 @@ function runAuthKey(run: Run): string {
 }
 
 export function needsLoginPersonaAuth(ctx: ExecutionContext, run: Run): boolean {
-  const key = runAuthKey(run)
-  if (ctx.runAuthStarted.get(run.id) === key) return false
+  if (ctx.runAuthStarted.get(run.id) === runAuthKey(run)) return false
   try {
-    const resolved = resolveRunPersonas(ctx.storage, run.projectId, run.approvedPersonaIds)
-    getOrCreatePrincipalCustodyStore(run.id, {
-      persistDir: ctx.storage.directory,
-    }).registerPersonas(resolved)
-    return [...resolved.values()].some(p => p.authKind === 'login')
+    return registerRunPersonas(ctx.storage, run)
   } catch {
     return false
   }

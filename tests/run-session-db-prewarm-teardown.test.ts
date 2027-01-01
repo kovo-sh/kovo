@@ -19,6 +19,7 @@ import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 test('dispose resolves only after the DB prewarm child it aborted has exited', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-db-prewarm-teardown-'))
@@ -56,7 +57,7 @@ fs.writeFileSync(${JSON.stringify(started)}, '')
     env[Symbol.dispose]()
     rmSync(dir, { recursive: true, force: true })
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   const graph = composeRun(
     {
       storage,

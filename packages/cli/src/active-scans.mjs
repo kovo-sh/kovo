@@ -157,6 +157,9 @@ export async function listActiveScans(ctx, conn, token) {
   }
 }
 
+/** Nobody could say whether a scan runs, so the command did nothing. */
+export class UncheckedScansError extends CliError {}
+
 /**
  * Refuse a command that would end scans at work, unless `--force`. A server that nobody could ask counts as one with scans, but for
  * one that says it is still changing its database: no scan runs before that is over.
@@ -181,7 +184,7 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
       const fix = scans.wantsSignIn
         ? 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check'
         : `${scans.docker === null ? '' : `${scans.docker} `}Run the same command again in a moment`
-      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
+      throw new UncheckedScansError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
         hint: `${fix}, or re-run with --force to ${verb} anyway.`,
       })
     }

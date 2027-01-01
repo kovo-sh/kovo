@@ -31,6 +31,7 @@ import {
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { halfLabs } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
+import { labsStandingStill } from './lab-standstill.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { unfinishedStart } from './stack-back.mjs'
@@ -145,7 +146,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     const message = `${came.map(({ said }) => said).join(' ')} Go on with setup.`
     return emit('ok', message, { ...data, complete: false, next }, [remediation('Continue setup', next.command)])
   }
-  if (!state.restartPending) askLeftQuestion(ctx, home, state)
+  if (!state.restartPending) await askLeftQuestion(ctx, home, state, deps)
   const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
   /** What there is to say of setup's lab when Kovo does not start it by itself. */
   let rests = null
@@ -185,6 +186,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         ...(await labsLeftOffWarnings(ctx, engineOf, home, null)),
         ...(await halfLabs(ctx, engineOf, home, labRecorded(state)))
           .map(({ what, next }) => ({ code: 'lab_part_off', message: `${capital(what)}. ${next}` })),
+        ...(await labsStandingStill(ctx, engineOf, home))
+          .map(({ what, next }) => ({ code: 'lab_stands_still', message: `${capital(what)}. ${next}` })),
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
       ]
     }

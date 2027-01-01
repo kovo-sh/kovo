@@ -33,6 +33,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { startJsonFixture, type LoopbackPersona } from './helpers/universal-prove-loopback.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -154,7 +155,7 @@ test('TP twin: with no scan running, the retest reproduces the finding', async t
 test('the live seam of a run shares its requests with a retest until the run ends', async t => {
   const origin = await startApp(t)
   const { storage, runId } = await approvedStore(t, origin)
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
   const graph = composeRun(
@@ -185,7 +186,9 @@ test('the live seam of a run shares its requests with a retest until the run end
         ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
       })
       assert.equal(status, 404)
-      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
+      seam.onComplete?.({
+        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+      } as never)
     },
   })
   assert.deepEqual(heard(), [{ at: origin, method: 'GET', settledAfterSeq: 0 }])

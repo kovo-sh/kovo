@@ -28,6 +28,7 @@ import {
   statusData,
   STEP_COMMANDS,
   stoppedData,
+  withNewId,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
@@ -96,10 +97,13 @@ import {
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
 import { olderFiles } from './lab-standing.mjs'
+import { endStandstill } from './lab-standstill.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
+import { othersOff, tellOff } from './labs-off.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
+  bringStackUp,
   dropReadyOfDownLab,
   dropShownFailures,
   emitRunning,
@@ -113,16 +117,14 @@ import {
   labReturn,
   labWarnings,
   pollLabTask,
-  pollTask,
   reviveLab,
   reviveStack,
+  settleJobs,
   settleOtherLabs,
   setupLabTask,
-  startRevival,
   startStoppedLabs,
   stepJobStatus,
   takeRestoreWarnings,
-  whyOthersOff,
   yesFor,
 } from './setup-jobs.mjs'
 import { CliError, isQuestion } from './util.mjs'
@@ -396,7 +398,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     oldLabs(ctx, home)
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
-    reset(home, ctx.now())
+    // What jobs have reported is about the setup before.
+    saveSetupState(home, withNewId(reset(home, ctx.now())))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
     if (left !== null) hasLeft(home)
@@ -478,12 +481,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     jobsMs = (jobsMs ?? 0) + tookMs
     lines.jobTook(jobsMs)
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onJobEnded }
-  /** @type {string[]} */
-  const told = []
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onNote: text => say(text), onJobEnded }
   /** Tell the user at once, and again in this call's final message. */
   const say = text => {
-    told.push(text)
     ctx.err(`[kovo] ${text}`)
     emit = withNote(emit, text)
   }
@@ -536,6 +536,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   }
   goesOnAfterUser(ctx, home, state)
   state = chatIsBack(home, surface, state)
+  await settleJobs(local, home, state, deps)
   dropShownFailures(home, state, ctx.now())
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
@@ -598,7 +599,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
    */
   const holdLabs = async () => {
     const { said, failed: open } = await holdOldLabs(local, engineOf, home)
-    tellLabNews(local, said.map(message => ({ code: 'lab_stopped', message })))
+    tellLabNews(local, said)
     // The proof is from before that.
     if (said.length > 0) live = { ...live, lab: 'unproven' }
     if (open.length === 0) return null
@@ -618,6 +619,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     live = await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell)
   if (live.kind !== 'live') return notStarted('start', live)
   if (isPassed(state.steps.start)) over('start')
+  // Before anything looks at a lab: one that stands still answers nobody.
+  if (isPassed(state.steps.start)) (await endStandstill(local, engineOf, home)).forEach(say)
   const notHeld = isPassed(state.steps.start) ? await holdLabs() : null
   if (notHeld !== null) return notHeld
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {
@@ -634,16 +637,16 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // The proof is from before that.
     if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
   }
+  let areOthersBack = false
   /** The labs of other apps, once the one of this app has its memory: also those of a command that was cut off. */
   const bringOthersBack = async () => {
     const app = folderOfApp(state)
     await settleOtherLabs(local, home, deps, app)
     const { off } = await startStoppedLabs(local, home, deps, app, 'untried')
-    // The job that has just started Kovo says it, too.
-    const others = whyOthersOff(home, off, app).filter(reason => !told.some(text => text.includes(reason)))
+    const others = tellOff(local, home, othersOff(home, off, app))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
     tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
-    tellLabWarnings(await offWarnings())
+    areOthersBack = true
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   /**
@@ -692,7 +695,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     return { kind: 'live', warnings: [] }
   }
   const lab = live.lab === 'proven' ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) } : await bringLabBack()
-  if (isPassed(state.steps.start)) await bringOthersBack()
+  if (isPassed(state.steps.start)) {
+    await bringOthersBack()
+    tellLabWarnings(await offWarnings())
+  }
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(ctx, home, state, ctx.now()))
   if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)
@@ -785,7 +791,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
         if (outcome.kind === 'done') tell(await deps.wslNews(local))
         if (outcome.kind === 'restart_required') {
-          const bootId = await deps.bootId(ctx)
+          const { bootId } = job.result
           state = {
             ...applyOutcome(state, step, outcome, ctx.now(), jobsMs ?? callMs()),
             restart: withChat(ctx, surface, { ...state.restart, bootId, choice: 'pending' }),
@@ -798,13 +804,12 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, jobDeadline(), onStart)))
+        const started = await recover(await bringStackUp(local, home, state, deps, jobDeadline(), announce, onStart, tell))
         if (started.kind === 'installing') return atWork('runtime', started.poll)
         if (started.kind === 'reopened') state = started.state
         // Nothing to record for this step: the loop goes on with the first open one.
         if (started.kind === 'reopened' || started.kind === 'repaired') continue
         if (started.kind !== 'live') return notStarted(step, started)
-        tell(started.note)
         const open = await holdLabs()
         if (open !== null) return open
         tellLabWarnings(await offWarnings())
@@ -930,6 +935,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(ctx, home, state, ctx.now()))
     over('lab_boot')
     tellLabWarnings(after.warnings)
+    // This call started Kovo, and only now it is known which app is setup's.
+    if (!areOthersBack) await bringOthersBack()
   }
   if (revivedOnly) {
     // The engine may have changed since setup finished: a scan worker must still start.

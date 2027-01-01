@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { newRun } from '../src/domain.ts'
@@ -35,7 +36,8 @@ import {
   recordRunCompletedTelemetry,
 } from '../src/server/orchestration/telemetry/telemetry-hooks.ts'
 import { findings } from '../src/server/storage/schema.ts'
-import type { Store } from '../src/server/store.ts'
+import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -678,11 +680,19 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
   )
   // Legacy terminal aliases accepted by isTerminalRunStatus() report as cancelled.
   addRun({ id: 'run-5', phase: 'investigation', createdAt: now })
-  store.client.prepare("UPDATE runs SET status = 'cancelled' WHERE id = 'run-5'").run()
-  recordRunCompletedTelemetry(store, 'run-5', { env: ENV, fetchImpl })
+  // Only an older Kovo wrote them, so the row is in the file (here a copy) before a store opens it.
+  const copy = mkdtempSync(join(tmpdir(), 'kovo-telemetry-older-'))
+  t.after(() => rmSync(copy, { recursive: true, force: true }))
+  store.client.prepare('VACUUM INTO ?').run(join(copy, 'kovo.sqlite'))
+  const file = new DatabaseSync(join(copy, 'kovo.sqlite'))
+  file.exec("UPDATE runs SET status = 'cancelled' WHERE id = 'run-5'")
+  file.close()
+  const older = new Store(copy, { autoRecover: false })
+  t.after(() => older.close())
+  recordRunCompletedTelemetry(older, 'run-5', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[3]!.json.properties.outcome, 'cancelled')
-  assert.equal(getTelemetryState(store, { env: ENV }).completedRunsCount, 3)
+  assert.equal(getTelemetryState(older, { env: ENV }).completedRunsCount, 3)
   assert.equal(bucketDurationSec(30), '<1m')
   assert.equal(bucketDurationSec(3600), '30m+')
   assert.equal(bucketRepoCount(0), '0')
@@ -702,7 +712,6 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
 })
 
 test('run-completed hook SQL runs against the real Store schema', async () => {
-  const { Store } = await import('../src/server/store.ts')
   const dir = mkdtempSync(join(tmpdir(), 'kovo-telemetry-store-'))
   const store = new Store(dir)
   try {
@@ -723,7 +732,7 @@ test('run-completed hook SQL runs against the real Store schema', async () => {
         capabilityTier: 1,
       }),
     )
-    store.client.prepare("UPDATE runs SET status = 'stopped' WHERE id = ?").run(run.id)
+    placeRun(store, run.id, { status: 'stopped' })
     recordRunCompletedTelemetry(store, run.id, { env: ENV, fetchImpl })
     await settle()
     assert.equal(calls.length, 2, 'opt-in + run_completed')

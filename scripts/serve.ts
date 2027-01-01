@@ -6,6 +6,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
+import { isOk } from '../src/server/core/fx/result.ts'
 import type { AppRuntime } from '../src/server/app-runtime.ts'
 import { BrowserCaptureManager } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -528,6 +529,15 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (!res.headersSent) return reject(res, 413, 'Request body is too large.')
       return
     }
+    // "Saved", "deleted" or "stopped" is said only once a power cut cannot take it back.
+    if (!readOnly && storeHandle) {
+      try {
+        await storeHandle.forceToDisk()
+      } catch (err) {
+        console.error(`[kovo] ${method} ${path.pathname} is done, but the disk did not take it:`, err)
+        return reject(res, 500, 'The disk of the Kovo server did not confirm this change. Look at it again before you go on.')
+      }
+    }
     if (response.status >= 500 && isQaAnomaliesEnabled()) {
       recordQaAnomaly({
         kind: 'unexpected_ui_rpc_error',
@@ -717,7 +727,7 @@ async function main() {
   }
 
   initialize({ dataDir: directory, killSwitchFilePath })
-  await runtime.startupRecover().catch(() => undefined)
+  if (isOk(runtime.recoverStore())) await runtime.startupRecover() // `initialize` logs what either step says
 
   const sharedStore = store()
   const sharedKillSwitch = configureGlobalKillSwitch({
@@ -756,7 +766,10 @@ async function main() {
     forceTimer.unref?.()
     local.server.closeAllConnections?.()
     local.server.close(() => {
-      void runtime.dispose().finally(() => process.exit(exitCode))
+      void runtime
+        .dispose()
+        .then(report => report.errors.forEach(error => console.error(`[kovo] Shutdown: ${error}`)))
+        .finally(() => process.exit(exitCode))
     })
   }
   installHostUncaughtExceptionGuard({

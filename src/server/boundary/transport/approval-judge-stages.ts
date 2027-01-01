@@ -1,7 +1,6 @@
 import {
   evaluateLeaseCarrierEligibility,
   evaluateLeaseEligibility,
-  hasDestructiveActionToken,
   isPrefixApprovalPattern,
   matchesApprovedEndpointPattern,
 } from '../../approval-pattern.ts'
@@ -13,7 +12,7 @@ import type {
 } from '../../approval-pattern.ts'
 import { evaluateScopeRequest, isReadOnlyEgressRequest } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
-import { isPrivilegeOrCredentialPath } from '../../../domain.ts'
+import { isPrivilegeOrCredentialPath, routeNamesDestructiveAction } from '../../../domain.ts'
 import type { ApprovedEndpointPattern } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
@@ -531,7 +530,8 @@ function admitsLocalLabDisposableWrite(
     case 'high_risk_floor':
       return (
         disposableTarget.kind === 'disposable_run_created' ||
-        (facts.effectiveMethod.toUpperCase() === 'POST' && !hasDestructiveActionToken(pathAndQuery))
+        (facts.effectiveMethod.toUpperCase() === 'POST' &&
+          !routeNamesDestructiveAction(pathAndQuery))
       )
     default:
       return assertNever(code, 'LeaseEligibilityCode')

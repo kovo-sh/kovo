@@ -311,6 +311,7 @@ function storedRound(s: StoredShape): OobCausalHostRound {
     targetScope: OOB_DIRECT_TARGET,
     boundary: s.boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
+    binaryCustody: () => null,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0
@@ -432,6 +433,7 @@ function directRound(
     targetScope: OOB_DIRECT_TARGET,
     boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
+    binaryCustody: () => null,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0

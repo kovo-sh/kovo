@@ -55,7 +55,10 @@ export const STEP_UP_FACTOR_TWIN_GAP =
   'and, after afterRead, repeat beforeRead > probe > afterRead on a new kovo.jar() with the valid ' +
   "kovo.mint('stepUpFactor', { persona }) code in that field, sent nowhere else; a refused selector field (a team or " +
   'tenant id) is not a factor, and a refusal of any other request (malformed body, missing or ' +
-  'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor'
+  'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor. ' +
+  'A target that hands the code out (session_elevation only): the probe may send, in the field of the wrong code, the ' +
+  'code that the answer to an earlier kovo.users.anon request of this round issued; that request may send only the ' +
+  'account identifier, in the field where the wrongFactor request names the account, and no headers of its own'
 
 /** Body framing headers: they follow the body bytes, so a factor field may change them. */
 const isFramingHeader = (lowerName: string): boolean =>
@@ -369,6 +372,60 @@ export function stepUpFactorTwinOf(
       return hostCodesContrast(carrier, probe, attestation) ? carrier.twin : UNATTESTED
     default:
       return assertNever(attestation, 'factor attestation')
+  }
+}
+
+/** The body field where the probe sent a code of its own, and that code. */
+interface ReplacedFactor {
+  readonly twin: Extract<AttestedStepUpFactorTwin, { readonly kind: 'field' }>
+  readonly path: readonly string[]
+  readonly code: string
+}
+
+/** The headers a twin must repeat with their values (the body bytes set the framing ones). */
+const boundHeaders = (f: Fact): string =>
+  JSON.stringify([...headerNames(f)].sort().map(k => [k, headerValue(f, k)]))
+
+/**
+ * The factor field of a login probe that sends some other code there: `wrong`, `probe` and `valid` are one request but
+ * for the value of one body field, which held a wrong code of the host (refused), the probe's code, and the user's valid
+ * code (accepted). The two host codes show that the field is the factor gate, exactly as in {@link hostCodesContrast};
+ * a form token or a tenant selector in that field would not accept the user's own code. `null` = anything else.
+ */
+export function replacedFactorOf(
+  wrong: FactInput,
+  probe: FactInput,
+  { valid, codes }: Extract<FactorAttestation, { readonly kind: 'host_code_contrast' }>,
+): ReplacedFactor | null {
+  if (!hasRecordedRequestPlane(wrong) || !hasRecordedRequestPlane(probe)) return null
+  if (!hasRecordedRequestPlane(valid)) return null
+  const shapeOf = (f: Fact): string =>
+    JSON.stringify([
+      f.method.toUpperCase(),
+      f.pathAndQuery,
+      requestMediaTypeOf(f.requestHeaders),
+      boundHeaders(f),
+    ])
+  if (new Set([wrong, probe, valid].map(shapeOf)).size !== 1) return null
+  const [w, p, v] = [carrierLeaves(wrong), carrierLeaves(probe), carrierLeaves(valid)]
+  if (!w || !p || !v || w.size !== p.size || v.size !== p.size) return null
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+  const moved = [...p.keys()].filter(
+    k => !w.has(k) || !v.has(k) || !same(w.get(k), p.get(k)) || !same(v.get(k), p.get(k)),
+  )
+  const [at, ...others] = moved
+  if (at === undefined || others.length > 0) return null
+  const [carrier, ...segments] = at.split('/')
+  const bodyPointer = addedFieldPointer(at)
+  if (carrier !== 'b' || bodyPointer === null || !segments.every(s => s.startsWith('o:')))
+    return null
+  const code = p.get(at)
+  if (!isFactorValue(code)) return null
+  if (!codes.decoy.has(String(w.get(at))) || !codes.derived.has(String(v.get(at)))) return null
+  return {
+    twin: { kind: 'field', bodyPointer },
+    path: segments.map(s => s.slice('o:'.length).replaceAll('~1', '/').replaceAll('~0', '~')),
+    code: String(code).trim(),
   }
 }
 

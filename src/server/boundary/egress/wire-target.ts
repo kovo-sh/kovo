@@ -58,6 +58,7 @@ export function exactOriginProxyPolicy(
     allowLocalLab: true,
     allowLoopbackOrigin: o => o === origin,
     allowLocalLabOrigin: o => o === origin,
+    labTargetOrigin: o => o === origin,
     allowOrigin: o => o === origin || { allowed: false, reason: `proxy admits only ${origin}` },
     allowConnectPort: (p, host) => p === port && host === connectHost,
     admitForward,

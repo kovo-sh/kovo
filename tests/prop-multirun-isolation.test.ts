@@ -25,6 +25,7 @@ import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -107,7 +108,7 @@ function createLocalLabRun(
     consent: true,
     ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return store.run(runId)
 }
 
@@ -1122,11 +1123,13 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   // Concurrent deletion task deletes runA right in the middle of runB's live write stream
   const deleteTask = (async () => {
     await new Promise<void>(resolve => setTimeout(resolve, 15))
+    // A run at work is stopped before it is deleted, in the same turn of the event loop.
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     deleteResult = store.deleteRun(runA.id)
     deleteTriggered = true
     // Second idempotent delete must also succeed cleanly without disturbing runB
     const secondDelete = store.deleteRun(runA.id)
-    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id })
+    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id, leftOnDisk: [] })
   })()
 
   await Promise.all([writerTask, deleteTask])
@@ -1135,7 +1138,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   await new Promise<void>(resolve => setImmediate(resolve))
 
   assert.equal(deleteTriggered, true)
-  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id })
+  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id, leftOnDisk: [] })
   assert.equal(unhandled.length, 0, `expected zero unhandled rejections, got: ${unhandled.map(String).join('; ')}`)
 
   // Verify runA is completely purged from SQLite and disk

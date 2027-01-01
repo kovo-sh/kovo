@@ -111,7 +111,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "plus one outcome: 'rejected' raw fact line per kernel-settled unconfirmed prove",
     schema:
       "{outcome: 'confirmed', seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', " +
-      "severity, cvssScore, primitive, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
+      "severity, cvssScore, primitive, mutation, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
       "operationKey, targetPath, scope: {kind: 'operation'} | {kind: 'actor', persona} | " +
       "{kind: 'claim', persona, attestedOwners} | {kind: 'no_round'}} " +
       '(actor: only that persona was judged; claim: only that persona, owner and oracle; no_round: no kernel round ran)',
@@ -126,7 +126,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the same writer, one capsule per confirmed row: an agentic row carries the host-persisted proof script ' +
       '(reuse it as a template; re-prove, never cite it as evidence); a floor row has proof: null',
     schema:
-      '{seq, receiptId, workerId, oracle, operationKey, confirmedBy, severity, cvssScore, primitive, proof: ' +
+      '{seq, receiptId, workerId, oracle, operationKey, confirmedBy, severity, cvssScore, primitive, mutation, proof: ' +
       "null | {source: 'host_artifact'|'worker_script', scriptSource, scriptSha256?, mode?, targetPath?, args?}}",
     oneLiner: `jq -r '.proof.scriptSource // empty' ${S(RECEIPT_CAPSULES_SUBDIR)}/<receiptId>.json`,
   },
@@ -179,8 +179,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute, ' +
-      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (graphqlErrors: a 2xx GraphQL answer held errors; " +
+      'redirectLocationTemplate, redirectTarget, attestedOwners, fork, opId, surfacePath, wireRoute, ' +
+      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (attestedOwners: the personas whose planted data " +
+      'the answer showed its sender; graphqlErrors: a 2xx GraphQL answer held errors; ' +
       'refused: none of the fields asked for, so not served; wireRoute: the path as sent, ids ' +
       "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
       "dispatch, queryKeys, carriesValue, effect: 'sign_in_bounce'|'session_cookie_issued'|'none'} | " +
@@ -223,7 +224,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], unsent_source_reads: [{op, origin}], ' +
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}]}], unsent_source_reads: [{op, origin}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], ' +
@@ -244,6 +245,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
+      "siblingReadOwners: who a read on the same path served whose object, by the owner's canary in the body, whatever was " +
+      'proved on that read; it does not say the write reaches that object; siblingWrites in kovo-board open: on a row with ' +
+      'servedOwners, each open write on its path and the statuses it drew; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +

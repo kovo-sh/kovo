@@ -16,8 +16,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { newProject, newRun } from '../src/domain.ts'
+import { newProject, newRun, type RunStatus } from '../src/domain.ts'
 import { sealedBodyCompleteText } from '../src/server/core/http/sealed-stored-body.ts'
 import type { InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
@@ -31,6 +32,7 @@ import {
 } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://retention.example.test'
 const HOUR_MS = 60 * 60_000
@@ -202,7 +204,7 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
 
   const st = runtime.store
   const { runId, run, worker } = setupApprovedRun(st, 'Default Runtime Retention')
-  st.updateRun(runId, { status: 'complete' })
+  placeRun(st, runId, { status: 'complete' })
 
   const now = Date.now()
   const oldEx = recordEx(st, runId, worker.id, run.scopeRevision, '/api/old-transcript', '{"keep":"by-default"}')
@@ -416,7 +418,7 @@ test('R3-H-16: exportRunReceiptBundle is byte-for-byte unchanged after full main
   )
 
   // Mark run terminal and backdate ALL seeded exchanges & evidence past the 14-day TTL!
-  store.updateRun(runId, { status: 'complete' })
+  placeRun(store, runId, { status: 'complete' })
   store.flushNow()
   store.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE run_id = ?').run(agedTs, runId)
   store.client.prepare(
@@ -511,6 +513,13 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
   }
 
   const dir = makeTempDir(t, 'kovo-r3-nonterminal-')
+  // `queued` is a word of an older Kovo. No run comes into it any more, so that row is in the file before the store opens.
+  const older = new Store(dir)
+  const queued = setupApprovedRun(older, 'NonTerm queued')
+  older.close()
+  const file = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  file.prepare("UPDATE runs SET status = 'queued' WHERE id = ?").run(queued.runId)
+  file.close()
   const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
@@ -534,7 +543,7 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
   const now = Date.now()
   const agedTs = now - 30 * DAY_MS
 
-  const nonTerminalCases: Array<{ label: string; dbStatus: string; inMemoryActive?: boolean }> = [
+  const nonTerminalCases: Array<{ label: string; dbStatus: RunStatus | 'queued'; inMemoryActive?: boolean }> = [
     { label: 'running', dbStatus: 'running' },
     { label: 'waiting', dbStatus: 'waiting' },
     { label: 'paused', dbStatus: 'paused' },
@@ -552,11 +561,12 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
   const seededTerminal: Array<{ label: string; runId: string; exId: string; artId: string }> = []
 
   for (const c of nonTerminalCases) {
-    const setup = setupApprovedRun(store, `NonTerm ${c.label}`)
+    const setup = c.dbStatus === 'queued' ? queued : setupApprovedRun(store, `NonTerm ${c.label}`)
     const ex = recordEx(store, setup.runId, setup.worker.id, setup.run.scopeRevision, `/api/nt/${c.label}`, `{"nt":"${c.label}"}`)
     const art = store.addArtifact(setup.run, setup.worker, 'observation', `NT art ${c.label}`, `nt-content-${c.label}`)
     store.flushNow()
-    store.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(c.dbStatus, setup.runId)
+    if (c.dbStatus !== 'queued') placeRun(store, setup.runId, { status: c.dbStatus })
+    assert.equal(store.run(setup.runId).status, c.dbStatus)
     store.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE id = ?').run(agedTs, ex.id)
     store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(agedTs, art.id)
 
@@ -577,7 +587,7 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
     const ex = recordEx(store, setup.runId, setup.worker.id, setup.run.scopeRevision, `/api/term/${c.label}`, `{"term":"${c.label}"}`)
     const art = store.addArtifact(setup.run, setup.worker, 'observation', `Term art ${c.label}`, `term-content-${c.label}`)
     store.flushNow()
-    store.updateRun(setup.runId, { status: c.dbStatus })
+    placeRun(store, setup.runId, { status: c.dbStatus })
     store.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE id = ?').run(agedTs, ex.id)
     store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(agedTs, art.id)
     seededTerminal.push({ label: c.label, runId: setup.runId, exId: ex.id, artId: art.id })

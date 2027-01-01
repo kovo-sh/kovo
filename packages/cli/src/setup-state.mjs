@@ -1,6 +1,7 @@
 // `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
 // Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
 // `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { validChat } from './agent-chat.mjs'
@@ -69,7 +70,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
- *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace,
+ *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, setupId?:string,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -82,7 +83,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
- *   `namedApp` is the app an option named, until the app step has run
+ *   `namedApp` is the app an option named, until the app step has run;
+ *   `setupId` names this setup together with the server it has ({@link withNewId}); absent for the first one
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -243,6 +245,7 @@ export function validateSetupState(value) {
   if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
   if (value.modelProvider !== undefined && !isPlace(value.modelProvider)) return 'invalid modelProvider'
+  if (value.setupId !== undefined && !isStr(value.setupId)) return 'invalid setupId'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -367,6 +370,32 @@ export function loadSetupState(kovoHome, nowMs) {
     throw new CliError(`${path} is invalid (${invalid}).`, { hint: 'kovo setup --reset --json' })
   return parsed
 }
+
+/**
+ * From here on what a job or a sign-in has reported is about another setup, or about another server (`reports.mjs`): the user begins anew,
+ * or Kovo leaves its sandbox or has lost it. @param {SetupState} state @returns {SetupState}
+ */
+export const withNewId = state => ({ ...state, setupId: randomUUID() })
+
+/**
+ * For a report that is written now: what it is about. Empty for the first setup; null when the state cannot be read, so that nobody knows.
+ * @param {string} home @returns {{ setupId?: string } | null}
+ */
+export function aboutNow(home) {
+  try {
+    const { setupId } = loadSetupState(home, 0)
+    return setupId === undefined ? {} : { setupId }
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
+ * Is this report about another setup, or server, than `now`? Not while nobody knows which one is here.
+ * @param {{ setupId?: string }} report @param {{ setupId?: string } | null} now
+ */
+export const isOfOther = (report, now) => now !== null && report.setupId !== now.setupId
 
 /** Durable owner-only write (tmp file mode 600, fsync, rename, directory fsync): a crash never loses progress. */
 export function saveSetupState(kovoHome, state) {

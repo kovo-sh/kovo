@@ -24,11 +24,10 @@ export interface FactBoundBoard {
 
 export function factBoundBoard(
   opts: {
-    readonly onTruncated?: (omittedBytes: number) => void
     readonly secrets?: readonly NamedSecret[]
   } = {},
 ): FactBoundBoard {
-  const board = new SwarmBoard(opts.onTruncated ?? (() => undefined))
+  const board = new SwarmBoard()
   const mirrored: SwarmSharedFact[] = []
   const counters = new Map<string, number>()
   board.bindFactPlane({

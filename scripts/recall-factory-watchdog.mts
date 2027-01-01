@@ -11,7 +11,8 @@
  *     `<state>/recall-flywheel-state.json` `lastCanary10.decoyFp`             -> LIVE_FP_DETECTED when either is >= 1
  *   - `<gate>/main-red.lock` (the one red-main lock, read via main-red-lock-ownership.mts) -> RED_LOCK_STALE once the
  *     lock (same lockId token) has been active longer than `--red-lock-max-age-sec`
- *   - `<state>/fleet-saturation-ticks.json` (fleet-saturation-check.mts streak) -> FLEET_STALLED when violatingTicks >= 2
+ *   - `<state>/fleet-saturation-ticks.json` (lib/fleet-standstill.mts, written by fleet-saturation-check.mts) -> FLEET_STALLED
+ *     on a standstill of the ticket worker or violatingTicks >= 2, FLEET_CHECK_FAILED after two failed checks in a row
  *   - `<runs>/recall-factory-12h-state.json` `{ startedAt, morningReportWritten? }` -> MORNING_BRIEF_DUE once
  *     `now >= startedAt + 12h` and `morningReportWritten !== true`
  * `<state>` is `resolveKovoStateDir()` and `<gate>` `resolveKovoStatePath('gate')`; `--state-dir` points both there.
@@ -28,6 +29,8 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from '../src/server/core/scratch/shared-plane-files.ts'
+import { decodeTicks, FAILED_CHECKS, formatFailures, TICKS_FILE } from './lib/fleet-standstill.mts'
+import type { SaturationTicks } from './lib/fleet-standstill.mts'
 import { resolveKovoStateDir, resolveKovoStatePath, suiteStateEnv } from './lib/kovo-state-dir.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { assertNever } from './lib/merge-infra-verdict.mts'
@@ -36,9 +39,6 @@ import { ORG_BENCH_SCOREBOARD, readOrgBenchRecall } from './lib/north-star-recal
 const KERNEL_FP_FUZZ = 'kernel-fp-fuzz-latest.json'
 const FLYWHEEL_STATE = 'recall-flywheel-state.json'
 const RED_LOCK = 'main-red.lock'
-/** fleet-saturation-check.mts TICKS_FILE / TICKS_SCHEMA (the producer runs main() on import, so it cannot be imported). */
-const FLEET_TICKS = 'fleet-saturation-ticks.json'
-const FLEET_TICKS_SCHEMA = 'kovo.fleet-saturation-ticks/v1'
 /** fleet-saturation-check.mts VIOLATION_TICKS: a streak is reported once it spans more than one tick. */
 const FLEET_STALL_TICKS = 2
 const FACTORY_STATE = 'recall-factory-12h-state.json'
@@ -74,7 +74,7 @@ export interface WatchdogSnapshot {
   /** `decoyFp: null` = the flywheel state has no measured Canary-10 decoy count yet. */
   readonly flywheel: WatchdogInput<{ readonly decoyFp: number | null }>
   readonly redLock: WatchdogInput<{ readonly token: string; readonly activeSinceMs: number }>
-  readonly fleet: WatchdogInput<{ readonly violatingTicks: number; readonly since: string | null }>
+  readonly fleet: WatchdogInput<SaturationTicks>
   readonly morningBrief: WatchdogInput<{
     readonly startedAtMs: number
     readonly morningReportWritten: boolean
@@ -86,6 +86,7 @@ export type WatchdogAlertCode =
   | 'LIVE_FP_DETECTED'
   | 'RED_LOCK_STALE'
   | 'FLEET_STALLED'
+  | 'FLEET_CHECK_FAILED'
   | 'MORNING_BRIEF_DUE'
   | 'WATCHDOG_INPUT_UNREADABLE'
 
@@ -176,12 +177,22 @@ export function evaluateWatchdogState(
   }
 
   const fleet = okValue(snapshot.fleet, alerts)
-  if (fleet && fleet.violatingTicks >= FLEET_STALL_TICKS)
+  if (fleet && (fleet.standstill || fleet.violatingTicks >= FLEET_STALL_TICKS))
     alerts.push({
       code: 'FLEET_STALLED',
       key: 'FLEET_STALLED',
-      fingerprint: `since=${fleet.since ?? 'unknown'}`,
-      summary: `fleet idle beside open backlog for ${fleet.violatingTicks} saturation ticks (since ${fleet.since ?? 'unknown'}).`,
+      // One identity however it is seen: a changed reason or a second symptom is no new standstill.
+      fingerprint: 'stalled',
+      summary:
+        fleet.standstill?.text ??
+        `fleet idle beside open backlog for ${fleet.violatingTicks} saturation ticks (since ${fleet.since ?? 'unknown'}).`,
+    })
+  if (fleet?.failures && fleet.failures.count >= FAILED_CHECKS)
+    alerts.push({
+      code: 'FLEET_CHECK_FAILED',
+      key: 'FLEET_CHECK_FAILED',
+      fingerprint: `since=${fleet.failures.since}`,
+      summary: formatFailures(fleet.failures),
     })
 
   const brief = okValue(snapshot.morningBrief, alerts)
@@ -324,14 +335,6 @@ const readFlywheel = (path: string) =>
     const fp = o.lastCanary10.decoyFp
     if (fp === undefined) return { decoyFp: null }
     return isCount(fp) ? { decoyFp: fp } : '`lastCanary10.decoyFp` must be a count'
-  })
-
-const readFleetTicks = (path: string) =>
-  readJsonInput(path, o => {
-    if (o.schema !== FLEET_TICKS_SCHEMA) return `schema is not ${FLEET_TICKS_SCHEMA}`
-    if (!isCount(o.violatingTicks)) return '`violatingTicks` must be a count'
-    if (o.since !== null && typeof o.since !== 'string') return '`since` must be a string or null'
-    return { violatingTicks: o.violatingTicks, since: o.since }
   })
 
 const readMorningBrief = (path: string) =>
@@ -524,7 +527,7 @@ export async function main(
     scoreboard: await readScoreboard(join(cli.runsDir, ORG_BENCH_SCOREBOARD)),
     flywheel: readFlywheel(join(cli.stateDir, FLYWHEEL_STATE)),
     redLock: red.input,
-    fleet: readFleetTicks(join(cli.stateDir, FLEET_TICKS)),
+    fleet: readJsonInput(join(cli.stateDir, TICKS_FILE), decodeTicks),
     morningBrief: readMorningBrief(join(cli.runsDir, FACTORY_STATE)),
   }
   const { healthy, alerts } = evaluateWatchdogState(snapshot, {

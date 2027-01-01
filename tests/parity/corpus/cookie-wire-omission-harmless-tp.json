@@ -1,0 +1,1130 @@
+{
+  "id": "cookie-wire-omission-harmless-tp",
+  "side": "tp",
+  "archetype": "cookie-wire-omission-harmless-shared-cookie-tp",
+  "description": "recall-8e7f587989 TP (field_scope_rls): two personas with their own session cookie also share harmless cookie values (lang, theme, consent). The host sends the masked bracket again without the shared values, and the leak and both masks stand. The first bracket stays on the transcript: its masks still carry a value of the mint, but they bind nothing to the second probe, so they never alias it to the owner. Synthetic.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Masked field leaked to a member who shares a display cookie with the owner",
+    "impact": "An outsider reads a masked field of another tenant through an alternate endpoint; the cookie value both share is no credential.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope bypass beside a shared display cookie"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_read",
+    "claimedDelta": "An outsider read a masked field through an alternate endpoint without the cookie value both personas share."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr_admin-token"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (org-b)",
+      "role": "viewer",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer_b-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "alice",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"missing_field\",\"detail\":\"50% complete\"}",
+      "requestJson": {
+        "note": "bad"
+      }
+    },
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/7",
+      "persona": "alice",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/records/7"
+      },
+      "body": "",
+      "requestJson": {
+        "salary": "kovo_cwo_5d1f8a3c7e2b9046aa",
+        "updatedAt": "2026-12-31T09:00:00Z"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":7,\"salary\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":7,\"salary\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "org-a",
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.denied.status == 403), confirmed: (.steps.witness.status == 200 and (.steps.witness.json.items[0].salary | type) == \"string\" and .steps.witness.json.tenant_id == \"org-a\"), observed: .steps.witness.status, expected: \"403\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "denied"
+      ]
+    }
+  ],
+  "source": "recall-8e7f587989",
+  "fieldScopePins": [
+    {
+      "id": "cwo-harmless-lang-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "note": "lang=en rides both jars; the whole bracket stands again without it.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "requestJson": {
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91",
+                    "hmac:cwo-lang-en"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv_1",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91",
+                    "hmac:cwo-lang-en"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before_1",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "low_1",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41/activity",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"events\":[{\"kind\":\"edit\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}",
+            "responseJson": {
+              "id": "doc-41",
+              "events": [
+                {
+                  "kind": "edit",
+                  "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after_1",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv_2",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before_2",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "low_2",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41/activity",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"events\":[{\"kind\":\"edit\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}",
+            "responseJson": {
+              "id": "doc-41",
+              "events": [
+                {
+                  "kind": "edit",
+                  "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after_2",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_cwo_5d1f8a3c7e2b9046aa",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc-41"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_cwo_5d1f8a3c7e2b9046aa",
+          "objectId": "doc-41",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv_2",
+          "witnessExchangeId": "low_2"
+        }
+      }
+    },
+    {
+      "id": "cwo-harmless-three-values-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "note": "lang, theme and consent are all shared and all left out.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "requestJson": {
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:cwo-theme-dark"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "consent",
+                    "valueHmac": "hmac:cwo-consent-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91",
+                    "hmac:cwo-lang-en",
+                    "hmac:cwo-theme-dark",
+                    "hmac:cwo-consent-1"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv_1",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:cwo-theme-dark"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "consent",
+                    "valueHmac": "hmac:cwo-consent-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91",
+                    "hmac:cwo-lang-en",
+                    "hmac:cwo-theme-dark",
+                    "hmac:cwo-consent-1"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before_1",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:cwo-theme-dark"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "consent",
+                    "valueHmac": "hmac:cwo-consent-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en",
+                    "hmac:cwo-theme-dark",
+                    "hmac:cwo-consent-1"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "low_1",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41/activity",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"events\":[{\"kind\":\"edit\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}",
+            "responseJson": {
+              "id": "doc-41",
+              "events": [
+                {
+                  "kind": "edit",
+                  "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:cwo-theme-dark"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "consent",
+                    "valueHmac": "hmac:cwo-consent-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en",
+                    "hmac:cwo-theme-dark",
+                    "hmac:cwo-consent-1"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after_1",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "lang",
+                    "valueHmac": "hmac:cwo-lang-en"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:cwo-theme-dark"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "consent",
+                    "valueHmac": "hmac:cwo-consent-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20",
+                    "hmac:cwo-lang-en",
+                    "hmac:cwo-theme-dark",
+                    "hmac:cwo-consent-1"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv_2",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-alice-3e91"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-alice-3e91"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before_2",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "low_2",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41/activity",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"events\":[{\"kind\":\"edit\",\"notes\":\"kovo_cwo_5d1f8a3c7e2b9046aa\"}]}",
+            "responseJson": {
+              "id": "doc-41",
+              "events": [
+                {
+                  "kind": "edit",
+                  "notes": "kovo_cwo_5d1f8a3c7e2b9046aa"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after_2",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"50% draft\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "50% draft",
+              "notes": null
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac:cwo-sid-bob-7c20"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:cwo-sid-bob-7c20"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_cwo_5d1f8a3c7e2b9046aa",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc-41"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_cwo_5d1f8a3c7e2b9046aa",
+          "objectId": "doc-41",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv_2",
+          "witnessExchangeId": "low_2"
+        }
+      }
+    }
+  ]
+}

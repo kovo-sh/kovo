@@ -55,6 +55,7 @@ import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -65,7 +66,7 @@ const nothingFound = (runId: string): Option7RunResult => ({
   ...{ raceBurstsExecuted: 0, autoCompiledDrafts: 0, confirmedFindings: [], policyDenials: 0 },
   ...{ toolCounts: initialToolCounts(), authXRaySummary: null },
   ...{ circuitBreakerSnapshot: runProviderCircuitSnapshot(runId), turnsExecuted: 0 },
-  ...{ usdBudgetReached: false, notes: [] },
+  ...{ stopReason: 'finished', notes: [] },
   swarm: {
     ...{ runId, turnsUsed: 0, durableTranscriptTurns: 0, transcriptInvariantOk: true },
     ...{ originsVisited: [], originsQuarantined: [], originsUncovered: [], peakConcurrency: 0 },
@@ -88,7 +89,7 @@ async function driveLiveRun(
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (bindLab) await bindLab(runId)
   const graph = composeRun(
     {

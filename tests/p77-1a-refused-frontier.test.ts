@@ -39,7 +39,7 @@ function surface() {
         const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
         const op = name.replace(` @${A}`, '')
         return [
-          { op, coverage: item.row.personaCoverage, siblings: item.sibling2xxPersonas, facts },
+          { op, coverage: item.row.personaCoverage, siblings: item.row.sibling2xxPersonas, facts },
         ]
       }),
   }

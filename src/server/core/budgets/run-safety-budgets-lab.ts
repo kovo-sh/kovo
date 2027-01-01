@@ -36,7 +36,8 @@ export const MAX_LAB_CONTAINER_NANO_CPUS = 4_000_000_000
  * Memory and swap together of the gate's own container, and the size of its Node heap: past it the engine ends the gate alone, and
  * the computer does not slow down. Signed off by the product lead on 2026-12-31. The most measured was 276 MiB, about the same for
  * databases of 0.07 to 139 MB. What reaches it is one very large value, or a read of very many rows. A value is held about twice
- * while rows are counted: 208 MiB in one value still fit, 224 did not. No row is held while a copy is read.
+ * while rows are counted: 200 MiB in one value still fit, 216 did not. No row is held while a copy is read.
+ * About 31 MiB of it are the program that sees how the gate ends (`lab-copy-gate/watch.ts`).
  * `packages/cli/assets/docker-compose-copies.yml` sets it; a test
  * keeps the two equal.
  */

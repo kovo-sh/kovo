@@ -76,6 +76,7 @@ export function isSameArtifact(a: RunArtifact, b: RunArtifact): boolean {
     case 'paused_container':
       return b.kind === a.kind && a.containerId === b.containerId
     case 'proxy_dir':
+    case 'left_dir':
       return b.kind === a.kind && a.path === b.path
     case 'vm_template':
       return b.kind === a.kind && a.templateDir === b.templateDir
@@ -112,6 +113,7 @@ export function ledgerClaim(artifact: RunArtifact, ownerPidNs: string | null): L
     case 'volume':
     case 'fork_network':
     case 'proxy_dir':
+    case 'left_dir':
     case 'image':
       return artifact
     case 'paused_container':
@@ -142,6 +144,7 @@ export function stateNames(state: SupervisedTargetState, artifact: RunArtifact):
       return state.proxyDir === artifact.path
     case 'image':
       return state.builtImages.includes(artifact.name)
+    case 'left_dir':
     case 'paused_container':
     case 'vm_template':
     case 'vm_clone':
@@ -162,6 +165,8 @@ export function withArtifact(resources: LabRunResources, artifact: LedgerClaim):
       return { ...resources, forkNetworks: adding(resources.forkNetworks ?? [], artifact.name) }
     case 'proxy_dir':
       return { ...resources, proxyDir: artifact.path }
+    case 'left_dir':
+      return { ...resources, leftDirs: adding(resources.leftDirs ?? [], artifact.path) }
     case 'image':
       return { ...resources, images: adding(resources.images ?? [], artifact.name) }
     case 'paused_container': {
@@ -201,6 +206,8 @@ export function withoutArtifact(
       return { ...resources, forkNetworks: without(forkNetworks, artifact.name) }
     case 'proxy_dir':
       return proxyDir === artifact.path ? { ...rest, forkNetworks } : resources
+    case 'left_dir':
+      return { ...resources, leftDirs: without(resources.leftDirs ?? [], artifact.path) }
     case 'image':
       return { ...resources, images: without(resources.images ?? [], artifact.name) }
     case 'paused_container':
@@ -239,7 +246,8 @@ export function resourcesEmpty(record: LabRunResources): boolean {
     (record.vmTemplates ?? []).length === 0 &&
     (record.vmClones ?? []).length === 0 &&
     !record.sanitizedRepoDir &&
-    !record.proxyDir
+    !record.proxyDir &&
+    (record.leftDirs ?? []).length === 0
   )
 }
 

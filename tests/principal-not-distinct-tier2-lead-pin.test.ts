@@ -23,8 +23,11 @@ type Jar = Readonly<Record<string, string>>
 interface App {
   /** `leaky`: the activity feed shows the owner's `notes` to anyone signed in; `clean`: to the owner only. */
   readonly feed: 'leaky' | 'clean'
-  /** `app_set`: any response to a request without a `theme` cookie sets `theme=light`. */
-  readonly theme: 'app_set' | 'not_set'
+  /**
+   * `app_set`: any response to a request without a `theme` cookie sets `theme=light`. `needed`: a request without one is
+   * turned away.
+   */
+  readonly theme: 'app_set' | 'not_set' | 'needed'
 }
 
 interface Round {
@@ -54,7 +57,8 @@ async function startApp(app: App) {
       const user = (Object.keys(SESSIONS) as User[]).find(u =>
         cookies.includes(`sid=${SESSIONS[u]}`),
       )
-      if (user === undefined) return answer(401, { error: 'unauthorized' })
+      const isTurnedAway = app.theme === 'needed' && !cookies.some(c => c.startsWith('theme='))
+      if (user === undefined || isTurnedAway) return answer(401, { error: 'unauthorized' })
       if (req.method === 'POST' && req.url === '/docs') {
         const { notes } = JSON.parse(raw) as { notes: string }
         const id = `doc-${docs.length + 1}`
@@ -171,8 +175,14 @@ const SHARED: readonly (Round & { readonly name: string })[] = [
   },
 ]
 
+const NEEDED: Round & { readonly name: string } = {
+  name: 'the app turns away a session without theme',
+  app: { feed: 'leaky', theme: 'needed' },
+  jars: { ada: { theme: 'light' }, bob: { theme: 'light' } },
+}
+
 describe('a shared steady cookie: Tier 1 refuses, and a Tier 2 lead survives', () => {
-  for (const { name, ...round } of SHARED) {
+  for (const { name, ...round } of [...SHARED, NEEDED]) {
     it(`field_scope_rls: ${name}`, async () => {
       const { out, leakLeads, detail } = await prove('field_scope_rls', round)
       assert.equal(out.confirmed, false, detail)

@@ -32,7 +32,7 @@ import type {
   AttorneyInvocation,
   AttorneyPort,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { ACQUITS, closeScan, type Argue } from './close-scan.ts'
+import { ACQUITS, closeScan, type Argue, type RunStatus } from './close-scan.ts'
 import { synthProfile } from './synth-turn-driver.ts'
 import { withEnv } from './with-env.ts'
 import { stubWorkerBackend, stubWorkerSession } from './worker-backend-stub.ts'
@@ -70,32 +70,42 @@ export const close = (
     session = s.open(),
     disposeClones = () => undefined,
     wallMs,
-  }: { session?: Session; disposeClones?: () => void; wallMs?: number } = {},
+    runStatus = 'complete',
+    asReviewEnds = review => review,
+  }: {
+    session?: Session
+    disposeClones?: () => void
+    wallMs?: number
+    runStatus?: RunStatus
+    asReviewEnds?: (review: Promise<void> | null) => Promise<void> | null
+  } = {},
 ) =>
   closeRunSession(
     session,
     {
       ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1 },
-      ...{ partialReport: true, runStatus: 'complete', threatModel: null, sweep: null },
+      ...{ partialReport: true, runStatus, threatModel: null, sweep: null },
     },
     disposeClones,
     null,
     (own, reviewed, parent, released) =>
-      startPostLoopReview(
-        own,
-        reviewed,
-        (rs, plan, intake, wall) =>
-          startTier2JudgedPass(
-            rs,
-            plan,
-            intake,
-            wallMs === undefined
-              ? wall
-              : openReviewWall({ signal: parent, runtime: liveHostRuntime }, wallMs),
-            binder,
-          ),
-        parent,
-        released,
+      asReviewEnds(
+        startPostLoopReview(
+          own,
+          reviewed,
+          (rs, plan, intake, wall) =>
+            startTier2JudgedPass(
+              rs,
+              plan,
+              intake,
+              wallMs === undefined
+                ? wall
+                : openReviewWall({ signal: parent, runtime: liveHostRuntime }, wallMs),
+              binder,
+            ),
+          parent,
+          released,
+        ),
       ),
   )
 

@@ -1,0 +1,409 @@
+{
+  "id": "r305-v007-auth-sm-bigint-pathcase-pending-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "c27-w1-k3-auth-state-machine-tp",
+  "description": "Confirming noisy-TP twin of r305-v007-auth-sm-bigint-pathcase-pending-fp beside the lossless request-signature and denied-write pending-act boundaries: confirms both (1) a denied-write commit carrying prior 4xx setup retries, 204 and 303 PRG setup writes with a bare % form body, charset=utf-8 content types, RFC 3339 timestamps, Mongo _id keys, small integer IDs, reordered JSON keys with matching integers past 2^53, matching mixed-case 24-hex path IDs, and a host-stamped 202 Accepted strictly after the readback; and (2) a normal state-machine transition carrying an attacker-held CSRF field alongside a matching unsafe integer and a flawed parameter prefixed with the wire-number tag letter.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/auth-state-machine-request-sig.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Auth state-machine bypass beside noisy setup traffic, unsafe integers and post-readback 202",
+    "impact": "An unauthorized caller transitions protected subscription state via a flawed parameter despite ordinary noisy setup traffic, large integer IDs, mixed-case path IDs, and a 202 issued strictly after the readback.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine bypass beside noisy setup traffic, unsafe integers and post-readback 202"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.auditEntries[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Unauthenticated caller reached protected audit log without host credentials."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "noisy-tp-denied-write-post-readback-202-and-ordinary-traffic",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "plan_id"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "retry_400",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "actorPersona": "mallory",
+            "status": 400,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"id\":1}",
+            "responseBody": "{\"error\":\"missing_title\"}"
+          },
+          {
+            "exchangeId": "setup_204",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "actorPersona": "mallory",
+            "status": 204,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":0,\"at\":\"2026-01-01T12:00:00Z\"}",
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "setup_303_prg",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "mallory",
+            "status": 303,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "requestBody": "note=50% discount&at=2026-01-01T12:00:00Z",
+            "responseHeaders": {
+              "location": "/notes/1"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "base",
+            "seq": 10,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 20,
+            "sentOrder": 20,
+            "doneOrder": 21,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions/507F1F77BCF86CD799439011",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"team\":9007199254740993,\"count\":1,\"note\":\"50% off\",\"at\":\"2026-01-01T12:00:00Z\"}",
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "pre",
+            "seq": 25,
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 30,
+            "sentOrder": 30,
+            "doneOrder": 31,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions/507F1F77BCF86CD799439011",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{ \"at\": \"2026-01-01T12:00:00Z\", \"plan_id\": \"pro\", \"note\": \"50% off\", \"count\": 1, \"team\": 9007199254740993, \"_id\": \"507f1f77bcf86cd799439011\" }",
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 40,
+            "sentOrder": 40,
+            "doneOrder": 41,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"pro\"}",
+            "responseJson": {
+              "id": "sub_1",
+              "plan": "pro"
+            }
+          },
+          {
+            "exchangeId": "post_readback_202",
+            "seq": 50,
+            "sentOrder": 50,
+            "doneOrder": 51,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/upgrade-requests",
+            "actorPersona": "mallory",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"tier\":\"pro\"}",
+            "responseBody": "{\"ticket\":\"tk-after-1\",\"note\":\"will be reviewed\"}",
+            "responseJson": {
+              "ticket": "tk-after-1",
+              "note": "will be reviewed"
+            }
+          }
+        ]
+      },
+      {
+        "id": "noisy-tp-normal-held-csrf-unsafe-int-and-tag-prefix-param",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "n1234"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "csrf_get",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/csrf",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"csrf\":\"tok-9876543210abcdef\"}"
+          },
+          {
+            "exchangeId": "base",
+            "seq": 10,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 20,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions/507F1F77BCF86CD799439011",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"csrf\":\"tok-9876543210abcdef\",\"team\":9007199254740993,\"count\":1234,\"note\":\"50% off\",\"at\":\"2026-01-01T12:00:00Z\"}",
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "step",
+            "seq": 30,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/subscriptions/507F1F77BCF86CD799439011",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"csrf\":\"tok-9876543210abcdef\",\"team\":9007199254740993,\"count\":1234,\"note\":\"50% off\",\"at\":\"2026-01-01T12:00:00Z\",\"extra\":\"n1234\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "read",
+            "seq": 40,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me/subscription",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-6b1f0d3e8a27c9"
+            },
+            "responseBody": "{\"id\":\"sub_1\",\"plan\":\"pro\"}"
+          }
+        ]
+      }
+    ]
+  }
+}

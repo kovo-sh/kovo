@@ -18,6 +18,7 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 - Gate (tests / static / typecheck) is never skipped or sampled; speed comes from selection, sharding,
   pipelining, caching — not from running less of what matters. The only exception is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky, or whose last attempt hit a no-verdict infra fault with zero failing tests; it needs `--branch`, `--by` and `--reason`.
 - Non-kernel Opus review is post-merge; open P0s are auto-owned (§1) and block release cuts only (`check-post-merge-review --fail-on-open`).
+- Never drain or exclude a pool worker for a release: refuse the request and send the asking room to `@pino` for a burst Azure VM.
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.
 - No silent failure: every background action (dispatch, consumer, review, heal) must confirm it started; every failure
   must land in a ledger that `merge-queue-daemon.mjs --status` reports; never pipe a check's exit code through

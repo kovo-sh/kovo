@@ -43,7 +43,7 @@ import {
   canonicalNonAuthQuery,
   inferSupplementalHostCausalEdges,
 } from '../src/server/v8-oracle-hydrate.ts'
-import { chainSessionCustodyOf } from '../src/server/verify/coding-prove/prove-session-custody.ts'
+import { chainSessionCustodyForScope } from '../src/server/verify/coding-prove/prove-session-custody.ts'
 import { bearerArmIdentityStamp } from './helpers/prove-host-test-ports.ts'
 
 type Entry = HostTranscriptEntry
@@ -520,7 +520,7 @@ describe('composite-receipt-7 fact log fallback', () => {
   })
 })
 
-describe('chainSessionCustodyOf', () => {
+describe('chainSessionCustodyForScope', () => {
   const identityOf = bearerArmIdentityStamp()
   const arm = (id: string, at: number, over: Partial<HostExchangeFactInput> = {}) => {
     const persona = over.actor === undefined ? 'bob' : over.actor
@@ -552,10 +552,11 @@ describe('chainSessionCustodyOf', () => {
       [W, arm('n', 1100, { status: 403 }), arm('T', 1200), ...extra].map(x => [x.exchangeId, x]),
     )
     for (const x of named.values()) log.recordExchange(x)
-    return chainSessionCustodyOf(
+    return chainSessionCustodyForScope(
       log,
       [{ producer: 'W', decoy: 'n', consumer: 'T' }],
       new Set(['W']),
+      { forkId: null },
     )
   }
   it('stamps the write poisoned and an attested, untouched pair clean', () => {

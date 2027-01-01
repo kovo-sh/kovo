@@ -135,7 +135,9 @@ export async function payLabCheckout(
       await typeOnPage(page, email, input.email, isSame, STEP_TIMEOUT_MS)
     await typeOnPage(page, card, TEST_CARD, isSame, STEP_TIMEOUT_MS)
     const pay = page.locator(PAY_BUTTON).first()
-    const click = (button: AuthBrowserElement) => button.click({ timeout: STEP_TIMEOUT_MS })
+    // The press has as long as the wait after it, so a page that comes too slowly for the one does for the other.
+    const click = (button: AuthBrowserElement) =>
+      button.click({ timeout: STEP_TIMEOUT_MS, noWaitAfter: false })
     await onPage(page, pay, isSame, click, STEP_TIMEOUT_MS)
     await card.waitFor({ state: 'hidden', timeout: STEP_TIMEOUT_MS })
     await page

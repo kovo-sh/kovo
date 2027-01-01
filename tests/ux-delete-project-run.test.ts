@@ -13,6 +13,7 @@ import {
 } from '../src/server/store.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
   return async () => {
@@ -484,10 +485,10 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   assert.equal(before.runs.find(r => r.id === target.runId)?.confirmedCount, 1)
 
   const res = store.deleteRun(target.runId)
-  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId })
+  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId, leftOnDisk: [] })
 
   // Idempotent on second delete
-  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId })
+  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId, leftOnDisk: [] })
 
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
@@ -578,8 +579,8 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
   writeFileSync(join(repoDirB, 'index.ts'), 'export const beta = true\n')
 
   const res = store.deleteProject(projectA.id)
-  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2 })
-  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0 })
+  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2, leftOnDisk: [] })
+  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0, leftOnDisk: [] })
 
   // Project A database rows are gone
   for (const [table, col] of [
@@ -627,7 +628,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     capabilityTier: 1,
   }))
   // Simulate an active running state + running worker + lab target
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run.id)
+  placeRun(store, run.id, { status: 'running', phase: 'investigation' })
   const workerId = randomUUID()
   store.db.insert(tables.assignments).values({
     id: workerId,
@@ -686,7 +687,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id })
+  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id, leftOnDisk: [] })
   assert.ok(wakeCount >= 1)
   assert.deepEqual(labStoppedFor, [run.id])
 
@@ -697,7 +698,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     goal: 'Second active run',
     capabilityTier: 1,
   }))
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run2.id)
+  placeRun(store, run2.id, { status: 'running', phase: 'investigation' })
   activeLabRuns = new Set([run2.id])
   labStoppedFor = []
 
@@ -706,6 +707,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1 })
+  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1, leftOnDisk: [] })
   assert.deepEqual(labStoppedFor, [run2.id])
 }))

@@ -16,7 +16,11 @@ import {
   type NoiseSeed,
   runNoiseLane,
 } from '../scripts/lib/clean-twin-noise-lane.mts'
-import { observeCapsule, type Observation } from '../scripts/lib/clean-twin-obligation.mts'
+import {
+  observeCapsule,
+  observeCausalProof,
+  type Observation,
+} from '../scripts/lib/clean-twin-obligation.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import {
   BASELINE_SCHEMA,
@@ -84,13 +88,28 @@ describe('the gate draw over the recorded corpus', { concurrency: 2 }, () => {
   })
 })
 
+test('noise lane: the verdict of the capture is the first observation of the capsule, for every recorded pin', () => {
+  let compared = 0
+  for (const s of corpusSeeds) {
+    let captured
+    try {
+      captured = s.capture()
+    } catch {
+      continue // no capsule at all: the lane reports the pin `unreadable`, and nothing is reused
+    }
+    assert.deepEqual(captured.causalProof, observeCausalProof(captured.subject), s.id)
+    compared++
+  }
+  assert.ok(compared > 0, 'no recorded pin captured')
+})
+
 test('noise lane: a broken kernel, a mislabelled seed and an unrealized mutator are each reported', () => {
   const subject = (tag: string): FuzzSubject => ({ kind: 'kis', snapshot: { tag } })
   const seed = (id: string, side: 'tp' | 'fp'): NoiseSeed => ({
     id,
     side,
     family: 'f',
-    capture: () => subject(id),
+    capture: () => ({ subject: subject(id), causalProof: null }),
   })
   const tagOf = (s: FuzzSubject) => (s as { snapshot: { tag: string } }).snapshot.tag
   const { name } = NOISE_PRESERVE_MUTATORS[0]!
@@ -152,13 +171,17 @@ test('baseline: surviving noise cells of a TP seed that reaches no verdict are l
     capture,
   })
   const gone: FuzzSubject = { kind: 'kis', snapshot: { tag: 'gone' } }
-  const sibling = seed('sibling', () => ({ kind: 'kis', snapshot: { tag: 'sibling' } }))
+  const sibling = seed('sibling', () => ({
+    subject: { kind: 'kis', snapshot: { tag: 'sibling' } },
+    causalProof: null,
+  }))
+  const captureGone = () => ({ subject: gone, causalProof: null })
   const captureThrows = seed('gone', () => {
     throw new TypeError('unsealable')
   })
   const cases: readonly (readonly [NoiseSeed, readonly Observation[]])[] = [
-    ...NO_VERDICT.map(o => [seed('gone', () => gone), [o]] as const),
-    [seed('gone', () => gone), [yes, no]],
+    ...NO_VERDICT.map(o => [seed('gone', captureGone), [o]] as const),
+    [seed('gone', captureGone), [yes, no]],
     [captureThrows, []],
   ]
   for (const [broken, observed] of cases) {

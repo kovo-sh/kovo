@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { main as overlapChild } from '../../scripts/lib/kovo-dispatch-kernel-overlap.mts'
 import { main as stepChild } from '../../scripts/lib/kovo-dispatch-kernel-steps.mts'
 import type { HostLine, ReviewStart } from './review-chain-host.ts'
-import type { StartsHere } from './scripts-in-test-process.ts'
+import type { StartsHere } from './run-cli-in-process.ts'
 import { type RunningChild, startForTest } from './spawn-async.ts'
 
 const script = (rel: string) => fileURLToPath(new URL(`../../scripts/lib/${rel}`, import.meta.url))

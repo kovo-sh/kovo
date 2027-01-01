@@ -13,8 +13,7 @@
  *    `--print-timeout` is the job's remaining deadline (`KOVO_JOB_DEADLINE_EPOCH_SEC`), else the dispatcher's
  *    MAX_JOB_TIMEOUT_SEC ceiling, so agy never undercuts the host job timeout that actually governs the run.
  *  - `--mode research`: agy's default mode + session-scoped read-only `--settings` permissions (buildAgyArgv);
- *    `--mode ops` / `--mode implement` / `--mode review`: `--mode auto --dangerously-skip-permissions` (an R3-05 reviewer writes + commits its own FP pin; GEMINI-QUOTA-SPILLOVER b).
- *    The kernel review chain runs it through the `review` CLI below (`node scripts/lib/dispatch-agy.mts review`).
+ *    `--mode ops` / `--mode implement` / `--mode review`: `--mode auto --dangerously-skip-permissions`.
  *  - GEMINI LADDER GUARDRAIL (geminiDispatchRefusal): `--mode implement` is GEMINI_LADDER_SKIP_REFUSED unless (a) it is
  *    an agent-docs-only Neon stream (`--allow-gemini-implement` / DAG `"allowGeminiImplement": true` AND a DAG lease
  *    strictly within AGENTS.md / CLAUDE.md / .agents/**), or (b) the stream worktree holds a valid exit-42
@@ -31,8 +30,7 @@
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { isAgentDocPath, isAgentDocsAuthorModel } from './agent-docs-dispatch.mts'
@@ -511,7 +509,7 @@ function agyExit(r: SpawnResult): { exitCode: number; reason: string | null } {
   if (r.out.error)
     return { exitCode: 1, reason: r.out.error.startsWith('agy-') ? r.out.error : 'agy-turn-failed' }
   if (!r.out.text) return { exitCode: 1, reason: 'agy-no-result' }
-  return { exitCode: 0, reason: oom } // on the DONE line: the kernel lane reruns such a review if it gave no verdict
+  return { exitCode: 0, reason: oom } // on the DONE line
 }
 
 const headOf = (wt: string, git: Git) => {
@@ -613,72 +611,4 @@ export function formatAgyDone(
     ...(res.reason ? [`reason=${res.reason}`] : []),
     `log=${res.logPath ?? '-'}`,
   ].join(' ')
-}
-
-// ---------------------------------------------------------------------------------------------
-// `review` CLI: the R3-05 reviewer session (kovo-dispatch-kernel-review.mjs buildReviewerArgv, local or remote-exec)
-// ---------------------------------------------------------------------------------------------
-
-/** Concrete versioned reviewer ID an agy model attests (`Author-model:` / `Reviewed-by:`): `<id>-<effort>`. */
-export function agyReviewerModelId(model: string): string | null {
-  const a = resolveAgyModel(model)
-  return a ? `${a.model}-${a.effort}` : null
-}
-
-/**
- * `node scripts/lib/dispatch-agy.mts review --model <agy> --expected-model <reviewer-id> --worktree <wt>
- * --prompt-file <f>`: one agy `--mode review` turn in the branch worktree (the reviewer commits its own work; no
- * host checkpoint). The final message goes to stdout (the host reads the verdict line there), the DONE line to
- * stderr. A model that does not attest `--expected-model` fails closed before any spawn (exit 2).
- */
-export async function runAgyReviewCli(
-  argv: readonly string[],
-  io: { out(s: string): void; err(s: string): void; env: Env; signal: AbortSignal | undefined },
-): Promise<number> {
-  const flag = (name: string) => {
-    const i = argv.indexOf(name)
-    return i > 0 ? argv[i + 1] : undefined
-  }
-  const [model, expected, worktree, promptFile] = [
-    '--model',
-    '--expected-model',
-    '--worktree',
-    '--prompt-file',
-  ].map(flag)
-  if (argv[0] !== 'review' || !model || !expected || !worktree || !promptFile) {
-    io.err(
-      'usage: dispatch-agy.mts review --model <agy> --expected-model <id> --worktree <wt> --prompt-file <f>\n',
-    )
-    return 2
-  }
-  const attests = agyReviewerModelId(model)
-  if (attests !== expected) {
-    io.err(
-      `[dispatch-agy] REVIEW_MODEL_MISMATCH model=${model} attests=${attests ?? '-'} expected=${expected}\n`,
-    )
-    return 2
-  }
-  const prompt = readFileSync(promptFile, 'utf8')
-  const job = { mode: 'review', model, worktree, prompt }
-  const res = await runAgyWorker({ ...job, env: io.env, signal: io.signal })
-  if (res.text) io.out(`${res.text}\n`)
-  io.err(`${formatAgyDone(res, { mode: 'review' })} reviewer=${attests}\n`)
-  return res.exitCode
-}
-
-const invoked = process.argv[1]
-if (
-  invoked &&
-  existsSync(invoked) &&
-  realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-) {
-  const ac = new AbortController() // SIGTERM / SIGINT: stop the lease wait or the agy child; finally releases
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => ac.abort())
-  const io = {
-    out: (t: string) => process.stdout.write(t),
-    err: (t: string) => process.stderr.write(t),
-    env: process.env,
-    signal: ac.signal,
-  }
-  process.exitCode = await runAgyReviewCli(process.argv.slice(2), io)
 }

@@ -397,6 +397,7 @@ async function armRound(
   const onCounter = (name: string) => counters.push(name)
   const port: StoredSinkPort = {
     write,
+    view: OTHER_VIEW,
     sweepAs: (round, persona) => sweptNavigationsOf(round, { ...sweep, personas: [persona] }),
     revisitAs: () => assert.fail('a credentialed view is never revisited'),
     seal,
@@ -758,6 +759,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
     const counters: string[] = []
     const attempts = await armStoredSink(state, plan, {
       write,
+      view: OTHER_VIEW,
       sweepAs: () => assert.fail('a declined plan never renders'),
       revisitAs: () => assert.fail('a declined plan never revisits'),
       seal: () => assert.fail('a declined plan never seals a sub-round'),
@@ -878,6 +880,7 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
       },
       {
         write,
+        view: OTHER_VIEW,
         sweepAs: () => assert.fail('a replant never renders as principal_b'),
         revisitAs: () => assert.fail('a replant never revisits'),
         seal: sealWith(ADMIN_ALICE),

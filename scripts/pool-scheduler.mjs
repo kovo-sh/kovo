@@ -536,12 +536,10 @@ function pickLane(raw, env) {
   }
 }
 
-/**
- * The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code. Output goes to `io`, and a SIGTERM / SIGINT
- * of `io.signalTarget` cancels a remote run.
- */
-export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr, signalTarget: process }) {
-  const { stdout, stderr, signalTarget } = io
+/** The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code; output goes to `io`. */
+/** `signalTarget`: whose SIGTERM / SIGINT cancels a remote run. */
+export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
+  const { stdout, stderr, signalTarget = process } = io
   let opts
   let nodes
   try {

@@ -10,15 +10,17 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { ShardedGateResult } from '../../scripts/lib/remote-sharded-gate.mts'
 import { type DriverRequest, runMacGate } from './mac-gate-driver.mts'
-import { inTestProcess } from './scripts-in-test-process.ts'
+import { runCliBeside } from './run-cli-in-process.ts'
 import {
   FILES,
   fanoutRig,
   MAC,
   type NodeScript,
   type RigRun,
-  schedulerHere,
+  shardsHere,
 } from './tests-only-fanout-rig.ts'
+
+const DRIVER = join(import.meta.dirname, 'mac-gate-driver.mts')
 
 /** What a pool node does; the tests-only machine's answers are a `NodeScript`. */
 export interface GateNodeScript {
@@ -149,7 +151,7 @@ const NO_RESULT: ShardedGateResult = {
 }
 
 export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = {}) {
-  const rig = fanoutRig(t, { ...o, here: true, more: GATE_COMMITS })
+  const rig = fanoutRig(t, { ...o, quickCleanUp: true, more: GATE_COMMITS })
   let base = rig.tips.at(-2)!
   let gates = 0
   const gate = async (
@@ -174,9 +176,12 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
       ...own,
     }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }
-    const at = { env: rig.env, cwd: rig.local, startsHere: schedulerHere(script) }
-    /** `result` null: the single-node gate runs instead. */
-    const { result, stderr } = await inTestProcess(at, () => runMacGate(req))
+    const spawnShard = await shardsHere(script)
+    /** Null: the single-node gate runs instead. */
+    let result = null as ShardedGateResult | null
+    const train = async () => ((result = await runMacGate(req, spawnShard)), 0)
+    const at = { env: rig.env, cwd: rig.local, script: DRIVER }
+    const { stderr } = await runCliBeside(train, [], at)
     const runs = readFileSync(join(rig.dir, 'runs.jsonl'), 'utf8')
       .split('\n')
       .filter(Boolean)
