@@ -91,12 +91,8 @@ type PreEnqueuePoolLibs = GateLibs & {
   ): Decision
   /** pool-scheduler: hold the critical board waiter of `ownerPid`'s picks of `job` until the returned close. */
   openCriticalWait(job: string, ownerPid: number): () => void
-  /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job` under the live leases (`{}`: could ever admit). */
-  roleAdmittedNodes<N extends PoolRow>(
-    nodes: readonly N[],
-    job: string,
-    inflightByNode: object,
-  ): N[]
+  /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job`. */
+  roleAdmittedNodes<N extends PoolRow>(nodes: readonly N[], job: string): N[]
   /** merge-gate-placement: the bounded placement wait (capacity waits re-poll every `pollSec`). */
   pickWithBoundedWait<T extends { action: string }>(
     pick: () => Promise<T>,
@@ -184,7 +180,7 @@ export async function pickAlone(
   const { nodes: probed } = await lib.probePool({ nodes })
   if (stop.aborted) return 'none'
   const open = lib
-    .roleAdmittedNodes(probed, JOB, {})
+    .roleAdmittedNodes(probed, JOB)
     .filter(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   if (open.length === 0) return 'none'
   const { decision, lease } = lib.pickWithLeases(open, {
@@ -286,7 +282,7 @@ function peerPick(decision: Decision, leaseId: string, minRatio: number): PeerPi
 
 /**
  * One advisory floor pick over `candidates`: never while a merge-gate demand is fresh (a `gate_priority` wait), never
- * on a node holding a merge-gate lease or whose role holds it back for now (`roleAdmittedNodes`, the scheduler's own
+ * on a node holding a merge-gate lease (any worker) or whose role refuses it (`roleAdmittedNodes`, the scheduler's own
  * rule), and never a demand record (`trackGateDemand: false`, job `pre-enqueue-check`).
  */
 function floorPick(
@@ -312,7 +308,7 @@ function floorPick(
       const leases = state.leases as readonly CheckLease[]
       const gated = new Set(leases.filter(l => l.jobKind === 'merge-gate').map(l => l.node))
       const open = candidates.filter(n => !gated.has(n.name))
-      const free = lib.roleAdmittedNodes(open, JOB, state.inflightByNode)
+      const free = lib.roleAdmittedNodes(open, JOB)
       // The ledger is locked here: a check that placed a moment ago is counted before its load shows.
       return lib.selectCheckFloorNode(
         lib.withContainerReservations(free, state.leases, now),
@@ -374,16 +370,14 @@ export async function placePreEnqueuePeers(
   readonly soon: boolean
   readonly wanted: readonly string[]
 }> {
-  // Peers are the nodes whose role could ever admit the check: one held back only by a running gate (merge_checks_first)
-  // stays a late-join slot, and each pick below applies the role rule to the live leases it sees.
+  // Peers are the nodes whose role admits the check: one without room for it now stays a late-join slot.
   const { nodes: probed } = await lib.probePool({ nodes: [...pool] })
   const online = lib.roleAdmittedNodes(
     probed.filter(n => n.online === true && !held.includes(n.name)),
     JOB,
-    {},
   )
   const soon = lib
-    .roleAdmittedNodes(probed, JOB, {})
+    .roleAdmittedNodes(probed, JOB)
     .some(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   const picks: PeerPick[] = []
   const leased: string[] = []
