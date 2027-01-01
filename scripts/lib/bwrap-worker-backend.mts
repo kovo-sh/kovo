@@ -28,6 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { Socket } from 'node:net'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -281,7 +282,9 @@ async function assertHostRunsSandboxes(): Promise<void> {
 
 /** Open the delegated scope; resolves with its cgroup directory. `onEnd` runs when it is gone. */
 function openLimitPool(onEnd: () => void): Promise<string> {
-  const { DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR } = withSessionBus(process.env)
+  const { DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR: runtimeDir } = withSessionBus(process.env)
+  // A caller with a bare environment (ssh, the test runner) has the same user manager at its standard place.
+  const XDG_RUNTIME_DIR = runtimeDir || `/run/user/${userInfo().uid}`
   const holder = spawn(
     'systemd-run',
     [
