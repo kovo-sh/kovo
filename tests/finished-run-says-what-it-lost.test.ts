@@ -222,7 +222,7 @@ test('a run of an older Kovo says that it was not recorded, ended before or resu
     return id
   }
   const [ended, paused] = [add('ended'), add('paused')]
-  first.finishRun(ended)
+  first.setStatus(first.run(ended), 'complete')
   first.send(paused, On.Pause())
   first.close()
   const onFile = <T>(act: (db: DatabaseSync) => T): T => {
@@ -247,7 +247,7 @@ test('a run of an older Kovo says that it was not recorded, ended before or resu
   t.after(() => store.close())
   store.send(paused, On.Resume())
   store.recordProofAttempt(paused, 'origin_outage')
-  store.finishRun(paused)
+  store.setStatus(store.run(paused), 'complete')
   for (const id of [ended, paused]) {
     const row = store.run(id)
     assert.deepEqual(row.unfinishedChecks, { kind: 'not_recorded' })

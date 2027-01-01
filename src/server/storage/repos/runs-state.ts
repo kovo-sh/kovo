@@ -6,7 +6,7 @@
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import type { LossCause } from '../../../shared/unfinished-checks.ts'
-import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
+import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { ok, type Result } from '../../core/fx/result.ts'
 import type { AttemptDisposition } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
@@ -42,17 +42,25 @@ export type RunDeletePrecondition = (live: {
 /** Everything of a worker but its state. */
 export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
 
-/** Which ends of a proof attempt are a loss: it never got a fair try, and its script is not why. */
-const LOSS_OF: Readonly<Record<AttemptDisposition, LossCause | null>> = {
-  origin_outage: 'originOutage',
-  throttled: 'throttled',
-  env_failure: 'envFailure',
-  preflight_misuse: null,
-  runtime_misuse: null,
-  causal_ambiguity: null,
-  setup_rejected: null,
-  canary_missing: null,
-  settled: null,
+/** What a proof attempt with this end lost: it never got a fair try, and its script is not why. `null`: no loss. */
+function lossOf(disposition: AttemptDisposition): LossCause | null {
+  switch (disposition) {
+    case 'origin_outage':
+      return 'originOutage'
+    case 'throttled':
+      return 'throttled'
+    case 'env_failure':
+      return 'envFailure'
+    case 'preflight_misuse':
+    case 'runtime_misuse':
+    case 'causal_ambiguity':
+    case 'setup_rejected':
+    case 'canary_missing':
+    case 'settled':
+      return null
+    default:
+      return assertNever(disposition, 'Unhandled end of a proof attempt')
+  }
 }
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
@@ -380,7 +388,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   /** Adds one proof attempt that ended to the run's count. A run of an older version is not counted: its start is unknown. */
   recordProofAttempt(runId: string, disposition: AttemptDisposition): void {
-    const lost = LOSS_OF[disposition]
+    const lost = lossOf(disposition)
     const column = tables.runs.proofAttempts
     const plus = (name: string, by: number) =>
       sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + ${by}`

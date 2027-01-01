@@ -28,7 +28,7 @@ import { accountOf } from '../../../shared/unfinished-checks.ts'
 import {
   eventFor,
   loadRun,
-  On,
+  type On,
   Phase,
   run,
   Run as RunState,
@@ -275,13 +275,9 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     return this.run(runId)
   }
 
-  setStatus(run: Run, status: Exclude<Run['status'], 'complete'>) {
-    this.send(run.id, eventFor(status))
-  }
-
-  /** Ends the run as complete, with what its own count of proof attempts says it lost. */
-  finishRun(runId: string): void {
-    this.send(runId, On.Finish({ unfinished: accountOf(this.run(runId).proofAttempts) }))
+  /** A run that ends as complete says what its own count of proof attempts says it lost. */
+  setStatus(run: Run, status: Run['status']) {
+    this.send(run.id, eventFor(status, accountOf(this.run(run.id).proofAttempts)))
   }
 
   /** Fail closed if `tenantId` does not own `runId`, recording a denied audit entry. */

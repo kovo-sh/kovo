@@ -196,8 +196,7 @@ function failedDrain(
 export interface FinalizeStore {
   run(id: string): Run
   transaction<T>(fn: () => T, options?: { behavior?: string }): T
-  setStatus(run: Run, status: Exclude<Run['status'], 'complete'>): void
-  finishRun(runId: string): void
+  setStatus(run: Run, status: Run['status']): void
   writeReport(run: Run, partial: boolean): string
   message(runId: string, authorId: string, authorRole: string, body: string): unknown
   /** Required: failed verification workers must always surface as partial-report gaps. */
@@ -376,7 +375,7 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         if (drain?.kind === 'timed_out') drainGaps.push(buildOobDrainTimeoutGap(drain))
         const allGaps = [...failureGaps, ...drainGaps]
         const partial = allGaps.length > 0
-        host.storage.finishRun(current.id)
+        host.storage.setStatus(current, 'complete')
         const reportId = host.storage.writeReport(host.storage.run(current.id), partial)
         if (partial) {
           try {

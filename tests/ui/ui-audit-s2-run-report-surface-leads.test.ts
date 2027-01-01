@@ -144,7 +144,7 @@ async function seedFinishedRun(store: Store): Promise<string> {
   placeWorker(store, worker.id, { status: 'complete', turnsUsed: 75, outcome: 'Finished.' })
   for (let i = 0; i < 117; i += 1)
     store.recordProofAttempt(run.id, i < 79 ? 'settled' : 'origin_outage')
-  store.finishRun(run.id)
+  store.setStatus(store.run(run.id), 'complete')
   store.writeReport(store.run(run.id), false, { coverageSummary: SUMMARY })
   return run.id
 }

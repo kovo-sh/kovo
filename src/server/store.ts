@@ -559,7 +559,6 @@ export class Store {
   sendWorker(...args: Parameters<RunsRepository['sendWorker']>) { return this.runsRepo.sendWorker(...args) }
   send(...args: Parameters<RunsRepository['send']>) { return this.runsRepo.send(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
-  finishRun(...args: Parameters<RunsRepository['finishRun']>) { return this.runsRepo.finishRun(...args) }
   recordProofAttempt(...args: Parameters<RunsRepository['recordProofAttempt']>) { return this.runsRepo.recordProofAttempt(...args) }
   writeReport(...args: Parameters<RunsRepository['writeReport']>) { return this.runsRepo.writeReport(...args) }
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }

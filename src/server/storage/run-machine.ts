@@ -206,8 +206,8 @@ export const loadRun = (row: Readonly<Record<string, unknown>>): unknown => ({
   unfinished: JSON.parse(String(row['unfinished_checks'])),
   status: row['status'], // only for the message about a status we do not know
 })
-/** For the callers that still name a status. The end of a complete run says more than its status: `finishRun`. */
-export const eventFor = (status: Exclude<Status, 'complete'>): On => {
+/** For the callers that still name a status. `unfinished`: what the run lost if it ends as complete now. */
+export const eventFor = (status: Status, unfinished: UnfinishedChecks): On => {
   switch (status) {
     case 'waiting':
     case 'running':
@@ -220,6 +220,8 @@ export const eventFor = (status: Exclude<Status, 'complete'>): On => {
       return On.Stop()
     case 'failed':
       return On.Fail()
+    case 'complete':
+      return On.Finish({ unfinished })
     default:
       return assertNever(status, 'Unhandled RunStatus')
   }
