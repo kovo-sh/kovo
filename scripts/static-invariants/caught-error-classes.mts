@@ -109,21 +109,14 @@ const LISTED: readonly string[] = [
 
 /** The name of each signal that a run or a part of it was stopped, and why it stays an exception. */
 const STOP_SIGNALS: Readonly<Record<string, string>> = {
-  SwarmTurnRefusedError:
-    'the run stopped before this turn: budget, deadline or abort',
-  KillSwitchTrippedError:
-    'the operator tripped the kill switch',
-  UntrustedComputeAbortedError:
-    "the task's own abort signal fired",
-  RunStoppedError:
-    "the reason of the run's stop signal",
-  WorkerStopRequest:
-    "the reason of one worker's stop signal",
-  RunLimitError:
-    "the run's deadline passed or its signal aborted",
+  SwarmTurnRefusedError: 'the run stopped before this turn: budget, deadline or abort',
+  KillSwitchTrippedError: 'the operator tripped the kill switch',
+  UntrustedComputeAbortedError: "the task's own abort signal fired",
+  RunStoppedError: "the reason of the run's stop signal",
+  WorkerStopRequest: "the reason of one worker's stop signal",
+  RunLimitError: "the run's deadline passed or its signal aborted",
   RunAbortError: 'the run was aborted or torn down',
-  ProveRoundCancelledError:
-    'the run was cancelled while a proof round ran',
+  ProveRoundCancelledError: 'the run was cancelled while a proof round ran',
 }
 
 /** The built-in errors a class can extend. */
