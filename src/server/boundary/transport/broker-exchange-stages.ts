@@ -822,7 +822,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const cleared = sessionCookieEffect(x.persona, s.url, headers, x.wireCookies) === 'cleared'
     if (sessionEndWireOf(headers, cleared) === null) return jar
     // This exchange's login was replaced since: its successor stays live.
-    if (this.authCustody.supersedingGeneration(x) !== null) return 'superseded_jar'
+    if (x.startedAt < lifecycle.login(loginKey).since) return 'superseded_jar'
     lifecycle.send(loginKey, On.CookieCleared({ at: this.now() }))
     if (!expired && x.status < 400) {
       const { loginRoutes } = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map())

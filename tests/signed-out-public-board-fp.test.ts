@@ -678,6 +678,19 @@ describe('when a persona session was last known to live', () => {
     assert.deepEqual(voidedOf(stampOf(windows, windows.tick()), [late]), [true])
     assert.equal(windows.wasVerifiedAliveAfter(REF, sentAt), false)
   })
+  it('a question asked before the login began neither ends it nor vouches for it', () => {
+    for (const status of [401, 200]) {
+      const windows = windowsOf()
+      const sentAt = windows.tick()
+      windows.renewed(KEY)
+      const servedAt = windows.tick()
+      windows.noteAnswer(hopOf({ status }), sentAt)
+      windows.noteServed(hopOf({ path: '/board', sentAt: servedAt - 1 }), servedAt)
+      assert.notEqual(windows.unverifiedServes(REF), null, `${status}`)
+      assert.equal(windows.wasVerifiedAliveAfter(REF, 0), false)
+      assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open', `${status}`)
+    }
+  })
   it('a page that serves the session it refused reopens its own origin, and the login stays the same', () => {
     const windows = windowsOf()
     const other = { personaKey: KEY, origin: 'http://app-b.example' }

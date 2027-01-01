@@ -31,9 +31,9 @@ interface DeathBlameStores {
 
 /**
  * Blame the confirmed death of `x`'s persona on the newest suspect of its login: what cleared its cookie, its own newest
- * accepted mutation, or one after the login began and after its last success by any persona on the same origin. A single-session persona whose sibling re-minted after that mutation was
- * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
- * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
+ * accepted mutation, or one after the login began and after its last success by any persona on the same origin. A
+ * single-session persona whose sibling re-minted after that mutation was evicted by the re-mint, not bricked by the
+ * mutation (no quarantine). A header-carried credential (no cookie kill) also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
  */
 export function quarantineSuspect(
   s: DeathBlameStores,

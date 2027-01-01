@@ -168,6 +168,10 @@ function withGap(gaps: readonly SessionGap[], gap: SessionGap): readonly Session
   return [...apart, { after, until }].toSorted((a, b) => a.after - b.after)
 }
 
+/** Whether an answer to a request sent at `sentAt` is news of this very login. */
+const isNews = (record: SessionRecord, sentAt: number): boolean =>
+  sentAt >= Math.max(record.verifiedAt, record.epoch)
+
 export class PersonaSessionWindows {
   /** Persona key (`runKey\0` prefix) -> origin -> what is known of its session there. */
   readonly #records = new Map<string, Map<string, SessionRecord>>()
@@ -190,7 +194,7 @@ export class PersonaSessionWindows {
     if (answer === 'silent') return
     if (answer === 'over') return this.noteCheckDead(hop.x, sentAt)
     const record = this.#recordOf(hop.x)
-    if (sentAt < record.verifiedAt) return
+    if (!isNews(record, sentAt)) return
     record.isOver = false
     this.noteVerifiedAlive(hop.x, sentAt)
   }
@@ -201,7 +205,7 @@ export class PersonaSessionWindows {
    */
   noteVerifiedAlive(x: SessionRef, sentAt: number): void {
     const record = this.#recordOf(x)
-    if (record.isOver || sentAt < record.verifiedAt) return
+    if (record.isOver || !isNews(record, sentAt)) return
     record.verifiedAt = sentAt
     record.aliveAt = sentAt
   }
@@ -279,7 +283,7 @@ export class PersonaSessionWindows {
   /** The check page, asked at `sentAt`, answered the persona as it answers somebody signed out. */
   noteCheckDead(x: SessionRef, sentAt: number): void {
     const record = this.#recordOf(x)
-    if (sentAt >= record.verifiedAt) this.#close(record)
+    if (isNews(record, sentAt)) this.#close(record)
   }
 
   /**
