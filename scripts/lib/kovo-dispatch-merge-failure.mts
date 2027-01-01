@@ -64,7 +64,7 @@ export function mergeStatusLine(r: MergeChildOutput, prefix: string): string {
 }
 
 const SIGNAL_RE =
-  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|^\s*STALE |error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
 /** worker-gate.sh prints these right after FAILED_PHASES= (merge-gate-phases.mts `parseFailedPhases` reads them). */
 const COLLATERAL_PHASES_RE = /^worker-gate: (?:ABORTED|INFRA)_PHASES=/

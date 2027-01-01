@@ -137,7 +137,9 @@ function run(t: TestContext) {
     }
     root.bindWorkerEvents({
       peekEvents: () => batch,
-      ackEvents: () => {},
+      eventsShown: () => {},
+      eventsRead: () => {},
+      conversationOpened: () => {},
       parkUntilEvent: async () => {},
       hasActiveChildren: () => running.length > 0,
       hasUncollectedEvents: () => true,
@@ -186,7 +188,7 @@ describe('1. finish wording and the open-work counts', () => {
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
       'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=3 ' +
       'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 open_leads=1)'
-    for (const segment of ['unsent_mutating_ops=1 (sibling_2xx=0)', work])
+    for (const segment of ['unsent_mutating_ops=1', work])
       for (const { text } of [first, again]) assert.ok(text.includes(` ${segment}`), text)
     assert.doesNotMatch(again.text, /verbs_sent/, 'nothing changed')
     s.send('PUT /orders', 200)

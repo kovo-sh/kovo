@@ -14,8 +14,8 @@ import {
   attributeGateFailure,
   mayLandRedGate,
   runCoverageGap,
-  unnamedGateFailures,
 } from '../scripts/lib/merge-batch-flake-attribution.mts'
+import { readGateFailures } from '../scripts/lib/gate-failure-naming.mts'
 import { checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
 import { gateLogFailedTests } from '../scripts/lib/pre-enqueue-refail.mts'
 import { X, forceLandFixture } from './helpers/force-land-fixture.ts'
@@ -48,7 +48,7 @@ const M = [{ name: 'b1', sha: 'a'.repeat(40) }]
 
 test('a flaky-unreachable failure alone lands (positive control)', () => {
   const log = gate(`${summary(1)}${FAIL_LINES}`)
-  assert.deepEqual(unnamedGateFailures(log), [])
+  assert.deepEqual(readGateFailures(log, 'log').unattributed, [])
   assert.deepEqual(attributeGateFailure(log, M, io), {
     kind: 'attributed',
     tests: [{ test: X, cases: [CASE] }],
@@ -77,7 +77,10 @@ test('a stale quarantine entry, a runner FAIL: line or an unnamed failed file ke
     assert.match(v.kind === 'keep' ? v.reason : '', why)
   }
   // The sharded gate's own head line is not a runner-level failure.
-  assert.deepEqual(unnamedGateFailures('[sharded-gate] FAIL: shard 1/2 @ n-1 exited 1\n'), [])
+  assert.deepEqual(
+    readGateFailures('[sharded-gate] FAIL: shard 1/2 @ n-1 exited 1\n', 'log').unattributed,
+    [],
+  )
 })
 
 test('a planned file that never reached a verdict keeps the blame: the failed run abandoned it', () => {
@@ -105,7 +108,7 @@ const HEAD = `[sharded-gate] FAIL: shard 1/2 @ kovo-worker-1 exited 1; siblings 
 
 test('a file that fails on both hosts of a sharded gate is one named failure, not an unnamed one', t => {
   const log = `${HEAD}${shard('1/2', '1', RED)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, RED)}`
-  assert.deepEqual(unnamedGateFailures(log), [])
+  assert.deepEqual(readGateFailures(log, 'log').unattributed, [])
   const landed = { kind: 'attributed', tests: [{ test: X, cases: [CASE] }] }
   assert.deepEqual(attributeGateFailure(log, M, io), landed)
 
@@ -118,7 +121,7 @@ test('a file that fails on both hosts of a sharded gate is one named failure, no
   const long =
     `${HEAD}${cleared}${shard('2/2', '1', timedOut)}${shard('1/2', '1', RED)}${shard('3/3', '0', GREEN)}` +
     `${retry('2/2', 0, GREEN)}${retry('1/2', 1, RED)}`
-  assert.deepEqual(unnamedGateFailures(long), [])
+  assert.deepEqual(readGateFailures(long, 'log').unattributed, [])
   assert.deepEqual(attributeGateFailure(long, M, io), landed)
 
   const s = forceLandFixture(t)
@@ -171,7 +174,10 @@ test('a failed file one run counts and does not name keeps the blame, whatever t
     twoRuns,
   ]
   for (const log of logs) {
-    assert.match(unnamedGateFailures(log).join(), /^fast-test summaries count \d failed file/)
+    assert.match(
+      readGateFailures(log, 'log').unattributed.join(),
+      /^fast-test summaries count \d failed file/,
+    )
     assert.equal(attributeGateFailure(log, M, io).kind, 'keep')
   }
 })

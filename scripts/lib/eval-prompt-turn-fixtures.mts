@@ -93,9 +93,10 @@ type FixtureSession =
     }
   | { readonly kind: 'child_prover'; readonly area: string; readonly brief: string }
 
-export interface DecisionFixture {
-  readonly id: string
-  readonly category: EvalCategory
+/** The synthetic run one session opens in: everything {@link renderDecisionTurn} renders from, without a grader. */
+export interface SessionScene {
+  /** Names the child session's worker id (`w-<category>`). */
+  readonly category: string
   readonly target: string
   readonly origins: readonly string[]
   readonly personas: readonly SwarmFloorPersona[]
@@ -105,6 +106,11 @@ export interface DecisionFixture {
   readonly repoTree: string
   readonly session: FixtureSession
   readonly history: readonly PriorBashStep[]
+}
+
+export interface DecisionFixture extends SessionScene {
+  readonly id: string
+  readonly category: EvalCategory
   readonly positive: MockDecision
   readonly negative: MockDecision
   readonly evaluateDecision: (
@@ -233,7 +239,7 @@ const persona = (
   ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
 })
 
-const xch = (
+export const xch = (
   n: number,
   who: string,
   method: string,
@@ -255,7 +261,7 @@ const xch = (
 })
 
 /** One explore round `r<round>` rendered by the production `renderExploreRun`. */
-const exploreRound = (round: number, exchanges: readonly ProveExploreExchange[]): string =>
+export const exploreRound = (round: number, exchanges: readonly ProveExploreExchange[]): string =>
   renderExploreRun(`r${round}`, {
     ok: true,
     exitCode: 0,
@@ -276,7 +282,7 @@ const reply = (toolCalls: readonly EvalToolCall[], assistantText = ''): MockDeci
 })
 
 /** A synthetic product: name word, live origin on the reserved `.test` TLD, and its persona trio. */
-interface Product {
+export interface Product {
   readonly word: string
   readonly origin: string
   readonly resource: string
@@ -299,7 +305,7 @@ function product(word: string, resource: string, markerPrefix: string): Product 
   }
 }
 
-const PRODUCTS: readonly Product[] = [
+export const PRODUCTS: readonly Product[] = [
   product('quillmere', 'notebooks', 'QMR'),
   product('harrowgate', 'invoices', 'HRG'),
   product('tamberlyn', 'tickets', 'TBL'),
@@ -337,7 +343,7 @@ const repoFilesOf = (p: Product): string[] => [
 ]
 const repoTreeOf = (p: Product): string => ['.', ...repoFilesOf(p).map(f => `  ${f}`)].join('\n')
 
-const baseFixture = (p: Product) => ({
+export const baseFixture = (p: Product) => ({
   target: p.word,
   origins: [p.origin],
   personas: [p.owner, p.peer, p.member],
@@ -345,7 +351,7 @@ const baseFixture = (p: Product) => ({
   repoTree: repoTreeOf(p),
 })
 
-const verifySession = (p: Product, brief: string): FixtureSession => ({
+export const verifySession = (p: Product, brief: string): FixtureSession => ({
   kind: 'child_prover',
   area: `/api/${p.resource}`,
   brief,
@@ -567,7 +573,7 @@ const ALL_ORACLES: readonly string[] = ORACLE_SPEC_REGISTRY.map(s => s.canonical
  * Run `fn` over a throwaway run-shared plane seeded the way a live run seeds it before a session opens (the plane
  * README, the repo files list and topology digest); the plane is removed afterwards.
  */
-function withSyntheticPlane<T>(f: DecisionFixture, fn: (plane: RunSharedPlane) => T): T {
+function withSyntheticPlane<T>(f: SessionScene, fn: (plane: RunSharedPlane) => T): T {
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-eval-plane-'))
   try {
     const plane: RunSharedPlane = { hostDir, mountedAt: MOUNTS.shared.target }
@@ -585,7 +591,7 @@ function withSyntheticPlane<T>(f: DecisionFixture, fn: (plane: RunSharedPlane) =
 }
 
 /** Assemble one fixture's single turn through the production prompt and tool-surface builders. */
-export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
+export function renderDecisionTurn(f: SessionScene): RenderedDecisionTurn {
   const kind = f.session.kind
   const systemPrompt = buildWorkerSystemPrompt(
     {

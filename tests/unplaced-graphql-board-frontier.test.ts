@@ -155,7 +155,12 @@ describe('kovo-board claim on a GQL row', () => {
       `claimed ${UPDATE}\nGQL\t${UPDATE}\theld_by_you\tgraphqlSeenAt=none\t${UPDATE_ARGS}`,
     )
     assert.equal(h.counters.get('board.frontier_claimed_unplaced_graphql'), 1)
-    assert.equal(h.gql('w2').length, 2)
+    const others = h.gql('w2').map(row => row.split('\t'))
+    assert.equal(others.length, 3)
+    assert.deepEqual(
+      others.filter(([, , state]) => state !== 'open').map(([, name, state]) => [name, state]),
+      [[UPDATE, 'held_by:w1']],
+    )
     const contended = h.run('w2', 'claim', UPDATE)
     assert.equal(contended.exitCode, 2)
     assert.match(contended.text, / is claimed by w1$/)

@@ -1282,6 +1282,27 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const ts = new Date(now - ageMs)
     utimesSync(path, ts, ts)
   }
+  test('the scope of a stopped run is closed, whatever phase it stopped in', t => {
+    const { store } = makeTempStore(t)
+    for (const phase of ['threat_model', 'investigation', 'verification'] as const) {
+      const { runId, run } = setupRun(store, `Stopped ${phase}`)
+      const edit = () => store.command({
+        requestId: randomUUID(),
+        runId,
+        action: 'scope',
+        assetIds: run.approved,
+        expectedScopeRevision: store.run(runId).scopeRevision,
+        consent: true,
+      })
+      placeRun(store, runId, { phase, status: 'running' })
+      edit()
+      placeRun(store, runId, { phase, status: 'stopped' })
+      const before = store.run(runId)
+      assert.throws(edit, /Scope changes are unavailable in this phase/)
+      assert.deepEqual(store.run(runId), before)
+    }
+  })
+
   // ============================================================================
   // Move S3 — StorageMaintenanceController, AppRuntime lifecycle & afterCommit
   // ============================================================================

@@ -36,10 +36,10 @@ import {
 import type { ParamName } from '../../protocol/param-name.ts'
 import {
   accessJudgeOf,
-  type AccessSettlementKey,
-  accessSettlementKeysOf,
+  type AccessSubject,
   accessSubjectOf,
   answeredFamiliesOf,
+  sealsAccess,
 } from './access-settlement.ts'
 import {
   type ActedBasis,
@@ -76,7 +76,7 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Answer
  * - `input`: the inputs its round tested (`probed`). The family closes only where a spec or schema declares its parameters, once every
  *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
- * - `object`: who may reach the served object its round `addressed`, for the persona, carriers and claims of its `key`. A
+ * - `object`: who may reach the served object its round `addressed`, for the persona and carriers of its `subject`. A
  *   request that sent several served ids is judged once each has a verdict of its own (`accessJudgeOf`).
  */
 export type SettledClaim =
@@ -88,7 +88,7 @@ export type SettledClaim =
   | {
       readonly scope: 'object'
       readonly family: 'authz'
-      readonly key: AccessSettlementKey
+      readonly subject: AccessSubject
       readonly addressed: ProbedInput
     }
 
@@ -163,7 +163,7 @@ export interface OpenOperationRow {
   readonly servedOwners: readonly ServedOwner[]
   /**
    * Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement
-   * of its own on each served id, with the carriers it presented, or only some access-control claims are sealed.
+   * of its own on each served id, with the carriers it presented.
    */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
@@ -181,9 +181,7 @@ const personasDrawing = (
 function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly SettledClaim[] {
   const { probedInput = { kind: 'unattributed' } } = proof
   if (family === 'authz')
-    return accessSettlementKeysOf(proof).map(key => ({
-      ...{ scope: 'object', family, key, addressed: probedInput },
-    }))
+    return [{ scope: 'object', family, subject: accessSubjectOf(proof), addressed: probedInput }]
   if (family === 'input_execution') return [{ scope: 'input', family, probed: probedInput }]
   return [{ scope: 'operation', family }]
 }
@@ -191,21 +189,19 @@ function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly Set
 /**
  * Whether a verdict settles its claim in `family`: the kernel confirmed it, or its reject code is a refutation in the
  * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A
- * `policy_sealed` round settles the access-control claims the host sealed alone: the policy review decides them, so no
- * further prove of those is owed there. An open policy without that seal, a defect of the attempt or its script, an
- * unarmed host and a missing or unregistered code leave the claim owed, and so does a canary absence: the ledger holds no
- * fact that the probe selected the owner's object. An uninvoked browser binding settles only beside the host fact that
- * its page rendered without the nonce.
+ * `policy_sealed` round settles access control for its subject ({@link sealsAccess}): the policy review decides the sealed
+ * effect, so no further access-control prove as that subject is owed there. An open policy without that seal, a defect of
+ * the attempt or its script, an unarmed host and a missing or unregistered code leave the claim owed, and so does a canary
+ * absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser binding settles only
+ * beside the host fact that its page rendered without the nonce.
  */
-function isSettling(
-  { verdict, reasonCode, nonceReflection }: SurfaceProof,
-  family: ProofFamily,
-): boolean {
+function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
+  const { verdict, reasonCode, nonceReflection } = proof
   switch (verdict.kind) {
     case 'confirmed':
       return true
     case 'policy_sealed':
-      return family === 'authz'
+      return family === 'authz' && sealsAccess(proof)
     case 'host_unarmed':
       return false
     case 'kernel_judged':
@@ -347,7 +343,7 @@ function settledCoverageOf(
       case 'input':
         return isInputClosed
       case 'object':
-        return isJudged(c.key)
+        return isJudged(c.subject)
       default:
         return assertNever(c, 'SettledClaim')
     }
