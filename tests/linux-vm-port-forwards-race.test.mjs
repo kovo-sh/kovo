@@ -90,7 +90,10 @@ test('a port published while the VM stops leaves no record of the VM that is gon
   await publish(vm, 4000)
   assert.equal((await stop).kind, 'stopped')
   assert.equal(existsSync(vm.p.runState), false)
-  assert.deepEqual(readdirSync(vm.p.run).filter(name => name.startsWith('vm')), [])
+  assert.deepEqual(
+    readdirSync(vm.p.run).filter(name => name.startsWith('vm')),
+    [],
+  )
 })
 
 test('what a VM that died was reached by is gone before the next one starts', async t => {

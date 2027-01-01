@@ -20,11 +20,18 @@ async function withLowKey(t) {
   const id = state().steps.model_key.details.profileId
   const ctx = { env: {}, homedir: h.home, platform: 'linux', now: () => 0 }
   const recheck = ports =>
-    recheckModelCredit(ctx, h.home, state(), { testModel: async () => ({ ok: true }), listSavedModels: async () => [], ...ports })
+    recheckModelCredit(ctx, h.home, state(), {
+      testModel: async () => ({ ok: true }),
+      listSavedModels: async () => [],
+      ...ports,
+    })
   const changeKey = details => {
     const now = state()
     const key = now.steps.model_key
-    saveSetupState(h.home, { ...now, steps: { ...now.steps, model_key: { ...key, details: { ...key.details, ...details } } } })
+    saveSetupState(h.home, {
+      ...now,
+      steps: { ...now.steps, model_key: { ...key, details: { ...key.details, ...details } } },
+    })
   }
   return { h, id, state, recheck, changeKey }
 }
@@ -49,14 +56,24 @@ test('a check of the key before says nothing of a key that was saved meanwhile',
 
 test('the warning ends once another model is in use instead', async t => {
   const { id, state, recheck } = await withLowKey(t)
-  const listSavedModels = async () => [{ id, enabled: false }, { id: 'another', enabled: true }]
+  const listSavedModels = async () => [
+    { id, enabled: false },
+    { id: 'another', enabled: true },
+  ]
   assert.equal((await recheck({ testModel: noCredit, listSavedModels })).check.kind, 'cleared')
   assert.equal(state().steps.model_key.details.credit.kind, 'ok')
 })
 
 test('the warning stays while the model is in use, and when no model is', async t => {
   const { id, state, recheck } = await withLowKey(t)
-  for (const models of [[{ id, enabled: true }, { id: 'another', enabled: true }], [{ id, enabled: false }], []]) {
+  for (const models of [
+    [
+      { id, enabled: true },
+      { id: 'another', enabled: true },
+    ],
+    [{ id, enabled: false }],
+    [],
+  ]) {
     const { check } = await recheck({ testModel: noCredit, listSavedModels: async () => models })
     assert.equal(check.kind, 'still_low')
     assert.equal(state().steps.model_key.details.credit.kind, 'low')

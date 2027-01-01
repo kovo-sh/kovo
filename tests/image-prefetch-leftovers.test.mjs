@@ -42,6 +42,9 @@ test('a download at work keeps its files', async t => {
 
 test('another process with the pid of a cut-off download does not stop the next one', t => {
   const { home } = cutOff(t, process.pid, BEFORE_THE_RESTART)
-  const started = startImagePrefetch({ env: {} }, { home, images: ['kovo:1'], spawnPrefetch: () => 4242 })
+  const started = startImagePrefetch(
+    { env: {} },
+    { home, images: ['kovo:1'], spawnPrefetch: () => 4242 },
+  )
   assert.deepEqual(started, { kind: 'started', pid: 4242 })
 })
