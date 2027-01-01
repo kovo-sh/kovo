@@ -255,16 +255,13 @@ function install(): Restore[] {
 }
 
 const handlers = () =>
-  (['SIGTERM', 'SIGINT', 'SIGHUP'] as const).flatMap(s =>
-    process.listeners(s).map(f => [s, f] as const),
-  )
-/** Nothing in here ends with a run, so a signal handler it leaves would keep the test process from ending. */
+  (['SIGTERM', 'SIGINT', 'SIGHUP'] as const).flatMap(signal => process.listeners(signal))
+/** The process outlives a run: a signal handler left behind would keep a signal from ending it. */
 function noneLeft(): Restore {
-  const before = new Set<unknown>(handlers().map(([, f]) => f))
+  const before = handlers()
   return () => {
-    const left = handlers().filter(([, f]) => !before.has(f))
-    if (left.length > 0)
-      throw new Error(`a run left handlers: ${left.map(l => l.join(' ')).join('\n')}`)
+    const left = handlers().filter(f => !before.includes(f))
+    if (left.length > 0) throw new Error(`a run left signal handlers: ${left.join('\n')}`)
   }
 }
 
