@@ -144,7 +144,7 @@ const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejected
 test('baseline: the plain cross-tenant delete confirms; the clean twins reject', () => {
   assert.equal(
     verdict(deleteInput()),
-    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    'effect_policy_open: effect_policy_open: no_comparable_own_control',
   )
   assert.equal(
     code(deleteInput({ probe: probe({ status: 403, responseJson: { error: 'forbidden' } }) })),
@@ -179,7 +179,7 @@ describe('grant-seed skip set', () => {
     })
     assert.equal(
       verdict(seeded),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   })
 

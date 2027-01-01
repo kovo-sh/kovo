@@ -127,14 +127,14 @@ const again = (body: unknown, headers?: Record<string, string>) =>
 
 describe('@kernel recall-de00face97: a 404 / 410 delete credit stays wire-only', () => {
   test('TP: the owner 404 alone, or a sustained 404 / 410, confirms', () => {
-    assert.equal(run([]), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(run([]), 'effect_policy_open: effect_policy_open: no_comparable_own_control')
     assert.equal(
       run([ownerRead('again', 12, 404, NOT_FOUND)]),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
     assert.equal(
       run([ownerRead('again', 12, 410, '{"error":"gone"}')]),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   })
   test('P1 clean twin: a 404 credit, then a whole 200 serving the same record with its canary edited, rejects', () => {
@@ -154,11 +154,11 @@ describe('@kernel recall-de00face97: a 200 delete credit holds only on its own g
   test('TP: a repeated canary-free object 200 after a canary-free 200 credit still confirms', () => {
     assert.equal(
       run([], after200),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
     assert.equal(
       run([again(canaryFree)], after200),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   })
   test('P9 clean twin: a 404 credit, then a 200 carrying the canary only in a response header, rejects', () => {
@@ -179,10 +179,10 @@ describe('@kernel recall-de00face97: a 200 delete credit holds only on its own g
   test('TP: a collection credit, then a repeated collection 200 still without the row, confirms', () => {
     const base = run([], listAfter, listBefore)
     // The collection credit itself must confirm for its clean twins below to be meaningful.
-    assert.equal(base, 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(base, 'effect_policy_open: effect_policy_open: no_comparable_own_control')
     assert.equal(
       run([listRead('again', 12, [kept])], listAfter, listBefore),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   })
   test('clean twin: a collection credit, then a 200 listing the record again with its canary edited, rejects', () => {

@@ -611,6 +611,16 @@ function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
   }
 }
 
+/**
+ * The fact of a new head of a branch whose last gate ended in `failed`. Nobody checked such a head when the orphan sweep
+ * (or `--skip-check`) queued it, and as `unchecked` it joined a full batch, which failed with it again. As `unverified` it
+ * is checked in the background while the others land (merge-train-unverified-recheck.mts), and it gates alone till then.
+ */
+export function afterGateFailure(fact: PreEnqueueFact): PreEnqueueFact {
+  if (fact.kind !== 'unchecked') return fact
+  return { kind: 'unverified', diagnostic: 'not checked since the gate of an earlier head failed' }
+}
+
 /** Does this queue entry carry the `unverified` fact (its head's latest pre-enqueue check reached no verdict)? */
 export function isUnverifiedTicket(entry: { readonly preEnqueue?: unknown }): boolean {
   const fact = entry.preEnqueue as { kind?: unknown } | null | undefined
