@@ -145,8 +145,9 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
   }
   /** Another exchange of the run (a sibling worker's, or a colleague's): it lands in the same run fact log. */
   const side = (s: Side): string =>
-    exchange(s.universe, s.persona, { method: s.method, url: `${ORIGIN}${s.url}` })
-      .headers['x-kovo-exchange-id']
+    exchange(s.universe, s.persona, { method: s.method, url: `${ORIGIN}${s.url}` }).headers[
+      'x-kovo-exchange-id'
+    ]
   const send: Send = async (persona, req, _signal, custody) => {
     const res = exchange(home, persona, req, custody)
     if (res.status === refusal && afterDecoy !== null) {
