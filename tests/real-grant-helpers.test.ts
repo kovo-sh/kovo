@@ -17,6 +17,7 @@ import {
   locatorStandIn,
   pageStandIn,
 } from './helpers/sign-in-browser-stand-in.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const [APP, OTHER] = ['https://app-a.example', 'https://app-b.example']
@@ -38,7 +39,7 @@ test('what the run may read follows its stored origins and status', t => {
   assert.deepEqual(reads(), [true, true, false])
   run.withdraw(OTHER)
   assert.deepEqual(reads(), [true, false, false])
-  run.stored.store.updateRun(run.run.id, { status: 'paused' })
+  placeRun(run.stored.store, run.run.id, { status: 'paused' })
   assert.deepEqual(reads(), [false, false, false])
 })
 

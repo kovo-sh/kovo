@@ -51,6 +51,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const states = (steps: readonly { readonly state: { readonly kind: string } }[]) =>
@@ -229,6 +230,7 @@ test('the argued lead keeps its result across closes; board posts stay on the bo
   const argued: string[] = []
   const argue: Argue = async brief => {
     argued.push(brief.leadId)
+    s.pause()
     return ACQUITS
   }
   await close(s, scripted(argue))
@@ -262,7 +264,8 @@ test('an interrupted review says what was not reached, and an older run has no p
   await close(
     s,
     scripted(() => {
-      stop.abort(new Error('the operator stopped the run'))
+      s.pause()
+      stop.abort(new Error('the operator paused the run'))
       return new Promise(() => {})
     }),
     { session },
@@ -270,7 +273,7 @@ test('an interrupted review says what was not reached, and an older run has no p
   assert.deepEqual((await served(s)).last.leads[0]?.result, { kind: 'interrupted' })
 
   const superseded = s.open()
-  s.storage.updateRun(s.runId, { status: 'paused' })
+  placeRun(s.storage, s.runId, { status: 'paused' })
   await close(s, () => assert.fail('a session without the run reviews nothing'), {
     session: superseded,
   })

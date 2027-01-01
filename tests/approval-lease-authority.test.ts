@@ -52,6 +52,7 @@ import {
   resolveAutoApprovalDecidedBy,
 } from '../src/server/run-actor.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = requireCanonicalOrigin('https://app.r3-03.example')
@@ -98,7 +99,7 @@ function setupTier3Run(store: Store) {
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
   }))
-  store.updateRun(discovered.id, { phase: 'investigation', status: 'running' })
+  placeRun(store, discovered.id, { phase: 'investigation', status: 'running' })
   const run = store.run(discovered.id)
   const worker = store.makeWorker(
     run,

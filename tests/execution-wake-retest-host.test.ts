@@ -2,8 +2,8 @@
  * A completed run hosts its Zero-LLM Verify Fix retests on its settled `completed` RunActor. Queuing a second retest
  * while the first one is in flight must never reset (dispose with `canceled`) that actor: the reset aborts every task
  * the actor supervises, killing the in-flight retest.
- * A genuinely stale terminal actor (the `completed` actor of a run stopped mid-phase or of a reopened run) is still
- * reset exactly as before.
+ * A genuinely stale terminal actor (that of a run which was stopped or failed) is still reset exactly as before. A completed
+ * run never leaves that state, so its `completed` actor cannot come to belong to another one.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,8 +15,12 @@ import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
-function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
+function setup(
+  t: TestContext,
+  persisted: { status: 'complete' | 'stopped' | 'failed'; phase: Run['phase'] },
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-wake-retest-host-'))
   const store = new Store(dir)
@@ -33,12 +37,12 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
     sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  // The actor is created while the run is complete, so it starts in the terminal `completed` state.
-  store.updateRun(runId, { phase: 'complete', status: 'complete' })
+  // The actor is created once the run has ended, so it starts in the terminal state of that end.
+  placeRun(store, runId, persisted)
   const execution = new Execution(store, { deterministicOnly: true })
   const actor = execution.ensureRunActor(runId)
-  assert.equal(actor.state, 'completed')
-  store.updateRun(runId, persisted)
+  const ended = { complete: 'completed', stopped: 'canceled', failed: 'failed' } as const
+  assert.equal(actor.state, ended[persisted.status])
   store.runnable = () => []
   store.runsWithPendingRetests = () => [store.run(runId)]
   store.workerList = () => []
@@ -119,13 +123,13 @@ test('clean twin: a run stopped mid-verification still resets its terminal actor
   execution.wake()
   await new Promise(resolve => setImmediate(resolve))
 
-  assert.ok(disposals.length > 0, "a stopped run's stale completed actor is disposed")
+  assert.ok(disposals.length > 0, "a stopped run's stale terminal actor is disposed")
 })
 
-test('clean twin: a reopened run never reuses its completed actor', t => {
+test('clean twin: a failed run never reuses its terminal actor', t => {
   const { execution, runId, actor, disposals } = setup(t, {
     phase: 'investigation',
-    status: 'running',
+    status: 'failed',
   })
 
   assert.equal(execution.ensureRunActor(runId), actor)

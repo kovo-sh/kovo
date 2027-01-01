@@ -23,6 +23,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -112,7 +113,7 @@ function approveScopeForRun(
     consent: true,
     ...overrides,
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return storage.run(runId)
 }
 

@@ -21,6 +21,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://scope-keyring.example.test'
 const PERSONA_SECRET = 'scope-keyring-bearer-4c19e7a2b05d83f6'
@@ -76,7 +77,7 @@ function setupInvestigatingRun(t: test.TestContext) {
       approvedPersonaIds: [personaId],
     }),
   )
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return { storage, projectId, personaId, runId }
 }
 

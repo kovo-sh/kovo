@@ -23,6 +23,7 @@ import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { placeRun } from '../helpers/place-run.ts'
 import { seedEnabledModelProfile, setModelProfileEnabled } from '../helpers/seed-model-profile.ts'
 import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
 
@@ -168,11 +169,22 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
 
     const db = s.client
     const now = Date.now()
-    const setRun = db.prepare('UPDATE runs SET status = ?, phase = ?, spent_usd = ?, spent_requests = ?, turns_used = ?, created_at = ? WHERE id = ?')
-    setRun.run('complete', 'complete', 1234.56, 999_999, 9_999, now - 3_600_000, stress.id)
-    setRun.run('paused', 'investigation', 2.5, 120, 14, now - 120_000, paused.id)
-    setRun.run('waiting', 'verification', 1.25, 80, 9, now - 60_000, waiting.id)
-    setRun.run('stopped', 'investigation', 0.5, 10, 3, now - 30_000, stopped.id)
+    placeRun(s, stress.id, {
+      status: 'complete', phase: 'complete', spentUsd: 1234.56, spentRequests: 999_999,
+      turnsUsed: 9_999, createdAt: now - 3_600_000,
+    })
+    placeRun(s, paused.id, {
+      status: 'paused', phase: 'investigation', spentUsd: 2.5, spentRequests: 120,
+      turnsUsed: 14, createdAt: now - 120_000,
+    })
+    placeRun(s, waiting.id, {
+      status: 'waiting', phase: 'verification', spentUsd: 1.25, spentRequests: 80,
+      turnsUsed: 9, createdAt: now - 60_000,
+    })
+    placeRun(s, stopped.id, {
+      status: 'stopped', phase: 'investigation', spentUsd: 0.5, spentRequests: 10,
+      turnsUsed: 3, createdAt: now - 30_000,
+    })
     const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party, include_subdomains) VALUES (?, ?, ?, ?, 0, 0)')
     db.exec('BEGIN')
     addAsset.run(randomUUID(), workbench.id, 'https://extra-31.dyad.sh', 'Manual entry')

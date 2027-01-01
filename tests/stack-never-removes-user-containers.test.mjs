@@ -299,7 +299,7 @@ test('a new install beside a project of the user named kovo takes another name, 
     {
       code: 'docker_name_taken',
       message:
-        "Docker already has something under the project name `kovo` that is not Kovo's, so Kovo uses the name `kovo-2`.",
+        "Docker already had something under the project name `kovo` that was not Kovo's, so Kovo took the name `kovo-2`.",
     },
   ])
   const ours = [

@@ -27,6 +27,7 @@ import { Store } from '../src/server/store.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const { createLabCa } = await import('../packages/cli/src/lab-ca.mjs' as string)
 
@@ -67,7 +68,7 @@ async function promptsOf(
   during = () => {},
   others: readonly string[] = [],
 ) {
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   const graph = composeRun(
     {
       storage,

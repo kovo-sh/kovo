@@ -34,17 +34,20 @@ const eventsOf = (s: Scan, kind: string) =>
 
 test('a served read no round sealed persists no lead; the same read sealed is argued', async t => {
   const s = await closeScan(t)
-  const ids = s.record(SUSPICIOUS)
+  s.record(SUSPICIOUS)
   assert.deepEqual((await s.close(s.open(), 'complete')).argued, [])
   assert.deepEqual(s.leads(), [])
   const [skipped] = eventsOf(s, TIER2_JUDGED_EVENT.skipped)
   assert.equal(skipped?.detail['reason'], 'no_open_leads')
 
-  sealRecordedRound(s.storage, s.runId, [ids[2]!, ids[3]!], PERSONAS)
-  const { argued } = await s.close(s.open(), 'complete')
+  // A close that finds no lead ends its run, so the sealed twin is a run of its own.
+  const twin = await closeScan(t)
+  const ids = twin.record(SUSPICIOUS)
+  sealRecordedRound(twin.storage, twin.runId, [ids[2]!, ids[3]!], PERSONAS)
+  const { argued } = await twin.close(twin.open(), 'complete')
   assert.deepEqual(
     argued,
-    s.leads().map(l => l.id),
+    twin.leads().map(l => l.id),
   )
   assert.equal(argued.length, 1)
 })

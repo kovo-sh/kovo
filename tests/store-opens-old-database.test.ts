@@ -15,12 +15,14 @@ import { Execution } from '../src/server/execution.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
+import { On } from '../src/server/storage/run-machine.ts'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { STORE_COLUMNS } from './fixtures/store-columns.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://app.old-store.example'
 const NOW = 1_700_000_000_000
@@ -235,6 +237,26 @@ const MISSES: Record<FailureTaxonomyBucket, number> = {
   ...{ spa_catchall_fp: 0, replay_spec_miss: 1, budget_exhausted: 0 },
 }
 
+test('a run under a status word of an older Kovo does not keep the store from opening, and its row stays as it was', t => {
+  for (const [word, ended] of [
+    ['queued', false],
+    ['completed', true],
+    ['cancelled', true],
+    ['canceled', true],
+  ] as const) {
+    const dir = tempDir(t)
+    writeOldDatabase(dir, 2)
+    const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+    old.prepare('UPDATE runs SET status = ?').run(word)
+    old.close()
+    const storage = openStore(t, dir)
+    assert.equal(storage.run('run-1').status, word)
+    const stop = () => storage.send('run-1', On.Stop())
+    if (ended) assert.throws(stop, /already ended/)
+    else assert.equal(stop().status, 'stopped')
+  }
+})
+
 test('the tables a later form added take and merge rows in an upgraded database', t => {
   const dir = tempDir(t)
   writeOldDatabase(dir, 2)
@@ -383,7 +405,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   const stored = storage.createReplaySpec(run, worker, findingId, spec, [ORIGIN])
   const finding = { ...FINDING, id: findingId, status: 'pending', severity: 'high' } as const
   storage.upsertChainFinding(run, asset.id, finding, stored.id, [ORIGIN])
-  storage.updateRun(run.id, { phase: 'verification', status: 'running' })
+  placeRun(storage, run.id, { phase: 'verification', status: 'running' })
 
   const { promise: finished, resolve } = Promise.withResolvers<void>()
   t.after(

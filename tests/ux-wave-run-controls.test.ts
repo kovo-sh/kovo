@@ -8,6 +8,7 @@ import ts from 'typescript-v6'
 import { newRun, runCommand } from '../src/domain.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
@@ -70,7 +71,7 @@ function setupApprovedRun(
     consent: true,
     capabilityTier: 2,
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return { projectId: project.id, runId, run: store.run(runId) }
 }
 
@@ -126,7 +127,7 @@ test('Resume only re-queues paused assignments in current goalRevision and never
 
   const rev1Run = store.run(runId)
   assert.equal(rev1Run.goalRevision, 1)
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
 
   // Goal revision 1 workers in every relevant status
   const curPaused = store.makeWorker(rev1Run, 'investigation', candidate, 'Current paused', 'Active work')

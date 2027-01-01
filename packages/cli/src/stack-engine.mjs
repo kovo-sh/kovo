@@ -368,8 +368,8 @@ export async function nameStack(ctx, config) {
   const docker = command => runStackDocker(ctx, config, command)
   const project = await freeProject({ home: await engineHome(ctx, config), docker })
   if (project === config.project) return { config, note: null }
-  const note = `Docker already has something under the project name \`${config.project}\` that is not Kovo's, ` +
-    `so Kovo uses the name \`${project}\`.`
+  const note = `Docker already had something under the project name \`${config.project}\` that was not Kovo's, ` +
+    `so Kovo took the name \`${project}\`.`
   return { config: { ...config, project, scratchVolume: renamedScratch(config, project) }, note }
 }
 

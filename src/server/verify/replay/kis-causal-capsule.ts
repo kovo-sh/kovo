@@ -40,6 +40,7 @@ import { isJwtWireCarrier, isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { outsiderArmIdsOf } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
+import { isSealedProberIdentity } from './kis-causal-prober-identity.ts'
 import { isCredentialStanding } from './kis-causal-standing.ts'
 import { obligationMissCode } from './kis-obligation-code.ts'
 import {
@@ -457,7 +458,11 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isSmallDomainTransition(v.effect)
       )
     case 'sensitive_disclosure':
-      return isBoundary(v.boundary) && isDisclosure(v.disclosure)
+      return (
+        isBoundary(v.boundary) &&
+        isDisclosure(v.disclosure) &&
+        isSealedProberIdentity(v.proberIdentity)
+      )
     case 'stream_wire_event':
       return v.kind === 'async_poll'
         ? isStr(v.carrier) &&

@@ -8,6 +8,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { sandboxUse } from './sandbox-use.mjs'
 import { ServerMismatchError, serverMismatchEnvelope } from './server-pin.mjs'
 import { jobDeps, settleOtherLabs, startStoppedLabs } from './setup-jobs.mjs'
+import { tellOff } from './labs-off.mjs'
 import { loginLocal, startStack } from './stack.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
 import { repairState } from './state-repair.mjs'
@@ -70,7 +71,8 @@ export async function cmdUp(ctx, flags, overrides = {}) {
     }
   }
   const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
-  summary.warnings.push(...off.map(({ reason }) => ({ code: 'lab_led_elsewhere', message: reason })))
+  const why = tellOff(ctx, summary.dir, off)
+  summary.warnings.push(...why.map(message => ({ code: 'lab_led_elsewhere', message })))
   summary.warnings.push(...(await labsOffWarnings(ctx, engineOf, summary.dir, off.map(({ repo }) => repo))), ...takeLabNews(ctx))
   const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
   if (flags.json) return emitWithNews(ctx, upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))))

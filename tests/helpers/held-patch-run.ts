@@ -16,6 +16,7 @@ import { listenDisposable } from './disposable.ts'
 import { startScriptedPatchLab } from './scripted-patch-lab.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 const GUARD = 'src/guard.ts'
 const UNPATCHED = 'export const allow = (a: string, b: string) => true\n'
@@ -127,7 +128,7 @@ export async function patchRunWithLab(t: TestContext, state: Pick<Run, 'status' 
     consent: true,
     capabilityTier: 2,
   })
-  store.updateRun(runId, state)
+  placeRun(store, runId, state)
   const run = store.run(runId)
   const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
   store.updateWorker(author.id, { status: 'canceled' })

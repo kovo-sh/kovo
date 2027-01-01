@@ -64,7 +64,7 @@ import { saveLabSecret } from './lab-vendors.mjs'
  * @typedef {ReturnType<typeof planAuth0<IdpAuth0Client>>} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
- * @typedef {{ code: 'google_sends_no_roles' | 'auth0_sends_no_roles', message: string }} SignInWarning accounts whose
+ * @typedef {import('./lab-news.mjs').FoundAgain<'google_sends_no_roles' | 'auth0_sends_no_roles'>} SignInWarning accounts whose
  *   roles or groups the app never sees
  * @typedef {{ name: string, scheme: 'http' | 'https', host: string, port: number, method: 'GET' | 'POST', path: string,
  *   headers: Record<string, string>, body: string | null, leadsTo?: 'sign_in_page' | 'app_error',

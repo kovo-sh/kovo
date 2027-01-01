@@ -40,6 +40,7 @@ import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** `node proxy.cjs <proxy dir> <fork port>`: the attach proxy container's process. */
 const PROXY_PROCESS = `
@@ -262,7 +263,7 @@ async function harness(
           budgetRequests: 10,
         },
   )
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(async () => {
     rmSync(join(shimDir, 'gate-freeze'), { force: true })
     rmSync(join(shimDir, 'gate-run'), { force: true })

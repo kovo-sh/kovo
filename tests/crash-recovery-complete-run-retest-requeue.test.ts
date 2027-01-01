@@ -17,6 +17,7 @@ import {
 } from '../src/server/store.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 type RetestRow = { status: 'queued' | 'running'; leaseExpiresAt: number | null }
 const LIVE_LEASE: RetestRow = { status: 'running', leaseExpiresAt: Date.now() + 3_600_000 }
@@ -43,8 +44,7 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
     }),
   )
   const worker = before.makeWorker(before.run(runId), 'retest', undefined, 'Verify Fix', 'Retest')
-  before.updateRun(runId, { phase: 'complete', status: 'complete' })
-  before.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(runStatus, runId)
+  placeRun(before, runId, { phase: 'complete', status: runStatus })
   before.client
     .prepare('UPDATE assignments SET status = ?, lease = ?, lease_expires_at = ? WHERE id = ?')
     .run(

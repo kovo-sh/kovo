@@ -12,6 +12,7 @@ import { test, type TestContext } from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 
@@ -132,7 +133,7 @@ test('warm wake-pass lists see every later write, only of their own run and goal
   )
   const before = wakePassLists(store, id)
   assert.deepEqual([before.assignments.length, before.running], [1, []])
-  store.updateRun(id, { status: 'running' })
+  placeRun(store, id, { status: 'running' })
   const run = store.run(id)
   store.makeWorker(run, 'investigation', run.candidates[0], 'Second', 'Verify')
   store.addChainStep(run, { title: 'Step', hypothesis: 'h', targetAssetIds: [] })

@@ -58,9 +58,13 @@ test('operator triage survives a close: dismissed is never argued, reverify_requ
   s.storage.setVerificationLeadDisposition(s.runId, rotate!, 'reverify_requested')
   s.storage.setVerificationLeadDisposition(s.runId, revoke!, 'dismissed')
   assert.deepEqual((await s.close(s.open(), 'budget_paused')).argued, [])
-  const acquitted = await s.close(s.open(), 'complete', async () => ACQUITS)
+  const acquitAsPaused = async () => {
+    s.pause()
+    return ACQUITS
+  }
+  const acquitted = await s.close(s.open(), 'complete', acquitAsPaused)
   assert.deepEqual(acquitted.argued, [rotate])
-  const again = await s.close(s.open(), 'complete', async () => ACQUITS)
+  const again = await s.close(s.open(), 'complete', acquitAsPaused)
   assert.deepEqual(again.argued, [rotate], 'a re-verify request bypasses the cached acquittal')
   // Newer evidence refutes the re-verify request: the operator's row stays, and is not argued.
   s.seal(provenPublic(stripped()))
@@ -177,6 +181,7 @@ test('an acquittal is durable while a sibling still argues, and is recorded once
     while (s.abstained().length === 0 && !signal.aborted)
       await new Promise(resolve => setImmediate(resolve))
     durableMidPass = s.abstained().filter(e => e.detail['acquittalKey'] !== null).length
+    s.pause()
     return { kind: 'no_verdict', detail: 'scripted fault' }
   })
   assert.equal(argued.length, 2)

@@ -13,6 +13,7 @@ import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import type { AppRuntimeOptions } from '../src/server/app-runtime.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { OobRelay } from '../src/server/storage/oob-relay.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const DISPOSED = /AppRuntime has been disposed/
 const launchScan = async (): Promise<never> => {
@@ -50,7 +51,7 @@ function addRunningRun(store: Store): void {
   const { id } = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId, goal: 'Crashed scan', capabilityTier: 1 }),
   )
-  store.updateRun(id, { status: 'running' })
+  placeRun(store, id, { status: 'running' })
 }
 
 /** A lab recovery that ends when the test says so. */
