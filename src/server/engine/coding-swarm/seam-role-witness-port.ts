@@ -27,6 +27,7 @@ import {
   type SnapshotId,
 } from '../../verify/coding-prove/prove-evaluation-identity.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
+import { isAuthzClaim } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type {
   ProveForkRoleWitnessPort,
   ProveRoleWitnessPort,
@@ -128,8 +129,8 @@ export interface SeamKernelSnapshots {
   /**
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
    * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
-   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it. Called once per
-   * final verdict, never from inside a settlement arm. Resolves once its capsules are saved.
+   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it, its AuthZ
+   * ones in one capsule (`sealedClaims`) that also stands for a sibling's mere attempt defect. Called once per final verdict, never from inside a settlement arm. Resolves once its capsules are saved.
    */
   readonly captureHostGap: (round: RejectedRoundGap) => Promise<void>
   /**
@@ -335,27 +336,34 @@ export function seamKernelSnapshotPort(
     const { kind } = custodies.reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    const { openClaims, scopedVetoes, custody: sealed, deliveries, ...rejected } = round
+    const { openClaims, scopedVetoes, custody: sealed, deliveries, rejection, ...rejected } = round
     for (const { kind: veto } of scopedVetoes) {
       bump('kis.host_gap.scoped_veto_applied')
       bump(`kis.host_gap.scoped_veto_applied.${veto}`)
     }
     // Before the capsule, so whoever reviews its lead finds them.
     recordSealedDeliveries(seam.storage, runId, deliveries)
+    /** `isLinked`: the round's verdict rests on this capsule, never on one of another candidate's claim. */
     const seal = async (
       custody: keyof typeof NON_CODEC_CAPTURES,
       gap: HostGapRound,
+      isLinked: boolean,
+      sealedClaims: readonly string[] = [],
     ): Promise<void> => {
-      // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
       const captureGap = NON_CODEC_CAPTURES[custody]
-      const kisSink = (id: EvaluationId) => getSink(gap.oracle === rejected.oracle ? id : null)
+      const kisSink = (id: EvaluationId) => getSink(isLinked ? id : null)
       const ctx = { saves, kisSink, personas, operation: 'probe' } as const
       const result = await persistV11Kis(ctx, mintEvaluationId(), gap.oracle, ps =>
-        captureGap(gap, { ...sealed, personas: ps }),
+        captureGap(gap, { ...sealed, personas: ps, sealedClaims }),
       )
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
     }
-    if (kind !== 'capsule') await seal(kind, rejected)
+    const isOwnOpen =
+      rejected.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(rejected.oracle)
+    // A round some kernel judged keeps that judgment apart from its open claims.
+    const isFolded = kind === 'host_gap' && (isOwnOpen || rejection === 'folds_into_open_claim')
+    const isOwnSealed = kind !== 'capsule' && !isFolded
+    if (isOwnSealed) await seal(kind, rejected, true)
     // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
     // Every evaluation counts, not the strongest alone: two cores may each leave a claim of one probe open.
     const heldOpen = new Set(
@@ -364,14 +372,22 @@ export function seamKernelSnapshotPort(
         return claim === undefined ? [] : [claim]
       }),
     )
-    for (const oracle of openClaims) {
-      const isSealed =
-        heldOpen.has(oracle) ||
-        (kind !== 'capsule' &&
-          oracle === rejected.oracle &&
-          rejected.reasonCode === EFFECT_POLICY_OPEN)
-      if (!isSealed) await seal('host_gap', { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN })
+    if (isOwnSealed && isOwnOpen) heldOpen.add(rejected.oracle)
+    const unheld = openClaims.filter(oracle => !heldOpen.has(oracle))
+    // One probe is one effect: its AuthZ claims share one capsule that names them all. Every other family keeps its own.
+    const authz = unheld.filter(isAuthzClaim)
+    const own = authz.includes(rejected.oracle) ? rejected.oracle : authz[0]
+    const capsules = unheld.filter(oracle => oracle === own || !authz.includes(oracle))
+    for (const oracle of capsules) {
+      const claims = oracle === own ? authz : []
+      const isLinked =
+        oracle === rejected.oracle || (rejection === 'folds_into_open_claim' && oracle === own)
+      const gap = { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN }
+      await seal('host_gap', gap, isFolded && isLinked, claims)
     }
+    const siblings = authz.filter(oracle => oracle !== own)
+    const folded = isFolded && !isOwnOpen ? [...siblings, rejected.oracle] : siblings
+    folded.forEach(() => bump('coding_prove.universal.authz_kis_cross_oracle_deduped'))
   }
   return { port, linkage, captureHostGap, saved: saves.drain, close: saves.close }
 }
