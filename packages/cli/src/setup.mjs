@@ -468,7 +468,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     const { said, asks } = await keyAhead(ctx, home, state, flags, deps, { ask: interactive ? deps.ask : null, show: () => {} })
     state = loadSetupState(home, ctx.now())
     said.forEach(say)
-    if (asks?.outcome.kind === 'needs_human') askMeanwhile(asks.outcome)
+    // A question about a found key ends this call: its answer is printed, and has the ways to answer.
+    if (asks?.kind === 'outcome' && asks.outcome.kind === 'needs_human') askMeanwhile(asks.outcome)
     return emitRunningAndKey(emit, state, step, poll, asks)
   }
   /** A start job that did not leave Kovo live. @param {import('./setup-revival.mjs').StackRevival} started */
