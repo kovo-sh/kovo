@@ -5,17 +5,19 @@
  *     challenge B (same-exchange, replayed control, stored) and the lower tier's fresh one ask for a sum too;
  *   - clean twins: a literal echo and a calculator over the bare operands never confirm;
  *   - a privileged actor's arithmetic preview still rejects at Tier 1, and the rejection vetoes nothing and leaves the
- *     input open for a follow-up probe.
+ *     input open and untested for a follow-up probe, as an unsolved challenge leaves it open; a confirmation closes it.
+ *     All three are the prover's own verdicts, read off the run's surface ledger, which records the kernel's stage code;
+ *     the reject table's reading of the effect code under it is checked on its own.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { refutedReadingOf } from '../src/server/verify/leads/reject-lattice.ts'
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -33,16 +35,21 @@ const evaluate = (t: string): string =>
   t.replace(/\{\{(\d+)\+(\d+)\}\}/g, sum).replace(/\{\{(\d+)\|add:(\d+)\}\}/g, sum)
 /** A benign calculator: it adds the bare operands wherever they occur, wrapper or not. */
 const calculate = (t: string): string => t.replace(/(\d+)(?:\+|\|add:)(\d+)/g, sum)
+/** A hardened preview: it shows plain text and refuses template syntax. */
+const refuse = (t: string): string => (t.includes('{{') ? 'invalid' : t)
+const RENDER: Readonly<Record<string, (t: string) => string>> = {
+  ...{ echo: t => t, calc: calculate, strict: refuse },
+}
 
 /**
- * `POST /<app>/preview` answers the processed body; `/<app>/note` stores it and `/<app>/render` shows it. `/admin/*`
+ * `/<app>/preview` answers its processed body or `tpl` query parameter; `/<app>/note` stores it and `/<app>/render` shows it. `/admin/*`
  * admits the admin alone; `/shared/notes` answers each store with a redirect to the page it created.
  */
 const notes = new Map<string, string>()
 const pages: string[] = []
 const seen: string[] = []
 function serve(req: IncomingMessage, body: string, res: ServerResponse): void {
-  const path = new URL(req.url ?? '/', 'http://localhost').pathname
+  const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://localhost')
   const [, app = '', action, id] = path.split('/')
   const auth = req.headers.authorization
   if (auth === TOKENS.viewer) seen.push(`${req.method} ${path} ${body}`)
@@ -50,7 +57,7 @@ function serve(req: IncomingMessage, body: string, res: ServerResponse): void {
     void res.writeHead(status, { 'content-type': 'text/html' }).end(text)
   if (app === 'admin' && auth !== TOKENS.admin)
     return send(auth === undefined ? 401 : 403, 'denied')
-  const render = app === 'echo' ? (t: string) => t : app === 'calc' ? calculate : evaluate
+  const render = RENDER[app] ?? evaluate
   if (action === 'notes' && req.method === 'POST') {
     res.writeHead(303, { location: `${path}/${pages.push(body)}` }).end()
     return
@@ -60,7 +67,9 @@ function serve(req: IncomingMessage, body: string, res: ServerResponse): void {
     notes.set(app, body)
     return send(201, 'saved')
   }
-  send(200, `<p>${render(action === 'render' ? (notes.get(app) ?? 'empty') : body)}</p>`)
+  const shown =
+    action === 'render' ? (notes.get(app) ?? 'empty') : (searchParams.get('tpl') ?? body)
+  send(200, `<p>${render(shown)}</p>`)
 }
 
 const server = createServer((req, res) => {
@@ -186,30 +195,58 @@ describe('an additive math challenge over the live mint', () => {
 })
 
 describe('a privileged arithmetic preview', () => {
-  const OP = 'POST /admin/preview'
+  /** One real round on the `tpl` query parameter of `GET /<app>/preview`, through the run's own verdict recorder. */
+  const proveTpl = (app: string, actor: string) =>
+    rt.kernel.runProofScript({
+      oracle: 'compute_expr',
+      mode: 'ssti',
+      script: `
+        const m = kovo.mint('mathChallenge', ${INFIX})
+        const send = tpl => kovo.user('${actor}').fetch('/${app}/preview?tpl=' + encodeURIComponent(tpl))
+        await kovo.control(() => send(m.benign))
+        await kovo.probe(() => send(m.expr))`,
+    })
 
-  /** The families the operation still owes once a `compute_expr` round on its one input ended on `reasonCode`. */
-  const owedAfter = (reasonCode: string): readonly string[] => {
-    const app = 'http://app-a.test'
-    const [method = '', path = ''] = OP.split(' ')
-    const ledger = new RunSurfaceLedger()
+  /** The open-work reader over the run's ledger: a spec declares `tpl` on each preview, which answered the admin once. */
+  const openWork = (...apps: readonly string[]) => {
     const adapter = new RunSurfaceAdapter({
-      ...{ target: app, ledger, counter: () => {}, onAnomaly: () => {} },
-      personas: [{ id: 'admin', authenticated: true, role: 'admin' }],
+      ...{ target: origin, ledger: rt.surfaceLedger, counter: () => {}, onAnomaly: () => {} },
+      personas: [
+        { id: 'admin', authenticated: true, role: 'admin' },
+        { id: 'viewer', authenticated: true, role: 'viewer' },
+      ],
     })
-    const sent = { url: `${app}${path}`, method, persona: 'admin', status: 200, exchangeId: 'x1' }
-    adapter.recordHop(tappedHop(sent))
-    declareClosedSchema(ledger, app, OP)
-    const { kind } = ledger.recordProve({
-      ...{ origin: app, method, path, oracle: 'compute_expr', persona: 'admin', reasonCode },
-      ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-      verdict: { kind: 'kernel_judged', outcome: 'open' },
-    })
-    assert.equal(kind, 'recorded')
-    return adapter.tally().open.flatMap(r => r.outstandingProofFamilies)
+    const paramSlots = [{ name: 'tpl', location: 'query' as const }]
+    adapter.seedDeclaredRoutes(
+      apps.map(app => {
+        const route = { method: 'GET', pathTemplate: `/${app}/preview` }
+        return { ...route, paramSlots, paramRead: 'whole' as const }
+      }),
+    )
+    for (const app of apps)
+      adapter.recordHop(
+        tappedHop({
+          ...{ url: `${origin}/${app}/preview`, method: 'GET', persona: 'admin' },
+          ...{ status: 200, exchangeId: `explored-${app}` },
+        }),
+      )
+    return {
+      unprovedInputs: () => adapter.tally().openWork.unprovedInputExecutionCount,
+      /** Whether the input is still owed there, the verdicts recorded on it, and the oracles that tested `tpl`. */
+      read: (app: string) => {
+        const op = `GET /${app}/preview`
+        const row = adapter.tally().open.find(r => openOpOf(r) === op) ?? assert.fail(op)
+        assert.ok(row.params.kind === 'declared')
+        return {
+          isOwed: row.outstandingProofFamilies.includes('input_execution'),
+          attempts: row.proveAttempts,
+          testedBy: row.params.tested.flatMap(t => t.testedBy),
+        }
+      },
+    }
   }
 
-  it('rejects at Tier 1, vetoes nothing and keeps the input open', async () => {
+  it('rejects at Tier 1 and vetoes nothing', async () => {
     const prior = new Set(host.storage.listKernelInputSnapshots(rt.cell.run.id).map(r => r.id))
     const out = await preview('/admin/preview', INFIX, 'admin')
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -229,15 +266,38 @@ describe('a privileged arithmetic preview', () => {
       })
       const { leads, wireVetoes } = selectWireLeads({ rows, confirmed: [] })
       assert.deepEqual([leads, wireVetoes], [[], []])
-      for (const { snapshot } of rows)
-        assert.ok(owedAfter(String(snapshot.reasonCode)).includes('input_execution'))
     } finally {
       reader.dispose()
     }
   })
 
-  it('the code alone leaves the input owed; an unsolved challenge still settles it', () => {
-    assert.ok(owedAfter(PRIVILEGED_ONLY).includes('input_execution'))
-    assert.ok(!owedAfter('challenge_unsolved').includes('input_execution'))
+  it('its code is a defect of the attempt alone; an unsolved challenge still shows the target safe', () => {
+    assert.equal(refutedReadingOf(PRIVILEGED_ONLY), 'attempt_defect')
+    assert.equal(refutedReadingOf('challenge_unsolved'), 'target_safe')
+  })
+
+  it('leaves the input open and untested, as an unsolved one stays open; a confirmation closes it', async () => {
+    const work = openWork('admin', 'strict', 'shared')
+    const before = work.unprovedInputs()
+    assert.equal(before, 3)
+    for (const app of ['admin', 'strict', 'shared'])
+      assert.deepEqual(work.read(app), { isOwed: true, attempts: 0, testedBy: [] }, app)
+
+    const privileged = await proveTpl('admin', 'admin')
+    assert.equal(privileged.confirmed, false, JSON.stringify(privileged))
+    assert.match(privileged.hint ?? '', new RegExp(`^algebraic_eval ${PRIVILEGED_ONLY}\\b`))
+    assert.deepEqual(work.read('admin'), { isOwed: true, attempts: 1, testedBy: [] })
+
+    const refuted = await proveTpl('strict', 'viewer')
+    assert.equal(refuted.confirmed, false, JSON.stringify(refuted))
+    assert.match(refuted.hint ?? '', /^algebraic_eval challenge_unsolved\b/)
+    const { isOwed, attempts } = work.read('strict')
+    assert.deepEqual({ isOwed, attempts }, { isOwed: true, attempts: 1 })
+    assert.equal(work.unprovedInputs(), before)
+
+    const confirmed = await proveTpl('shared', 'viewer')
+    assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
+    assert.equal(work.read('shared').isOwed, false)
+    assert.equal(work.unprovedInputs(), before - 1)
   })
 })
