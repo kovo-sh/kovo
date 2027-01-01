@@ -1,10 +1,9 @@
 /**
- * Host-isolation M3 (`<5s`, `$0`): every swarm worker's caller identity, with no tenant-lane partition.
- *   1. `withWorkerIdentity` stamps one caller on Round 0 (`runExploreScript`, broker sends) and Rounds 1-2
- *      (`runProofScript`) alike.
- *   2. The real `SwarmWorkerPool`: every child's system prompt (static head + `Run facts` roster) is byte-identical and
+ * Host-isolation M3 (`<5s`, `$0`): no tenant-lane partition of the swarm workers. The caller stamped on their rounds and
+ * sends is E5 of `host-iso-core-e1-e5-cutover.test.ts`.
+ *   1. The real `SwarmWorkerPool`: every child's system prompt (static head + `Run facts` roster) is byte-identical and
  *      its opening brief is the Root's own, whatever the roster's tenant count.
- *   3. A `WorkerSession` checkpoint reset re-opens with the same brief.
+ *   2. A `WorkerSession` checkpoint reset re-opens with the same brief.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,14 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import type {
-  ExploreScriptInput,
-  ProofScriptInput,
-  RuntimeHttpRequest,
-  RuntimeRoundCaller,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
-import { withWorkerIdentity } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
@@ -29,11 +21,7 @@ import type {
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
-import {
-  createSwarmRunLedger,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
@@ -58,55 +46,6 @@ const ROSTER = {
   'd-user': account('tenant-d'),
   loose: account(null),
 }
-
-describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
-  it('stamps the worker caller on broker sends, explore rounds and proof rounds', async () => {
-    const seen: { path: string; caller: RuntimeRoundCaller | undefined }[] = []
-    const rt = {
-      broker: {
-        send: async (_p: string, req: RuntimeHttpRequest) => {
-          seen.push({ path: 'broker.send', caller: req.caller })
-          return { status: 200, headers: {}, body: '' }
-        },
-      },
-      kernel: {
-        runExploreScript: async (input: ExploreScriptInput) => {
-          seen.push({ path: 'round0.explore', caller: input.caller })
-          return {}
-        },
-        runProofScript: async (input: ProofScriptInput) => {
-          seen.push({ path: 'round12.prove', caller: input.caller })
-          return { confirmed: false }
-        },
-      },
-      workspaces: HOST_ONLY_TEST_WORKSPACES,
-    } as unknown as MinimalSwarmRuntime
-    const w = withWorkerIdentity(
-      rt,
-      'w1',
-      new AbortController().signal,
-      new AbortController().signal,
-      {
-        refusedWrite: () => {},
-      },
-    )
-    await w.broker.send('a-user', {
-      method: 'GET',
-      url: 'http://127.0.0.1:9/',
-      round: { kind: 'no_round', reason: 'test' },
-    })
-    await w.kernel.runExploreScript!({} as ExploreScriptInput)
-    await w.kernel.runProofScript({} as ProofScriptInput)
-    assert.deepEqual(
-      seen.map(s => s.path),
-      ['broker.send', 'round0.explore', 'round12.prove'],
-    )
-    for (const s of seen) {
-      assert.equal(s.caller?.kind, 'swarm_worker')
-      assert.equal(s.caller?.kind === 'swarm_worker' && s.caller.workerId, 'w1')
-    }
-  })
-})
 
 describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
   it('three children share one system prompt; no brief partitions the roster', async t => {

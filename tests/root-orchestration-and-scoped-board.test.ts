@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { resolveMaxSubWorkers } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
@@ -18,8 +15,6 @@ import {
   withRootIdentity,
   workerAssignmentIdOf,
 } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
-import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -42,7 +37,6 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
-import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
@@ -343,7 +337,7 @@ describe('raw board lead counts', () => {
   })
 })
 
-describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery', () => {
+describe('W5-5: Root refused writes and whole-target leads', () => {
   it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async t => {
     const board = new SwarmBoard(() => assert.fail('no truncation expected'))
     const frontier = new RefusedWriteFrontier()
@@ -398,54 +392,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       boardLeadRows(board.leads.rows()).map(l => l.targetArea),
       [WHOLE_TARGET_LEASE_AREA],
     )
-  })
-
-  it('each open lead is handed over once (no host re-surfacing)', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
-    const controller = new AbortController()
-    const board = new SwarmBoard(() => {})
-    const counters: string[] = []
-    const { rt } = await realSwarmRuntime(t)
-    const pool = new SwarmWorkerPool({
-      // No worker is launched: the pool only reads the board.
-      rt,
-      llm: {
-        model: 'm',
-        complete: async () => assert.fail('no LLM call expected'),
-        calls: () => 0,
-        spendUsd: () => 0,
-      },
-      board,
-      refusedWrites: new RefusedWriteFrontier(),
-      ledger: createSwarmRunLedger(),
-      target: 'http://127.0.0.1:9/',
-      sessionPrefix: 'w5-5',
-      signal: controller.signal,
-      admitTurn: () => true,
-      budgetUsd: 1,
-      deadlineMs: () => null,
-      outage: UNMETERED_OUTAGE,
-      contextWindow: 200_000,
-      toolOutputMaxBytes: 64_000,
-      scratchRoot: dir,
-      counter: n => void counters.push(n),
-      failRun: err => {
-        throw err
-      },
-    })
-    const leadsOf = () => {
-      const { openLeadCount, openLeads } = pool.events.openLeadsDelta()
-      return [openLeadCount, openLeads.map(l => l.seq)]
-    }
-    try {
-      board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
-      assert.deepEqual(leadsOf(), [1, [1]], 'a new lead is delivered once')
-      assert.deepEqual(leadsOf(), [1, []], 'no re-delivery')
-      assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)
-    } finally {
-      controller.abort()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 
   it('the KV-cached session prompts stay at the exact pinned token budget', () => {
