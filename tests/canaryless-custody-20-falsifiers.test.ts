@@ -172,7 +172,12 @@ const disclosureSteps = (outsiderStatus: number): Step[] => [
  */
 const viewerRefused = (steps: readonly Step[]): Step[] =>
   steps.flatMap(s => {
-    const refused = { who: 'viewer', path: PREVIEW, status: 403, response: { error: 'no' } } as const
+    const refused = {
+      who: 'viewer',
+      path: PREVIEW,
+      status: 403,
+      response: { error: 'no' },
+    } as const
     return s.id === 'plant' ? [s, { id: 'refused', ...refused }] : [s]
   })
 async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureCausalSpec) {

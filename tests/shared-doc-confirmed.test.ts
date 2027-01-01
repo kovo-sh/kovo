@@ -459,9 +459,7 @@ await kovo.control('exposure', read)
     it(`clean twin: the kernel alone refuses the write that also shares with ${name}`, () => {
       const doc = '/api/notes/n-77f3a9'
       const round = createdRecordDisclosure({
-        before: [
-          { id: 'low', who: 'viewer', path: doc, status: 403, body: { error: 'denied' } },
-        ],
+        before: [{ id: 'low', who: 'viewer', path: doc, status: 403, body: { error: 'denied' } }],
         plant: {
           ...{ method: 'PATCH', path: doc, status: 200, body: { ok: true } },
           send: { memo: PLANTED, ...grant },
