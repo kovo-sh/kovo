@@ -21,7 +21,6 @@ function brokerWith(transport: Transport, originBudgetBreaker: OriginBudgetBreak
   return new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport,
-    targetClassOverride: 'loopback',
     circuit5xxThreshold: 1_000, // prove the tarpit quarantine, not the legacy 5xx/reset breaker
     originBudgetBreaker,
     onLoadEvent: e => { events.push(e) },

@@ -8,7 +8,6 @@ import { test } from 'node:test'
 import {
   buildApprovalRequestFacts,
   computeHostApprovalRiskFloor,
-  evaluateTier3Approval,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   classifyRequestMutation,
@@ -78,19 +77,4 @@ test('read-named JSON-RPC methods fail closed as mutations; destructive verbs st
   const destructiveClass = classify(destructiveBody)
   assert.equal(destructiveClass.kind, 'jsonrpc_destructive')
   assert.equal(destructiveClass.isStructuralMutation, true)
-})
-
-test('evaluateTier3Approval without a caller mutationKind classifies through the admission engine', async () => {
-  const evaluation = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/rpc',
-    personaHandle: 'member_a',
-    bodyPreview: rpc('users.rename'),
-    headers: JSON_HEADERS,
-    offline: true,
-  })
-  assert.equal(evaluation.hostFloor, 'medium')
-  assert.equal(evaluation.decision, 'escalate_human')
 })

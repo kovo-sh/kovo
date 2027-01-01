@@ -12,7 +12,6 @@ import {
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
-import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.com')
@@ -27,7 +26,6 @@ function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
     authOrigins: [IDP_ORIGIN],
     assetOrigins: [CDN_ORIGIN],
     routeDenylist: ['/billing/charge'],
-    tenantTag: tenantTagForRun('run-adm-1'),
     ...overrides,
   }
 }
@@ -107,17 +105,16 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
   const cdnBrowser = engine.admit({ kind: 'browser', origin: CDN_ORIGIN, method: 'GET', pathAndQuery: '/bundle.js', surface: 'browser' }, grant)
   assert.equal(cdnBrowser.outcome, 'allow')
 
-  // Staging routeDenylist rejects tagged mutation
-  const tag = tenantTagForRun('run-adm-1')
-  const stagingDeny = engine.admit({
+  // A non-lab run refuses every mutation
+  const nonLabWrite = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/billing/charge',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tenant: `${tag}1` }),
+    body: '{"tenant":"1"}',
   }, grant)
-  assert.equal(stagingDeny.outcome, 'deny')
-  assert.equal(stagingDeny.reasonCode, 'staging_denylist')
+  assert.equal(nonLabWrite.outcome, 'deny')
+  assert.equal(nonLabWrite.reasonCode, 'readonly_environment')
 
   // Forbidden caller header rejected; self-minted unsigned alg:none JWT permitted
   const badAuth = engine.admit({
@@ -334,15 +331,15 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   assert.equal(leasedRace.outcome, 'deny')
   assert.equal(leasedRace.reasonCode, 'readonly_environment')
 
-  // In staging_isolated, an eligible durable route lease still authorizes the leased non-high-risk route.
-  const stagingLeasedGrant = makeGrant({
+  // In ephemeral_lab, an eligible durable route lease still authorizes the leased non-high-risk route.
+  const labLeasedGrant = makeGrant({
     tier: 3,
-    scopePolicy: makeScope({ mode: 'staging_isolated' }),
+    scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
     approvalPolicy: 'auto_review',
     isStateChangeApproved: tier3ApprovalRequired,
     approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
   })
-  const leasedOk = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, stagingLeasedGrant)
+  const leasedOk = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, labLeasedGrant)
   assert.equal(leasedOk.outcome, 'allow')
   assert.equal(leasedOk.reasonCode, 'allowed_approval_lease')
 

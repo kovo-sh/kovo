@@ -28,7 +28,7 @@ export type FailedVerdict = {
   readonly pid: number
   /** When this run of the producer was armed: with `pid`, which run failed. */
   readonly startedAt: string
-  readonly state: 'running' | 'landed' | 'failed' | 'cancelled'
+  readonly state: string
   readonly reason: string
 }
 /** `undecided` keeps a wait going like `waiting`, but proves nothing about a producer that already failed. */

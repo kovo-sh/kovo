@@ -34,6 +34,7 @@ import {
   REMOTE_GATE_SLOT_RELEASE_LINES,
   REMOTE_WORKTREE_CLEANUP_FAILED,
   REMOTE_WORKTREE_DEPS_LINES,
+  commandMemory,
   execFilePromise,
   remoteGateCacheLines,
   remoteProcessGroupRunLines,
@@ -231,7 +232,11 @@ export function buildRemoteExecScript(
     ...(gate ? remoteGateCacheLines() : [REMOTE_COMPILE_CACHE]),
     'cd "$WT"',
     // Own process group + CMD_PID file: a cancelled pool-exec SIGTERMs this group over ssh (REMOTE_RESCUE_KIT).
-    ...remoteProcessGroupRunLines(commandShell, REMOTE_RESCUE_KIT.cmdPidLine),
+    ...remoteProcessGroupRunLines(
+      commandShell,
+      REMOTE_RESCUE_KIT.cmdPidLine,
+      commandMemory(poolEnv.KOVO_POOL_JOB_KIND),
+    ),
     POOL_EXEC_CMD_RC_LINE, // the ssh exit is a verdict only when it matches this read-back rc (pool-exec-exit.mts)
     ...buildArtifactStageScript(artifacts),
     'exit "$cmd_rc"',

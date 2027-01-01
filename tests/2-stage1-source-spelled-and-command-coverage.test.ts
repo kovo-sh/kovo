@@ -226,6 +226,7 @@ describe('REST action queries', () => {
       oracle: 'intra_tenant_rbac',
       reasonCode: null,
       scope: { kind: 'operation' },
+      tier1Reach: null,
     })
     assert.deepEqual(retired, ['wire_lead.retired.principal_split'])
   })

@@ -2,24 +2,12 @@
  * Fast class-level security guard for R3-03 (Single Approval Lease Authority + Unified ApprovalRequestFacts):
  *
  * Proves:
- *  1. Both durable authorization consumers (`authorizeStateChange` & `evaluateTier3Approval` Stage 1B)
- *     enforce `leaseAuthorizes` strictly — never returning approved from an unbounded
- *     `approvedEndpointPatterns` entry:
- *       - Missing `leaseAuthorizes` -> refused on both consumers
- *       - Expired lease with surviving pattern -> refused on both consumers
- *       - Exhausted (`maxUses`) lease with surviving pattern -> refused on both consumers
- *       - Foreign persona with surviving pattern -> refused on both consumers
- *       - Stale `scopeRevision` (including `scopeRevision: undefined`) -> refused on both consumers
- *       - R4-H-1 high-risk path / GraphQL / JSON-RPC exclusions -> refused on both consumers
+ *  1. The store's lease authorizer refuses an expired lease, an exhausted (`maxUses`) lease and a foreign persona.
  *  2. Fail-closed `undefined` `scopeRevision`: legacy patterns injected directly into
- *     `runs.approved_endpoint_patterns` with `scopeRevision: undefined` are ignored by
- *     `store.run()`, `store.runDetail()`, `authorizeStateChange`, and `evaluateTier3Approval`.
- *  3. One canonical `ApprovalRequestFacts` + full Judge audit persistence:
- *     `buildWorkerApprovalRequestFacts` threads `classifyRequestMutation` (`isStructuralMutation`,
- *     `mutationKind`) + `computeHostApprovalRiskFloor` (`hostFloor`) into `evaluateTier3Approval`;
- *     persisted approval rows carry `originalJudgeDecision`, `originalRiskLevel`, `hostFloor`, and
- *     `failSafeReason` with honest `decidedBy` (never hard-coded to `'auto-review:judge'`);
- *     `Store.verifySchema()` passes with zero DDL drift on reopen.
+ *     `runs.approved_endpoint_patterns` are ignored by `store.run()`, `store.runDetail()` and the authorizer.
+ *  3. `buildWorkerApprovalRequestFacts` threads `classifyRequestMutation` + `computeHostApprovalRiskFloor`
+ *     (`hostFloor`); persisted approval rows keep `originalJudgeDecision`, `originalRiskLevel`, `hostFloor` and
+ *     `failSafeReason` with honest `decidedBy`; `Store.verifySchema()` passes with zero DDL drift on reopen.
  *  4. Operator `extend_approval_lease` bounded extension (+30m / +uses, clamped to max bounds,
  *     refuses revoked / stale-revision / terminal runs) + derived `approvedEndpointPatterns`
  *     projection from live `approval_leases` + bulk-approve matching on live leases.
@@ -43,9 +31,7 @@ import {
 } from '../src/domain.ts'
 import type { ApprovedEndpointPattern } from '../src/domain.ts'
 import {
-  authorizeStateChange,
-  buildApprovalRequestFacts,
-  evaluateTier3Approval,
+  buildApprovalRequestFacts
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   buildWorkerApprovalRequestFacts,
@@ -126,13 +112,12 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
 }
 
 // ============================================================================
-// 1. Both consumers (`authorizeStateChange` & Stage 1B) enforce `leaseAuthorizes`
+// 1. The store's lease authorizer
 // ============================================================================
 
-test('R3-03 Step 1: expired, exhausted, foreign-persona, missing-authorizer, and stale-revision patterns are ALL refused on both consumers', async t => {
+test('R3-03 Step 1: expired, exhausted, and foreign-persona leases are ALL refused', t => {
   const { store } = makeStore(t)
   const { runId, run, worker } = setupTier3Run(store)
-  const scopeRev = run.scopeRevision
 
   const card = store.createApprovalRequest(run, worker, {
     origin: ORIGIN,
@@ -154,131 +139,29 @@ test('R3-03 Step 1: expired, exhausted, foreign-persona, missing-authorizer, and
     expiresInMs: 60_000,
   }))
 
-  // Snapshot a surviving pattern copy to simulate a stale/surviving approvedPatterns list.
-  const survivingPatterns: ApprovedEndpointPattern[] = [...store.run(runId).approvedEndpointPatterns]
-  assert.equal(survivingPatterns.length, 1)
-  assert.equal(survivingPatterns[0]!.pathPattern, '/api/items/*')
+  const patterns = store.run(runId).approvedEndpointPatterns
+  assert.equal(patterns.length, 1)
+  assert.equal(patterns[0]!.pathPattern, '/api/items/*')
   const lease = store.listApprovalLeases(runId, 'active')[0]!
   assert.equal(lease.personaHandle, 'alice')
   assert.equal(lease.maxUses, 2)
 
   const leaseAuth = store.approvalLeaseAuthorizer(runId)
 
-  // (a) Missing `leaseAuthorizes`: surviving pattern alone MUST NEVER approve on either consumer!
-  const authNoLeaseCb = authorizeStateChange({
-    runId,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/102',
-    scopeRevision: scopeRev,
-    context: { personaHandle: 'alice', body: '{"name":"x"}' },
-    approvedPatterns: survivingPatterns,
-  })
-  assert.equal(authNoLeaseCb.approved, false, 'authorizeStateChange must refuse without leaseAuthorizes')
+  // (a) Foreign persona (`bob` and `null`) -> refused.
+  const sent = { body: '{"name":"x"}' }
+  for (const foreignPersona of ['bob', null] as const)
+    assert.equal(leaseAuth(ORIGIN, 'POST', '/api/items/103', foreignPersona, sent), false, String(foreignPersona))
 
-  const stage1bNoLeaseCb = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/102',
-    scopeRevision: scopeRev,
-    personaHandle: 'alice',
-    bodyPreview: '{"name":"x"}',
-    approvedPatterns: survivingPatterns,
-    offline: true,
-  })
-  assert.notEqual(stage1bNoLeaseCb.decision, 'approve', 'Stage 1B must refuse without leaseAuthorizes')
-  assert.notEqual(stage1bNoLeaseCb.stage, 'approved_pattern')
+  // (b) Positive control: the bound persona (`alice`) gets both uses.
+  assert.equal(leaseAuth(ORIGIN, 'POST', '/api/items/104', 'alice', sent), true, 'use 1/2')
+  assert.equal(leaseAuth(ORIGIN, 'POST', '/api/items/105', 'alice', sent), true, 'use 2/2')
 
-  // (b) Foreign persona (`bob` and `null`) with a surviving pattern -> refused on BOTH consumers!
-  for (const foreignPersona of ['bob', null] as const) {
-    const authForeign = authorizeStateChange({
-      runId,
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/103',
-      scopeRevision: scopeRev,
-      context: { personaHandle: foreignPersona, body: '{"name":"x"}' },
-      approvedPatterns: survivingPatterns,
-      leaseAuthorizes: leaseAuth,
-    })
-    assert.equal(authForeign.approved, false, `authorizeStateChange must refuse foreign persona=${String(foreignPersona)}`)
-
-    const stage1bForeign = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/103',
-      scopeRevision: scopeRev,
-      personaHandle: foreignPersona,
-      bodyPreview: '{"name":"x"}',
-      approvedPatterns: survivingPatterns,
-      leaseAuthorizes: leaseAuth,
-      offline: true,
-    })
-    assert.notEqual(stage1bForeign.decision, 'approve', `Stage 1B must refuse foreign persona=${String(foreignPersona)}`)
-    assert.notEqual(stage1bForeign.stage, 'approved_pattern')
-  }
-
-  // (c) Positive control: bound persona (`alice`) succeeds for use 1/2 (authorizeStateChange) and 2/2 (Stage 1B).
-  const authUse1 = authorizeStateChange({
-    runId,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/104',
-    scopeRevision: scopeRev,
-    context: { personaHandle: 'alice', body: '{"name":"x"}' },
-    approvedPatterns: survivingPatterns,
-    leaseAuthorizes: leaseAuth,
-  })
-  assert.equal(authUse1.approved, true, 'live lease use 1/2 must succeed on authorizeStateChange')
-  assert.equal(authUse1.via, 'operator_pattern')
-
-  const stage1bUse2 = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/105',
-    scopeRevision: scopeRev,
-    personaHandle: 'alice',
-    bodyPreview: '{"name":"x"}',
-    approvedPatterns: survivingPatterns,
-    leaseAuthorizes: leaseAuth,
-    offline: true,
-  })
-  assert.equal(stage1bUse2.decision, 'approve', 'live lease use 2/2 must succeed on Stage 1B')
-  assert.equal(stage1bUse2.stage, 'approved_pattern')
-
-  // (d) Exhausted lease (2/2 uses consumed) with surviving pattern -> refused on BOTH consumers!
+  // (c) Exhausted lease (2/2 uses consumed) -> refused.
   assert.equal(store.run(runId).approvedEndpointPatterns.length, 0, 'exhausted lease drops out of derived projection')
-  const authExhausted = authorizeStateChange({
-    runId,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/106',
-    scopeRevision: scopeRev,
-    context: { personaHandle: 'alice', body: '{"name":"x"}' },
-    approvedPatterns: survivingPatterns,
-    leaseAuthorizes: leaseAuth,
-  })
-  assert.equal(authExhausted.approved, false, 'authorizeStateChange must refuse exhausted lease even with surviving pattern')
+  assert.equal(leaseAuth(ORIGIN, 'POST', '/api/items/106', 'alice', sent), false, 'exhausted')
 
-  const stage1bExhausted = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/106',
-    scopeRevision: scopeRev,
-    personaHandle: 'alice',
-    bodyPreview: '{"name":"x"}',
-    approvedPatterns: survivingPatterns,
-    leaseAuthorizes: leaseAuth,
-    offline: true,
-  })
-  assert.notEqual(stage1bExhausted.decision, 'approve', 'Stage 1B must refuse exhausted lease even with surviving pattern')
-  assert.notEqual(stage1bExhausted.stage, 'approved_pattern')
-
-  // (e) Expired lease (TTL in the past) with surviving pattern -> refused on BOTH consumers!
+  // (d) Expired lease (TTL in the past) -> refused.
   const card2 = store.createApprovalRequest(store.run(runId), worker, {
     origin: ORIGIN,
     method: 'PATCH',
@@ -297,48 +180,21 @@ test('R3-03 Step 1: expired, exhausted, foreign-persona, missing-authorizer, and
     scope: 'route',
     expiresInMs: 60_000,
   }))
-  const patchPatterns: ApprovedEndpointPattern[] = [...store.run(runId).approvedEndpointPatterns]
-  assert.equal(patchPatterns.length, 1)
+  assert.equal(store.run(runId).approvedEndpointPatterns.length, 1)
   const patchLease = store.listApprovalLeases(runId, 'active').find(l => l.method === 'PATCH')!
   store.client.prepare('UPDATE approval_leases SET expires_at = ? WHERE id = ?').run(Date.now() - 1_000, patchLease.id)
 
   assert.equal(store.run(runId).approvedEndpointPatterns.length, 0, 'expired lease drops out of derived projection')
-  const authExpired = authorizeStateChange({
-    runId,
-    origin: ORIGIN,
-    method: 'PATCH',
-    pathAndQuery: '/api/notes/56',
-    scopeRevision: scopeRev,
-    context: { personaHandle: 'alice', body: '{"text":"x"}' },
-    approvedPatterns: patchPatterns,
-    leaseAuthorizes: leaseAuth,
-  })
-  assert.equal(authExpired.approved, false, 'authorizeStateChange must refuse expired lease')
-
-  const stage1bExpired = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'PATCH',
-    pathAndQuery: '/api/notes/56',
-    scopeRevision: scopeRev,
-    personaHandle: 'alice',
-    bodyPreview: '{"text":"x"}',
-    approvedPatterns: patchPatterns,
-    leaseAuthorizes: leaseAuth,
-    offline: true,
-  })
-  assert.notEqual(stage1bExpired.decision, 'approve', 'Stage 1B must refuse expired lease')
-  assert.notEqual(stage1bExpired.stage, 'approved_pattern')
+  assert.equal(leaseAuth(ORIGIN, 'PATCH', '/api/notes/56', 'alice', { body: '{"text":"x"}' }), false, 'expired')
 })
 
 // ============================================================================
 // 2. Fail-closed `undefined` `scopeRevision`
 // ============================================================================
 
-test('R3-03 Step 2: undefined or stale scopeRevision patterns are treated as stale everywhere (fail-closed)', async t => {
+test('R3-03 Step 2: undefined or stale scopeRevision patterns are treated as stale everywhere (fail-closed)', t => {
   const { store } = makeStore(t)
-  const { runId, run } = setupTier3Run(store)
-  const currentRev = run.scopeRevision
+  const { runId } = setupTier3Run(store)
 
   // Inject a legacy pattern with NO scopeRevision directly into runs.approved_endpoint_patterns.
   const legacyUndefPattern: ApprovedEndpointPattern = {
@@ -353,51 +209,20 @@ test('R3-03 Step 2: undefined or stale scopeRevision patterns are treated as sta
   assert.equal(store.run(runId).approvedEndpointPatterns.length, 0)
   assert.equal(store.runDetail(runId).approvedEndpointPatterns.length, 0)
 
-  // Even with a permissive stub authorizer, patterns with undefined or old scopeRevision MUST be rejected!
-  const stalePatterns: ApprovedEndpointPattern[] = [
-    { origin: ORIGIN, method: 'POST', pathPattern: '/api/legacy/*' },
-    { origin: ORIGIN, method: 'POST', pathPattern: '/api/old/*', scopeRevision: Math.max(0, currentRev - 1) },
-  ]
-  for (const path of ['/api/legacy/1', '/api/old/1']) {
-    const authRes = authorizeStateChange({
-      runId,
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: path,
-      scopeRevision: currentRev,
-      context: { personaHandle: 'alice', body: '{}' },
-      approvedPatterns: stalePatterns,
-      leaseAuthorizes: () => true,
-    })
-    assert.equal(authRes.approved, false, `authorizeStateChange must reject stale/undefined scopeRevision for ${path}`)
-
-    const judgeRes = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: path,
-      scopeRevision: currentRev,
-      personaHandle: 'alice',
-      bodyPreview: '{}',
-      approvedPatterns: stalePatterns,
-      leaseAuthorizes: () => true,
-      offline: true,
-    })
-    assert.notEqual(judgeRes.decision, 'approve', `Stage 1B must reject stale/undefined scopeRevision for ${path}`)
-    assert.notEqual(judgeRes.stage, 'approved_pattern')
-  }
+  // A raw column row never authorizes a request: only a live lease does.
+  const leaseAuth = store.approvalLeaseAuthorizer(runId)
+  assert.equal(leaseAuth(ORIGIN, 'POST', '/api/legacy/1', 'alice', { body: '{}' }), false)
 })
 
 // ============================================================================
 // 3. Unified `ApprovalRequestFacts` + full Judge audit persistence + 0 DDL drift
 // ============================================================================
 
-test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classification + hostFloor, and Judge audit fields persist cleanly without schema drift', async t => {
+test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classification + hostFloor, and Judge audit fields persist cleanly without schema drift', t => {
   const { store, dir } = makeStore(t)
   const { runId, run, worker } = setupTier3Run(store)
 
   // (a) GraphQL mutation -> mutationKind='graphql_mutation_or_unverified', hostFloor='medium'
-  //     Even if Judge returns approve+low, hostFloor='medium' MUST block auto-approval!
   const gqlBody = JSON.stringify({ query: 'mutation { updateProfile(name: "qa") { id } }' })
   const gqlFacts = buildWorkerApprovalRequestFacts(run, {
     origin: ORIGIN,
@@ -410,28 +235,7 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   assert.equal(gqlFacts.mutationKind, 'graphql_mutation_or_unverified')
   assert.equal(gqlFacts.hostFloor, 'medium')
 
-  const gqlEval = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/graphql',
-    personaHandle: 'alice',
-    headers: { 'content-type': 'application/json' },
-    bodyPreview: gqlBody,
-    facts: gqlFacts,
-    hostFloor: gqlFacts.hostFloor,
-    isStructuralMutation: gqlFacts.isStructuralMutation,
-    mutationKind: gqlFacts.mutationKind,
-    offline: false,
-    llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Looks benign' }),
-  })
-  assert.equal(gqlEval.decision, 'escalate_human', 'hostFloor=medium must prohibit auto-approval on GraphQL mutation')
-  assert.equal(gqlEval.hostFloor, 'medium')
-  assert.equal(gqlEval.originalJudgeDecision, 'approve')
-  assert.equal(gqlEval.originalRiskLevel, 'low')
-
-  // (b) Monotone Stage 2: a low-floor Judge `escalate_human` is honored (never rewritten to approve);
-  //     an explicit low-risk Judge `approve` is persisted with its audit trail.
+  // (b) An audit row written by an older version with the retired model judge keeps its fields.
   const benignFacts = buildApprovalRequestFacts({
     origin: ORIGIN,
     method: 'POST',
@@ -441,35 +245,6 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     mutationKind: 'http_mutation',
   })
   assert.equal(benignFacts.hostFloor, 'low')
-  const normalizedEval = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/comments',
-    personaHandle: 'alice',
-    bodyPreview: '{"text":"benign"}',
-    facts: benignFacts,
-    offline: false,
-    llmCall: async () => JSON.stringify({ decision: 'escalate_human', riskLevel: 'low', reason: 'Caution on comment POST' }),
-  })
-  assert.equal(normalizedEval.decision, 'escalate_human')
-  assert.equal(normalizedEval.decidedBy, 'operator')
-  assert.equal(normalizedEval.originalJudgeDecision, 'escalate_human')
-  assert.equal(normalizedEval.originalRiskLevel, 'low')
-  assert.equal(normalizedEval.hostFloor, 'low')
-  const judgeApprovedEval = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/comments',
-    personaHandle: 'alice',
-    bodyPreview: '{"text":"benign"}',
-    facts: benignFacts,
-    offline: false,
-    llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Benign comment POST' }),
-  })
-  assert.equal(judgeApprovedEval.decision, 'approve')
-  assert.equal(judgeApprovedEval.decidedBy, 'auto-review:judge')
 
   // Persist auto-approval row and assert originalJudgeDecision, originalRiskLevel, hostFloor, failSafeReason, decidedBy!
   const persistedAuto = store.recordAutoApprovalDecision(run, worker, {
@@ -480,13 +255,13 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     rationale: 'Comment verification',
     requestPreview: '{"text":"benign"}',
     decision: 'approved',
-    decidedBy: resolveAutoApprovalDecidedBy(judgeApprovedEval),
-    riskLevel: judgeApprovedEval.riskLevel,
-    policyNote: judgeApprovedEval.reason,
-    originalJudgeDecision: judgeApprovedEval.originalJudgeDecision ?? null,
-    originalRiskLevel: judgeApprovedEval.originalRiskLevel ?? null,
-    hostFloor: judgeApprovedEval.hostFloor ?? benignFacts.hostFloor,
-    failSafeReason: judgeApprovedEval.failSafeReason ?? null,
+    decidedBy: 'auto-review:judge',
+    riskLevel: 'low',
+    policyNote: 'Benign comment POST',
+    originalJudgeDecision: 'approve',
+    originalRiskLevel: 'low',
+    hostFloor: benignFacts.hostFloor,
+    failSafeReason: null,
   })
   assert.equal(persistedAuto.decidedBy, 'auto-review:judge')
   assert.equal(persistedAuto.originalJudgeDecision, 'approve')
@@ -501,22 +276,12 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   assert.equal(reloadedAuto.hostFloor, 'low')
   assert.equal(reloadedAuto.failSafeReason, null)
 
-  // (c) Fail-safe escalation persists failSafeReason + hostFloor on the human card,
-  //     and resolveAutoApprovalDecidedBy never hard-codes non-judge denials to 'auto-review:judge'.
-  const failSafeEval = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/comments',
-    personaHandle: 'alice',
-    bodyPreview: '{"text":"benign"}',
-    facts: benignFacts,
-    offline: true,
-  })
-  assert.equal(failSafeEval.failSafe, true)
-  assert.equal(failSafeEval.failSafeReason, 'judge_offline')
-  assert.equal(failSafeEval.hostFloor, 'low')
-  assert.equal(resolveAutoApprovalDecidedBy(failSafeEval), 'auto-review:policy')
+  // (c) Fail-safe fields persist on the human card, and resolveAutoApprovalDecidedBy never hard-codes
+  //     non-judge denials to 'auto-review:judge'.
+  assert.equal(
+    resolveAutoApprovalDecidedBy({ decidedBy: 'operator', failSafe: true, hostFloor: 'low' }),
+    'auto-review:policy',
+  )
   assert.equal(
     resolveAutoApprovalDecidedBy({ decidedBy: 'auto-review:environment', failSafe: false, hostFloor: 'high' }),
     'auto-review:environment',
@@ -530,12 +295,12 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     personaHandle: 'alice',
     rationale: 'Fail-safe card',
     requestPreview: '{"text":"benign"}',
-    riskLevel: failSafeEval.riskLevel,
-    policyNote: failSafeEval.reason,
-    originalJudgeDecision: failSafeEval.originalJudgeDecision ?? null,
-    originalRiskLevel: failSafeEval.originalRiskLevel ?? null,
-    hostFloor: failSafeEval.hostFloor ?? benignFacts.hostFloor,
-    failSafeReason: failSafeEval.failSafeReason ?? null,
+    riskLevel: 'medium',
+    policyNote: 'Offline mode active.',
+    originalJudgeDecision: null,
+    originalRiskLevel: null,
+    hostFloor: benignFacts.hostFloor,
+    failSafeReason: 'judge_offline',
   })
   assert.equal(failSafeCard.failSafeReason, 'judge_offline')
   assert.equal(failSafeCard.hostFloor, 'low')

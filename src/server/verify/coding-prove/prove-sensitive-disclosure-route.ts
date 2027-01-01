@@ -9,7 +9,7 @@
  *    that `served` shows at its sole leaf ({@link servedSecretPathsOf}).
  *  - `projection_differential`: the i-th `privileged`, `lowBefore` and `exposure` arms form target i (`>= 2` targets,
  *    equal counts); params `privilegedEntityPath`, `privilegedFieldPath`, `exposureEntityPath`, `exposureFieldPath`.
- * A cross-tenant `secret_mint` read the app never refused the viewer settles here as an open policy, never on the kernel
+ * A cross-tenant `secret_mint` read, whether or not the app ever refused the viewer, settles here as an open policy, never on the kernel
  * (`prove-unrefused-foreign-read.ts`).
  * Every producer miss is a typed host reject naming its unarmed reason; the host never judges a status or a body.
  */
@@ -214,7 +214,7 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   }
 }
 
-/** A `secret_mint` read of another tenant the app never refused (`null`: any other claim, or no one planted mint). */
+/** A `secret_mint` read of another tenant (`null`: any other claim, or no one planted mint). */
 async function settleUnrefusedSecret(
   core: ProveHostCore,
   state: RoundState,

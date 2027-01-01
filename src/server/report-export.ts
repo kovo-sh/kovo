@@ -133,7 +133,7 @@ export function snapshotReportCoverageGaps(
     now: report.createdAt,
   })
 
-  const snapshot = filterCoverageGapsAsOfReport(storage, run.id, report.createdAt, body, liveReport)
+  const snapshot = filterCoverageGapsAsOfReport(storage, run.id, report.createdAt, body, liveReport, secrets)
 
   const snapshottedOpenProofGaps = body.openProofGaps !== undefined
     ? body.openProofGaps

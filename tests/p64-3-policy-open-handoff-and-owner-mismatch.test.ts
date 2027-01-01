@@ -50,6 +50,11 @@ describe('an open policy with a sealed wire effect sends its author on', () => {
       {
         ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
         sealedClaims: ['tenancy_canary'],
+        tier1Reach: {
+          ...{ kind: 'unreachable_unrefused_2xx', missingPremise: 'policy_refusal' },
+          ...{ operation: 'read', closedClaims: ['wire_rbac', 'scope'] },
+          handoff: 'queued_for_tier2_policy_review',
+        },
       },
       why,
     )

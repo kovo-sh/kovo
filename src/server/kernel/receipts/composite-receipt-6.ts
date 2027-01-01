@@ -88,6 +88,7 @@ import {
   verifyEmbeddedProofs,
   selectTerminalControl,
   dispatchDefaultV8Oracle,
+  hostSpanFollows,
 } from './composite-receipt-5.ts'
 
 /**
@@ -128,12 +129,7 @@ function refusedSinceEveryWrite(
   attackerTenants: ReadonlySet<string>,
   read: Ex,
 ): boolean {
-  const follows = (later: Ex, earlier: Ex): boolean =>
-      HO.strictlyBeforeByHostOrder(
-        { e: earlier, span: HO.clockSpanOf(earlier) },
-        { e: later, span: HO.clockSpanOf(later) },
-        (a, b) => c.idx.after(b.e, a.e),
-      ),
+  const follows = hostSpanFollows(c),
     ctx = {
       hasExplicitVerifiedTermEdge: false,
       entriesById: c.exMap,
@@ -375,6 +371,11 @@ export function verifyTerminalImpactGate(
   const hasTermCrypto = c.ves.some(
     e => e.toHopId === termHop.hopId && e.kind === 'derived_crypto_binding' && e.verified,
   )
+  const recordedReads = {
+    entries: [...c.exMap.values()],
+    sameCred: c.sameCredAl,
+    follows: hostSpanFollows(c),
+  }
   const disclose = (stub: boolean, cleanDeniedCtrl = false, up = c.upExs) =>
     evaluateBaselineDisclosureInvariant({
       termEx,
@@ -387,6 +388,7 @@ export function verifyTerminalImpactGate(
       ...(c.alias.tenantAliases ? { tenantAliases: c.alias.tenantAliases } : {}),
       hasCleanDeniedTerminalControl: cleanDeniedCtrl,
       textExportCorroborationEntries: c.corrobExs,
+      recordedReads,
     })
   let {
     ownTenantOnly,

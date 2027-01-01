@@ -1,5 +1,4 @@
-import { createHmac, sign as cryptoSign } from 'node:crypto'
-import { canonicalPathAndQuery, normalizeScopeOrigin, originRoleFor, tenantTagForRun } from './policy-origins.ts'
+import { canonicalPathAndQuery, normalizeScopeOrigin, originRoleFor } from './policy-origins.ts'
 import type { OriginRole, ScopeDecision, ScopeDecisionCode, ScopePolicy, ScopeRequest, ScopeSurface } from './policy-origins.ts'
 import { hasDuplicateHeader, headerValue } from './policy-text-scan.ts'
 import { parseStrictJsonObject } from './policy-strict-json.ts'
@@ -15,21 +14,14 @@ import {
 } from './policy-graphql.ts'
 import type { ApqTier1Negotiation, VerifiedGraphqlOptions } from './policy-graphql.ts'
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
-import { isAuthTokenExchangeRequest, isRouteDenylisted, requestCarriesTenantTag } from './policy-request-guards.ts'
-import { manifestSigningBytes, verifyScopeManifest } from './policy-manifest.ts'
-import type {
-  ScopeManifestPayload,
-  ScopeManifestSignOptions,
-  ScopeManifestVerifyOptions,
-  SignedScopeManifest,
-} from './policy-manifest.ts'
+import { isAuthTokenExchangeRequest } from './policy-request-guards.ts'
 
 /**
  * v6 Layer-1 origin scope + environment contract.
  *
  * This module is the single source of truth for:
  *  - the three origin roles (`targetOrigins`, `authOrigins`, `assetOrigins`),
- *  - environment modes (`prod_readonly`, `staging_isolated`, `ephemeral_lab`), and
+ *  - the environment contract (only `ephemeral_lab` may change state), and
  *  - provenance rules that treat auth/asset hops as benign infrastructure.
  *
  * The broker and the scoped browser both classify requests through
@@ -38,18 +30,16 @@ import type {
  *
  * Facade: the implementation is split into cohesive pure `policy-*.ts` sub-modules (origins and
  * route canonicalization, method-override detection, GraphQL read-only classification, request
- * guards, signed manifests). Import from this module; it re-exports the public surface unchanged.
+ * guards). Import from this module; it re-exports the public surface unchanged.
  */
 
 export {
   environmentModes,
   originRoles,
-  TENANT_TAG_PREFIX,
   normalizeScopeOrigin,
   hasUnsafeAdmissionPath,
   canonicalPathAndQuery,
   routePatternForPath,
-  tenantTagForRun,
   originRoleFor,
   provenanceOriginsFor,
   isProvenanceOriginAllowed,
@@ -61,7 +51,6 @@ export type {
   OriginRole,
   ScopePolicy,
   ScopeSurface,
-  ScopeHook,
   ScopeRequest,
   ScopeDecisionCode,
   ScopeDecision,
@@ -83,23 +72,8 @@ export {
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
   isRouteDenylisted,
-  requestCarriesTenantTag,
 } from './policy-request-guards.ts'
 export type { ReadOnlyPrivilegedReason } from './policy-request-guards.ts'
-export {
-  canonicalJson,
-  verifyScopeManifest,
-} from './policy-manifest.ts'
-export type {
-  ScopeManifestAlgorithm,
-  ScopeManifestPayload,
-  SignedScopeManifest,
-  ScopeManifestSignOptions,
-  ScopeManifestVerifyOptions,
-  ScopeManifestVerifyFailureCode,
-  ScopeManifestVerification,
-} from './policy-manifest.ts'
-
 /**
  * Verified read-only GraphQL (`H-3`):
  *  - MUST NOT carry any method-override header or `_method` parameter/field.
@@ -282,58 +256,12 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
     return allow('target', 'Verified read-only GraphQL query.')
   }
 
-  if (policy.mode === 'prod_readonly') {
-    const overrideSuffix = override.hasOverride ? ` (method override via ${override.carriers.join(', ')})` : ''
-    return deny('readonly_environment', 'target', `prod_readonly refuses state-changing ${effectiveMethod} ${request.pathAndQuery}${overrideSuffix} without an approval prompt.`)
-  }
-
-  // staging_isolated
-  if (canonical !== null && isRouteDenylisted(policy, canonical)) {
-    return deny('staging_denylist', 'target', `Route ${canonical} is on the staging denylist and cannot be mutated.`)
-  }
-  if (request.hook === 'setup' || request.hook === 'cleanup') {
-    return allow('target', `Explicit ${request.hook} hook context.`)
-  }
-  const ignoreHostInjected = Boolean(request.derivedEnvironmentMode ?? policy.derivedEnvironmentMode)
-  if (canonical !== null && requestCarriesTenantTag({ ...request, pathAndQuery: canonical }, policy.tenantTag, { ignoreHostInjected })) {
-    return allow('target', 'Mutation targets a run-tagged synthetic test tenant.')
-  }
-  return deny('staging_untagged_mutation', 'target', `staging_isolated mutations must target the run-tagged tenant "${policy.tenantTag ?? tenantTagForRun(policy.runId ?? '')}" or an explicit setup/cleanup hook.`)
+  // Every other mode is a stored run of a non-lab project: it never changes state.
+  const overrideSuffix = override.hasOverride ? ` (method override via ${override.carriers.join(', ')})` : ''
+  return deny('readonly_environment', 'target', `${policy.mode} refuses state-changing ${effectiveMethod} ${request.pathAndQuery}${overrideSuffix} without an approval prompt.`)
 }
 
 /** Browser-facing alias; the classification lives in exactly one place. */
 export function evaluateBrowserScopeRequest(policy: ScopePolicy, request: Omit<ScopeRequest, 'surface'>): ScopeDecision {
   return evaluateScopeRequest(policy, { ...request, surface: 'browser' })
-}
-
-export function signScopeManifest(
-  payload: ScopeManifestPayload,
-  options: ScopeManifestSignOptions,
-): SignedScopeManifest {
-  const bytes = manifestSigningBytes(payload)
-  let signature: string
-  if (options.algorithm === 'hmac-sha256') {
-    signature = createHmac('sha256', options.secret).update(bytes).digest('base64url')
-  } else {
-    signature = cryptoSign(null, bytes, options.privateKey).toString('base64url')
-  }
-  return {
-    payload,
-    algorithm: options.algorithm,
-    ...(options.keyId ? { keyId: options.keyId } : {}),
-    signature,
-  }
-}
-
-/** Fail-closed scope evaluation backed by a cryptographically verified scope manifest. */
-export function evaluateSignedScopeRequest(
-  manifest: unknown,
-  verifyOptions: ScopeManifestVerifyOptions,
-  request: ScopeRequest,
-): ScopeDecision {
-  const verified = verifyScopeManifest(manifest, verifyOptions)
-  if (!verified.valid) {
-    return deny('invalid_scope_manifest', null, verified.reason)
-  }
-  return evaluateScopeRequest(verified.payload.policy, request)
 }

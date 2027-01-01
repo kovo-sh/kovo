@@ -105,9 +105,15 @@ export function discardedCookieSecrets(
  * Remember a slot the server cleared, so a page open on this jar drops it too. Bounded like the jar's own cookies: past
  * the ceiling the oldest slot is forgotten (an open page then keeps observing that one stale cookie) and reported.
  */
-function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts: JarCaptureOpts) {
+function noteClearedSlot(
+  jar: SessionJar,
+  { key, cookie }: JarCookieEntry,
+  vaultWrite: JarVaultWrite,
+  opts: JarCaptureOpts,
+) {
+  const slot = { name: cookie.name, domain: recordedDomainOf(cookie), path: cookie.path }
   jar.cleared.delete(key)
-  jar.cleared.set(key, { name: cookie.name, domain: recordedDomainOf(cookie), path: cookie.path })
+  jar.cleared.set(key, { slot, vaultWrite })
   const [oldest] = jar.cleared.keys()
   if (jar.cleared.size <= BROKER_SESSION_JAR_CUSTODY_BUDGETS.maxEntriesPerJar || !oldest) return
   jar.cleared.delete(oldest)
@@ -155,7 +161,7 @@ export function captureJarCookiesAndCsrf(
     if (item.action === 'delete') {
       host.releaseSlot(jar, cookieSlot, opts.retiredSecrets)
       writeJarCookies(host.lineage, jar, [{ kind: 'delete', key: item.entry.key }], 'bump')
-      noteClearedSlot(jar, item.entry, opts)
+      noteClearedSlot(jar, item.entry, vaultWriteOf(item.entry.cookie), opts)
       continue
     }
     const existing = jar.cookies.get(item.entry.key)
