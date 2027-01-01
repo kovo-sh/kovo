@@ -20,6 +20,7 @@ import {
   type ShellExecRequest,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 /** The relay + the worker's real `shell_exec` runner on one scratch; every `kovo-run` takes `servedMs` host-side. */
 async function relayedShell(t: TestContext, servedMs: number) {
@@ -100,5 +101,43 @@ describe('P34: host-served time is not billed to the shell timeout', () => {
       markerPath: '/kovo-scratch/.kovo-relay/waiting',
       maxMs: 60_000,
     })
+  })
+})
+
+describe('a Mac refuses to signal a group: the shell asks ps whether a member still runs', () => {
+  /** One `shell_exec` in a process that takes the macOS side, where `kill` answers EPERM for every group. */
+  const refused = (t: TestContext, command: string) => {
+    const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-eperm-'))
+    t.after(() => rmSync(scratchDir, { recursive: true, force: true }))
+    const src = `
+      const { createShellExecRunner } = await import(${JSON.stringify(new URL('../worker/shell-exec.ts', import.meta.url).href)})
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      const kill = process.kill.bind(process)
+      const groups = new Set()
+      process.kill = (pid, signal) => {
+        if (pid > 0) return kill(pid, signal)
+        groups.add(pid)
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+      }
+      process.on('exit', () => { for (const group of groups) try { kill(group, 'SIGKILL') } catch {} })
+      const run = createShellExecRunner({ scratchDir: ${JSON.stringify(scratchDir)} })
+      const { exitCode, stdout } = await run({ command: ${JSON.stringify(command)} })
+      console.log(JSON.stringify({ exitCode, stdout }))`
+    return spawnAsync(t, process.execPath, ['--input-type=module', '-e', src], {
+      cwd: scratchDir,
+      signal: t.signal,
+    })
+  }
+
+  it('no member left: the group is gone and the shell answers', async t => {
+    const r = await refused(t, 'echo done')
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), { exitCode: 0, stdout: 'done\n' })
+  })
+
+  it('a live member: the refusal is reported', async t => {
+    const r = await refused(t, 'sleep 30 >/dev/null 2>&1 & echo done')
+    assert.notEqual(r.status, 0, r.stdout)
+    assert.match(r.stderr, /kill EPERM/)
   })
 })
