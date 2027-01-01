@@ -160,6 +160,7 @@ export async function assertHungCloseCostsNoFile(
   assert.ok(sarif.includes(fixture.ids[0]!))
   assert.equal(leads['runId'], runId)
   assert.deepEqual([summary['confirmedCount'], summary['exitCode']], [1, 2])
+  assert.deepEqual(summary['unfinishedChecks'], { kind: 'none' })
   assert.deepEqual(
     teardownSteps(store, runId).map(({ step, state }) => [step, state]),
     [

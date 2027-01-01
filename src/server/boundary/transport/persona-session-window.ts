@@ -154,6 +154,7 @@ export const sessionLoginOf = ({ personaKey, origin }: SessionRef): string =>
 type StandingSlots = Pick<
   ExchangeHopState,
   | 'evidenceInvalid'
+  | 'readsSignedOut'
   | 'response'
   | 'sessionSentAt'
   | 'sessionStanding'
@@ -353,8 +354,11 @@ export class PersonaSessionWindows {
     }
     const record = this.#known(x)
     const isClosed = record?.isOver === true && answeredAt > record.verifiedAt
-    // A dead login is refused for being dead. What the app still serves it is judged like any other serve.
-    const isDeadRefusal = !isHttp2xxStatus(s.response.status) && this.#isEnded(x)
+    // A dead login is refused for being dead. What the app still serves it is judged like any other serve, and a redirect
+    // is one (a write answers `303`) unless it reads as signed out.
+    const { status } = s.response
+    const isRefusal = status >= 400 || (s.readsSignedOut && !isHttp2xxStatus(status))
+    const isDeadRefusal = isRefusal && this.#isEnded(x)
     const isOver =
       (isClosed || isDeadRefusal) && s.wireCredentialProvenance.callerAuthHeaderNames.length === 0
     const isLastRead = record !== undefined && record.endedByRead === s.sessionSentAt

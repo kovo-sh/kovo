@@ -363,7 +363,8 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
     ),
   ].join(' | ')
 
-const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
+export const rawEventOf = (f: KisFact): string =>
+  `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
 /**
  * Whether the claim asks who may do what. One that does not (an outbound callback, an injected command, a script stored for

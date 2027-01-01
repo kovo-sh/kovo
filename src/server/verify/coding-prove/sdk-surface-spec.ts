@@ -94,15 +94,18 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
   },
   mathChallenge: {
-    opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
+    opts:
+      "{ openDelim?: string; closeDelim?: string; template?: string; operator?: '*' | '+'; " +
+      'mode?: KovoProveMode }',
     optsRequired: false,
     returns:
       '{ readonly id: string; readonly challengeId: string; readonly expr: KovoMintHandle; ' +
       'readonly benign: KovoMintHandle }',
     doc:
-      'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
+      'Arithmetic expression whose evaluated result appearing in the response proves server-side evaluation.\n' +
       '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
-      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).',
+      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).\n' +
+      "`operator` (default `'*'`): the arithmetic the expression runs; pass `'+'` when the target syntax only adds.",
   },
   booleanPair: {
     opts:
@@ -166,11 +169,12 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'Two expressions rendered from `template` with host-drawn operands, plus a host-minted inert `control` literal; ' +
       'send `control`, `exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. ' +
       'The code writes its value into a NEW file under the fsSentinel `dir`: the three products of the 64-bit-safe ' +
-      'slots joined, e.g. `; echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
+      'slots joined, e.g. `echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
       '`{a}*{b}` where the math is arbitrary-precision (python3, bc, node BigInt; never `$((...))`). Mountless ' +
       '(no fsSentinel, lab exec observer): the `{a1}`..`{b3}` slots only, their joined products run ' +
       'as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
-      '`; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
+      '`./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`. (A field that is the whole command takes no leading ' +
+      'separator; prepend one, e.g. `; `, only when the field is appended to an existing command.)',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,
@@ -362,6 +366,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
     'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
   ),
   forgeSession: member(
     "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",

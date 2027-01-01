@@ -43,8 +43,9 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     eval_request_carries_expr: 'attempt_defect',
     operand_outside_expr: 'attempt_defect',
     // ADMIN-TEMPLATE-PREVIEW-STAGE2: a privileged actor's arithmetic on a surface a declared low/anon replay is denied.
-    // Refuted as an injection claim; its reason names the Stage-2 next move (`file_boundary` / `oob_custody`).
-    privileged_actor_arithmetic_only: 'target_safe',
+    // Refuted as an injection claim; its reason names the Stage-2 next move (`file_boundary` / `oob_custody`). The same
+    // engine may still escape there, so the code refutes this attempt alone and never closes the input.
+    privileged_actor_arithmetic_only: 'attempt_defect',
     raw_expression_echoed: 'attempt_defect',
     // App arithmetic over the bare operands: this slot's answer is no wrapper evaluation, another slot's still may be.
     separator_twin_evaluated: 'attempt_defect',

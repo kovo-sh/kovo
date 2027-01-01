@@ -4,6 +4,7 @@
  *
  *   open | claimed -> settled_policy_sealed    a proof sealed the lead's effect for the Tier 2 policy review: its prover's
  *                                              stop never opens it again, since another proof would only seal it twice
+ *   settled_policy_sealed -> open              the review dropped that very proof: other writes had changed its copy
  *   claimed -> reproduced_unadmitted           the round cited to rule the lead out served what the lead claims: nobody
  *                                              acquits it again, and only a confirmation still moves it
  *   any but routed -> settled_confirmed        a kernel confirmation outranks an acquittal and a sealed effect
@@ -89,6 +90,8 @@ export type LeadLifecycleEvent =
       readonly roundId: string
       readonly oracle: string | null
     }
+  /** The policy review dropped the case that proof `roundId` sealed. */
+  | { readonly kind: 'review_dropped'; readonly roundId: string; readonly revision: number }
   | {
       readonly kind: 'acquitted'
       readonly workerId: string
@@ -134,6 +137,7 @@ function fromOpen(state: StateOf<'open'>, event: LeadLifecycleEvent): BoardLeadS
     case 'routed':
       return { kind: 'routed', routedSeq: event.routedSeq }
     case 'released':
+    case 'review_dropped':
     case 'acquitted':
     case 'reproduced':
     case 'worker_stopped':
@@ -147,6 +151,7 @@ function fromOpen(state: StateOf<'open'>, event: LeadLifecycleEvent): BoardLeadS
 function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): BoardLeadState {
   switch (event.kind) {
     case 'claimed':
+    case 'review_dropped':
       return state
     case 'released':
     case 'worker_stopped':
@@ -177,7 +182,7 @@ function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): Boar
   }
 }
 
-/** A lead settled without a confirmation: only a confirmation still moves it. */
+/** A lead settled without a confirmation: only a confirmation still moves it, or the end of the review it waits for. */
 function fromUnconfirmed(
   state: StateOf<'acquitted' | 'reproduced_unadmitted' | 'settled_policy_sealed'>,
   event: LeadLifecycleEvent,
@@ -185,6 +190,10 @@ function fromUnconfirmed(
   switch (event.kind) {
     case 'proof_confirmed':
       return confirmedBy(event)
+    case 'review_dropped':
+      return state.kind === 'settled_policy_sealed' && state.roundId === event.roundId
+        ? { kind: 'open', openRevision: event.revision }
+        : state
     case 'claimed':
     case 'released':
     case 'proof_policy_sealed':

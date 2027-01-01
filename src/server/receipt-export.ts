@@ -12,6 +12,7 @@
 import { createHmac, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { normalizeCurlHttpMethod, quotePosixShellArg } from '../shared/curl-parser.ts'
+import { exportedAccountOf } from '../shared/unfinished-checks.ts'
 import { isCurrentGoalRevisionFinding, projectRunFindings } from '../findings-view.ts'
 import type { FindingsViewInputRow } from '../findings-view.ts'
 import { buildCoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
@@ -310,6 +311,7 @@ export function exportRunReceiptBundle(
     ...(unreadableRetestArtifacts.length > 0 ? { unreadableRetestArtifacts } : {}),
     coverageGaps,
     ...(coverageSummary ? { coverageSummary } : {}),
+    ...exportedAccountOf(run),
   }
   const payloadSha256 = sha256Hex(canonicalJson(payload))
   const signing: ReceiptBundleSignOptions = options.signing ?? resolveDefaultSigningOptions(storage)

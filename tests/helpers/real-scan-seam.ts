@@ -126,7 +126,7 @@ export function realScanKernel({
   return { kernel: createSeamKernelPort(state, sends.proveSend, seam.allowedOrigins, prove) }
 }
 
-/** The runtime an engine gets for a scan (`buildCodingSwarmRuntimeFromSeam`). The run is stopped as the test ends. */
+/** The runtime an engine gets for a scan (`buildCodingSwarmRuntimeFromSeam`). `stop` is aborted as the test ends, or before. */
 export function realScanRuntime(t: Pick<TestContext, 'after'>, setup: Omit<RealScanSetup, 'stop'>) {
   const stop = new AbortController()
   const scan = realScanSeam(t, { ...setup, stop: stop.signal })
@@ -136,7 +136,7 @@ export function realScanRuntime(t: Pick<TestContext, 'after'>, setup: Omit<RealS
     return bridge.close()
   })
   const counters = () => bridge.snapshot().counters
-  return { ...scan, bridge, runtime: bridge.runtime, counters }
+  return { ...scan, bridge, runtime: bridge.runtime, counters, stop }
 }
 
 /**

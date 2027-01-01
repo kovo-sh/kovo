@@ -24,6 +24,7 @@ import {
 } from '../store-session.ts'
 import { decodeRows, isRow, sqlNullable, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 import { own } from '../../interlock/owner.ts'
+import { accountOf } from '../../../shared/unfinished-checks.ts'
 import {
   eventFor,
   loadRun,
@@ -240,11 +241,11 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     return open.length
   }
 
-  /** The one writer of a run's `status` and `phase`. Its workers, steps, board and approvals change with it. */
+  /** The one writer of a run's `status`, `phase` and `unfinished_checks`. Its workers, steps, board and approvals change with it. */
   private readonly owner = own(run, {
     store: this.session,
     table: 'runs',
-    columns: ['status', 'phase'],
+    columns: ['status', 'phase', 'unfinished_checks'],
     save: saveRun,
     load: loadRun,
     born: [RunState.Waiting({ phase: Phase.consent })],
@@ -274,8 +275,9 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     return this.run(runId)
   }
 
+  /** A run that ends as complete says what its own count of proof attempts says it lost. */
   setStatus(run: Run, status: Run['status']) {
-    this.send(run.id, eventFor(status))
+    this.send(run.id, eventFor(status, accountOf(this.run(run.id).proofAttempts)))
   }
 
   /** Fail closed if `tenantId` does not own `runId`, recording a denied audit entry. */

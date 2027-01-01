@@ -7,7 +7,7 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 20,
+  form: 21,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +
@@ -121,9 +121,9 @@ export const STORE_COLUMNS: {
       'allow_web_search approval_policy approved approved_endpoint_patterns approved_persona_ids asset_origins ' +
       'auth_origins budget_requests budget_usd candidates capability_tier coordinator_id created_at declined_origins ' +
       'dynamic_step_budget environment_mode goal goal_revision id judging_usd label max_rps_per_origin ' +
-      'multi_trial_enabled original_goal phase phase0_completed_at project_id reserved_usd review_plan round_no ' +
+      'multi_trial_enabled original_goal phase phase0_completed_at project_id proof_attempts reserved_usd review_plan round_no ' +
       'route_denylist scope_revision session_epoch source_mode spent_requests spent_tokens spent_usd status tenant_id ' +
-      'turns_used worker_concurrency worker_max_turns workspace_id',
+      'turns_used unfinished_checks worker_concurrency worker_max_turns workspace_id',
     second_order_canaries:
       'assignment_id created_at id injected_endpoint injected_origin injected_param injected_persona marker run_id ' +
       'status surfaced_at surfaced_endpoint surfaced_exchange_id surfaced_origin surfaced_persona',
