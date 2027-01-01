@@ -556,7 +556,26 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(bindings.every(b => b.kind === 'persona'))
     const visitors = new Set(app.wire.flatMap(w => (w.user === null && w.minted ? [w.minted] : [])))
     assert.ok(visitors.size > 0, 'the app handed out visitor cookies')
-    const own = personaHops(app.wire)
+    // The start page hands a visitor a cookie beside its `401`: the host asks for the feed once with each, as a guest.
+    const starts = app.wire.filter(w => w.line === 'GET /')
+    assert.ok(starts.length > 0 && starts.every(w => w.sid === null && w.theme === null))
+    const guestSids = starts.map(w => w.minted)
+    const guests = app.wire.filter(w => w.sid !== null && guestSids.includes(w.sid))
+    assert.deepEqual(
+      guests.map(w => w.sid),
+      guestSids,
+      'one read per start page cookie, and no other hop carries one',
+    )
+    for (const { line, theme, status } of guests) {
+      assert.match(line, /^GET \/api\/docs\/[^/]+\/activity$/)
+      assert.deepEqual(
+        [theme, status],
+        [null, 401],
+        'no cookie of an account beside it, and refused',
+      )
+    }
+    const own = personaHops(app.wire).filter(w => !guests.includes(w))
+    assert.ok(own.length > 0)
     assert.ok(own.every(w => w.user !== null && w.sid !== null && !visitors.has(w.sid)))
     assertMadeUpReads(app.wire)
   })

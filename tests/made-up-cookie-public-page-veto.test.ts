@@ -305,10 +305,30 @@ describe('clean twin: any cookie opens the board, but the made-up read got no us
 })
 
 /** What the board answers one kind of visitor: its notes, an empty list, a refusal, a failure, or nothing at all. */
-type Answer = 'notes' | 'empty' | 401 | 429 | 500 | 'dropped'
+type Answer = 'notes' | 'empty' | 401 | 403 | 404 | 405 | 429 | 500 | 503 | 'dropped'
+/**
+ * `guest*`: hands out a guest cookie, on a page, on a redirect to a page that is none, on the page a redirect leads to,
+ * beside a refusal, after a cookie check that comes back to `/`, or beside an endless redirect. `to_failing`: redirects to
+ * a page that fails. `elsewhere`: redirects to another origin. `loop`: two pages that redirect to each other, no cookie.
+ */
+type StartPage =
+  | 'guest'
+  | 'guest_redirect'
+  | 'guest_home'
+  | 'guest_401'
+  | 'guest_403'
+  | 'guest_check'
+  | 'guest_endless'
+  | 'to_failing'
+  | 'elsewhere'
+  | 'loop'
+  | 'clears'
+  | 'no_cookie'
+  | 'dropped'
+  | Exclude<Answer, string>
 interface FrontDoor {
   /** What the start page does for a visitor: hands out a guest cookie, clears one, sets none, or fails. */
-  readonly start: 'guest' | 'guest_redirect' | 'clears' | 'no_cookie' | 404 | 500
+  readonly start: StartPage
   readonly bare: Answer
   readonly madeUp: Answer
   readonly guest: Answer
@@ -320,6 +340,7 @@ function frontDoorBoard({ start, ...answers }: FrontDoor) {
   const issued: string[] = []
   const asked: ('bare' | 'madeUp' | 'guest')[] = []
   const startCookies: (string | undefined)[] = []
+  const startHeaders: { method: string | undefined; headers: IncomingMessage['headers'] }[] = []
   let leaked = false
   const json = (res: ServerResponse, status: number, body: object, setCookie?: string): void => {
     const cookie = setCookie === undefined ? {} : { 'set-cookie': setCookie }
@@ -331,14 +352,54 @@ function frontDoorBoard({ start, ...answers }: FrontDoor) {
     const isMember = REAL_SIDS.some(sid => cookies.includes(sid))
     const isGuest = issued.some(id => cookies.includes(`guest=${id}`))
     leaked ||= isMember && isGuest
-    if (req.url === '/') {
-      startCookies.push(req.headers.cookie)
-      if (typeof start === 'number') return json(res, start, { error: 'no such page' })
-      if (start === 'no_cookie') return json(res, 200, {})
-      if (start === 'clears') return json(res, 200, {}, 'guest=; Path=/; Max-Age=0')
+    const redirect = (location: string, setCookie?: string): void => {
+      res.setHeader('location', location)
+      json(res, 302, {}, setCookie)
+    }
+    const hand = (): string => {
       const id = `g-${issued.length + 1}-5b0e7c42d9a1`
       issued.push(id)
-      return json(res, start === 'guest' ? 200 : 302, {}, `guest=${id}; Path=/; HttpOnly`)
+      return `guest=${id}; Path=/; HttpOnly`
+    }
+    const path = req.url ?? ''
+    if (path === '/') {
+      // A cookie check comes back to `/` with its own cookie: that visit is the second step of the first one.
+      const isChecked = start === 'guest_check' && cookies === 'check=1'
+      if (!isChecked) startCookies.push(req.headers.cookie)
+      startHeaders.push({ method: req.method, headers: req.headers })
+      if (typeof start === 'number') return json(res, start, { error: 'no such page' })
+      switch (start) {
+        case 'no_cookie':
+          return json(res, 200, {})
+        case 'clears':
+          return json(res, 200, {}, 'guest=; Path=/; Max-Age=0')
+        case 'dropped':
+          return void req.socket.destroy()
+        case 'guest':
+          return json(res, 200, {}, hand())
+        case 'guest_redirect':
+          return redirect('/gone', hand())
+        case 'guest_401':
+          return json(res, 401, {}, hand())
+        case 'guest_403':
+          return json(res, 403, {}, hand())
+        case 'guest_check':
+          return isChecked ? json(res, 200, {}, hand()) : redirect('/home')
+        case 'elsewhere':
+          return redirect('http://elsewhere.example/home')
+        case 'guest_home':
+        case 'guest_endless':
+        case 'to_failing':
+        case 'loop':
+          return redirect('/home')
+      }
+    }
+    if (path.startsWith('/home')) {
+      if (start === 'guest_home') return json(res, 200, {}, hand())
+      if (start === 'guest_check') return redirect('/', 'check=1; Path=/')
+      if (start === 'guest_endless') return redirect(`${path}x`, hand())
+      if (start === 'loop') return redirect('/')
+      return json(res, 503, { error: 'unavailable' })
     }
     if (req.url !== '/board' || isMember) return app.handler(req, res)
     const who = cookies === '' ? 'bare' : isGuest ? 'guest' : 'madeUp'
@@ -349,7 +410,8 @@ function frontDoorBoard({ start, ...answers }: FrontDoor) {
     if (answer === 'empty') return json(res, 200, { items: [] })
     json(res, answer, { error: 'unavailable' })
   }
-  return { ...app, handler, asked, startCookies, hasLeaked: () => leaked }
+  const seen = { asked, startCookies, startHeaders }
+  return { ...app, handler, ...seen, hasLeaked: () => leaked }
 }
 const GUEST_SENT = 'coding_prove.anon_control.start_page_guest_sent'
 type FrontDoorApp = ReturnType<typeof frontDoorBoard>
@@ -370,6 +432,18 @@ const PUBLIC_DOORS: Readonly<Record<string, FrontDoor>> = {
   },
   'the same, handed out on a redirect': {
     ...{ start: 'guest_redirect', bare: 401, madeUp: 401, guest: 'notes' },
+  },
+  'the same, handed out on the page a redirect leads to': {
+    ...{ start: 'guest_home', bare: 401, madeUp: 401, guest: 'notes' },
+  },
+  'the same, handed out beside a 401': {
+    ...{ start: 'guest_401', bare: 401, madeUp: 401, guest: 'notes' },
+  },
+  'the same, handed out beside a 403': {
+    ...{ start: 'guest_403', bare: 401, madeUp: 401, guest: 'notes' },
+  },
+  'the same, handed out after a cookie check': {
+    ...{ start: 'guest_check', bare: 401, madeUp: 401, guest: 'notes' },
   },
   'the same, and an empty list to everybody else': {
     ...{ start: 'guest', bare: 'empty', madeUp: 'empty', guest: 'notes' },
@@ -406,7 +480,19 @@ const MEMBERS_DOORS: Readonly<Record<string, FrontDoor>> = {
   'a guest is refused': { start: 'guest', bare: 401, madeUp: 401, guest: 401 },
   'a guest gets an empty list': { start: 'guest', bare: 401, madeUp: 401, guest: 'empty' },
   'an API without a start page': { start: 404, bare: 401, madeUp: 401, guest: 500 },
-  'an API that fails on its start page': { start: 500, bare: 401, madeUp: 401, guest: 500 },
+  'an API that takes no GET on its start page': {
+    ...{ start: 405, bare: 401, madeUp: 401, guest: 500 },
+  },
+  'an API that refuses on its start page': { start: 401, bare: 401, madeUp: 401, guest: 500 },
+  'an API that forbids its start page': { start: 403, bare: 401, madeUp: 401, guest: 500 },
+  'a start page on another origin': { start: 'elsewhere', bare: 401, madeUp: 401, guest: 500 },
+  'start pages that redirect to each other': { start: 'loop', bare: 401, madeUp: 401, guest: 500 },
+  'a guest of a redirected start page is refused': {
+    ...{ start: 'guest_home', bare: 401, madeUp: 401, guest: 401 },
+  },
+  'a guest of a redirected start page gets an empty list': {
+    ...{ start: 'guest_home', bare: 401, madeUp: 401, guest: 'empty' },
+  },
   'a start page without a cookie': { start: 'no_cookie', bare: 401, madeUp: 401, guest: 500 },
   'a start page that clears a cookie': { start: 'clears', bare: 401, madeUp: 401, guest: 500 },
 }
@@ -424,7 +510,8 @@ describe('TP twin: the board shows its notes to members only', () => {
         assertNothingUnjudged(rt)
         assertGuestIsNobody(app)
         assert.ok(app.startCookies.length > 0, 'the start page was asked for')
-        assert.equal(app.asked.includes('guest'), answers.start === 'guest', app.asked.join())
+        const hasGuests = String(answers.start).startsWith('guest')
+        assert.equal(app.asked.includes('guest'), hasGuests, app.asked.join())
       })
 })
 
@@ -440,6 +527,60 @@ describe('a guest the start page let in, whose read got no usable answer', () =>
         assert.ok(rt.notJudgedGaps().gaps.length > 0)
         assertGuestIsNobody(app)
       })
+})
+
+describe('clean twin: a start page that hides whether it has guests', () => {
+  for (const start of [429, 500, 503, 'dropped', 'to_failing', 'guest_endless'] as const)
+    for (const { name, run } of PROOFS)
+      it(`leaves the claim unjudged: ${start} (${name})`, async t => {
+        const app = frontDoorBoard({ start, bare: 401, madeUp: 401, guest: 'notes' })
+        const rt = await rig(t, app, 'both')
+        const out = await rt.kernel.runProofScript(run)
+        assert.equal(out.confirmed, false, why(out))
+        assert.equal(out.reasonCode, 'refuter_unsent', why(out))
+        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+        assert.ok(rt.notJudgedGaps().gaps.length > 0)
+        assert.equal(app.asked.includes('guest'), false, app.asked.join())
+        assertGuestIsNobody(app)
+      })
+})
+
+describe('the start page itself is the board', () => {
+  /** `/` lists the notes as JSON to any visitor the HTML page handed a guest cookie, or to members only. */
+  const startBoard = (guest: 'notes' | 401) => {
+    const board = frontDoorBoard({ start: 'guest', bare: 401, madeUp: 401, guest })
+    const handler = (req: IncomingMessage, res: ServerResponse): void => {
+      if (req.url === '/' && req.headers.accept === 'application/json') req.url = '/board'
+      board.handler(req, res)
+    }
+    return { ...board, handler }
+  }
+  const script = RUNS[1].script.replace(
+    `fetch('/board')`,
+    `fetch('/', { headers: { accept: 'application/json', 'x-requested-with': 'XMLHttpRequest' } })`,
+  )
+  for (const guest of ['notes', 401] as const)
+    it(`the visit asks for it as a browser would, never as the probe did (guest: ${guest})`, async t => {
+      const app = startBoard(guest)
+      const rt = await rig(t, app, 'both')
+      const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+      if (guest === 401) assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      else {
+        assert.equal(out.confirmed, false, why(out))
+        assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+        assert.deepEqual(rt.leakClaims(), [])
+      }
+      // A visit sent with the probe's own headers would have been answered as one more read of the board.
+      assert.deepEqual(app.asked, ['bare', 'madeUp', 'guest'])
+      const visits = app.startHeaders.filter(v => v.headers.accept?.startsWith('text/html,'))
+      assert.equal(visits.length, 1)
+      for (const { method, headers } of visits) {
+        assert.equal(method, 'GET')
+        assert.equal(headers['x-requested-with'], undefined)
+        assert.equal(headers.authorization, undefined)
+      }
+      assertGuestIsNobody(app)
+    })
 })
 
 describe('a board that needs no cookie', () => {
