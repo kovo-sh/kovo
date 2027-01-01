@@ -2,6 +2,7 @@
  * Cases the Tier 2 review dropped because other writes had changed the copy their proof ran on. The review (orchestration)
  * tells the run's board, and the lead such a proof settled opens again. Run-scoped: the engine unbinds its board.
  */
+import type { DroppedProof } from '../../core/coverage/surface-ledger-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRunKey } from '../../boundary/transport/broker-types.ts'
 import { RunKeyedFeed } from '../../boundary/transport/run-keyed-feed.ts'
@@ -10,19 +11,13 @@ import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import type { PolicySealedFootholdRow } from './root-open-work-lines.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
-export interface DroppedCase {
-  /** The exchange the case rested on: it names the proof. */
-  readonly probeExchangeId: string
-  /** Where that probe ran: one lab copy, or `canonical`, the live target. */
+export interface ReportedDrop extends DroppedProof {
+  /** Where its probe ran: one lab copy, or `canonical`, the live target. */
   readonly ranOn: StateUniverse
-  /** The raw requests that changed it. */
-  readonly changedBy: readonly string[]
 }
 
-/** A dropped case, and how the board says that it reopened a lead (`seq`: of the line it posts). */
-export interface ReportedDrop extends DroppedCase {
-  readonly announce: (line: string) => { readonly seq: number }
-}
+/** A dropped case as the review publishes it. */
+export type DroppedCase = Omit<ReportedDrop, 'announce'>
 
 /** A proof sealed for the policy review, with every exchange of its rejecting round. */
 export interface SealedProof extends PolicySealedFootholdRow {
@@ -65,7 +60,7 @@ export function canRunOnCleanCopy({ ranOn }: DroppedCase): boolean {
 export const leadsOfDropped = (
   rows: readonly BoardLeadRow[],
   proofs: readonly SealedProof[],
-  dropped: readonly ReportedDrop[],
+  dropped: readonly DroppedProof[],
 ): readonly {
   readonly row: BoardLeadRow
   readonly roundId: string
