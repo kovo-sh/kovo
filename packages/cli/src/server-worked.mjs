@@ -2,10 +2,11 @@
 // for a server and saw it healthy (`--no-wait`, Ctrl-C, a wait that ran out, a start that failed).
 //
 // `servers` in `kovo-cli.json` has one record for each version whose server was started over another one, written before its first start:
-// its pin, the time, the form that the database had then, and the form that is its own, which its image says. So whether an update changed
-// the database is one comparison of two forms, and needs no clock. When nobody could look at the database then, the copy that the server
-// saves before a change tells by its own time. Both are times of the computer on which Docker runs, never of this one: a virtual machine
-// can be behind after a sleep. What is seen later goes into the record.
+// its pin, the form that the database had then, and the form that is its own, which its image says. So whether an update changed the
+// database is one comparison of two forms. When nobody could look at the database then, the forms of the servers before it may tell, and
+// else Kovo says that it does not know. What is seen later goes into the record.
+//
+// Which server came after which one is their place in the list, never a time: a clock can be set back between two starts.
 //
 // `worked` is the pin of the last server that was healthy. Until that is this version, an update is not over: the labs are still the
 // earlier version's, and what this one does to them it writes down, to take it back when its server does not start (`lab-folders.mjs`,
@@ -18,13 +19,12 @@ import { installSource, serverPin } from './version.mjs'
 /**
  * @typedef {import('./version.mjs').ServerPin} ServerPin
  * @typedef {'started' | 'opened' | 'worked'} Known `opened`: it had the database in its form; `worked`: it was healthy too
- * @typedef {{ pin: ServerPin, reads: number | null, form: number | null, at: number | null, known: Known }} ServerRun
- *   `reads`: the form of its own; `form`: the one that the database had right before its first start; `at`: when that was, by the clock of
- *   Docker's computer. null: not known
- * @typedef {{ form: number, madeAt: number, since: 'work' | 'served' | 'nothing' }} Copy `since`: what came after it was made, see
- *   `store-before-migration.ts`
- * @typedef {{ kind: 'database', form: number, reads?: number, workedAt?: number | null, copy: Copy | null, older: Copy | null,
- *   refusal: string | null }} Database as the server's own program sees it; an older image does not say `reads` and `workedAt`
+ * @typedef {{ pin: ServerPin, reads: number | null, form: number | null, known: Known }} ServerRun
+ *   `reads`: the form of its own; `form`: the one that the database had right before its first start. null: not known
+ * @typedef {{ form: number, madeAt: number, since: 'work' | 'served' | 'nothing' }} Copy `madeAt`: only for the user to read;
+ *   `since`: what came after it was made, see `store-before-migration.ts`
+ * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null,
+ *   refusal: string | null }} Database as the server's own program sees it; an older image does not say `reads`
  */
 
 /** @param {string} home */
@@ -46,8 +46,8 @@ const atLeast = (run, known) => (RANKS.indexOf(run.known) < RANKS.indexOf(known)
  * @param {ServerPin} pin @param {ServerRun[]} earlier @param {number | null} form of the database; null: not known @returns {ServerRun}
  */
 const unrecorded = (pin, earlier, form) => (form !== null && earlier.some(run => run.reads === form)
-  ? { pin, reads: null, form: null, at: null, known: 'started' }
-  : { pin, reads: form, form: null, at: null, known: 'opened' })
+  ? { pin, reads: null, form: null, known: 'started' }
+  : { pin, reads: form, form: null, known: 'opened' })
 
 /**
  * The records of a state, the last start last. One of an older Kovo has for a form the server that used it (`formerServers.byForm`), and
@@ -59,7 +59,7 @@ function recorded({ servers = [], formerServers, worked, server }, pin) {
     .filter(([, pin]) => !servers.some(run => isDeepStrictEqual(run.pin, pin)))
     .map(([form, pin]) => unrecorded(pin, [], Number(form)))
   const isOpen = servers.length === 0 && (formerServers?.from ?? null) !== null && isDeepStrictEqual(server?.pinned ?? pin, pin)
-  const open = isOpen ? [{ pin, reads: null, form: formerServers.from, at: null, known: /** @type {const} */ ('started') }] : []
+  const open = isOpen ? [{ pin, reads: null, form: formerServers.from, known: /** @type {const} */ ('started') }] : []
   return [...older, ...servers, ...open].map(run => (isDeepStrictEqual(run.pin, worked) ? atLeast(run, 'worked') : run))
 }
 
@@ -72,9 +72,6 @@ export const isUnproven = state => (state.servers === undefined
   ? (state.formerServers?.from ?? null) !== null
   : isOwnLast(state, serverPin(installSource())) && recorded(state, serverPin(installSource())).at(-1)?.known !== 'worked')
 
-/** Was work saved since this server came? @param {Database} look @param {number | null} at */
-const hasWorkSince = ({ workedAt }, at) => at !== null && (workedAt ?? 0) >= at
-
 /**
  * The form of the database right before this server first started; null when nothing tells.
  * @param {ServerRun} run @param {number} form the one it had after this server @param {Database} look @param {ServerRun[]} earlier
@@ -85,15 +82,11 @@ function formBefore(run, form, look, earlier, place) {
   // A server changes the database to its own form only.
   if (run.reads !== null && run.reads !== form) return form
   const copy = [look.copy, look.older].find(one => one && one.form < form) ?? null
-  if (copy !== null && run.at !== null && copy.madeAt >= run.at) return copy.form
-  if (place === 'not_begun') return form
   // Nobody else can have brought the database to this form.
   if (copy !== null && earlier.length > 0 && earlier.every(({ reads }) => reads !== null && reads !== form)) return copy.form
-  // A later server may have removed the copy of this one: only once work was saved after it.
-  if (place === 'earlier' && (run.at === null || hasWorkSince(look, run.at))) return null
-  // This one may have used the copy of an earlier one that failed in the same change.
-  const isReused = earlier.some(({ reads, known }) => known === 'started' && (reads === null || reads === form))
-  return copy === null || (run.at !== null && !isReused) ? form : null
+  if (place === 'not_begun' && earlier.some(({ reads }) => reads === form)) return form
+  // A later server may have removed the copy of this one, and a copy that is there may be the one of an earlier server.
+  return place === 'earlier' || copy !== null ? null : form
 }
 
 /**
@@ -110,10 +103,7 @@ function readInto(state, look, pin) {
     const before = formBefore(run, form, look, read.slice(0, i), i < read.length - 1 ? 'earlier' : isCutOff ? 'not_begun' : 'last')
     const isOther = run.reads !== null && run.reads !== form
     if (before === null) {
-      // Work that was saved since it came, and before the next one did, is its own.
-      const next = read[i + 1]
-      const hasWorked = hasWorkSince(look, run.at) && (next === undefined || (next.at !== null && !hasWorkSince(look, next.at)))
-      if (hasWorked || run.known !== 'started') read[i] = atLeast({ ...run, reads: run.reads ?? form }, 'opened')
+      if (run.known !== 'started') read[i] = { ...run, reads: run.reads ?? form }
       break
     }
     // The database was put back since, or another Kovo changed it.
@@ -130,12 +120,11 @@ function readInto(state, look, pin) {
  * The records for the start of another version: those of the servers that ran, and the one of this version at the end. A second try of this
  * version keeps what it has.
  * @param {Record<string, any>} state as the command before left it @param {ServerPin} pin of this version
- * @param {{ look: Database | null, now: number | null, healthy: (pin: ServerPin) => boolean }} seen right before the start. `look`: null
- *   when it failed; `now`: the time of Docker's computer, null when it is not known; `healthy`: is the server that runs now the one of this
- *   pin, and healthy?
+ * @param {{ look: Database | null, healthy: (pin: ServerPin) => boolean }} seen right before the start. `look`: null
+ *   when it failed; `healthy`: is the server that runs now the one of this pin, and healthy?
  * @returns {ServerRun[]}
  */
-export function withStartOf(state, pin, { look, now, healthy }) {
+export function withStartOf(state, pin, { look, healthy }) {
   const read = look === null ? recorded(state, pin) : readInto(state, look, pin)
   const isAgain = isOwnLast(state, pin)
   const runs = (isAgain && look === null ? read : thoseThatRan(state, read, look?.form ?? null, pin))
@@ -148,7 +137,6 @@ export function withStartOf(state, pin, { look, now, healthy }) {
     pin,
     reads: look?.reads ?? once?.reads ?? null,
     form: look?.form ?? null,
-    at: now,
     // It had the database in its form once, and has not worked in this start.
     known: once === undefined || once.known === 'started' ? 'started' : 'opened',
   }]

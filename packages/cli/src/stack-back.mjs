@@ -32,7 +32,7 @@ import { isUnproven, isUpdateOpen, serversOf, withStartOf } from './server-worke
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
-import { compose, dockerFailure, dockerTime, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
+import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
@@ -95,8 +95,7 @@ export async function beforeNewServer(ctx, config, say) {
   }
   // The server of this version makes a new database, so there is nothing to take back.
   if (look.kind === 'none') return void writeState(home, { worked: null })
-  const now = await dockerTime(ctx, config)
-  const servers = withStartOf(before, config.pin, { look: look.kind === 'failed' ? null : look, now, healthy })
+  const servers = withStartOf(before, config.pin, { look: look.kind === 'failed' ? null : look, healthy })
   // `worked`: also when it had worked before another version ran. `formerServers`: an older Kovo that comes back takes no update for open.
   writeState(home, { worked: null, servers, formerServers: { byForm: {}, ...before.formerServers, from: null } })
 }
@@ -467,8 +466,10 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const before = earlier === undefined ? 'before the update' : `before the update from ${earlierKovo(ctx, earlier).name}`
   const isUnseen = way.kind === 'either' && servers.own?.form === null
   const needsNone = last !== undefined && !isDeepStrictEqual(last, config.pin)
+  // The version before had it in this form, and nobody saw which one that was.
+  const isSame = way.kind === 'either' && !needsNone && servers.own?.form === look.form
   // The way that loses nothing comes first. Who has taken this update back already, and asks once more, means the copy.
-  const first = !opens && !labs.due && (isUnseen || (needsNone && servers.own !== null))
+  const first = !opens && !labs.due && (isUnseen || isSame || (needsNone && servers.own !== null))
     ? await installBefore(ctx, config, flags, servers, look.form)
     : { text: '', fixes: [] }
   const other = needsNone && (!isUnseen || first.text === '')
@@ -476,7 +477,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     : ''
   const tryFirst = first.text === '' ? '' : ` First try the version before: nothing is lost with that. ${first.text} ` +
     'Only if that version cannot open the database, go back with this one.'
-  const unseen = isUnseen ? `${NOT_SEEN}.${tryFirst} ` : ''
+  const unseen = isUnseen || isSame ? `${isSame ? "This update did not change Kovo's database" : NOT_SEEN}.${tryFirst} ` : ''
   const lost = `${unseen}This puts Kovo's database back as it was on ${minute(copy.madeAt)}, ${before}. What was done in Kovo since ` +
     `then is lost to the older version: scans, findings, accounts, settings and model keys.${other}${files}`
   if (asks) {

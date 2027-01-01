@@ -125,6 +125,11 @@ for (const recovery of ['works', 'fails'] as const)
         env,
         teardown: { defer: fn => t.after(fn) },
       })
+      const listening = new DatabaseSync(join(dataDir, 'kovo.sqlite'), { readOnly: true })
+      // The way back from an update asks the database whether a server has listened with it.
+      const counted = "SELECT value FROM store_settings WHERE key = 'servers_listened'"
+      assert.equal(listening.prepare(counted).get()?.value, '1')
+      listening.close()
       const session = readFileSync(join(dataDir, 'local-session'), 'utf8').trim()
       const openPage = async () => {
         const page = await fetch(server.origin, { headers: { Cookie: `kovo_local=${session}` } })

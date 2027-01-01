@@ -12,7 +12,6 @@ import assert from 'node:assert/strict'
 import {
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -30,6 +29,7 @@ import {
   changeStoreForm,
   goBack,
   lookAtStore,
+  serverListens,
 } from '../src/server/storage/store-before-migration.ts'
 import {
   openSqliteDatabase,
@@ -106,8 +106,8 @@ async function computer(
     onStop: () => {},
     /** The version of the image that the server's container has; null: the one that the stack files name. */
     ran: null,
-    /** `docker info` does not answer. */
-    infoFails: false,
+    /** Before each of Docker's commands. */
+    onCall: () => {},
     /** How far the clock of this computer is from the one of the machine on which Docker runs, in milliseconds. */
     clock: 0,
   }
@@ -122,10 +122,8 @@ async function computer(
   const onDatabase = action => {
     if (action === 'back') return goBack(docker.data)
     docker.looks.push(docker.on)
-    return lookAtStore(docker.data, form(), () => docker.room, serveState)
+    return lookAtStore(docker.data, form(), () => docker.room)
   }
-  /** Where the server has its start link once it listens. */
-  const serveState = join(homedir, 'serve-state')
   const changeDatabase = () => {
     if (form() === STORE_SCHEMA_VERSION) return new Store(docker.data).close()
     const path = join(docker.data, 'kovo.sqlite')
@@ -136,6 +134,7 @@ async function computer(
   let waited = 0
   const isAtWork = () => docker.on && docker.after === Infinity
   const runner = async (_command, args) => {
+    docker.onCall()
     const last = docker.log.at(-1)
     if (args.includes('{{json .State}}')) {
       if (last === undefined || docker.silent)
@@ -163,10 +162,7 @@ async function computer(
     if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
     if (args[0] === 'ps') return ok(docker.serverUp || isAtWork() ? 'kovoid\n' : '')
     if (args.includes('ps')) return ok('kovoid\n')
-    if (args[0] === 'info' && args.includes('{{.SystemTime}}'))
-      return docker.infoFails
-        ? { code: 1, stdout: '', stderr: 'timeout' }
-        : ok(`${new Date().toISOString()}\n`)
+    assert.ok(!args.includes('{{.SystemTime}}'), 'no answer about an update goes by a clock')
     if (args[0] === 'inspect') {
       // An image says the version of its tag, and the container the one of the image the stack files name.
       const tag = /:(v[^:]+)$/.exec(args.at(-1))?.[1] ?? docker.ran ?? readState(home).tag
@@ -189,10 +185,10 @@ async function computer(
       docker.onStart()
       if (docker.data !== null && docker.changes) changeDatabase()
       docker.serverUp = !docker.sick
-      if (docker.serverUp) {
-        mkdirSync(serveState, { recursive: true })
-        writeFileSync(join(serveState, `link-${docker.starts}`), '')
-        utimesSync(serveState, new Date(), new Date())
+      if (docker.serverUp && docker.data !== null) {
+        const client = openSqliteDatabase(join(docker.data, 'kovo.sqlite'))
+        serverListens(client)
+        client.close()
       }
       docker.starts += 1
       const at = `2026-12-31T00:00:${String(docker.log.length).padStart(2, '0')}.5Z`
@@ -1162,7 +1158,6 @@ async function threeVersions(t) {
       rmSync(to, { recursive: true, force: true })
       cpSync(from, to, { recursive: true })
     }
-    rmSync(join(homedir, 'serve-state'), { recursive: true, force: true })
     ;[forms['0.0.5'], forms['0.0.6'], forms['0.0.7']] = of
     sql(`PRAGMA user_version = ${of[0]}`)
     Object.assign(docker, calm, { log: [], ran: null })
@@ -1349,22 +1344,26 @@ test('an update whose start Docker failed never ran: the one after it leads to t
   }
 })
 
-test('nobody could look at the database before an update: the time of its copy, by the clock of Docker, tells that the update changed it', async t => {
+test('nobody could look at the database before an update: the forms of the servers before it tell that the update changed it', async t => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
   const pc = await threeVersions(t)
-  for (const infoFails of [false, true])
+  for (const ahead of [0, 3])
     for (const changes of [true, false])
       for (const tries of [1, 2]) {
-        const about = `${changes ? 'changed' : 'not changed'}, ${tries} tries, ${infoFails ? 'no time' : 'time'}`
+        const about = `${changes ? 'changed' : 'not changed'}, ${tries} tries, ${ahead} hours ahead`
         pc.reset(N - 2, N - 1, N)
-        // This computer is a day ahead of the one on which Docker runs.
-        pc.docker.clock = 24 * 3_600_000
+        // This computer is a day ahead of the one on which Docker runs, and that one was ahead until after the first update.
+        pc.docker.clock = 24 * HOUR
+        t.mock.timers.setTime(now + ahead * HOUR)
         await pc.second.json({ wait: false })
         pc.work('work of 0.0.6', true)
-        Object.assign(pc.docker, { on: false, lookFails: true, infoFails, sick: true, changes })
+        t.mock.timers.setTime(now)
+        Object.assign(pc.docker, { on: false, lookFails: true, sick: true, changes })
         pc.docker.onStart = () => void (pc.docker.lookFails = false)
         pc.docker.upFails = tries === 2
         let failed = await pc.third.json()
-        Object.assign(pc.docker, { lookFails: false, infoFails: false, upFails: false })
+        Object.assign(pc.docker, { lookFails: false, upFails: false })
         if (tries === 2) failed = await pc.third.json()
         pc.docker.onStart = () => {}
         saysWhatIs(pc, failed, N - 1, about)
@@ -1393,10 +1392,10 @@ test('the records tell which servers ran, also with an older Kovo in between, wh
   const pc = await computer(t, { folder: PLACED, version: RELEASE })
   const { withStartOf } = await pc.load('server-worked.mjs')
   const pin = version => ({ kind: 'release', tag: `v${version}` })
-  const look = { kind: 'database', form: 8, reads: 9, workedAt: null, copy: null, older: null }
+  const look = { kind: 'database', form: 8, reads: 9, copy: null, older: null }
   const nobody = () => false
   const ran = (state, seen = {}) =>
-    withStartOf(state, pin(RELEASE), { look, now: null, healthy: nobody, ...seen }).map(
+    withStartOf(state, pin(RELEASE), { look, healthy: nobody, ...seen }).map(
       ({ pin: { tag }, reads, form, known }) => [tag, reads, form, known].join(' '),
     )
   const own = `v${RELEASE} 9 8 started`
@@ -1405,7 +1404,6 @@ test('the records tell which servers ran, also with an older Kovo in between, wh
     pin: pin(version),
     reads: 8,
     form: 7,
-    at: null,
     known: 'started',
     ...rest,
   })
@@ -1425,7 +1423,8 @@ test('the records tell which servers ran, also with an older Kovo in between, wh
     own,
   ])
   // Two releases whose server never ran leave nothing behind, and one that the database knows of stays.
-  const servers = [record('0.0.5'), record('0.0.6', { reads: 9, form: 8 })]
+  // One of today's has no time, and an older one did.
+  const servers = [record('0.0.5', { at: 5 }), record('0.0.6', { reads: 9, form: 8 })]
   const cut = { tag: 'v0.0.6', server: { pinned: pin('0.0.5') }, servers }
   assert.deepEqual(ran(cut), ['v0.0.5 8 7 opened', own])
   assert.deepEqual(ran(cut, { look: { ...look, form: 9 } }).slice(0, 2), [
@@ -1439,6 +1438,107 @@ test('the records tell which servers ran, also with an older Kovo in between, wh
   ])
 })
 
+const HOUR = 3_600_000
+/**
+ * What is done with 0.0.5, 0.0.6 and 0.0.7, and what has to be true at the end. `step` stands at each point where the clock of Docker's
+ * computer can be set, and so does each start of a server, between the look of the command and the change of the database.
+ */
+const CLOCK_CASES = {
+  'a failed 0.0.7 after a healthy 0.0.6 finds the copy that it made': async (pc, step) => {
+    await usedFor(pc, pc.second, step)
+    pc.docker.sick = true
+    const failed = await pc.third.json()
+    step()
+    saysWhatIs(pc, failed, N - 1, failed.data.message)
+    assert.doesNotMatch(failed.data.message, /worked since/)
+    assert.equal((await followFirst(pc.third, failed)).version, '0.0.6')
+    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.6'])
+  },
+  '--back from a healthy 0.0.7 keeps the work of 0.0.6': async (pc, step) => {
+    // Without the row that tells of it, the copy from before 0.0.6 is still there.
+    await usedFor(pc, pc.second, step, false)
+    assert.equal((await pc.third.json()).status, 'ok')
+    step()
+    pc.work('work of 0.0.7', true)
+    step()
+    const back = await pc.third.json({ back: true, yes: true })
+    assert.match(back.data.message, /KOVO_INSTALL_REF=v0\.0\.6/)
+    assert.deepEqual([pc.form(), pc.name()], [N - 1, 'work of 0.0.6'])
+  },
+  'a first start that fails has not worked, whatever was done before it, also at a second try':
+    async (pc, step) => {
+      await usedFor(pc, pc.second, step)
+      pc.docker.sick = true
+      for (const tries of [1, 2]) {
+        const failed = await pc.third.json()
+        step()
+        assert.match(failed.data.message, /To go back, run/, `${tries}`)
+        assert.doesNotMatch(failed.data.message, /worked since/, `${tries}`)
+        // Docker starts the server of this version again by itself, and it fails again.
+        pc.docker.on = false
+      }
+    },
+  'a version that has worked, and that nobody saw, has': async (pc, step) => {
+    await pc.second.json({ wait: false })
+    step()
+    pc.docker.sick = true
+    assert.match((await pc.second.json()).data.message, /This version may have worked since/)
+    step()
+    pc.work('work of 0.0.6', true)
+    step()
+    assert.match((await pc.second.json()).data.message, /This version has worked since/)
+  },
+  'nobody has looked, and nobody knows the version before: --back finds the copy': async (
+    pc,
+    step,
+  ) => {
+    pc.second.writeState(pc.second.home, { server: null })
+    pc.work('work of 0.0.5', true)
+    step()
+    pc.docker.lookFails = true
+    await pc.second.json({ wait: false })
+    pc.docker.lookFails = false
+    step()
+    const back = await pc.second.json({ back: true, yes: true })
+    assert.equal(back.status, 'ok', back.data.message)
+    assert.deepEqual([pc.form(), pc.name()], [N - 2, 'work of 0.0.5'])
+  },
+}
+/** An update that works, and work in Kovo after it; `isSeen`: as in `work`. */
+async function usedFor(pc, kovo, step, isSeen = true) {
+  assert.equal((await kovo.json()).status, 'ok')
+  step()
+  pc.work('work of 0.0.6', isSeen)
+  step()
+}
+
+test('the clock of Docker is set back or ahead at any point of an update: what Kovo says stays true, and no work is lost', async t => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  t.mock.method(console, 'error', () => {})
+  const pc = await threeVersions(t)
+  for (const [what, steps] of Object.entries(CLOCK_CASES)) {
+    let points = 1
+    for (let at = 0; at < points; at += 1)
+      for (const by of [-3 * HOUR, 3 * HOUR]) {
+        t.mock.timers.setTime(now)
+        pc.reset(N - 2, N - 1, N)
+        let point = 0
+        const step = () => {
+          t.mock.timers.tick(60_000)
+          if (point === at) t.mock.timers.setTime(Date.now() + by)
+          point += 1
+        }
+        pc.docker.onStart = step
+        await steps(pc, step).catch(error => {
+          throw new Error(`${what}, ${by / HOUR} hours at point ${at}`, { cause: error })
+        })
+        points = point
+      }
+    assert.ok(points > 2, what)
+  }
+})
+
 /** Numbers from 0 to 1 that are the same for the same seed (mulberry32). */
 function drawn(seed) {
   let state = seed
@@ -1450,7 +1550,6 @@ function drawn(seed) {
   }
 }
 
-const HOUR = 3_600_000
 /**
  * One computer with Kovo 0.0.5, on which 0.0.6 and then 0.0.7 are started in a drawn order of what can happen. `is` is what is true there,
  * whatever Kovo says. After each start that did not work, the user follows the first line that the answer names; then the computer is put
@@ -1460,7 +1559,16 @@ async function drawOrder(t, pc, seed, count) {
   const random = drawn(seed)
   const one = (...of) => of[Math.floor(random() * of.length)]
   const { docker } = pc
-  const pass = () => t.mock.timers.tick(HOUR + Math.floor(random() * 50 * HOUR))
+  /** The clock of the computer on which Docker runs is set, ahead or back. The one of this computer goes on. */
+  const jump = () => {
+    const by = Math.floor((random() - 0.5) * 200 * HOUR)
+    t.mock.timers.setTime(Date.now() + by)
+    docker.clock -= by
+  }
+  const pass = () => {
+    t.mock.timers.tick(HOUR + Math.floor(random() * 50 * HOUR))
+    jump()
+  }
   const forms = { '0.0.5': N - 5 }
   forms['0.0.6'] = forms['0.0.5'] + one(0, 1)
   forms['0.0.7'] = forms['0.0.6'] + one(0, 1)
@@ -1479,7 +1587,15 @@ async function drawOrder(t, pc, seed, count) {
   )
   if (isKnown && old !== null) pc.second.writeState(pc.second.home, { formerServers: old })
   Object.assign(docker, { ran: 'v0.0.5', on: one(true, false), clock: one(-9, 0, 9) * HOUR })
-  const is = { healthy: docker.on, begun: ['0.0.5'], before: null, seen: [], worked: [] }
+  docker.onCall = () => one(true, false, false) && jump()
+  const is = {
+    healthy: docker.on,
+    begun: ['0.0.5'],
+    before: null,
+    seen: [],
+    served: [],
+    worked: [],
+  }
   const steps = [`forms ${Object.values(forms)}, ${isKnown ? '' : 'pin unknown, '}on ${docker.on}`]
   const about = answer => `order ${seed}: ${steps.join('; ')}\n${answer?.data.message}`
   const work = who => {
@@ -1511,6 +1627,7 @@ async function drawOrder(t, pc, seed, count) {
     const isChanged = is.before !== null && pc.form() !== is.before.form
     holds(/The update changed Kovo's database/g, () => isChanged)
     holds(/The update (?:did not change|has not changed) Kovo's database/g, () => !isChanged)
+    holds(/This update did not change Kovo's database/g, () => !isChanged)
     holds(/there is no copy (?:of an older|from before)/gi, () => copies().length === 0)
     holds(/There is no copy from this update to go back to/g, () => !isChanged)
     holds(/Kovo stopped the new server|only stopped its server/g, () => !docker.on)
@@ -1540,6 +1657,7 @@ async function drawOrder(t, pc, seed, count) {
         !is.seen.includes('0.0.6'),
     )
     holds(/This version has worked since/g, () => is.worked.includes(version))
+    holds(/This version may have worked since/g, () => is.served.includes(version))
     for (const [, tag] of message.matchAll(/KOVO_INSTALL_REF=v(\S+)/g))
       assert.ok(is.begun.includes(tag), `it never ran: ${tag}\n${about(answer)}`)
     if (
@@ -1601,6 +1719,20 @@ async function drawOrder(t, pc, seed, count) {
       )
   }
 
+  /** A version that changed the database works, and the user goes back all the same: only what was done since its update is lost. */
+  const takesBack = async (version, kovo) => {
+    if (pc.form() === is.before.form) return
+    copyAll(keep)
+    const { on } = docker
+    docker.lookFails = false
+    const back = await kovo.json({ back: true, yes: true, force: true }, more())
+    assert.equal(back.status, 'ok', about(back))
+    assert.deepEqual([pc.form(), pc.name()], [is.before.form, is.before.name], about(back))
+    count.back += 1
+    docker.on = on
+    copyAll(keep.map(([from, to]) => [to, from]))
+  }
+
   const keep = pc.folders.map(([folder]) => [folder, `${folder}-kept`])
   const copyAll = pairs => {
     for (const [from, to] of pairs) {
@@ -1623,14 +1755,13 @@ async function drawOrder(t, pc, seed, count) {
       const upFails = one(true, false, false, false)
       const unseen = upFails ? 'wait' : one('wait', '--no-wait', 'Ctrl-C in the wait')
       const look = one('well', 'well', 'fails before', 'fails')
-      const infoFails = look !== 'well' && one(true, false, false, false)
       steps.push(
-        `${version}: ${ends}, ${unseen}, look ${look}${infoFails ? ', no time' : ''}${upFails ? ', up fails' : ''}, on ${docker.on}`,
+        `${version}: ${ends}, ${unseen}, look ${look}${upFails ? ', up fails' : ''}, on ${docker.on}`,
       )
       if (is.healthy && docker.ran === `v${version}`) is.seen.push(version)
       const before = { form: pc.form(), name: pc.name() }
       const isQuiet = { stdout: '', stderr: '' }
-      Object.assign(docker, { upFails, infoFails, lookFails: look !== 'well' })
+      Object.assign(docker, { upFails, lookFails: look !== 'well' })
       // Ctrl-C comes before the server is healthy, also when it gets so later.
       Object.assign(docker, {
         sick: ends !== 'works' || unseen === 'Ctrl-C in the wait',
@@ -1660,8 +1791,10 @@ async function drawOrder(t, pc, seed, count) {
       )
       const hasBegun = !upFails
       if (hasBegun) is.healthy = ends === 'works'
-      Object.assign(docker, { upFails: false, infoFails: false, onStart: () => {}, says: isQuiet })
+      Object.assign(docker, { upFails: false, onStart: () => {}, says: isQuiet })
       if (ends === 'works' && hasBegun) {
+        is.served.push(version)
+        await takesBack(version, kovo)
         if (unseen === 'wait') {
           assert.equal(failed.status, 'ok', about(failed))
           is.seen.push(version)
@@ -1696,13 +1829,13 @@ async function drawOrder(t, pc, seed, count) {
   }
 }
 
-test('in any order of what can go wrong in two updates, the first line that a failed one names leads to a version that opens the database, and no earlier work is lost', async t => {
+test('in any order of what can go wrong in two updates, with a clock that is set ahead and back at any time, the first line that a failed one names leads to a version that opens the database, and no earlier work is lost', async t => {
   const first = Number(process.env.KOVO_UPDATE_ORDER_FIRST ?? 1)
   const orders = Number(process.env.KOVO_UPDATE_ORDERS ?? 40)
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   t.mock.method(console, 'error', () => {})
   const pc = await threeVersions(t)
-  const count = { failures: 0, followed: 0, second: 0, unseen: 0, unknown: 0, worked: 0 }
+  const count = { failures: 0, followed: 0, second: 0, unseen: 0, unknown: 0, worked: 0, back: 0 }
   const wrong = []
   for (let seed = first; seed < first + orders; seed += 1)
     await drawOrder(t, pc, seed, count).catch(error => wrong.push(error))

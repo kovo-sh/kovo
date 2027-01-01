@@ -40,13 +40,8 @@ import {
   changeStoreForm,
   goBack,
   lookAtStore,
+  serverListens,
 } from '../src/server/storage/store-before-migration.ts'
-import {
-  consumeServeBootstrap,
-  prepareServeState,
-  resolveServeStatePaths,
-  writeServeBootstrapUrl,
-} from '../scripts/lib/serve-paths.ts'
 import {
   ftsModes,
   openSqliteDatabase,
@@ -193,49 +188,47 @@ test('a change of form first saves the whole database, once; no other start does
   assert.equal(statSync(join(dir, oldCopy)).mtimeMs, mtimeMs, 'the form stays, so does the copy')
 })
 
-test('what a server writes anyway tells what came after a copy, and a copy stays until work was saved after it', t => {
+test('what the database has and its copy has not tells what came after the copy, and a copy stays until work was saved after it, whatever the clock says', t => {
   const dir = olderStore(t)
   const path = join(dir, STORE_DB_FILE)
-  const serve = resolveServeStatePaths({ KOVO_STATE_DIR: scratch(t) }, dir)
   const since = () => {
-    const look = lookAtStore(dir, STORE_SCHEMA_VERSION, undefined, serve.instanceStateDir)
+    const look = lookAtStore(dir, STORE_SCHEMA_VERSION)
     assert.ok(look.kind === 'database')
     return [look.copy, look.older].map(copy => copy && [copy.form, copy.since])
   }
-  const change = (version: number) => {
+  const onDatabase = (action: (client: DatabaseSync) => void) => {
     const client = openSqliteDatabase(path)
-    changeStoreForm(client, path, [{ version, name: 'x', up() {} }])
+    action(client)
     client.close()
   }
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  /** Each change is an hour before the last one by the clock, and what was done before it is an hour after it. */
+  const change = (version: number) => {
+    t.mock.timers.setTime(now - version * 3_600_000)
+    onDatabase(client => changeStoreForm(client, path, [{ version, name: 'x', up() {} }]))
+  }
   const [first, second, third] = [OLD_FORM, OLD_FORM + 1, OLD_FORM + 2]
-  const db = new DatabaseSync(path)
-  db.exec(`UPDATE projects SET created_at = ${Date.now() - 1000};
-    UPDATE operations SET created_at = ${Date.now() - 1000}`)
-  db.close()
-  prepareServeState(serve)
+  onDatabase(serverListens)
   change(second)
-  assert.deepEqual(since(), [[first, 'nothing'], null])
+  assert.deepEqual(since(), [[first, 'nothing'], null], 'the server before it listened, and worked')
   // Nobody saw a server listen, so the version of the first form may be the one that somebody needs.
   change(third)
   assert.deepEqual(since(), [
     [second, 'nothing'],
     [first, 'nothing'],
   ])
-  writeServeBootstrapUrl(serve, 'http://127.0.0.1:8000/')
+  onDatabase(serverListens)
   assert.deepEqual(since()[0], [second, 'served'])
-  consumeServeBootstrap(serve)
-  assert.deepEqual(since()[0], [second, 'served'], 'also once somebody signed in')
 
-  const saved = new DatabaseSync(path)
-  saved.exec(`UPDATE projects SET created_at = ${Date.now() + 1000}`)
-  saved.close()
+  onDatabase(client =>
+    client.exec("INSERT INTO operations SELECT 'new', id, '', '{}', 0 FROM workspaces"),
+  )
   assert.deepEqual(since()[0], [second, 'work'])
   change(third + 1)
-  assert.deepEqual(since(), [[third, 'work'], null], 'the version that did that work worked')
-  const look = lookAtStore(dir, third + 2, undefined, serve.instanceStateDir)
-  assert.ok(look.kind === 'database' && look.copy !== null)
-  assert.ok(look.workedAt !== null && look.workedAt > look.copy.madeAt)
-  assert.equal(look.reads, third + 2)
+  assert.deepEqual(since(), [[third, 'nothing'], null], 'the version that did that work worked')
+  const look = lookAtStore(dir, third + 2)
+  assert.equal(look.kind === 'database' && look.reads, third + 2)
 })
 
 test('a crash after the copy or in the middle of the change leaves the old form, and the next start opens it', t => {
