@@ -71,8 +71,6 @@
     "scripts/recall-canary.mjs",
     "scripts/recall-death-map.mjs",
     "scripts/recall-factory.mjs",
-    "scripts/recall-feeder.mjs",
-    "scripts/recall-merge-sweeper.mjs",
     "scripts/rolling-app-probe.mjs",
     "scripts/run-babysitter.mjs",
     "scripts/run-batch.mjs",
