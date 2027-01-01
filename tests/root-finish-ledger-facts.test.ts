@@ -5,8 +5,8 @@
  *       or a preflight refusal) recorded by the REAL verdict recorder never adds a proof to the surface ledger
  *       (`surface.prove_outcomes_no_round` instead); a real rejection on the same probe exchange does;
  *   (b) `ProveRejectTally` surfaces only repeated machine reject codes, most frequent first;
- *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
- *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
+ *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the reported
+ *       status (`reportedFinishOf`) beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
  *       the lines under each `[host progress]` line and the spill also name every unproved write the target served, which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
@@ -174,7 +174,7 @@ function harness(
 }
 
 describe('(c) finish_scan spills every raw finish fact, unclipped, and is never held for them', () => {
-  it('writes finish-facts.json with full lists and the advisory disposition on an accepted call #1', async () => {
+  it('writes finish-facts.json with full lists and the host-derived status on an accepted call #1', async () => {
     const repeated: RejectClassCount[] = Array.from({ length: 7 }, (_, i) => ({
       code: `c${i}`,
       count: 9 - i,
@@ -186,7 +186,7 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
     try {
       h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })
       const accepted = await h.finish('verified')
-      assert.deepEqual(accepted, { kind: 'finished', disposition: 'verified', summary: 'done' })
+      assert.deepEqual(accepted, { kind: 'finished', disposition: 'inconclusive', summary: 'done' })
       assert.ok(h.counters.includes('root.finish.facts_spilled'), h.counters.join(','))
       assert.ok(!h.counters.some(c => c.endsWith('_truncated')), h.counters.join(','))
       const file = join(dir, FINISH_FACTS_FILE)
@@ -194,7 +194,7 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
       const raw = readFileSync(file, 'utf8')
       assert.doesNotMatch(raw, /more\)/)
       const facts = JSON.parse(raw)
-      assert.equal(facts.disposition, 'verified')
+      assert.equal(facts.disposition, 'inconclusive', 'a `verified` claim with confirmed=0')
       assert.equal(facts.status, 'accepted')
       assert.equal(
         facts.hostVerified,

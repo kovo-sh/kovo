@@ -27,9 +27,9 @@
  *     the model has not read yet (`noteToolResult`) holds it too and is
  *     never parked on; `acknowledgeDeliveries` clears it once a turn was served with it
  *     in context, so a checkpoint reset in between keeps the hold. A spent budget or window
- *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: the disposition
- *     is the model's advisory
- *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
+ *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: a `verified`
+ *     with no host confirmation is reported `inconclusive` (`reportedFinishOf`), recorded with the receipt-derived
+ *     `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite). `open_leads` counts the board's `open` leads (`BoardLeadLifecycle`: neither claimed
@@ -58,6 +58,7 @@ import {
   boardLeadRows,
   isDisposition,
   renderRootFooter,
+  reportedFinishOf,
   rootFooterSegments,
   splitTotal,
   writeFinishFacts,
@@ -604,8 +605,8 @@ export class RootOrchestrator {
           `finish_scan: disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}) and a non-empty summary are required`,
         ),
       )
-    const { disposition } = args
     const { host } = this.o
+    const disposition = reportedFinishOf(args.disposition, host.confirmed())
     const spent = this.runwaySpent()
     const inFlight = spent ? null : this.childrenInFlight()
     const held = inFlight === null ? null : this.holdOnChildren(inFlight)

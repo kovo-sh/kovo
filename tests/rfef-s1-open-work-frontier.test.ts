@@ -197,7 +197,7 @@ describe('open_work', () => {
     assert.deepEqual(s.untriedFamilyWrites, [
       'PATCH /accounts/:id (input_execution,header_contract)',
     ])
-    assert.deepEqual(await finish(), { kind: 'finished', ...FINISH }, 'a fact, never a gate')
+    assert.deepEqual(await finish(), { kind: 'finished', ...FINISH, disposition: 'inconclusive' }, 'a fact, never a gate')
   })
 
   it('an unarmed round leaves a write untried, a verdict retires it, and nothing is left once all is settled', async t => {
@@ -229,7 +229,7 @@ describe('open_work', () => {
     assert.equal(openWorkOf(adapter), null)
     assert.match(progress(), / open_work=none$/, 'the drop is stated once')
     assert.doesNotMatch(progress(), /open_work/)
-    assert.deepEqual(await finish(), { kind: 'finished', ...FINISH })
+    assert.deepEqual(await finish(), { kind: 'finished', ...FINISH, disposition: 'inconclusive' })
   })
 })
 
