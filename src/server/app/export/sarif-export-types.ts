@@ -17,7 +17,6 @@ export interface SarifCodeLocation {
   file: string
   startLine: number
   endLine?: number
-  snippet?: string
   label?: string
 }
 
@@ -112,7 +111,6 @@ export interface SarifArtifactLocation {
 export interface SarifRegion {
   startLine: number
   endLine?: number
-  snippet?: { text: string }
 }
 
 export interface SarifLocation {

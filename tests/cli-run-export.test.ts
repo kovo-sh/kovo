@@ -36,6 +36,7 @@ const SECRETS = [
   'cookieSecretValue987654',
   'tokenSecretValue777',
   'sarifCookieValue31337',
+  'quotedLineValue4242',
 ]
 
 type T = { after: (fn: () => void) => void }
@@ -123,6 +124,8 @@ function runPayload(status = 'complete', body: ReportBody = undefined) {
   }
 }
 
+/** A server of before quotes the cited lines. */
+const QUOTED = { snippet: { text: "password: 'quotedLineValue4242'" } }
 const SARIF = JSON.stringify({
   $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
   version: '2.1.0',
@@ -133,6 +136,15 @@ const SARIF = JSON.stringify({
         {
           ruleId: 'kovo/bola',
           level: 'error',
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: 'app-a/src/a.ts' },
+                region: { startLine: 3, endLine: 4, ...QUOTED },
+                contextRegion: { startLine: 1, endLine: 9, ...QUOTED },
+              },
+            },
+          ],
           message: { text: 'Invoice read (Authorization: Bearer s3cr3tBearerValue123456)' },
           properties: {
             kovo: { findingId: 'f1', effectiveSeverity: 'high', tierSection: 'confirmed' },
@@ -431,6 +443,26 @@ test('findings.sarif is the server SARIF 2.1.0 log with credentials redacted', a
   })
   assert.equal(result.properties.cookie, '[redacted]')
   assert.equal(result.message.text, 'Invoice read (Authorization: [redacted])')
+})
+
+test('a SARIF that runs export prints and one that scan writes quote no source line, and name its place', async t => {
+  const { repo, home } = fixture(t)
+  bootedLab(home, repo)
+  const url = await fakeKovo(t)
+  const at = ['--dir', home, '--url', url, '--token', TOKEN]
+  const printed = await cli(['runs', 'export', RUN_ID, '--format', 'sarif', ...at], repo)
+  assert.equal(printed.code, 0, printed.stderr)
+  const scan = ['scan', '--origin', 'http://app.test', '--sarif', 'out.sarif', '--json', ...at]
+  const scanned = await cli(scan, repo)
+  assert.equal(scanned.code, 2, scanned.stderr)
+  const expected = JSON.parse(SARIF)
+  expected.runs[0].results[0].locations[0].physicalLocation = {
+    artifactLocation: { uri: 'app-a/src/a.ts' },
+    region: { startLine: 3, endLine: 4 },
+    contextRegion: { startLine: 1, endLine: 9 },
+  }
+  for (const text of [printed.stdout, readFileSync(join(repo, 'out.sarif'), 'utf8')])
+    assert.deepEqual(JSON.parse(text), expected)
 })
 
 test('.kovo/.gitignore gains runs/ next to .env and the repo root .gitignore is untouched', async t => {

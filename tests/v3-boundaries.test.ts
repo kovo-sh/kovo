@@ -238,12 +238,17 @@ test('A4 patch workflow: host gates approve the ownership fix; offline caller co
 test('A5 SARIF 2.1.0: valid structure, tier separation, approved-only fixes, non-failing coverage rows, scope filtering, zero secret leaks', () => {
   const origin = 'https://app.northstar.example'
   const secret = 'opaque-persona-secret-for-sarif-31337'
+  // A stored finding has the cited lines too; the export takes only their place.
+  const citedLines = {
+    repo: 'northstar-app', file: 'app/actions/invoice.ts', startLine: 6, endLine: 7,
+    snippet: `return { ok: true, invoice } // ${secret}`,
+  }
   const confirmed: SarifFindingInput = {
     ...baseFinding({ origin, id: 'f-runtime', title: 'Invoice BOLA', reason: `persona leaked ${secret} in body`, severity: 'critical', replaySpecId: 'spec-1', exchangeIds: ['ex-1', 'ex-out'] }),
     status: 'confirmed',
     verificationTier: 'runtime_confirmed',
     endpoint: '/_actions/getInvoice',
-    codeLocations: [{ repo: 'northstar-app', file: 'app/actions/invoice.ts', startLine: 6, endLine: 7, snippet: `return { ok: true, invoice } // ${secret}` }],
+    codeLocations: [citedLines],
   }
   const staticOnly: SarifFindingInput = {
     ...baseFinding({ origin, id: 'f-static', title: 'SQL string interpolation', cwe: 'CWE-89', category: 'injection-input', severity: 'high' }),
