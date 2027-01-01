@@ -24,6 +24,8 @@ export type BoardLeadState =
       readonly kind: 'acquitted'
       readonly workerId: string
       readonly basis: 'wire'
+      /** What its holder wrote, verbatim: escaped where it is rendered. */
+      readonly reason: string
     }
   | {
       readonly kind: 'routed'
@@ -52,7 +54,12 @@ export type LeadLifecycleEvent =
       readonly roundId: string
       readonly oracle: string | null
     }
-  | { readonly kind: 'acquitted'; readonly workerId: string; readonly basis: 'wire' }
+  | {
+      readonly kind: 'acquitted'
+      readonly workerId: string
+      readonly basis: 'wire'
+      readonly reason: string
+    }
   | { readonly kind: 'routed'; readonly routedSeq: number }
   | { readonly kind: 'worker_stopped'; readonly workerId: string; readonly revision: number }
 
@@ -111,7 +118,10 @@ function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): Boar
         : state
     case 'acquitted':
       return event.workerId === state.workerId
-        ? { kind: 'acquitted', workerId: event.workerId, basis: event.basis }
+        ? {
+            ...{ kind: 'acquitted', workerId: event.workerId },
+            ...{ basis: event.basis, reason: event.reason },
+          }
         : state
     case 'proof_confirmed':
       return confirmedBy(event)

@@ -284,6 +284,8 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly spelledInSource: boolean
   /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
   readonly handlers: readonly string[]
+  /** What workers wrote on the route's guards at those registrations, first-seen order (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /**

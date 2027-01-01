@@ -340,9 +340,9 @@ export class RunSurfaceAdapter {
       this.counter('route_ledger.source_routes_spelled')
   }
 
-  /** Record the verified `path:line` a taken route is anchored at. */
-  recordSourceHandler(row: NamedRoute, at: string): void {
-    this.ledger.recordSourceHandler(spellingOf(row, this.target), at)
+  /** Record the verified `path:line` a taken route is anchored at, and its guard note. */
+  recordSourceHandler(row: NamedRoute, at: string, note: string): void {
+    this.ledger.recordSourceHandler(spellingOf(row, this.target), at, note)
   }
 
   /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */

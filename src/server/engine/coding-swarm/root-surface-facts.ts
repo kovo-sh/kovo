@@ -24,7 +24,12 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
-import { formatPolicySealedFootholdsLine, unsentNamesOf } from './root-open-work-lines.ts'
+import {
+  formatPolicySealedFootholdsLine,
+  formatUnsentOpWithGuard,
+  guardNoteOf,
+  unsentNamesOf,
+} from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
   namedOpenRowsOf,
@@ -53,7 +58,7 @@ export interface RootFrontier {
   readonly untriedFamilyWrites: readonly string[]
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedServedReads: readonly string[]
-  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
+  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`), with its guard note. */
   readonly unsentForms: readonly string[]
   /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
   readonly unsentAllowed: readonly string[]
@@ -186,6 +191,17 @@ function unprovedNonAuthzOf({
   )
 }
 
+/** Each form operation no request reached, with the guard note of the source route it names. */
+function unsentFormNamesOf({ unsentForms, unsentMutating }: RouteLedgerTally['siblings']): string[] {
+  const notes = new Map(
+    unsentMutating.map(w => [`${w.origin} ${w.op}`, guardNoteOf(w.guardNotes)] as const),
+  )
+  return unsentNamesOf(unsentForms).map((name, i) => {
+    const { origin, op } = unsentForms[i]!
+    return formatUnsentOpWithGuard(name, notes.get(`${origin} ${op}`) ?? null)
+  })
+}
+
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({ open, siblings, tracedSinks }: RouteLedgerTally): RootFrontier {
   const untried = namedOpenRowsOf(untriedWritesOf(open))
@@ -201,7 +217,7 @@ export function rootFrontierOf({ open, siblings, tracedSinks }: RouteLedgerTally
         owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
       ),
     ),
-    unsentForms: unsentNamesOf(siblings.unsentForms),
+    unsentForms: unsentFormNamesOf(siblings),
     unsentAllowed: unsentNamesOf(
       siblings.unsentAllowed.flatMap(({ origin, path, methods }) =>
         methods.map(method => ({ op: `${method} ${path}`, origin })),

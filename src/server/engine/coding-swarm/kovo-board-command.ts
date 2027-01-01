@@ -21,6 +21,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { anchorRoutesOf, leadRoutesOf } from './board-lead-key.ts'
 import {
+  formatAcquittedLeadLabel,
   leadStateLabel,
   unroutedLeadHint,
   type AcquittalOffer,
@@ -525,13 +526,14 @@ function acquitBoardLead(
   const out = board.leads.acquit(seq, workerId, offer, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
-  const { route, oracle, scope } = out.acquittal
+  const { route, oracle, scope, basis } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text:
       `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
-      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
+      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review); ' +
+      `kovo-board leads shows [${formatAcquittedLeadLabel(workerId, basis.kind, basis.summary)}]`,
   }
 }
 

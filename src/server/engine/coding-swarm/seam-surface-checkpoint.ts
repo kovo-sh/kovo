@@ -272,6 +272,7 @@ const operationFields = {
   spelledInSource: z.boolean().default(false),
   /** Written only where a source route names one; an older row names none. */
   handlers: z.array(text).readonly().default([]),
+  guardNotes: z.array(text).readonly().default([]),
   /** Each written only where there is one; an older row holds none. A sent name is saved only if the app declares it. */
   declaredParams: z.array(declaredParam).readonly().default([]),
   sentParams: z.array(sentParam).readonly().default([]),
@@ -332,7 +333,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
     operations: s.operations.map(o => {
-      const { identity, sources, spelledInSource, handlers, answers } = o
+      const { identity, sources, spelledInSource, handlers, guardNotes, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
       const undeclaredSentCount = undeclaredSentCountOf(
@@ -346,6 +347,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         sources: [...sources],
         ...(spelledInSource ? { spelledInSource } : {}),
         ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        ...(guardNotes.length > 0 ? { guardNotes: [...guardNotes] } : {}),
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
         ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),

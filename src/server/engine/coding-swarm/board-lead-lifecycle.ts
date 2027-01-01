@@ -52,6 +52,7 @@ import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prov
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
+import { inertText } from './inert-line-text.ts'
 import { LeadRouteReader, type LeadRouteLedger } from './lead-route-reader.ts'
 import {
   transitionLead,
@@ -231,6 +232,11 @@ function routesMeet(
   return covers(route, at.route) || covers(at.route, route)
 }
 
+/** An acquittal in one phrase, with its holder's reason as inert text. */
+export function formatAcquittedLeadLabel(workerId: string, kind: string, reason: string | null) {
+  return `acquitted by ${workerId} (${kind})${reason === null ? '' : `: ${inertText(reason, ' ')}`}`
+}
+
 /** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
 export function leadStateLabel(s: BoardLeadState): string {
   switch (s.kind) {
@@ -239,7 +245,7 @@ export function leadStateLabel(s: BoardLeadState): string {
     case 'claimed':
       return `claimed by ${s.workerId}`
     case 'acquitted':
-      return `acquitted by ${s.workerId} (${s.basis})`
+      return formatAcquittedLeadLabel(s.workerId, s.basis, s.reason)
     case 'routed':
       return `routed as #${s.routedSeq}`
     case 'settled_confirmed':
@@ -577,7 +583,7 @@ export class BoardLeadLifecycle {
       return checked
     }
     const { basis } = checked
-    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind })
+    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind, reason: basis.summary })
     const scope = 'board_local'
     const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope }
     this.count(`board.lead_acquitted_${basis.kind}`)

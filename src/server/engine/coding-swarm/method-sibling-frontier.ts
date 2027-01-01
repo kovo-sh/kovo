@@ -48,6 +48,8 @@ interface SurfacePath {
 export interface UnsentMutatingRow {
   readonly op: string
   readonly origin: CanonicalOrigin
+  /** What workers wrote on its guards when they registered its source route (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   /** Personas that another operation on the same path answered `2xx`, first-seen order. */
   readonly sibling2xxPersonas: readonly string[]
   /** Whose object a read on the same path served each persona ({@link PathSiblings.readOwners}). */
@@ -246,11 +248,18 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const siblingsOn = pathSiblingsOf(operations)
-    const unsent = new Map<string, OperationPlace>()
-    const listUnsent = (origin: CanonicalOrigin, spellings: readonly MountedSpelling[]): void => {
-      for (const { operation, record } of spellings)
-        if (record === null || !wasSent(record))
-          unsent.set(`${origin} ${operation.key}`, { origin, operation })
+    const unsent = new Map<string, OperationPlace & Pick<UnsentMutatingRow, 'guardNotes'>>()
+    const listUnsent = (
+      { identity: { origin }, guardNotes }: SurfaceOperationRecord,
+      spellings: readonly MountedSpelling[],
+    ): void => {
+      for (const { operation, record } of spellings) {
+        if (record !== null && wasSent(record)) continue
+        const key = `${origin} ${operation.key}`
+        const held = unsent.get(key)?.guardNotes ?? []
+        const notes = new Set([...held, ...guardNotes, ...(record?.guardNotes ?? [])])
+        unsent.set(key, { origin, operation, guardNotes: [...notes] })
+      }
     }
     const reachOf = operationReachOf(mounts)
     for (const o of operations) {
@@ -259,14 +268,14 @@ export class MethodSiblingFrontier {
       switch (reach) {
         case 'unsent': {
           const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
-          else if (!catchAlls.hides(o)) listUnsent(origin, [{ operation, record: o }])
+          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
+          else if (!catchAlls.hides(o)) listUnsent(o, [{ operation, record: o }])
           continue
         }
         case 'probed_unserved': {
           // Not served as the source spells it: each mount the app serves that path under is still to be sent.
           const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
+          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
           break
         }
         case 'acted':
@@ -291,6 +300,7 @@ export class MethodSiblingFrontier {
       const { personas2xx, readOwners } = siblingsOn(at)
       unsentMutating.push({
         ...row,
+        guardNotes: at.guardNotes,
         sibling2xxPersonas: personas2xx,
         siblingReadOwners: readOwners,
       })

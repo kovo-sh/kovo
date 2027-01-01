@@ -11,6 +11,7 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
+import { inertText } from './inert-line-text.ts'
 import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -44,21 +45,6 @@ const leafShapeOf = (path: string): string =>
     .split('/')
     .map(token => (String(Number.parseInt(token, 10)) === token ? '*' : token))
     .join('/')
-
-// Every character that could end a line, hide text or close a list, row or fact of the line below.
-// @syntactic-regex: lexer `formatPolicySealedFootholdsLine` — the delimiters of the host's own line, and ECMA-262 `\u` escapes
-const LINE_SYNTAX = /[\p{C}\p{Z}\\;,()[\]]/gu
-
-/** Target text as one inert run of a host line: each `LINE_SYNTAX` character but `keep` is spelled `\uXXXX`. */
-const inertText = (text: string, keep: string): string =>
-  text.replace(LINE_SYNTAX, found =>
-    found === keep
-      ? found
-      : found
-          .split('')
-          .map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
-          .join(''),
-  )
 
 /** `policy_sealed_footholds=N [<round> <operation> (mutation=<names> leaves=<pointers>); ...]`, every row (`null`: none). */
 export function formatPolicySealedFootholdsLine(
@@ -116,6 +102,19 @@ export const unsentNamesOf = (
 ): string[] =>
   opNamesOf(rows.map(({ op, origin }) => ({ op, origin, wireObservedServedIdParams: [] })))
 
+/** `[guard: <note>]`: what a worker wrote on the route's guards when it registered it (`''`: nothing). */
+const guardTagOf = (note: string | null): string =>
+  note === null ? '' : `[guard: ${inertText(note, ' ')}]`
+
+/** Every guard note of an operation as one (`null`: none). */
+export const guardNoteOf = (notes: readonly string[]): string | null =>
+  notes.length === 0 ? null : notes.join(' | ')
+
+/** An operation no request reached, with its guard note: `PATCH /a/:id [guard: requireOwner]`. */
+export function formatUnsentOpWithGuard(operation: string, guardNote: string | null): string {
+  return [operation, guardTagOf(guardNote)].filter(Boolean).join(' ')
+}
+
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
 /** ` untested=anonymous` while no signed-out request was answered on the row (`''`: one was, whatever it drew). */
@@ -153,13 +152,20 @@ function readOf({ read }: RouteFileRow): string {
   return `${rangesText(read.ranges)}/${read.totalLines}`
 }
 
-/** Each unsent write, with who another operation on its path answered `2xx` and whose objects a read there served. */
+/** Each unsent write, with its guard note, who another operation on its path answered `2xx` and whose objects a read there served. */
 function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): NamedRows {
-  const factsOf = ({ sibling2xxPersonas: personas, siblingReadOwners }: UnsentMutatingRow) =>
+  const factsOf = ({
+    guardNotes,
+    sibling2xxPersonas: personas,
+    siblingReadOwners,
+  }: UnsentMutatingRow) =>
     [
+      guardTagOf(guardNoteOf(guardNotes)),
       ...(personas.length === 0 ? [] : [`(sibling_2xx=${personas.join(',')})`]),
       ...siblingReadOwnerCells(siblingReadOwners),
-    ].join(' ')
+    ]
+      .filter(Boolean)
+      .join(' ')
   return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
