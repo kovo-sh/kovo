@@ -18,8 +18,10 @@ function plainAddress(pathAndQuery: string): string {
   return JSON.stringify([segments.filter(s => s !== '' && s !== '.'), query])
 }
 /** One method on one address, whatever the spelling and the body. */
-export const sameAddress = (a: Requested, b: Requested): boolean =>
-  a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
+export const sameAddress = (
+  a: Pick<Requested, 'method' | 'pathAndQuery'>,
+  b: Pick<Requested, 'method' | 'pathAndQuery'>,
+): boolean => a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
 export const sameWire = (a: Requested, b: Requested): boolean =>
   a.method === b.method &&
   a.pathAndQuery === b.pathAndQuery &&
