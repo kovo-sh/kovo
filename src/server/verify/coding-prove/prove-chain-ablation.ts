@@ -24,7 +24,11 @@ import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../../protocol/wire-target.ts'
-import { swapHandles, type AblationNotSentReason, type ChainValueHandle } from './prove-chain-types.ts'
+import {
+  swapHandles,
+  type AblationNotSentReason,
+  type ChainValueHandle,
+} from './prove-chain-types.ts'
 import {
   type NonceRecipient,
   replaceHandlesRaw,

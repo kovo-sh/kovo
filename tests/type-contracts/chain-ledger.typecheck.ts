@@ -68,8 +68,12 @@ const refusedUnsent: ChainSettlementOutcome = {
   code: 'chain_ablation_unsent',
   edge: unsentEdge,
 }
-// @ts-expect-error an undeclared chain is refused at the sandbox call, never as a settlement outcome
-const refusedUndeclared: ChainSettlementOutcome = { kind: 'refused', code: 'chain_ledger_undeclared' }
+const refusedUndeclared: ChainSettlementOutcome = {
+  kind: 'refused',
+  // @ts-expect-error an undeclared chain is refused at the sandbox call, never as a settlement outcome
+  code: 'chain_ledger_undeclared',
+  edge: unsentEdge,
+}
 const settledWithUnsent: ChainSettlementOutcome = {
   kind: 'buildable',
   // @ts-expect-error a buildable settlement cannot include a not_sent edge

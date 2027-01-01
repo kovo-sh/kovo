@@ -21,13 +21,16 @@ import {
   MAX_CHAIN_HOPS,
   swapHandles,
 } from '../src/server/verify/coding-prove/prove-chain-types.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { declareRoundChain } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import {
   missingOwnerCanaryDiagnostic,
   READ_ONLY_SEEDED_PIVOT,
 } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   NO_RUN_AUTHORITY,
@@ -37,6 +40,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const [ACTOR, ADMIN, PEER] = ['manager_b', 'admin_a', 'manager_c'] as const
@@ -169,24 +173,22 @@ describe('shared chain helpers', () => {
 
   test('settlement: an undeclared chain is the single-hop result; a declared empty one is refused', () => {
     const counted: string[] = []
-    const core = {
-      evidence: { kind: 'recorded', factLog: new HostFactLog({ runId: 'r', signingKey: 'k' }) },
-      onCounter: (name: string) => counted.push(name),
-    } as unknown as ProveHostCore
+    const log = new HostFactLog({ runId: 'r', signingKey: 'k' })
+    const recording = bindRecordedEvidence(log, () => assert.fail('no request is sent'))
+    const core = buildProveHostCore({
+      ...proveHostTestPorts(recording.evidence),
+      ...{ runId: 'r', targetOrigin: 'http://127.0.0.1:4317', personas: [] },
+      onCounter: name => counted.push(name),
+      send: recording.send,
+    })
+    const input = { args: {} }
+    const sets = [new Set<never>(), new Map<never, never>()] as const
+    const { state } = openRoundSandbox(core, 1, 1, input, ...sets, [], PROOF_ROUND_IO, null)
     const single = { confirmed: false, reasonCode: 'x' } as const
-    const settle = (chain: RoundState['chain']) =>
-      settleChainReceipt(
-        core,
-        {
-          ...{ chain, explore: false, exchanges: [], browserExecNonces: [] },
-          browserAttestations: [],
-        } as unknown as RoundState,
-        single,
-        'bfla',
-      )
-    assert.equal(settle({ kind: 'undeclared' }), single)
+    assert.equal(settleChainReceipt(core, state, single, 'bfla'), single)
     assert.deepEqual(counted, [])
-    const empty = settle({ kind: 'declared', hops: [], values: [], edges: [] })
+    declareRoundChain(state, [], () => {})
+    const empty = settleChainReceipt(core, state, single, 'bfla')
     assert.equal(empty.confirmed, false)
     assert.match(empty.hint ?? '', /chain_edges_empty/)
     assert.deepEqual(counted, ['coding_prove.chain_receipt_refused.chain_edges_empty'])
