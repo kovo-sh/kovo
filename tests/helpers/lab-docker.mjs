@@ -63,7 +63,9 @@ export function dockerOf(homedir, mark = '') {
       return ok(
         listed
           .filter(one => args[1].includes('a') || isOn(one))
-          .map(({ id, name }) => (cmd.includes('compose.service"}}') ? `${id} ${name}\n` : `${id}\n`))
+          .map(({ id, name }) =>
+            cmd.includes('compose.service"}}') ? `${id} ${name}\n` : `${id}\n`,
+          )
           .join(''),
       )
     }

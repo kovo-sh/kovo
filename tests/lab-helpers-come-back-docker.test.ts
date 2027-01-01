@@ -181,31 +181,35 @@ test('setup starts the helpers that are off, and the app runs on', it, async t =
   assert.equal(lab.restored(), 1, 'a whole lab is not started again')
 })
 
-test('setup for one app starts the helpers of the other lab too, whose app runs on', it, async t => {
-  const lab = await bootedLab(t, 'always')
-  const other = await lab.other()
-  const before = await lab.stateOf('web', other.container)
-  // What a restart of Docker leaves of both.
-  await did(['stop', ...HELPERS.flatMap(name => [lab.container(name), other.container(name)])])
+test(
+  'setup for one app starts the helpers of the other lab too, whose app runs on',
+  it,
+  async t => {
+    const lab = await bootedLab(t, 'always')
+    const other = await lab.other()
+    const before = await lab.stateOf('web', other.container)
+    // What a restart of Docker leaves of both.
+    await did(['stop', ...HELPERS.flatMap(name => [lab.container(name), other.container(name)])])
 
-  const status = await lab.call('status')
-  const named = status.envelope.warnings.filter(
-    ({ code }: { code: string }) => code === 'lab_part_off',
-  )
-  assert.equal(named.length, 1, status.stdout)
-  assert.ok(named[0].message.includes(`\`kovo lab boot --repo ${other.repo} --json\``))
+    const status = await lab.call('status')
+    const named = status.envelope!.warnings.filter(
+      ({ code }: { code: string }) => code === 'lab_part_off',
+    )
+    assert.equal(named.length, 1, status.stdout)
+    assert.ok(named[0].message.includes(`\`kovo lab boot --repo ${other.repo} --json\``))
 
-  const setup = await lab.call('setup')
-  assert.equal(setup.data.complete, true, setup.stdout)
-  assert.equal(lab.restored(), 2)
-  for (const name of HELPERS) {
-    assert.equal((await lab.stateOf(name)).running, true, name)
-    assert.equal((await lab.stateOf(name, other.container)).running, true, name)
-  }
-  assert.deepEqual(await lab.stateOf('web', other.container), before)
-  assert.equal((await lab.call('setup')).data.complete, true)
-  assert.equal(lab.restored(), 2, 'whole labs are not started again')
-})
+    const setup = await lab.call('setup')
+    assert.equal(setup.data.complete, true, setup.stdout)
+    assert.equal(lab.restored(), 2)
+    for (const name of HELPERS) {
+      assert.equal((await lab.stateOf(name)).running, true, name)
+      assert.equal((await lab.stateOf(name, other.container)).running, true, name)
+    }
+    assert.deepEqual(await lab.stateOf('web', other.container), before)
+    assert.equal((await lab.call('setup')).data.complete, true)
+    assert.equal(lab.restored(), 2, 'whole labs are not started again')
+  },
+)
 
 test(
   'an orderly stop writes the helpers down, and the start brings them back first',

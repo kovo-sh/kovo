@@ -102,11 +102,19 @@ test('the job that starts Kovo brings the other labs back after the one of setup
   const labRestore = async (_ctx, { repo }) => {
     order.push([repo, await pc.stands()])
     pc.labs.up(pc.project(repo))
-    return { kind: 'ready', origin: 'http://always:3000', projectId: 'p', services: [], warnings: [] }
+    return {
+      kind: 'ready',
+      origin: 'http://always:3000',
+      projectId: 'p',
+      services: [],
+      warnings: [],
+    }
   }
   const deps = {
     ...{ ...jobDeps, ...pc.world.setup, labRestore, labEngine: () => pc.labs.engine },
-    runtime: () => ({ ensureRunning: async () => ({ kind: 'ready', engine: 'native', dockerHost: null }) }),
+    runtime: () => ({
+      ensureRunning: async () => ({ kind: 'ready', engine: 'native', dockerHost: null }),
+    }),
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
     loadImages: async () => {},
   }
@@ -115,7 +123,11 @@ test('the job that starts Kovo brings the other labs back after the one of setup
     return process.pid
   }
   await runJobTask(contextOf(pc), pc.home, 'start', { kind: 'start' }, deps, Date.now())
-  assert.equal(readJob(pc.home, 'start').result.kind, 'ready', JSON.stringify(readJob(pc.home, 'start')))
+  assert.equal(
+    readJob(pc.home, 'start').result.kind,
+    'ready',
+    JSON.stringify(readJob(pc.home, 'start')),
+  )
   assert.deepEqual(order, [
     [pc.shop, ['part_off', 'part_off', 'part_off']],
     [pc.app, ['whole', 'part_off', 'part_off']],
@@ -165,7 +177,10 @@ test('until then kovo status and kovo doctor name each lab that runs without its
 
   await setup(pc)
   const after = await pc.cli('status', '--json')
-  assert.deepEqual(after.envelope.warnings.filter(({ code }) => code === 'lab_part_off'), [])
+  assert.deepEqual(
+    after.envelope.warnings.filter(({ code }) => code === 'lab_part_off'),
+    [],
+  )
   assert.deepEqual(await rows(), [])
 })
 
@@ -189,13 +204,19 @@ test('the memory is not enough for the second lab: it stops, the third is not tr
   for (const run of [setup, pc => pc.cli('status', '--json')]) {
     const { envelope, said } = await run(pc)
     for (const repo of [pc.app, pc.zoo])
-      assert.ok(envelope.warnings.some(({ message }) => message.includes(bootOf(repo))), said)
+      assert.ok(
+        envelope.warnings.some(({ message }) => message.includes(bootOf(repo))),
+        said,
+      )
     assert.match(said, /zoo.*ran out of memory when Kovo started the lab of \S+app/)
   }
   assert.deepEqual([pc.restores(), await pc.stands()], [[pc.shop], ['whole', 'off', 'off']])
   await up(pc)
   pc.labs.restart()
-  assert.equal([pc.app, pc.zoo].some(repo => pc.labs.runs(pc.project(repo))), false)
+  assert.equal(
+    [pc.app, pc.zoo].some(repo => pc.labs.runs(pc.project(repo))),
+    false,
+  )
   assert.deepEqual([pc.app, pc.zoo].map(pc.isMarked), [false, false])
 })
 
@@ -205,7 +226,10 @@ test('a restore that fails before it begins leaves no half of the lab on, and th
   pc.world.starts = 'fails before it begins'
   await up(pc)
   assert.deepEqual(await pc.stands(), ['off', 'off', 'off'])
-  assert.match(readJob(pc.home, labJobName(pc.zoo)).result.reason, /disk is full.* Kovo stopped the lab/)
+  assert.match(
+    readJob(pc.home, labJobName(pc.zoo)).result.reason,
+    /disk is full.* Kovo stopped the lab/,
+  )
   delete pc.world.starts
   await up(pc)
   assert.deepEqual(await pc.stands(), WHOLE)
