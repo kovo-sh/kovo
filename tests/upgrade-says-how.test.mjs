@@ -89,7 +89,8 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     onStop: () => {},
   }
   const stop = () => {
-    if (docker.stopFails) return { code: 1, stdout: '', stderr: 'tried to kill it, but got no exit' }
+    if (docker.stopFails)
+      return { code: 1, stdout: '', stderr: 'tried to kill it, but got no exit' }
     docker.onStop()
     docker.on = false
     return ok()
@@ -650,7 +651,10 @@ for (const command of [UP, UPGRADE])
     assert.equal(named[0]?.replace(/ --json$/, ''), EARLIER)
     assert.equal(pc.docker.looks.at(-1), false, 'the database is looked at once nothing changes it')
     assert.equal(pc.docker.on, false, 'nobody is left to change it once it could')
-    assert.match(await status(pc), /^An update .*: its new server is stopped, .*`kovo setup --json`/)
+    assert.match(
+      await status(pc),
+      /^An update .*: its new server is stopped, .*`kovo setup --json`/,
+    )
 
     Object.assign(pc.docker, { stopFails: true })
     const still = await started(pc, command)
@@ -676,7 +680,10 @@ test('a change of the database that takes longer than the wait goes on, and the 
     [2, /and it is at step 1 of 2 of the change/],
     [3, /and it is at step 2 of 2 of the change/],
   ]) {
-    Object.assign(pc.docker, { ...work, says: { stdout: '', stderr: words.slice(0, count).join('') } })
+    Object.assign(pc.docker, {
+      ...work,
+      says: { stdout: '', stderr: words.slice(0, count).join('') },
+    })
     pc.docker.on = false
     for (const command of [UPGRADE, UP]) {
       const { said, named } = await started(pc, command)
@@ -695,7 +702,10 @@ test('a change of the database that takes longer than the wait goes on, and the 
   new Store(pc.docker.data).close()
   const { stdout } = await pc.upgrade({ json: true }, { serverUp: true })
   assert.deepEqual([JSON.parse(stdout).status, JSON.parse(stdout).data.kind], ['ok', 'upgraded'])
-  assert.deepEqual([pc.docker.starts, pc.saved().formerServers.from, pc.name()], [3, null, 'before'])
+  assert.deepEqual(
+    [pc.docker.starts, pc.saved().formerServers.from, pc.name()],
+    [3, null, 'before'],
+  )
 
   // Over, and still not healthy: that is a failed start of a changed database.
   const late = await updated(t)

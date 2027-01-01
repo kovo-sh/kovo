@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
-import { strangerOwner } from './helpers/owner-labels.ts'
+import { strangerOwned, strangerOwner } from './helpers/owner-labels.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OLD_FORM = STORE_SCHEMA_VERSION - 1
@@ -200,7 +200,8 @@ test(
       console.log('held')
       setInterval(() => {}, 1000)`
     docker('stop', server)
-    docker('run', '-d', '--name', holder, '-v', volume, images.newer, 'node', '-e', hold)
+    const mount = [...strangerOwned, '-v', volume]
+    docker('run', '-d', '--name', holder, ...mount, images.newer, 'node', '-e', hold)
     t.after(() => docker('rm', '-f', holder))
     while (!docker('logs', holder).includes('held')) await new Promise(done => setTimeout(done, 50))
     const held = await kovo('newer', 'upgrade', '--timeout', '4')

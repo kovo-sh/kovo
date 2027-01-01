@@ -280,7 +280,10 @@ test('setup and status tell an update that is still at work on the database from
   const h = await finishedSetup(t)
   Object.assign(h.world, { kovo: false, lab: 'down' })
   writeState(h.home, { formerServers: { from: 7, byForm: {} } })
-  const server = { isOn: true, log: '{"code":"DATABASE_CHANGE","stage":"change","step":2,"of":3}\n' }
+  const server = {
+    isOn: true,
+    log: '{"code":"DATABASE_CHANGE","stage":"change","step":2,"of":3}\n',
+  }
   const runner = async (_cmd, args) => {
     const ok = (stdout, stderr = '') => ({ code: 0, stdout, stderr })
     if (args.includes('{{json .State}}'))
@@ -292,7 +295,13 @@ test('setup and status tell an update that is still at work on the database from
   }
   h.setup.startStack = async ctx => {
     const on = { ...ctx, stackRuntime: h.readyRuntime, runner }
-    throw await unhealthyError(on, resolveStackConfig(on, h.home), { json: true }, 'Too late', 'Look.')
+    throw await unhealthyError(
+      on,
+      resolveStackConfig(on, h.home),
+      { json: true },
+      'Too late',
+      'Look.',
+    )
   }
   const status = async () => {
     let stdout = ''
