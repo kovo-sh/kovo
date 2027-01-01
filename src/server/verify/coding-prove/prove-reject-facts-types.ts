@@ -14,6 +14,7 @@ export type {
   TenancyTopologyGapFacts,
   TopologyPivot,
   UnbornAddressGapFacts,
+  UnlistedHopRejectFacts,
 } from './prove-reject-facts-access.ts'
 export type {
   MintFreeMissSubreason,
