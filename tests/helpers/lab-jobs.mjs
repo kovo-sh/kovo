@@ -23,7 +23,7 @@ export const jobOf = (task, more) => ({
 })
 export const restoreOf = repo => ({ kind: 'lab_restore', repo, sameApp: null })
 
-const READY = {
+export const READY = {
   ...{ kind: 'ready', origin: 'http://always:3000', projectId: 'project-1', vendors: [] },
   ...{ services: [{ name: 'always', healthy: true }], warnings: [], blockedHosts: [] },
   ...{ baseImageRegistries: [], credentialChecks: [], externalServices: [] },
@@ -31,9 +31,29 @@ const READY = {
 }
 const never = new Promise(() => {})
 
+/** Setup's ports, for a Kovo whose server answers. @param {(repo: string) => Promise<boolean>} runs whether the lab of this app does */
+export const portsOf = runs => ({
+  checkHealth: async () => ({ ok: true, status: 200 }),
+  scanWorkerReady: async () => ({ kind: 'started' }),
+  ...{ removeOlderImages: async () => {}, imageDownloads: async () => [] },
+  startStack: async () => ({
+    config: { url: 'http://127.0.0.1:8000', origin: 'http://127.0.0.1:8000' },
+    note: null,
+  }),
+  publishLabPorts: async () => ({ kind: 'ports', ports: [] }),
+  readContainerSessionToken: async () => 'b'.repeat(64),
+  labLive: async (_ctx, _engine, _home, repo) =>
+    (await runs(repo)) ? { kind: 'live' } : { kind: 'down', reason: 'it exited' },
+  liveProof: {
+    ...{ observe: async () => ({ kind: 'unknown' }), save: async () => {} },
+    holds: async () => false,
+  },
+})
+
 /**
  * @returns {any[]} the tasks of the jobs. `pc.world.starts` says what becomes of the start of a lab: `killed before it begins`,
- *   `killed once it has begun`, `fails before it begins`, `fails once it has begun`; else the lab runs
+ *   `killed once it has begun`, `fails before it begins`, `fails once it has begun`; else the lab runs. The call that starts a job goes
+ *   on when that has ended, or waits for its turn
  */
 export function withJobs(pc) {
   const jobs = []
@@ -61,28 +81,19 @@ export function withJobs(pc) {
       return READY
     }
     const ports = { ...deps, labBoot: start, labRestore: start }
-    const ends = runJobTask(ctx, home, name, task, ports, startedAt).then(() => 'ended')
-    if ((await Promise.race([ends, isKilled])) === 'killed')
+    const { promise: isWaiting, resolve: waits } = Promise.withResolvers()
+    const sleep = ms => {
+      if (readJob(home, name)?.progress?.waitsFor !== undefined) waits('waits')
+      return ctx.sleep(ms)
+    }
+    const ends = runJobTask({ ...ctx, sleep }, home, name, task, ports, startedAt)
+    if ((await Promise.race([ends, isKilled, isWaiting])) === 'killed')
       publishJob(home, name, jobOf(task, { ...RUNNING, startedAt }))
     return process.pid
   }
   pc.world.setup = {
     ...pc.world.setup,
-    checkHealth: async () => ({ ok: true, status: 200 }),
-    scanWorkerReady: async () => ({ kind: 'started' }),
-    ...{ removeOlderImages: async () => {}, imageDownloads: async () => [] },
-    startStack: async () => ({
-      config: { url: 'http://127.0.0.1:8000', origin: 'http://127.0.0.1:8000' },
-      note: null,
-    }),
-    publishLabPorts: async () => ({ kind: 'ports', ports: [] }),
-    readContainerSessionToken: async () => 'b'.repeat(64),
-    labLive: async (_ctx, _engine, _home, repo) =>
-      pc.labs.runs(labProjectName(repo)) ? { kind: 'live' } : { kind: 'down', reason: 'it exited' },
-    liveProof: {
-      ...{ observe: async () => ({ kind: 'unknown' }), save: async () => {} },
-      holds: async () => false,
-    },
+    ...portsOf(async repo => pc.labs.runs(labProjectName(repo))),
     spawnJob,
   }
   return jobs

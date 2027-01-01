@@ -4,7 +4,7 @@
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
 // there is no Kovo to look at the folder, so there only the restart policies go.
 import { appFolders } from './app-folder.mjs'
-import { clockOf, endJob, runningJobs } from './background-job.mjs'
+import { clockOf, endJob, readJob, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
@@ -37,6 +37,12 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
  */
 
+/** What a call is told that waits for a job which `kovo down` ends. */
+const STOPPED_BY_DOWN = 'The lab was stopped with `kovo down`.'
+
+/** @type {LabStop} */
+const STOPPED = Object.freeze({ kind: 'stopped' })
+
 /**
  * Stop one lab, which starts only through Kovo from then on, and comes back with its next start: first a boot or restore under way, and
  * what a start of Kovo's Docker still has to start of it, which would start containers again. Then its containers, a service before those
@@ -45,7 +51,7 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @returns {Promise<LabStop>}
  */
 export async function stopLab(ctx, engine, home, project, repo) {
-  const ended = await endLabJob(ctx, home, project, 'The lab was stopped with `kovo down`.')
+  const ended = await endLabJob(ctx, home, project, STOPPED_BY_DOWN)
   // Before the stop, so that one that ends halfway is undone by the next start too. After the job, whose end clears the mark.
   if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
   if (ended.kind === 'failed') return ended
@@ -587,7 +593,7 @@ export function labFolder(ctx, home, project) {
 /**
  * Stop every running lab of this Kovo (`kovo down`), and note which ones the next start brings back.
  * @param {Clock} ctx @param {Engine} engine @param {string} home
- * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own
+ * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own, or is starting
  * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopRunningLabs(ctx, engine, home, ownEngine) {
@@ -596,10 +602,16 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   /** @type {StoppedLab[]} */
   const labs = []
   const stuck = new Set()
+  const isOurs = (/** @type {string} */ project) =>
+    ownEngine || labFolder(ctx, home, project) !== null || readLabRecord(home, project) !== null
   const stopOne = async (/** @type {string} */ project) => {
-    const repo = labFolder(ctx, home, project)
-    if (!ownEngine && repo === null && readLabRecord(home, project) === null) return
-    const stop = await stopLab(ctx, engine, home, project, repo)
+    const task = readJob(home, labJobOf(project))?.task
+    const starting = task?.kind === 'lab_boot' || task?.kind === 'lab_restore' ? task.repo : null
+    // A first boot that has written nothing down yet: only its job is surely this Kovo's, and not what this Docker has under that name.
+    const first = isOurs(project) ? null : await endLabJob(ctx, home, project, STOPPED_BY_DOWN)
+    if (first?.kind === 'idle' && !isOurs(project)) return
+    const repo = labFolder(ctx, home, project) ?? starting
+    const stop = isOurs(project) ? await stopLab(ctx, engine, home, project, repo) : first?.kind === 'failed' ? first : STOPPED
     if (stop.kind === 'failed') stuck.add(project)
     const isMarked = labsToBringBack(home).some(lab => lab.project === project)
     const isKnown = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
@@ -608,7 +620,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
     labs.splice(at < 0 ? labs.length : at, 1, { name, stop, returns: isMarked && isKnown })
   }
   for (const project of running.projects) await stopOne(project)
-  // A restore that ended meanwhile has started the next one (`startNextLab` in `setup-jobs.mjs`). One that was stopped starts none.
+  // Another command, or the job that starts Kovo, can have started one meanwhile.
   const started = () => runningLabJobs(home, ctx.now()).map(projectOfJob).filter(project => !stuck.has(project))
   for (let more = started(); more.length > 0; more = started()) for (const project of more) await stopOne(project)
   await dropEndedStarts(ctx, home, null)

@@ -206,7 +206,7 @@ async function endJobsOfOldSandbox(ctx, home) {
   }
   const running = () => runningJobs(home, ctx.now())
   for (const name of new Set([RUNTIME_JOB, START_JOB, ...running()])) await end(name)
-  // The restore of a lab that ended meanwhile has started the next one.
+  // The job that starts Kovo can have started those of its labs meanwhile.
   for (let more = running(); more.length > 0; more = running()) for (const name of more) await end(name)
 }
 

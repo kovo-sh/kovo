@@ -9,18 +9,21 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { readJob } from '../packages/cli/src/background-job.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { halfLabChecks } from '../packages/cli/src/doctor-checks.mjs'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labRunning } from '../packages/cli/src/lab-helpers.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { beginStart, runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { jobDeps, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
-import { atWork, withJobs } from './helpers/lab-jobs.mjs'
+import { atWork, jobOf, restoreOf, RUNNING, withJobs } from './helpers/lab-jobs.mjs'
+import { drawOrders } from './helpers/lab-orders.mjs'
 import { contextOf } from './helpers/two-dockers.mjs'
 
 const HELPERS = ['kovo-egress', 'kovo-ext']
@@ -140,11 +143,14 @@ test('the job that starts Kovo brings the other labs back after the one of setup
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
     loadImages: async () => {},
   }
+  // Each in a process of its own, which goes on when this one has ended.
+  const ends = []
   deps.spawnJob = ctx => async (home, name, task, startedAt) => {
-    await runJobTask(ctx, home, name, task, deps, startedAt)
+    ends.push(runJobTask(ctx, home, name, task, deps, startedAt))
     return process.pid
   }
   await runJobTask(contextOf(pc), pc.home, 'start', { kind: 'start' }, deps, Date.now())
+  await Promise.all(ends)
   assert.equal(
     readJob(pc.home, 'start').result.kind,
     'ready',
@@ -278,4 +284,158 @@ test('kovo down stops the restore too that another one has started at its end me
   pc.world.runner = runner
   await up(pc)
   assert.deepEqual(await pc.stands(), WHOLE)
+})
+
+/** Until no lab has a job at work. */
+const settled = async pc => {
+  while (runningLabJobs(pc.home, Date.now()).length > 0) await delay(5)
+}
+
+for (const [end, by] of Object.entries({
+  'kovo lab stop': pc => pc.cli('lab', 'stop', '--app-folder', pc.shop, '--json'),
+  'kovo lab down': pc => pc.cli('lab', 'down', '--repo', pc.shop, '--json'),
+  'a kill': async pc => ({
+    code: Number(!process.kill(readJob(pc.home, labJobName(pc.shop)).pid, 'SIGKILL')),
+  }),
+}))
+  test(`${end} of the lab that is being restored does not cost the other labs their restore`, async t => {
+    const pc = await computer(t)
+    assert.equal((await pc.cli('down')).code, 0)
+    const { spawnJob } = pc.world.setup
+    // The restore of `shop` takes its time, in a process of its own.
+    pc.world.setup.spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
+      if (task.repo !== pc.shop) return spawnJob(ctx, deps)(home, name, task, startedAt)
+      await atWork(t, pc, pc.shop)
+      return readJob(home, name).pid
+    }
+    const { envelope, said } = await up(pc)
+    assert.deepEqual(envelope.data.labs, [pc.shop, pc.app, pc.zoo], said)
+    // They wait, and say for which one.
+    assert.deepEqual(await pc.stands(), ['off', 'off', 'off'])
+    assert.deepEqual(readJob(pc.home, labJobName(pc.zoo)).progress.waitsFor, pc.shop)
+    const ended = await by(pc)
+    assert.equal(ended.code, 0, ended.said)
+    await settled(pc)
+    assert.deepEqual(
+      [pc.app, pc.zoo].map(repo => pc.labs.runs(pc.project(repo))),
+      [true, true],
+    )
+    assert.deepEqual(pc.restores(), [pc.app, pc.zoo])
+  })
+
+test('kovo up during a boot of the app of setup brings the other labs back, as it says', async t => {
+  const pc = await computer(t)
+  assert.equal((await pc.cli('down')).code, 0)
+  let answer
+  const labBoot = async () => {
+    answer = await up(pc)
+    assert.deepEqual(await pc.stands(), ['off', 'off', 'off'])
+    await beginStart(pc.labs.engine, pc.home, pc.shopProject, pc.shop, LAB_COMPOSE_FILE)
+    pc.labs.up(pc.shopProject)
+    return {
+      kind: 'ready',
+      origin: 'http://always:3000',
+      projectId: 'p',
+      services: [],
+      warnings: [],
+    }
+  }
+  const enableLocalLab = async () => ({ kind: 'enabled' })
+  const deps = {
+    ...jobDeps,
+    ...pc.world.setup,
+    labBoot,
+    enableLocalLab,
+    labEngine: () => pc.labs.engine,
+  }
+  const task = {
+    ...{
+      kind: 'lab_boot',
+      repo: pc.shop,
+      source: { kind: 'not_copied' },
+      composeFile: LAB_COMPOSE_FILE,
+    },
+    ...{
+      service: null,
+      port: null,
+      projectId: null,
+      learnBuildHosts: false,
+      force: false,
+      sameApp: null,
+    },
+  }
+  // As `awaitJob` and the job's own process do it.
+  const [name, startedAt] = [labJobName(pc.shop), Date.now()]
+  const own = { pid: process.pid, identity: identityOf(process.pid), startedAt }
+  publishJob(pc.home, name, jobOf(task, { ...RUNNING, ...own }))
+  // `kovo lab boot` starts Kovo's machine first.
+  await runJobTask(contextOf(pc), pc.home, name, task, deps, startedAt)
+  for (const repo of [pc.app, pc.zoo])
+    assert.match(
+      answer.envelope.data.message,
+      new RegExp(`The lab of ${repo} is starting again in the background`),
+    )
+  await settled(pc)
+  assert.deepEqual(await pc.stands(), WHOLE)
+})
+
+test('kovo setup makes a restore that fails before it begins once, not twice', async t => {
+  const pc = await computer(t)
+  pc.labs.stop(pc.shopProject)
+  pc.world.starts = 'fails before it begins'
+  const { spawnJob } = pc.world.setup
+  // As the real one: it returns once the process is there, which needs some time until it runs.
+  const ends = []
+  pc.world.setup.spawnJob =
+    (ctx, deps) =>
+    async (...job) => {
+      ends.push(delay(50).then(() => spawnJob(ctx, deps)(...job)))
+      return process.pid
+    }
+  const { said } = await setup(pc)
+  for (const end of ends) await end
+  assert.match(said, /disk is full/)
+  assert.deepEqual(pc.restores(), [pc.shop])
+})
+
+test('a lab that waits for its turn stays off when the memory was not enough for the one before it', async t => {
+  const pc = await computer(t)
+  const ctx = contextOf(pc)
+  assert.equal((await pc.cli('down')).code, 0)
+  const [task, startedAt] = [restoreOf(pc.app), Date.now()]
+  const own = { pid: process.pid, identity: identityOf(process.pid), startedAt }
+  publishJob(pc.home, labJobName(pc.app), jobOf(task, { ...RUNNING, ...own }))
+  const deps = { ...jobDeps, ...pc.world.setup, labEngine: () => pc.labs.engine }
+  const full = {
+    kind: 'failed',
+    stage: 'start',
+    fixBy: 'sandbox_memory',
+    services: [],
+    fixes: [],
+    hint: 'web ran out of memory.',
+  }
+  const labRestore = async () => {
+    await deps.spawnJob(ctx, deps)(pc.home, labJobName(pc.zoo), restoreOf(pc.zoo), startedAt + 1)
+    assert.equal(readJob(pc.home, labJobName(pc.zoo)).progress.waitsFor, pc.app)
+    return full
+  }
+  await runJobTask(ctx, pc.home, labJobName(pc.app), task, { ...deps, labRestore }, startedAt)
+  await delay(100)
+  assert.deepEqual(await pc.stands(), ['off', 'off', 'off'])
+  assert.match(
+    readJob(pc.home, labJobName(pc.zoo)).result.reason,
+    /ran out of memory when Kovo started the lab of \S+app/,
+  )
+  assert.equal(pc.isMarked(pc.zoo), false)
+})
+
+test('a lab that somebody stopped with docker stop stays off after kovo up', async t => {
+  const pc = await computer(t)
+  pc.labs.stop(pc.project(pc.zoo))
+  await up(pc)
+  assert.deepEqual(await pc.stands(), ['whole', 'whole', 'off'])
+})
+
+test('after any order of commands, some at the same time, each lab is on or off as the last one about it said', async t => {
+  await drawOrders(t, await computer(t), 1, 8)
 })

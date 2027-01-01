@@ -46,8 +46,9 @@ export const JOB_POLL_MS = 500
  * @typedef {{ label: string, step: number, total: number | null }} StageProgress
  * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })
  *   | (StageProgress & { amount: import('./terminal-progress.mjs').Amount })
- *   | (StageProgress & { database: string })} JobProgress `amount`: only where it is known; `database`: what the new server does on its
- *   database meanwhile, as a clause (`databaseWork`)
+ *   | (StageProgress & { database: string }) | (StageProgress & { waitsFor: string })} JobProgress `amount`: only where it is known;
+ *   `database`: what the new server does on its database meanwhile, as a clause (`databaseWork`); `waitsFor`: the job has started nothing
+ *   yet, because the lab of this app folder comes first
  * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult every result a job stores: writers and readers share this one type
  * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner
@@ -326,10 +327,22 @@ export function dropRead(home, name, now, which) {
   else removeEnded(home, name, view.record, now)
 }
 
+/** Has this job started nothing yet? @param {JobRecord} record */
+export const isWaiting = record => record.kind === 'running' && 'waitsFor' in record.progress
+
+/**
+ * Is job `name` still this very one? Not once {@link takeJob} has taken it, or somebody has ended it.
+ * @param {string} home @param {string} name @param {Pick<JobOwner, 'pid' | 'startedAt'>} own
+ */
+export function isStillJob(home, name, own) {
+  const record = storedJob(home, name)?.record
+  return record?.kind === 'running' && jobMark(name, record) === jobMark(name, own)
+}
+
 /**
  * Take job `name` for this process, which goes on with it after the job it runs now: whoever polls sees the next job
  * running before this one ends. False when the job has a record (it runs, or its end is unread) or is being started. The end of another
- * version gives way, and so does one on purpose that has been said.
+ * version gives way, and so does one on purpose that has been said, and a job that only waits for its turn ({@link isStillJob}).
  * @param {string} home @param {string} name @param {JobTask} task @param {number} startedAt @returns {boolean}
  */
 export function takeJob(home, name, task, startedAt) {
@@ -338,8 +351,11 @@ export function takeJob(home, name, task, startedAt) {
   const release = claim(home, name, startedAt)
   if (release === null) return false
   try {
-    if (!makeRoom(home, name)) return false
-    recordStarted(home, name, task, startedAt, process.pid)
+    const stored = storedJob(home, name)
+    const waits = stored !== null && isWaiting(stored.record)
+    if (waits) publishJob(home, name, firstRecord(task, startedAt, process.pid))
+    else if (makeRoom(home, name)) recordStarted(home, name, task, startedAt, process.pid)
+    else return false
     return true
   } finally {
     release()
@@ -383,14 +399,37 @@ export function seenStop(ctx, home, name) {
   return view.record.result
 }
 
+/** @param {JobTask} task @param {number} startedAt @param {number} pid @returns {RunningRecord} */
+const firstRecord = (task, startedAt, pid) =>
+  ({ schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt, kind: 'running', progress: JOB_STARTING })
+
 /** Write the first record of a job, unless its process already published its own (call under the job's claim). */
 function recordStarted(home, name, task, startedAt, pid) {
-  const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
-  const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
   try {
-    writeFileSync(jobPath(home, name), recordText(record), { mode: 0o600, flag: 'wx' })
+    writeFileSync(jobPath(home, name), recordText(firstRecord(task, startedAt, pid)), { mode: 0o600, flag: 'wx' })
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error
+  }
+}
+
+/**
+ * Start job `name` unless it has a record, or somebody else is starting it, and wait for nothing.
+ * @param {{ now: () => number }} ctx @param {string} home @param {string} name @param {JobTask} task @param {SpawnJob} spawnJob
+ * @returns {Promise<{ kind: 'started', pid: number, startedAt: number } | { kind: 'there' | 'busy' }>} `busy`: somebody has the claim
+ */
+export async function startJob(ctx, home, name, task, spawnJob) {
+  const view = viewJob(home, name)
+  if (view.kind === 'outdated') removeEnded(home, name, view.record, ctx.now())
+  const release = claim(home, name, ctx.now())
+  if (release === null) return { kind: 'busy' }
+  try {
+    if (!makeRoom(home, name)) return { kind: 'there' }
+    const startedAt = ctx.now()
+    const pid = await spawnJob(home, name, task, startedAt)
+    recordStarted(home, name, task, startedAt, pid)
+    return { kind: 'started', pid, startedAt }
+  } finally {
+    release()
   }
 }
 
@@ -451,21 +490,12 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     const reportNow = view.kind === 'running' && ((onRunning === 'report' && !startedHere) || yieldOn(view.record.progress))
     if (reportNow && ctx.now() >= minUntil)
       return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
-    const release = view.kind === 'absent' || view.kind === 'stopped' ? claim(home, name, ctx.now()) : null
-    if (release !== null) {
-      try {
-        if (makeRoom(home, name)) {
-          const startedAt = ctx.now()
-          const pid = await spawnJob(home, name, task, startedAt)
-          startedHere = true
-          seen.add(jobMark(name, { pid, startedAt }))
-          recordStarted(home, name, task, startedAt, pid)
-        }
-      } finally {
-        release()
-      }
-      continue
+    const start = view.kind === 'absent' || view.kind === 'stopped' ? await startJob(ctx, home, name, task, spawnJob) : null
+    if (start?.kind === 'started') {
+      startedHere = true
+      seen.add(jobMark(name, start))
     }
+    if (start !== null && start.kind !== 'busy') continue
     if (ctx.now() >= until) {
       // Null too for an end of another version that is still there: the next call starts the job.
       const now = readJob(home, name)

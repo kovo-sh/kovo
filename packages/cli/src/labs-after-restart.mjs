@@ -4,12 +4,14 @@
 // to the stand-ins and to the allowed hosts fail. A lab of which nothing runs is none of this: nobody can tell a shutdown from a
 // `docker stop` or from a restart weeks ago, so it stays off, unless it is noted as one that has to come back.
 //
-//   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) restores
-//                         those, one after the other. One that Kovo may not start stops ({@link settleRestarted})
+//   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) gives
+//                         each of those a job of its own. One that Kovo may not start stops ({@link settleRestarted})
+//   before each restore   the job of a lab waits until the labs before it have started, or failed to ({@link labBefore}): one at a time, so
+//                         that each finds the memory that those before it left. Nobody else has to start it, whatever becomes of them
 //   after each restore    a lab that did not come back whole stops ({@link stopHalfLab}), and when the memory was not enough for one, the
 //                         labs still waiting stay off ({@link leaveOthersOff})
 //   until then            `kovo status` and `kovo doctor` name a lab that runs by halves ({@link halfLabs})
-import { publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
+import { isWaiting, JOB_STARTING, publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
@@ -155,8 +157,32 @@ export async function stopHalfLab(ctx, engine, home, repo, { isChosen, isOutOfMe
 }
 
 /**
+ * The lab that comes before the one of `own`, whose job only restores it: setup's own app, one that is being restored, and one that has
+ * waited for longer. Setup's own app waits for nobody, and nobody waits for the boot of another app.
+ * @param {Ctx} ctx @param {string} home @param {{ repo: string, startedAt: number }} own
+ * @returns {string | null} its app folder; null: it is the turn of this one
+ */
+export function labBefore(ctx, home, own) {
+  const { app } = setupLabs(ctx, home)
+  if (own.repo === app) return null
+  const line = runningLabJobs(home, ctx.now()).flatMap(name => {
+    const job = readJob(home, name)
+    if (job?.kind !== 'running' || (job.task.kind !== 'lab_restore' && job.task.kind !== 'lab_boot')) return []
+    const { task: { kind, repo }, startedAt, progress } = job
+    // One that has said nothing yet counts as one that waits, or two that cannot write on a full disk would wait for each other.
+    const hasBegun = !isWaiting(job) && progress.label !== JOB_STARTING.label
+    return kind === 'lab_restore' || repo === app ? [{ repo, startedAt, rank: repo === app ? 0 : hasBegun ? 1 : 2 }] : []
+  })
+  // Of two that began in the same millisecond, the path decides.
+  const [first] = [{ ...own, rank: 2 }, ...line.filter(({ repo }) => repo !== own.repo)].sort((a, b) =>
+    a.rank - b.rank || a.startedAt - b.startedAt || (a.repo < b.repo ? -1 : 1))
+  return first.repo === own.repo ? null : first.repo
+}
+
+/**
  * The sandbox had not enough memory for the lab of `full`, so there is none for these either. Each ends like a restore that failed: it
- * stays off, and `kovo status` and `kovo setup` name it with the command that starts it (`labsLeftOffWarnings`).
+ * stays off, and `kovo status` and `kovo setup` name it with the command that starts it (`labsLeftOffWarnings`). Call it while the job of
+ * `full` is still at work: until that ends, the others wait ({@link labBefore}).
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} full @param {string[]} repos
  */
 export async function leaveOthersOff(ctx, engine, home, full, repos) {
@@ -179,17 +205,15 @@ export async function leaveOthersOff(ctx, engine, home, full, repos) {
 }
 
 /**
- * The labs that run without the helpers Kovo adds to them, with the command that starts each as a whole. Not one that a restore at work
- * comes to. It changes nothing.
+ * The labs that run without the helpers Kovo adds to them, with the command that starts each as a whole. Not one that has a job. It
+ * changes nothing.
  * @param {Ctx} ctx @param {() => Pick<LabEngine, 'docker'>} engineOf @param {string} home
  * @param {string | null} skip the app folder of the lab of which the answer speaks itself
  * @returns {Promise<{ what: string, next: string }[]>}
  */
 export async function halfLabs(ctx, engineOf, home, skip) {
   const jobs = runningLabJobs(home, ctx.now())
-  const isRestoring = jobs.some(name => readJob(home, name)?.task.kind === 'lab_restore')
-  const waits = (/** @type {string} */ project) => jobs.includes(labJobOf(project)) || (isRestoring && isStoppedByDown(home, project))
-  const found = await Promise.all(startedLabs(home, skip).filter(project => !waits(project)).map(async project => {
+  const found = await Promise.all(startedLabs(home, skip).filter(project => !jobs.includes(labJobOf(project))).map(async project => {
     const stand = await standOf(engineOf(), home, project)
     if (stand.kind !== 'half') return []
     const repo = labFolder(ctx, home, project)
