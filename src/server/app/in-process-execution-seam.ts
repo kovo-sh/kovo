@@ -656,8 +656,7 @@ export async function createInProcessExecutionSeam(
       new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)).size,
     mountedRepos: () => listMountedRepos(projectReposDir(storage.directory, run.projectId)).length,
   }
-  const source =
-    llm.kind === 'live' ? createLlmTurnSource(concurrency) : createNullTurnSource()
+  const source = llm.kind === 'live' ? createLlmTurnSource(concurrency) : createNullTurnSource()
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)

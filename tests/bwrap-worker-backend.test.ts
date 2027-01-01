@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -35,8 +34,9 @@ import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { listenDisposable as listenUnix } from '../src/server/runtime/disposable-handles.ts'
 import { Store } from '../src/server/store.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -126,7 +126,10 @@ describe('bwrap worker backend', { skip, concurrency: true }, () => {
     // `bwrap` is PID 1 in there, and the environment it was started with stays readable.
     // Keys only: a failure must not print the host's values.
     const keys = await sh(session, 'cat /proc/1/environ | tr "\\0" "\\n" | cut -d= -f1 | sort -u')
-    assert.deepEqual(keys.split('\n').filter(key => !['PATH', 'PWD', 'SHLVL', '_'].includes(key)), [])
+    assert.deepEqual(
+      keys.split('\n').filter(key => !['PATH', 'PWD', 'SHLVL', '_'].includes(key)),
+      [],
+    )
     const leaked = `cat /proc/[0-9]*/environ | grep -c ${canary}`
     assert.equal(await sh(session, leaked), '0')
     assert.equal(await sh(session, 'tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " "'), 'lo')
@@ -144,7 +147,10 @@ describe('bwrap worker backend', { skip, concurrency: true }, () => {
     writeFileSync(join(shared.sharedDir, 'index.txt'), 'plane', { mode: 0o640 })
     const mounts = { scratchDir: scratch.scratchDir, sharedDir: shared.sharedDir }
     const session = await openSession(t, { reposDir: makeRepo(), ...mounts })
-    assert.match(await sh(session, 'pwd; rg -N marker src/app.mjs'), /^\/repos\n.*bwrap-repo-marker/)
+    assert.match(
+      await sh(session, 'pwd; rg -N marker src/app.mjs'),
+      /^\/repos\n.*bwrap-repo-marker/,
+    )
     assert.equal(await sh(session, 'cat $KOVO_SHARED/index.txt'), 'plane')
     for (const dir of ['/repos', '/kovo-shared', '/kovo-sdk', '/', '/usr', '/usr/local', '/dev'])
       assert.match(await sh(session, `touch ${dir}/x`), /Read-only file system/, dir)
@@ -155,9 +161,8 @@ describe('bwrap worker backend', { skip, concurrency: true }, () => {
   it('reaches a host Unix socket in its scratch, as the builtin relay needs', async t => {
     const scratch = prepareStickyScratchDir(process.env)
     t.after(() => scratch.cleanup())
-    const server = createServer((_req, res) => res.end('from the host'))
-    await new Promise<void>(ready => server.listen(join(scratch.scratchDir, 'r.sock'), ready))
-    t.after(() => new Promise(done => server.close(done)))
+    const socketPath = join(scratch.scratchDir, 'r.sock')
+    await listenUnix(fromTest(t), (_req, res) => res.end('from the host'), { socketPath })
     const session = await openSession(t, { scratchDir: scratch.scratchDir })
     const get = `require("http").get({ socketPath: "/kovo-scratch/r.sock" }, r => r.pipe(process.stdout))`
     assert.equal(await sh(session, `node -e '${get}'`), 'from the host')

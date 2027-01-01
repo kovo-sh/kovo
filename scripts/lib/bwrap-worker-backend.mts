@@ -112,7 +112,12 @@ function bindOf(spec: string): SandboxSpec['binds'][number] {
   )
   const [source, target] = [fields.get('source'), fields.get('target')]
   const known = ['type', 'source', 'target', 'readonly', 'relabel'] // SELinux labels: containers only
-  if (fields.get('type') !== 'bind' || !source || !target || [...fields.keys()].some(k => !known.includes(k)))
+  if (
+    fields.get('type') !== 'bind' ||
+    !source ||
+    !target ||
+    [...fields.keys()].some(k => !known.includes(k))
+  )
     throw new Error(`bwrap engine: only plain bind mounts are supported, not ${spec}`)
   return { source, target, readonly: fields.has('readonly') }
 }
@@ -204,7 +209,13 @@ function systemRuntimeArgs(): string[] {
   })
   return [
     ...['--ro-bind', '/usr', '/usr', ...links],
-    ...['--tmpfs', '/usr/local', '--ro-bind', realpathSync(process.execPath), '/usr/local/bin/node'],
+    ...[
+      '--tmpfs',
+      '/usr/local',
+      '--ro-bind',
+      realpathSync(process.execPath),
+      '/usr/local/bin/node',
+    ],
     ...['--ro-bind-try', '/etc/alternatives', '/etc/alternatives'], // Debian's `/usr/bin` links go through it
     ...['--remount-ro', '/usr/local'],
   ]
@@ -217,7 +228,15 @@ const tmpfsArgs = (target: string, size: string): string[] => [
 function bwrapArgs(spec: SandboxSpec, entrypoint: readonly string[]): string[] {
   const env = Object.entries({ ...WORKER_ENV, ...Object.fromEntries(spec.env) })
   return [
-    ...['--unshare-all', '--unshare-user', '--disable-userns', '--uid', spec.uid, '--gid', spec.gid],
+    ...[
+      '--unshare-all',
+      '--unshare-user',
+      '--disable-userns',
+      '--uid',
+      spec.uid,
+      '--gid',
+      spec.gid,
+    ],
     ...['--die-with-parent', '--new-session', '--clearenv'],
     ...env.flatMap(([key, value]) => ['--setenv', key, value]),
     ...['--tmpfs', '/', ...systemRuntimeArgs(), '--proc', '/proc', '--dev', '/dev'],
@@ -241,7 +260,15 @@ async function assertHostRunsSandboxes(): Promise<void> {
       'CONTAINER_ENGINE_UNAVAILABLE',
       `the bwrap sandbox uses the host's /usr/bin, which has no ${missing.join(', ')}`,
     )
-  const probe = ['--unshare-all', '--unshare-user', '--disable-userns', '--ro-bind', '/', '/', 'true']
+  const probe = [
+    '--unshare-all',
+    '--unshare-user',
+    '--disable-userns',
+    '--ro-bind',
+    '/',
+    '/',
+    'true',
+  ]
   await run('bwrap', probe, { env: { PATH: HOST_PATH } }).catch((cause: unknown) => {
     const why = cause instanceof Error ? cause.message.trim() : String(cause)
     throw new WorkerSandboxStartupError(
@@ -341,7 +368,8 @@ export function createBwrapEngine(entrypoint: readonly string[] = WORKER_ENTRYPO
       'cpu.max': `${Math.round(spec.cpus * CPU_PERIOD_US)} ${CPU_PERIOD_US}`,
       'pids.max': spec.pids,
     }
-    for (const [file, value] of Object.entries(limits)) writeFileSync(join(cgroup, file), `${value}`)
+    for (const [file, value] of Object.entries(limits))
+      writeFileSync(join(cgroup, file), `${value}`)
   }
 
   const launchArgs = (name: string): string[] => {

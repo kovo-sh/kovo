@@ -55,9 +55,7 @@ export class PrefixDriftError extends Error {
 
 export interface SplitLlm {
   readonly binding: Extract<RunLlmBinding, { kind: 'split_scripted' | 'scripted_offline' }>
-  counters(): Readonly<
-    Record<'llm.scripted_turns' | 'llm.live_turns' | 'llm.prefix_drift', number>
-  >
+  counters(): Readonly<Record<'llm.scripted_turns' | 'llm.live_turns' | 'llm.prefix_drift', number>>
 }
 
 const SCRIPT_MODEL = 'scripted'
