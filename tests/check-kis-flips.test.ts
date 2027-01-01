@@ -1,7 +1,8 @@
 /**
  * `scripts/check-kis-flips.mts` real-process contract: persisted `kernel_input_snapshots` rows replayed against the
  * current kernel report flips (recorded reject -> replay confirm), fail-closed regressions (recorded confirm -> replay
- * reject, exit 1 under `--fail-on-regression`), the remaining veto code, and a clean zero-snapshot run.
+ * reject, exit 1 under `--fail-on-regression`), the remaining veto code, and a clean zero-snapshot run. One run per exit
+ * code (0, 1, 2) is a real process (`cli`); the others call the same `main` here (`cliHere`).
  */
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
@@ -10,6 +11,8 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { main } from '../scripts/check-kis-flips.mts'
+import { exactEnv, runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   type KernelInputSnapshotV1,
@@ -71,6 +74,8 @@ function runsDir(
 
 const cli = (t: TestContext, args: readonly string[], env?: NodeJS.ProcessEnv) =>
   spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal, env })
+const cliHere = (args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
+  runCliInProcess(main, args, { cwd: REPO_ROOT, env: exactEnv(env), script: CLI })
 
 interface Report {
   apps: {
@@ -113,7 +118,7 @@ test('flip, regression, and remaining veto are reported per app; --fail-on-regre
   const [json, gated, onlyFlips] = await Promise.all([
     cli(t, ['--runs-dir', root, '--json']),
     cli(t, ['--runs-dir', root, '--fail-on-regression']),
-    cli(t, ['--sqlite', flipDb, '--fail-on-regression', '--json']),
+    cliHere(['--sqlite', flipDb, '--fail-on-regression', '--json']),
   ])
   assert.equal(json.status, 0, json.stderr)
   const report = JSON.parse(json.stdout) as Report
@@ -166,7 +171,7 @@ test('recorded capsules of the retired role-defining mutation claim all replay, 
       ),
     ),
   )
-  const r = await cli(t, ['--runs-dir', runsDir(t, { retiredapp: retired }), '--json'])
+  const r = await cliHere(['--runs-dir', runsDir(t, { retiredapp: retired }), '--json'])
   assert.equal(r.status, 0, r.stderr)
   const { totals, changes } = JSON.parse(r.stdout) as Report
   assert.deepEqual(
@@ -183,8 +188,8 @@ test('recorded capsules of the retired role-defining mutation claim all replay, 
 test('zero snapshots (missing table or empty runs dir) is a clean exit 0', async t => {
   const root = runsDir(t, { emptyapp: null, notable: [] })
   const [r, json] = await Promise.all([
-    cli(t, ['--runs-dir', root, '--fail-on-regression']),
-    cli(t, ['--runs-dir', root, '--json']),
+    cliHere(['--runs-dir', root, '--fail-on-regression']),
+    cliHere(['--runs-dir', root, '--json']),
   ])
   assert.equal(r.status, 0, r.stderr)
   assert.ok(r.stdout.includes('No kernel_input_snapshots rows found'), r.stdout)
@@ -224,7 +229,7 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     )
   }
   utimesSync(old, new Date(1_000_000), new Date(1_000_000))
-  const r = await cli(t, ['--json'], env)
+  const r = await cliHere(['--json'], env)
   assert.equal(r.status, 0, r.stderr)
   const report = JSON.parse(r.stdout) as Report & { runsDir: string }
   assert.equal(report.runsDir, fresh)
@@ -232,8 +237,8 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     report.changes.map(c => c.kind),
     ['flip'],
   )
-  assert.equal((await cli(t, ['--fail-on-regression'], env)).status, 0)
-  assert.equal((await cli(t, ['--fail-on-drift'], env)).status, 1, 'a flip is drift')
+  assert.equal((await cliHere(['--fail-on-regression'], env)).status, 0)
+  assert.equal((await cliHere(['--fail-on-drift'], env)).status, 1, 'a flip is drift')
 
   // The recall canary's own root is searched too; a newer dir that kept only its race reports is passed over.
   const canaries = join(home, '.cache', 'kovo', 'canaries')
@@ -247,7 +252,7 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     new Date(Date.now() + 120_000),
     new Date(Date.now() + 120_000),
   )
-  const newest = await cli(t, ['--json'], env)
+  const newest = await cliHere(['--json'], env)
   assert.equal(newest.status, 0, newest.stderr)
   assert.equal((JSON.parse(newest.stdout) as { runsDir: string }).runsDir, kept)
 })

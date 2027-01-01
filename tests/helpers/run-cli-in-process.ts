@@ -9,7 +9,9 @@
  *   Status precedence mirrors the real entrypoints: `process.exit(code)` > a numeric `main` return > `process.exitCode`.
  * - env / cwd / stdin / exitCode: scoped for the run and restored in `finally` (the whole env snapshot is restored, so
  *   a CLI that mutates `process.env` cannot leak either). `env` is an overlay on the current env (`undefined` deletes a
- *   key). `stdin` is served as `process.stdin` (empty and already ended when omitted, like a `spawnSync` pipe).
+ *   key). With `script`, `process.argv` / `process.execArgv` are those of a started `node <script> ...argv`: a test runner
+ *   sets its own (the gate's warm worker: the relative test path, `--test`), and entry guards and the lease ledger read them.
+ *   `stdin` is served as `process.stdin` (empty and already ended when omitted, like a `spawnSync` pipe).
  * - runs are serialized: process-global state is swapped, so two overlapping runs would observe each other.
  * A non-exit throw is re-raised (a real process would crash with a stack trace; never guess a status for it).
  */
@@ -23,6 +25,8 @@ export interface CliRunOptions {
   readonly cwd?: string
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly stdin?: string
+  /** Absolute path of the program this run stands for. */
+  readonly script?: string
 }
 
 export interface CliRunResult {
@@ -31,9 +35,14 @@ export interface CliRunResult {
   readonly stderr: string
 }
 
+/** The process's own env while a run has its env in place of it. */
+let outerEnv: NodeJS.ProcessEnv | null = null
+/** This process's own env, also for a caller beside a run: `process.env` is that run's until it ends. */
+export const ownEnv = (): NodeJS.ProcessEnv => ({ ...(outerEnv ?? process.env) })
+
 /** The `env` overlay that leaves a run with exactly `env`: every other key of this process is deleted for the run. */
 export const exactEnv = (env: NodeJS.ProcessEnv): Record<string, string | undefined> => ({
-  ...Object.fromEntries(Object.keys(process.env).map(k => [k, undefined])),
+  ...Object.fromEntries(Object.keys(ownEnv()).map(k => [k, undefined])),
   ...env,
 })
 
@@ -103,6 +112,7 @@ function exitStatus(code: unknown): number {
 
 function scopeEnv(overlay: Readonly<Record<string, string | undefined>>): Restore {
   const snapshot = { ...process.env }
+  outerEnv = snapshot
   for (const [k, v] of Object.entries(overlay)) {
     if (v === undefined) delete process.env[k]
     else process.env[k] = v
@@ -110,6 +120,7 @@ function scopeEnv(overlay: Readonly<Record<string, string | undefined>>): Restor
   return () => {
     for (const k of Object.keys(process.env)) if (!(k in snapshot)) delete process.env[k]
     for (const [k, v] of Object.entries(snapshot)) if (process.env[k] !== v) process.env[k] = v
+    outerEnv = null
   }
 }
 
@@ -135,6 +146,11 @@ async function runScoped(
     const input =
       opts.stdin === undefined || opts.stdin === '' ? [] : [Buffer.from(opts.stdin, 'utf8')]
     restores.push(shadow(process, 'stdin', Readable.from(input)))
+    if (opts.script !== undefined)
+      restores.push(
+        shadow(process, 'argv', [process.execPath, opts.script, ...argv]),
+        shadow(process, 'execArgv', []),
+      )
     process.exitCode = undefined
     if (opts.cwd !== undefined) process.chdir(opts.cwd)
     let status: number
