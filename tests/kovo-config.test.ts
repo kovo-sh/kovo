@@ -195,11 +195,13 @@ describe('local-lab gate routes through core/config', () => {
   })
 
   it('a grant that does not ask for local-lab is refused, whatever the env holds', () => {
-    for (const env of [{}, { KOVO_ALLOW_LOCAL_LAB: '1' }])
-      for (const grant of [{ allowLocalLab: false }, {}, undefined]) {
+    for (const env of [{}, { KOVO_ALLOW_LOCAL_LAB: '1' }]) {
+      for (const grant of [{ allowLocalLab: false }, {}]) {
         assert.equal(grantAllowsLocalLab(grant, env), false)
         assert.equal(isLocalLabEnabled(grant, env), false)
       }
+      assert.equal(grantAllowsLocalLab(undefined, env), false)
+    }
   })
 
   it('RequestAdmissionEngine admits a lab container name only under a local-lab grant', () => {

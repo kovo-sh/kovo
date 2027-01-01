@@ -564,7 +564,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     const runtime = new AppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
     // Store open recovers pre-crash run and stashes kovo-lab-web-orphan; now seed a brand new live run!
     const liveProject = runtime.store.createProject(newProject.parse({
-      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'public', seeds: [ORIGIN],
+      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'local-lab', seeds: [ORIGIN],
     }))
     const liveRunId = runtime.store.createRun(newRun.parse({
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',
