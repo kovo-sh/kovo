@@ -243,7 +243,7 @@ Scans must not read the keys:
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
 node --test tests/run-viewer-load-list-pages.test.ts tests/run-viewer-load-compress-cache.test.ts
-node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-updater.test.ts tests/vis2-known-vulns.test.ts
+node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-*.test.ts tests/vis2-known-vulns.test.ts
 node --test tests/devbox-no-nm-run-viewer.test.ts
 node --test tests/ui/run-viewer.test.ts tests/ui/run-timeline*.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
