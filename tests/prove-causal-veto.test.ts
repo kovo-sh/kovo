@@ -4,18 +4,17 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createKernel } from '../src/server/kernel/index.ts'
 import {
   causalMissRejection,
   type CausalProofMiss,
 } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { mixedOpRaceCausalVeto } from '../src/server/verify/coding-prove/prove-causal-race-producer.ts'
 import { singleWinnerRound } from '../src/server/verify/coding-prove/prove-protocol-race-settlement.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 describe('causal veto relay', () => {
   it('relays a kernel causal miss as a rejection carrying its code and next move', () => {
@@ -48,14 +47,11 @@ describe('causal veto relay', () => {
   it('a round without race choreography never vetoes (legacy verdict kept) and never evaluates', () => {
     const counters: string[] = []
     const taps: unknown[] = []
-    const core = {
+    const core = testProveHostCore({
       runId: 'run-veto',
-      personaMap: new Map(),
-      evidence: { kind: 'unbound' },
-      kernel: createKernel(),
-      kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: (r: unknown) => taps.push(r) },
-      onCounter: (name: string) => counters.push(name),
-    } as unknown as ProveHostCore
+      kernelSnapshots: boundKernelSnapshotTestPort({ onCausalProofEvaluated: r => taps.push(r) }),
+      onCounter: name => counters.push(name),
+    })
     const state = {
       round: 1,
       exchanges: [],

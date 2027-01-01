@@ -94,7 +94,7 @@ function endJobs(home) {
   }
   // A stand-in for a job can have the process of the test itself.
   const kill = pid => Math.abs(pid) === process.pid || process.kill(pid, 'SIGKILL')
-  while (stopAllJobs(home, { kill, isAlive }).length > 0);
+  while (stopAllJobs(home, { kill, isAlive }, 'by the test').length > 0);
 }
 
 /**

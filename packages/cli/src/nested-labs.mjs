@@ -204,7 +204,8 @@ async function settleLabs(ctx, engineOf, home, target) {
   const done = { said: [], stopped: [], failed: [] }
   const running = new Set()
   for (const { project, repo, why } of read.due) {
-    const stop = await restLab(ctx, engineOf(), home, project, repo === target?.repo ? target.job : 'end')
+    const isOurs = repo === target?.repo && target.job === 'ours'
+    const stop = await restLab(ctx, engineOf(), home, project, isOurs ? 'ours' : { stopped: `The lab was stopped: ${whyText(why)}.` })
     done[stop.kind === 'failed' ? 'failed' : 'stopped'].push(repo)
     if (stop.kind === 'failed') running.add(project)
     done.said.push(stop.kind === 'failed'

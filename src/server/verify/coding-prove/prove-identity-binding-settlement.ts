@@ -18,6 +18,8 @@ import {
   idpIssuanceReadLabel,
   type IdpIssuanceCapture,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { attestPrincipalValue } from '../../core/http/auth-custody-facts.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
@@ -30,6 +32,7 @@ import {
 } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isAuthenticatedActor, stepOf } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
@@ -155,8 +158,27 @@ export function settleIdentityBindingCall(
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,
   )
-  return result
+  const unsigned = [arms.probe, arms.afterRead].filter(
+    ex => ex !== undefined && isCredentialFree(ex),
+  )
+  if (result.confirmed || unsigned.length === 0) return result
+  core.onCounter?.('coding_prove.identity_binding.credential_free_rerouted')
+  const steps = unsigned.map(ex => stepOf(state.exchanges, ex!)).join(', ')
+  const reroute = `${steps} sent no credential: ${CREDENTIAL_FREE_REROUTE}`
+  return { ...result, hint: result.hint ? `${result.hint}\n${reroute}` : reroute }
 }
+
+/** Neither a signed-in persona nor a credential header the script set itself. */
+const isCredentialFree = (ex: RecordedProveExchange): boolean =>
+  !isAuthenticatedActor(ex) &&
+  [...CREDENTIAL_HEADERS].every(name => headerCI(ex.requestHeaders, name) === '')
+
+/** Where a round with no signed-in caller goes: words only, the refusal above it stands. */
+const CREDENTIAL_FREE_REROUTE =
+  'identity_binding needs a signed-in caller to bind. If the flaw is that anyone may send this request, prove it without ' +
+  "the identity_binding witness, as missing_authentication: the signed-in user's request in kovo.control, the same " +
+  'request by kovo.users.anon in kovo.probe with { observe } on the changed record, and a kovo.users.anon request to a ' +
+  'sibling route that answers 401 / 403. An effect whose policy stays open goes to the Tier 2 review.'
 
 const MISSING_STEPS_HINT =
   "identity_binding needs, under one attacker persona after the victim's kovo.mint('victimCanary') write: a " +

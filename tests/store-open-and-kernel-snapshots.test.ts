@@ -549,13 +549,16 @@ const canMount =
   spawnSync('unshare', ['-Urm', 'mount', '-t', 'tmpfs', 'none', '/mnt']).status === 0
 
 test(
-  'on a disk that really gets full the newest step leaves the old database whole each time, and finishes with the room it asked for',
+  'on a disk that really gets full the change leaves the old database whole each time, and finishes with the room it asked for',
   { skip: canMount ? false : 'no file system of its own without administrator rights here' },
   t => {
     const dir = olderStore(t)
     const path = join(dir, STORE_DB_FILE)
     const db = new DatabaseSync(path)
+    // The form before the step that rebuilds the largest table: that one needs the most room.
+    const rebuiltFrom = 16
     db.exec('PRAGMA foreign_keys = OFF; ALTER TABLE broker_exchanges DROP COLUMN extent')
+    db.exec(`PRAGMA user_version = ${rebuiltFrom}`)
     const columns = db.prepare('PRAGMA table_info(broker_exchanges)').all()
     const values = columns.map(({ name, type }) =>
       name === 'body_preview'
@@ -575,7 +578,7 @@ test(
       encoding: 'utf8',
     })
     assert.equal(run.status, 0, run.stderr)
-    const old = { form: OLD_FORM, integrity_check: 'ok', names: true }
+    const old = { form: rebuiltFrom, integrity_check: 'ok', names: true }
     assert.deepEqual(JSON.parse(run.stdout), [
       { code: 'NO_ROOM_FOR_COPY', ...old },
       { code: 'NO_ROOM_FOR_CHANGE', ...old },

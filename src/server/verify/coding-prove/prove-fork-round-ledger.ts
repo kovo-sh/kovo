@@ -20,10 +20,10 @@ import { templateIdOf, type CheckedOutForkEntropy } from '../../core/ports/fork-
 import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
-import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { ColdRestartAttestation } from '../../kernel/index.ts'
 import type { RoundPrewriteTwins } from './prove-browser-exec-twin-controls.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
+import type { ForkRows } from './prove-fork-rows.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
   ProveDbSnapshotPort,
@@ -151,16 +151,6 @@ export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
   kind: 'unattested',
   reason: 'channel_unread',
 })
-
-/** Every row of every database of one fork (by database, then row key), or why the host could not read them all. */
-export type ForkRows =
-  | {
-      readonly kind: 'read'
-      readonly rows: ReadonlyMap<string, readonly [number, DbRowObservation]>
-      /** By database, then table: the columns the catalog declares unique on their own. */
-      readonly uniqueColumns: ReadonlyMap<number, ReadonlyMap<string, readonly string[]>>
-    }
-  | { readonly kind: 'unread'; readonly reason: string }
 
 /** One run of a twin's setup: what it returned, what it sent, and the fork's rows right before it. */
 export interface TwinSetupRun {

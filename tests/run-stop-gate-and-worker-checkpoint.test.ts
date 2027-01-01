@@ -14,13 +14,11 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import type {
-  KovoEngineConfig,
-  KovoScanRuntime,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   operatorBudgetOf,
   RunStopGate,
@@ -38,19 +36,13 @@ import {
   renderOpeningTurn,
   WorkerSession,
 } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 
-function gateRuntime(wallNow: () => number, spendUsd = 0) {
-  const counters = new Map<string, number>()
-  const rt = {
-    hostRuntime: liveRuntimeAtWall(wallNow),
-    telemetry: {
-      recordCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-      spendUsd: () => spendUsd,
-      elapsedSec: () => 0,
-    },
-  } as unknown as KovoScanRuntime
-  return { rt, counters }
+async function gateRuntime(t: TestContext, wallNow: () => number, spentUsd = 0) {
+  const { rt, runId, store, counted } = await realSwarmRuntime(t, {
+    clock: liveRuntimeAtWall(wallNow),
+  })
+  store.updateRun(runId, { spentUsd })
+  return { rt, counted }
 }
 
 const cfg = (over: Partial<KovoEngineConfig> = {}): KovoEngineConfig => ({
@@ -62,20 +54,20 @@ const cfg = (over: Partial<KovoEngineConfig> = {}): KovoEngineConfig => ({
 })
 
 describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
-  it('records only the first trip and aborts every child', () => {
-    const { rt, counters } = gateRuntime(() => 0)
+  it('records only the first trip and aborts every child', async t => {
+    const { rt, counted } = await gateRuntime(t, () => 0)
     const gate = new RunStopGate(rt, cfg())
     assert.equal(gate.open(), true)
     assert.equal(gate.stop('worker_failed'), false)
     gate.stop('root_failed')
     assert.equal(gate.first, 'worker_failed')
     assert.equal(gate.signal.aborted, true)
-    assert.deepEqual([...counters], [['coding_swarm.stop_gate.worker_failed', 1]])
+    assert.deepEqual([...counted()], [['coding_swarm.stop_gate.worker_failed', 1]])
   })
 
-  it('a spent budget closes admission without aborting; the deadline behind it still does', async () => {
+  it('a spent budget closes admission without aborting; the deadline behind it still does', async t => {
     for (const trip of ['usd_budget', 'turn_budget'] as const) {
-      const { rt, counters } = gateRuntime(Date.now, trip === 'usd_budget' ? 1 : 0)
+      const { rt, counted } = await gateRuntime(t, Date.now, trip === 'usd_budget' ? 1 : 0)
       const gate = new RunStopGate(rt, cfg({ deadlineMs: Date.now() + 50 }))
       if (trip === 'turn_budget') gate.stop(trip)
       assert.equal(gate.open(), false)
@@ -84,41 +76,41 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
       await new Promise(resolve => gate.signal.addEventListener('abort', resolve, { once: true }))
       assert.match(String(gate.signal.reason), /stopped: deadline/)
       assert.equal(gate.first, trip, 'the first trip stays the stop reason')
-      assert.deepEqual([...counters], [[`coding_swarm.stop_gate.${trip}`, 1]])
+      assert.deepEqual([...counted()], [[`coding_swarm.stop_gate.${trip}`, 1]])
     }
   })
 
-  it('dispose() aborts a stragglers signal without any stop_gate counter (no run_end trip)', () => {
-    const { rt, counters } = gateRuntime(() => 0)
+  it('dispose() aborts a stragglers signal without any stop_gate counter (no run_end trip)', async t => {
+    const { rt, counted } = await gateRuntime(t, () => 0)
     const gate = new RunStopGate(rt, cfg({ deadlineMs: 10_000 }))
     gate.dispose()
     assert.equal(gate.signal.aborted, true)
     assert.equal(gate.first, null)
-    assert.equal(counters.size, 0)
+    assert.equal(counted().size, 0)
     assert.equal(runStopReason(gate.first, false, null), 'engine_error')
   })
 
-  it('a zero USD budget refuses at once; a usd-only budget never arms a deadline', () => {
+  it('a zero USD budget refuses at once; a usd-only budget never arms a deadline', async t => {
     assert.deepEqual(operatorBudgetOf(cfg({ budgetUsd: 0 })), { kind: 'usd_only', budgetUsd: 0 })
     assert.deepEqual(operatorBudgetOf(cfg({ deadlineMs: 5 })), {
       kind: 'usd_and_deadline',
       budgetUsd: 1,
       deadlineMs: 5,
     })
-    const zero = gateRuntime(() => Number.MAX_SAFE_INTEGER)
+    const zero = await gateRuntime(t, () => Number.MAX_SAFE_INTEGER)
     const gate = new RunStopGate(zero.rt, cfg({ budgetUsd: 0 }))
     assert.equal(gate.open(), false)
     assert.equal(gate.first, 'usd_budget')
-    const usdOnly = new RunStopGate(gateRuntime(() => Number.MAX_SAFE_INTEGER).rt, cfg())
+    const usdOnly = new RunStopGate((await gateRuntime(t, () => Number.MAX_SAFE_INTEGER)).rt, cfg())
     assert.equal(usdOnly.open(), true, 'no deadline without an operator deadline')
     usdOnly.dispose()
   })
 
-  it('a passed deadline trips at construction', () => {
-    const { rt, counters } = gateRuntime(() => 100)
+  it('a passed deadline trips at construction', async t => {
+    const { rt, counted } = await gateRuntime(t, () => 100)
     const gate = new RunStopGate(rt, cfg({ deadlineMs: 100 }))
     assert.equal(gate.first, 'deadline')
-    assert.equal(counters.get('coding_swarm.stop_gate.deadline'), 1)
+    assert.equal(counted().get('coding_swarm.stop_gate.deadline'), 1)
   })
 
   it('maps every trip to a terminal disposition and stop reason', () => {
@@ -150,18 +142,12 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
   })
 
-  function session(contextWindow: number) {
+  async function session(t: TestContext, contextWindow: number) {
+    const { rt } = await realSwarmRuntime(t)
     const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-worker-checkpoint-'))
     dirs.push(scratchDir)
     const counters = new Map<string, number>()
     const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
-    const rt = {
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 0 },
-      surface: { read: () => null },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-    } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
     const scratch = new WorkerScratch(scratchDir, undefined)
     const s = new WorkerSession({
@@ -192,8 +178,8 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     usage: { inputTokens, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 },
   })
 
-  it('checkpoints into a fresh conversation only at the registered ratio of the window', async () => {
-    const { s, counters, scratchDir } = session(10_000)
+  it('checkpoints into a fresh conversation only at the registered ratio of the window', async t => {
+    const { s, counters, scratchDir } = await session(t, 10_000)
     await s.open()
     s.noteResponse(usage(5_000))
     await s.checkpointIfOverflowing()
@@ -221,8 +207,8 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     )
   })
 
-  it('renders every board line when it fits and omits the oldest (counted) once it overflows', async () => {
-    const small = session(100_000)
+  it('renders every board line when it fits and omits the oldest (counted) once it overflows', async t => {
+    const small = await session(t, 100_000)
     small.board.postSystemAlert('host', 'alert one')
     await small.s.open()
     assert.match(small.s.snapshot()[2]!.content ?? '', /alert one/)
@@ -247,7 +233,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       ]),
     )
 
-    const tiny = session(3_000)
+    const tiny = await session(t, 3_000)
     for (let i = 0; i < 40; i += 1)
       tiny.board.postSystemAlert('host', `alert ${i} ${'x'.repeat(40)}`)
     await tiny.s.open()
@@ -269,8 +255,8 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     assert.ok(existsSync(join(tiny.scratchDir, 'board.md')), 'full board persisted')
   })
 
-  it('a checkpoint resume opens with pointers only: own posts stay in the ledger, the board keeps its budget', async () => {
-    const { s, board, counters, scratchDir } = session(3_000)
+  it('a checkpoint resume opens with pointers only: own posts stay in the ledger, the board keeps its budget', async t => {
+    const { s, board, counters, scratchDir } = await session(t, 3_000)
     await s.open()
     for (let i = 0; i < 30; i += 1) {
       board.postSystemAlert('host', `alert ${i} ${'x'.repeat(40)}`)

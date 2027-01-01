@@ -110,7 +110,11 @@ function signIn(t, h, { refuses = false } = {}) {
   return { approve }
 }
 
-/** `kovo wait`, whose n-th look ends with `atLook(n)`. No key, token or link may be in what it prints. */
+/** The user brings a code into the chat, for which the agent needs the link. */
+const asksForCode = home =>
+  existsSync(signInFile(home)) && JSON.parse(readFileSync(signInFile(home), 'utf8')).way === 'code'
+
+/** `kovo wait`, whose n-th look ends with `atLook(n)`. No key, token or link that calls back may be in what it prints. */
 async function wait(
   h,
   atLook = () => assert.fail('it waits for nothing'),
@@ -123,7 +127,9 @@ async function wait(
   }
   const out = await h.cli(['wait', ...args], { sleep, ...more })
   assert.equal(out.code, code, out.stderr)
-  assert.doesNotMatch(`${out.stdout}${out.stderr}`, /openrouter\.ai\/auth|code_challenge|sk-or-/)
+  assert.doesNotMatch(`${out.stdout}${out.stderr}`, /sk-or-/)
+  if (!asksForCode(h.home))
+    assert.doesNotMatch(`${out.stdout}${out.stderr}`, /openrouter\.ai\/auth|code_challenge/)
   if (args.includes('--json')) assert.equal(out.stderr, '')
   return { ...out, looks }
 }
@@ -1065,6 +1071,19 @@ test('a scan that was cut off before it began, and a run that somebody made in t
     assert.match(out.data.message, /has not begun: the `kovo scan` that made it was cut off/)
     assert.equal(out.envelope.remediation[0].command, `kovo runs stop ${RUN} --json`)
   }
+})
+
+test('a scan is over while a code is awaited: the answer has the link of the sign-in', async t => {
+  const h = harness(t)
+  withCodeSignIn(t, h)
+  const { signInUrl: link } = (await h.cli(['setup', '--json', '--full'], { env: SSH })).data
+  const world = server({ [RUN]: runOf('running') })
+  const end = look => look === 2 && (world.runs[RUN] = runOf('complete'))
+  const { data, envelope } = await wait(h, end, online(world))
+  assert.match(data.message, /^Run \S+ passed.* Not over yet: the code of the OpenRouter sign-in/)
+  assert.equal(data.message.split(link).length, 2, data.message)
+  assert.equal(data.signInUrl, link)
+  assert.match(envelope.remediation.at(-1).command, /--signin-code <code>$/)
 })
 
 test('two at once: it ends at the first that needs the agent, and says what goes on', async t => {

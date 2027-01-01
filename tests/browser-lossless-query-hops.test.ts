@@ -87,6 +87,7 @@ function openRound() {
     bind: slots => void bound.push(slots),
     view: recorded => `${recorded.method} ${recorded.pathAndQuery}`,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

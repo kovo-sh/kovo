@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -24,7 +23,10 @@ import {
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
 import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TOKEN = 'Bearer upload-member-token-5550001111'
@@ -68,20 +70,16 @@ const broker = {
   releaseRoundSessionJar: () => 0,
 }
 
-const grant = {
-  origin: ORIGIN,
-  tier: 2,
-  canRead: (o: string) => o === ORIGIN,
-  audit: () => undefined,
-  personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-} as unknown as Grant
-
 test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; no repo fails closed', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-signed-url-'))
   const storage = new Store(join(dir, 'data'))
   t.after(() => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+  const { grant } = realGrant(t, {
+    ...{ origins: [ORIGIN], capabilityTier: 2 },
+    personas: [{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' }],
   })
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN], environment: 'local-lab' })
   const findingId = randomUUID()

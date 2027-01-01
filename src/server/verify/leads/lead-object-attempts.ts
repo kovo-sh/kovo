@@ -10,16 +10,15 @@ import {
   stateUniverseOf,
   type StateUniverse,
 } from '../policy-corroboration/fork-universe-scope.ts'
+import { admissibleLiveEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { controlGapEffectOf } from './lead-admission-control-gap.ts'
-import { isAccessControlCapsule } from './lead-refutation.ts'
 
 /** What one attempt shows of its object, whatever it was rejected for. */
 export interface ObjectAttempt {
   readonly probeExchangeId: string
   readonly universe: StateUniverse
   /**
-   * The capsule seals an effect of the probe (`controlGapEffectOf`). It is evidence for an access-control claim alone, and
+   * The capsule seals an effect of the probe (`admissibleLiveEffectOf`). It is evidence for an access-control claim alone, and
    * is not computed for a class that opens no lead.
    */
   readonly sealsEffect: boolean
@@ -32,10 +31,7 @@ export const objectAttemptOf = (
 ): ObjectAttempt => ({
   probeExchangeId: probe.exchangeId,
   universe: stateUniverseOf(probe),
-  sealsEffect:
-    isLeadAdmitClass(cls) &&
-    isAccessControlCapsule(s) &&
-    controlGapEffectOf(s, probe).kind !== 'none',
+  sealsEffect: isLeadAdmitClass(cls) && admissibleLiveEffectOf(s, probe) !== null,
 })
 
 /** Whether `next` shows something of the object that no attempt already `kept` on it does. */

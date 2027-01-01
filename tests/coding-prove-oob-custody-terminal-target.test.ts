@@ -52,6 +52,7 @@ import {
   proveHostTestPorts,
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
+import { recordedEvidence } from './helpers/real-never-casts.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
@@ -198,17 +199,17 @@ function loopbackSend(
     }
     factLog.recordBrokerExchange(
       exchangeId,
-      brokerReq as never,
+      brokerReq,
       {
         ...brokerReq,
+        personaHandle: null,
         status: res.status,
         reqHeaders: brokerReq.headers,
         respHeaders,
         body,
-        bodyPreview: body,
         bodyTruncated: false,
         durationMs: Date.now() - startedAt,
-      } as never,
+      },
       {
         actorTenant: persona === 'anonymous' ? null : 't-a',
         // The production transport stamps the host persona record's privilege (`factActorWitnessOf`).
@@ -600,12 +601,10 @@ function spyKernel() {
 describe('(b) single-hop receipt target + auxiliary tag arms', () => {
   const settle = (exchanges: readonly TerminalEvidenceExchange[]) => {
     const { kernel, calls } = spyKernel()
-    const ids = new Set(exchanges.map(e => e.exchangeId))
-    const factLog = { getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined) }
     const res = settleTerminalOracle(
       {
         kernel,
-        evidence: { kind: 'recorded', factLog: factLog as never, recordedIds: ids },
+        evidence: recordedEvidence(exchanges),
         runId: 'r',
         kernelVulnClassOf: () => 'path_traversal',
       },

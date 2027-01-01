@@ -103,7 +103,7 @@ function deletingPage(TARGET: string): PlaywrightBrowserLike {
     }),
     isConnected: () => true,
     close: async () => undefined,
-  } as unknown as PlaywrightBrowserLike
+  }
 }
 
 describe('kovo.browser page hops carry their shared explore round custody', () => {

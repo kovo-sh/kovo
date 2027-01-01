@@ -210,7 +210,7 @@ async function computer(t: TestContext) {
       boot: () => labBoot({ ...ctx, runner }, input),
       restore: () => labRestore({ ...ctx, runner }, input),
       stop: async () => {
-        const stopped = await restLab(clock, engine, home, project, 'end')
+        const stopped = await restLab(clock, engine, home, project, { stopped: 'by the test' })
         assert.deepEqual(stopped, { kind: 'stopped' })
       },
       /** `kovo down`, after which the next start of Kovo restores the lab. */

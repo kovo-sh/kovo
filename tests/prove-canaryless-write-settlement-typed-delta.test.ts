@@ -9,17 +9,14 @@ import assert from 'node:assert/strict'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { describe, test } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 /** The declared tenancy write call whose armed anonymous-control gate the settlement's replay rides. */
 const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
@@ -159,13 +156,11 @@ async function settle(entity: Record<string, unknown>) {
   } as unknown as RoundState
   state.deltaMints.set(DELTA.mintId, DELTA)
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    kernel: createKernel(),
-    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: () => undefined },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: PERSONAS,
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
+    onCounter: name => counters.push(name),
+  })
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
   const settled = await settleCanarylessCausalWrite(
     core,

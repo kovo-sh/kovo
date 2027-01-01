@@ -15,6 +15,7 @@ import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { serverDigest, serverRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { collected, databasesIn } from './helpers/lab-copy-lines.ts'
 
 const never = new AbortController().signal
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const
@@ -141,7 +142,9 @@ test('a table of more rows than a call takes arguments is counted, and read whol
   const rows = Array.from({ length: count }, (_, at) => lineOf(['0', String(at)])).join('')
   const server = new Printing([columnOf('account', 'a')], rows)
   assert.match(await serverDigest(server, 'db', root, never), /^[0-9a-f]{64}$/)
-  const [read] = await serverRows(server, 'db', root, 'text', never)
+  const { send, all } = collected()
+  await serverRows(server, 'db', root, send, never)
+  const [read] = databasesIn(all().toString().split('\n'))
   assert.equal(read?.tables[0]?.rows.length, count)
   assert.deepEqual(read?.tables[0]?.rows.at(-1), [String(count - 1)])
 })

@@ -14,8 +14,7 @@
  * - the round-end jar release resolves the same broker handle live egress sends (no leaked round jar).
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { describe, test, type TestContext } from 'node:test'
 import {
   brokerSessionHandle,
   isUpstreamLoginSessionKey,
@@ -23,22 +22,13 @@ import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { mintedLogin } from './helpers/isolated-mint.ts'
+import { bearerSignInRun } from './helpers/real-never-casts.ts'
 
-const ORIGIN = 'https://app.round-jar.example'
-const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
 const PERSONA = 'alice'
 const SHARED_TOKEN = `sess_tok_shared_${'a'.repeat(16)}`
 
@@ -60,7 +50,7 @@ const sharedTokenOf = (persona: string): string =>
  * Stateful target: `/api/items` sets a fresh `round_jar` cookie on every GET; `POST /logout` revokes its token;
  * `/rp/hint` (outside the session-end vocabulary) ends the hinted persona's NEWEST login per `effect`.
  */
-function sessionTarget(handles: readonly string[], effect: HintEffect) {
+async function sessionTarget(t: TestContext, handles: readonly string[], effect: HintEffect) {
   let minted = 0
   let cookieSeq = 0
   const live = new Set<string>(handles.map(sharedTokenOf))
@@ -72,17 +62,11 @@ function sessionTarget(handles: readonly string[], effect: HintEffect) {
     newest.set(persona, token)
     return token
   }
-  const transport = async (
-    url: URL,
-    _address: unknown,
-    _signal: unknown,
-    options?: { method?: string; headers?: Record<string, string> },
-  ) => {
-    const method = (options?.method ?? 'GET').toUpperCase()
-    const header = (name: string) =>
-      Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1] ?? ''
-    const token = header('authorization').replace(/^Bearer\s+/i, '')
-    const cookie = header('cookie')
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const { method = 'GET' } = req
+    const url = new URL(req.url ?? '/', 'http://app-a.test')
+    const token = req.headers.authorization?.replace(/^Bearer\s+/i, '') ?? ''
+    const { cookie = '' } = req.headers
     const respHeaders: Record<string, string> = { 'content-type': 'application/json' }
     let status = 200
     let body = '{"ok":true}'
@@ -95,127 +79,45 @@ function sessionTarget(handles: readonly string[], effect: HintEffect) {
       status = 401
       body = '{"error":"unauthorized"}'
     } else if (url.pathname === '/api/items') {
-      respHeaders['set-cookie'] = `round_jar=${++cookieSeq}; Path=/; Secure; HttpOnly`
+      respHeaders['set-cookie'] = `round_jar=${++cookieSeq}; Path=/; HttpOnly`
     } else if (hint !== null && effect === 'hint_revokes_victim') {
       live.delete(newest.get(hint) ?? '')
     } else if (hint !== null && effect === 'revokes_everyone') {
       for (const t of newest.values()) live.delete(t)
     }
     wire.push({ method, path: url.pathname, token, cookie, status })
-    return { status, headers: respHeaders, body }
-  }
-  return { login, transport, wire, live }
+    req.resume().on('end', () => {
+      res.writeHead(status, respHeaders).end(body)
+    })
+  })
+  return { origin, login, wire, live }
 }
 
-type Send = CodingProveHostOptions['send']
-type Evidence = CodingProveHostOptions['evidence']
-
-/** The coding-swarm prove send exactly as production wires it: `createSeamSend` over `toBrokerRequest`. */
-function seamProveSend(
-  runId: string,
-  broker: RequestBroker,
-  grant: Grant,
-  handles: readonly string[],
-): { send: Send; evidence: Evidence } {
-  const factLog = new HostFactLog()
-  const ctx = { run: { id: runId, scopeRevision: 1 }, assignmentId: 'a1', grant, secrets: [] }
-  let seq = 0
-  const v9Transport = async (wire: V9EngineHttpRequest) => {
-    const { brokerReq } = toBrokerRequest(ctx as never, wire, () => {})
-    const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(5_000))
-    const exchangeId = `${runId}:x${++seq}`
-    const custody = wire.hostCustody?.({
-      exchangeId,
-      origin: res.origin,
-      method: res.method,
-      pathAndQuery: brokerReq.pathAndQuery,
-      requestBody: wire.body ?? null,
-    })
-    factLog.recordExchange({
-      ...custody,
-      exchangeId,
-      origin: res.origin,
-      method: res.method,
-      pathAndQuery: brokerReq.pathAndQuery,
-      status: res.status,
-      requestHeaders: { ...(brokerReq.headers ?? {}) },
-      rawRequestBody: wire.body ?? null,
-      responseHeaders: res.respHeaders,
-      rawResponseBody: res.body,
-      actor: wire.principalId ?? null,
-      durationMs: res.durationMs,
-      // The broker's sealed egress identity, as live egress records it: a denied control binds only on it.
-      ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
-    })
-    return {
-      exchangeId,
-      status: res.status,
-      headers: res.respHeaders,
-      bodyText: res.body,
-      ...responseCredentialAttestationOf(res),
-    }
-  }
-  const st = {
-    runId,
-    seam: { hostRuntime: liveHostRuntime, v9Transport },
-    counters: new Map<string, number>(),
-    refusals: new Map<string, number>(),
-    visited: new Set<string>(),
-    bump: () => {},
-  }
-  const { proveSend } = createSeamSend(st as never, new Set(handles), () => {}, v9Transport)
-  return bindRecordedEvidence(factLog, proveSend as Send)
-}
-
-function harness(
-  runId: string,
+async function harness(
+  t: TestContext,
   handles: readonly string[] = [PERSONA],
   effect: HintEffect = 'hint_ignored',
 ) {
-  const target = sessionTarget(handles, effect)
+  const target = await sessionTarget(t, handles, effect)
   const mints: Array<{ persona: string; sessionKey: string }> = []
-  const personaOf = (handle: string): ResolvedPersona => ({
-    id: `persona-${handle}`,
-    handle,
-    roleLabel: 'member:tenant-a',
-    originAllowlist: [ORIGIN],
-    authKind: 'bearer',
-    headerName: null,
-    secret: sharedTokenOf(handle),
-    canaryMarkers: [],
+  const { run, recording } = bearerSignInRun(t, {
+    origin: target.origin,
+    tokens: Object.fromEntries(handles.map(handle => [handle, sharedTokenOf(handle)])),
+    signIn: target.login,
+    onRoundSignIn: asked =>
+      void mints.push({ persona: asked.personaHandle, sessionKey: asked.sessionKey }),
   })
-  const grant: Grant = {
-    origin: ORIGIN,
-    tier: 3,
-    allowLocalLab: false,
-    maxRpsPerOrigin: 100,
-    canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(handles.map(handle => [handle, personaOf(handle)])),
-  }
-  const broker = new SealedRunBroker({
-    resolve: async () => [PUBLIC_ADDR],
-    mintIsolatedSession: async input => {
-      mints.push({ persona: input.personaHandle, sessionKey: input.sessionKey })
-      return mintedLogin({
-        headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` },
-      })
-    },
-    transport: target.transport as never,
-  })
-  const { send, evidence } = seamProveSend(runId, broker, grant, handles)
   const released: Array<{ session: string; jars: number }> = []
   const host = createCodingProveHost({
-    ...proveHostTestPorts(evidence),
+    ...proveHostTestPorts(recording.evidence),
     // The production round-end release (`seam-kernel-port.ts` `endSession`).
     endSession: session =>
       void released.push({
         session,
-        jars: broker.releaseRoundSessionJar(runId, roundSessionBrokerHandle(session)),
+        jars: run.broker.releaseRoundSessionJar(run.run.id, roundSessionBrokerHandle(session)),
       }),
-    runId,
-    targetOrigin: ORIGIN,
+    runId: run.run.id,
+    targetOrigin: target.origin,
     personas: handles.map(id => ({
       id,
       tenant: 'tenant-a',
@@ -223,9 +125,9 @@ function harness(
       authenticated: true,
       routingHeaders: {},
     })),
-    send,
+    send: recording.send,
   })
-  return { host, target, mints, released, close: () => broker.closeTransport() }
+  return { host, target, mints, released }
 }
 
 const EXPLORE = `
@@ -280,8 +182,7 @@ describe('per-round jar isolation never mints an upstream login', () => {
   })
 
   test('explore rounds: zero logins, shared credential, Set-Cookie stays inside its own round', async t => {
-    const h = harness('run-round-jar-explore')
-    t.after(h.close)
+    const h = await harness(t)
     for (let i = 0; i < 4; i += 1) {
       const out = await h.host.runExploreScript({ script: EXPLORE, timeoutMs: 10_000 })
       assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -312,8 +213,7 @@ describe('per-round jar isolation never mints an upstream login', () => {
   })
 
   test('revocation proof round still mints its own upstream session and ends only that session', async t => {
-    const h = harness('run-round-jar-revocation')
-    t.after(h.close)
+    const h = await harness(t)
     await h.host.runProofScript({
       oracle: 'temporal_revocation',
       mode: 'same_surface_reuse',
@@ -353,7 +253,7 @@ await kovo.control('victimAfter', () => kovo.user('victor').fetch('/api/me'))
 await kovo.control('controlAfter', () => kovo.user('carol').fetch('/api/me'))`
 
 /** Every round of the run minted one fresh upstream login per persona, and no shared persona session ended. */
-function assertPerRoundLogins(h: ReturnType<typeof harness>, rounds: number): void {
+function assertPerRoundLogins(h: Awaited<ReturnType<typeof harness>>, rounds: number): void {
   for (const persona of FSI_PERSONAS) {
     const keys = h.mints.filter(m => m.persona === persona).map(m => m.sessionKey)
     assert.equal(new Set(keys).size, rounds, `${persona}: one fresh login per round (${keys})`)
@@ -368,8 +268,7 @@ function assertPerRoundLogins(h: ReturnType<typeof harness>, rounds: number): vo
 
 describe('forced_session_invalidation rounds ride per-round upstream logins', () => {
   test('vulnerable target: the victim is re-minted for round 2 and the run confirms', async t => {
-    const h = harness('run-fsi-vulnerable', FSI_PERSONAS, 'hint_revokes_victim')
-    t.after(h.close)
+    const h = await harness(t, FSI_PERSONAS, 'hint_revokes_victim')
     const out = await h.host.runProofScript({
       oracle: 'forced_session_invalidation',
       mode: 'isolated_generation_target',
@@ -385,8 +284,7 @@ describe('forced_session_invalidation rounds ride per-round upstream logins', ()
     ['revokes_everyone', 'forced_session_invalidation_control_session_ended'],
   ] as const) {
     test(`clean twin (${effect}) is rejected with the kernel code, zero FP`, async t => {
-      const h = harness(`run-fsi-${effect}`, FSI_PERSONAS, effect)
-      t.after(h.close)
+      const h = await harness(t, FSI_PERSONAS, effect)
       const out = await h.host.runProofScript({
         oracle: 'forced_session_invalidation',
         mode: 'isolated_generation_target',
@@ -400,8 +298,7 @@ describe('forced_session_invalidation rounds ride per-round upstream logins', ()
   }
 
   test('a bound non-login revocationKind never moves an FSI persona onto its shared session', async t => {
-    const h = harness('run-fsi-kind', FSI_PERSONAS, 'hint_revokes_victim')
-    t.after(h.close)
+    const h = await harness(t, FSI_PERSONAS, 'hint_revokes_victim')
     const out = await h.host.runProofScript({
       oracle: 'forced_session_invalidation',
       mode: 'isolated_generation_target',

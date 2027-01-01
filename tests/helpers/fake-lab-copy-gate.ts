@@ -11,7 +11,6 @@ import type {
   CopyId,
   FrozenId,
   LabCopyAnswer,
-  LabCopyDatabase,
   LabCopyRefusalKind,
   LabCopyRequest,
 } from '../../src/domain/lab-copies.ts'
@@ -71,10 +70,8 @@ export const plainAnswer: Answer = (_req, res, data) =>
 export async function fakeLabCopyGate(
   t: Pick<TestContext, 'after'>,
   original: Answer = plainAnswer,
-  rows: (
-    data: string,
-    copy: CopyId,
-  ) => readonly LabCopyDatabase[] | Promise<readonly LabCopyDatabase[]> = () => [],
+  /** The lines of a read before its last one (`lab-copy-lines.ts`). */
+  rows: (data: string, copy: CopyId) => Buffer | Promise<Buffer> = () => Buffer.alloc(0),
 ): Promise<FakeGate> {
   if (!isLabName(LAB)) throw new Error('no lab name')
   let data = 'as seeded'
@@ -103,7 +100,7 @@ export async function fakeLabCopyGate(
     reason: `The fake says ${kind}.`,
   })
 
-  async function answered(request: LabCopyRequest): Promise<LabCopyAnswer> {
+  async function answered(request: LabCopyRequest, res: ServerResponse): Promise<LabCopyAnswer> {
     const at = refusals.findIndex(one => one.kind === request.kind)
     const no = refusals[at]
     if (no !== undefined) {
@@ -128,9 +125,9 @@ export async function fakeLabCopyGate(
       }
       case 'read': {
         const copy = copies.get(request.copy)
-        return copy === undefined
-          ? refused('unknown_copy')
-          : { kind: 'rows', databases: await rows(copy.data, request.copy), everyDatabase: true }
+        if (copy === undefined) return refused('unknown_copy')
+        res.write(await rows(copy.data, request.copy))
+        return { kind: 'rows', everyDatabase: true }
       }
       case 'lost':
         return lastEnd === 'not_known' ? { kind: lastEnd } : refused(lastEnd)
@@ -170,12 +167,20 @@ export async function fakeLabCopyGate(
         await held?.go
         const death = deaths.findIndex(one => one.kind === request.kind)
         if (death >= 0) {
+          // It was in the middle of a row.
+          const read = request.kind === 'read' ? copies.get(request.copy) : undefined
+          if (read !== undefined && request.kind === 'read')
+            await new Promise<unknown>(sent => {
+              void Promise.resolve(rows(read.data, request.copy)).then(all =>
+                res.write(all.subarray(0, -3), sent),
+              )
+            })
           lastEnd = deaths.splice(death, 1)[0]?.why ?? 'not_known'
           frozen.clear()
           await dropCopies(() => true)
           return void res.destroy()
         }
-        const answer = await answered(request)
+        const answer = await answered(request, res)
         const bad = garbled.findIndex(one => one.kind === request.kind)
         if (bad >= 0) return void res.end(garbled.splice(bad, 1)[0]?.text)
         if (!gone) return void res.end(JSON.stringify(answer))

@@ -130,14 +130,18 @@ describe('prove-host request body view', () => {
   it('keeps every repeated member and the last-wins record', () => {
     assert.deepEqual(
       requestBodyViewOf({ requestBody: MIDDLE_COPY, requestJson: undefined, requestHeaders: {} }),
-      { kind: 'json', node: MIDDLE_MEMBERS, folded: { k: 'a' } },
+      { kind: 'decoded', body: { format: 'json', node: MIDDLE_MEMBERS, folded: { k: 'a' } } },
     )
   })
   it('a bare scalar document is not JSON to the host', () => {
     const view = (requestBody: string) =>
       requestBodyViewOf({ requestBody, requestJson: undefined, requestHeaders: {} })
-    for (const text of ['1', 'true', 'null']) assert.deepEqual(view(text), { kind: 'opaque' }, text)
-    assert.deepEqual(view(''), { kind: 'absent' })
-    assert.deepEqual(view('"s"'), { kind: 'json', node: 's', folded: 's' })
+    for (const text of ['1', 'true', 'null'])
+      assert.deepEqual(view(text), { kind: 'opaque_binary' }, text)
+    assert.deepEqual(view(''), { kind: 'empty' })
+    assert.deepEqual(view('"s"'), {
+      kind: 'decoded',
+      body: { format: 'json', node: 's', folded: 's' },
+    })
   })
 })

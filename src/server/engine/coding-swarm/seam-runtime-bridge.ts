@@ -78,6 +78,7 @@ import {
   writeSurfaceCheckpoint,
 } from './seam-surface-checkpoint.ts'
 import { vaultAuthRedirectTargets } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { seedAuthCustodyRoutes } from './mounted-source-spelling.ts'
 import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
@@ -452,8 +453,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     (hop, sent) => hopTap.record(hop, sent),
     seam.v9Transport!,
   )
+  // Read per write: a mount is often sighted only after the run's first requests.
+  const mountsOn = (origin: string) => signInMountsOf(surfaceLedger.observedMounts())(origin)
   const unlink = hopTap.subscribe(() => {
-    for (const link of newCredentialLinks()) {
+    for (const link of newCredentialLinks(mountsOn)) {
       surfaceLedger.recordCredentialLink(link)
       st.bump('surface.credential_links')
     }

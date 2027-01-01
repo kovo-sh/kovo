@@ -1,7 +1,7 @@
 // What `kovo wait` looks at, one source for each kind of work: the model key, what the user does outside the chat, the background
 // jobs, and the scans of Kovo's server. Whose turn it is comes from the function that `kovo setup`, `kovo status` and `kovo scan` ask too.
 // A source says only what is. Whether an end is news, the wait knows from `told.mjs`.
-import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
+import { endedJobs, peekJob, readJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
 import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY, toldReceived } from './model-key-state.mjs'
 import { olderFiles } from './lab-standing.mjs'
@@ -25,8 +25,10 @@ import { assertNever, CliError } from './util.mjs'
  * @typedef {import('./told.mjs').End} End
  * @typedef {{ step: import('./setup-job-report.mjs').JobStep, poll: { progress: any, startedAt: number } }} ShownJob
  * @typedef {{ kind: 'going', id: string, what: string, onUser: boolean, inChat: boolean, mark: import('./agent-wait.mjs').WaitedFor | null,
- *   line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent; `onUser`: only the user can go on;
- *   `inChat`: and they do it in the chat, where an agent that waits does not hear them; `mark`: tell the process that brings it that an agent waits; `line`, `job`, `runData` (a scan): what a person's terminal shows of it
+ *   link: string | null, line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent;
+ *   `onUser`: only the user can go on; `inChat`: and they do it in the chat, where an agent that waits does not hear them; `mark`: tell the
+ *   process that brings it that an agent waits; `link`: of the sign-in whose code is awaited; `line`, `job`, `runData` (a scan): what a
+ *   person's terminal shows of it
  * @typedef {{ kind: 'over', id: string, end: End, said: string, core: string | null, failed: boolean, isFault: boolean, came: boolean,
  *   runId: string | null, runData: any, lab: string | null }} Over `core`: what of `said` the answer of `kovo status` may say already;
  *   `isFault`: worth saying, also once it is told, when there is nothing else to say; `came`: the user has brought it; `runId`, `runData`:
@@ -39,7 +41,7 @@ import { assertNever, CliError } from './util.mjs'
 
 /** @param {string} id @param {string} what @param {Partial<Going>} more @returns {Going} */
 const going = (id, what, more) => ({
-  ...{ kind: 'going', id, what, onUser: false, inChat: false, mark: null, line: null, job: null, runData: null },
+  ...{ kind: 'going', id, what, onUser: false, inChat: false, mark: null, link: null, line: null, job: null, runData: null },
   ...more,
 })
 
@@ -49,7 +51,9 @@ const over = (id, end, said, more) => ({
   ...more,
 })
 
-const CODE_IN_CHAT = 'the code of the OpenRouter sign-in, which the user pastes into the chat'
+/** With the link: the rest of the answer can be about something else. @param {string} url */
+const codeInChat = url =>
+  `the code of the OpenRouter sign-in, which the user pastes into the chat: the page at ${url} shows it once they have approved Kovo there`
 
 /** @param {string} what */
 const waitsLine = what => `Kovo waits for ${what}. Ctrl+C ends only this wait.`
@@ -63,9 +67,10 @@ const keySource = (ctx, home) => ({
       case 'waiting': {
         const signIn = signInNow(home, ctx.now())
         if (signIn?.kind === 'waiting' && signIn.way === 'code') {
-          const line = waitsLine('the code of your OpenRouter sign-in: paste it into the chat with your agent, or run ' +
-            '`kovo setup --signin-code <code>`')
-          return [going(MODEL_KEY, CODE_IN_CHAT, { onUser: true, inChat: true, mark: 'model_key', line })]
+          const { url } = signIn
+          const line = waitsLine(`the code of your OpenRouter sign-in. Open ${url} and approve Kovo. The page then shows a code: paste ` +
+            'it into the chat with your agent, or run `kovo setup --signin-code <code>`')
+          return [going(MODEL_KEY, codeInChat(url), { onUser: true, inChat: true, mark: 'model_key', link: url, line })]
         }
         const [theirs, yours] = isOpenRouter(place)
           ? ["the user's OpenRouter key", 'your OpenRouter key']
@@ -117,7 +122,7 @@ function userSource(ctx, deps, home) {
 
 /** A `kovo setup` at work and the jobs of its steps are one thing; the lab of another app is one of its own. @returns {Source} */
 const jobSource = (ctx, home) => ({
-  look: async () => {
+  look: async (_look, seen) => {
     const now = ctx.now()
     const state = loadSetupState(home, now)
     const repo = appRepo(state)
@@ -127,9 +132,10 @@ const jobSource = (ctx, home) => ({
     /** @type {Map<string, Going>} */
     const atWork = new Map()
     for (const name of runningJobs(home, now)) {
-      const [aim, poll] = [jobAim(home, name), peekJob(home, name, now)]
+      const [task, poll] = [readJob(home, name)?.task, peekJob(home, name, now)]
       // It ended between the two looks: the next one says how.
-      if (aim === null || poll?.kind !== 'running') continue
+      if (task === undefined || poll?.kind !== 'running') continue
+      const aim = jobAim(task)
       const turn = jobTurn(aim.step, poll)
       if (turn.kind !== 'working') continue
       const id = idOf(name)
@@ -138,10 +144,10 @@ const jobSource = (ctx, home) => ({
     }
     if (run !== null && !atWork.has('setup'))
       atWork.set('setup', going('setup', `the setup that is running (step: ${run.step ?? 'starting'})`, {}))
-    const ended = endedJobs(home).flatMap(({ name, end, poll, isRead }) => {
-      const [id, aim] = [idOf(name), jobAim(home, name)]
+    const ended = endedJobs(home).flatMap(({ name, task, end, poll, isRead, isStopped }) => {
+      const [id, aim] = [idOf(name), jobAim(task)]
       // The setup at work reads the ends of its own jobs.
-      if (aim === null || atWork.has(id)) return []
+      if (atWork.has(id) || (isStopped && !seen.has(id))) return []
       const turn = jobTurn(aim.step, poll)
       if (turn.kind === 'working') return []
       const isOwn = id === 'setup'

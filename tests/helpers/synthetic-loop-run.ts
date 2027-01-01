@@ -36,7 +36,7 @@ export async function recordSyntheticLoop(
   }
   const file = randomUUID()
   const clock = { wallNow: () => now, monotonicNow: () => now }
-  const loop = openLoopTimeline(sink as never, runId, file, clock)
+  const loop = openLoopTimeline(sink, runId, file, clock)
   const transcript = createV9DurableTranscriptWriter({
     directory: store.directory,
     sessionId: file,

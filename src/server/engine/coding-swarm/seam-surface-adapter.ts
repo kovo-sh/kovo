@@ -27,6 +27,7 @@ import type {
   SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
 import {
   requireCanonicalOrigin,
@@ -45,7 +46,8 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import { graphqlOperationSuffix } from '../../discovery/declared-spec-operation.ts'
-import { frontierItemsOf, type FrontierItem, type TracedSink } from './board-frontier.ts'
+import { frontierItemsOf, getOnlyWorkOf } from './board-frontier.ts'
+import type { FrontierItem, TracedSink } from './board-frontier.ts'
 import {
   DeclaredGraphqlSurface,
   readIntrospection,
@@ -518,9 +520,11 @@ export class RunSurfaceAdapter {
   /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
+    const open = openOperationsOf(operations, mounts, this.params, this.personas)
+    const siblings = this.siblings.read(operations, mounts)
+    const getOnlyPaths = getOnlyWorkOf(siblings.getOnlyPaths, open, operations)
     return frontierItemsOf({
-      ...this.siblings.read(operations, mounts),
-      open: openOperationsOf(operations, mounts, this.params, this.personas),
+      ...{ ...siblings, open, getOnlyPaths },
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
@@ -611,12 +615,13 @@ export class RunSurfaceAdapter {
     }
     const facts: RouteLedgerFact[] = []
     const origin = { kind: 'round', workerId, roundId } as const
+    const mountsOn = signInMountsOf(this.ledger.observedMounts())
     for (const key of touched) {
       const record = this.ledger.operation(key)
       if (record === null) continue
       const { identity } = record
       const answers = liveAnswersOf(record)
-      for (const differential of differentialsOf(identity, answers, fold.personaCount)) {
+      for (const differential of differentialsOf(identity, answers, fold.personaCount, mountsOn)) {
         const { kind, sightings } = differential
         if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })

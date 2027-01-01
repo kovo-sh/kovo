@@ -10,9 +10,10 @@
  *   - `no_exchange`          — the arm sent nothing;
  *   - `mixed_jar_lineage`    — the arm spoke as two jars: whose receipt the slot holds would be a guess (another
  *                              user's preparation, re-read or restore request belongs in `setup` / `observe` / `afterEach`);
- *   - `ambiguous_writes`     — two state-changing requests: neither is causally THE arm's write;
+ *   - `ambiguous_writes`     — two state-changing requests, unless exactly one of them carried a host-minted sink handle
+ *                              (an upload that plants it, then the publish step): that one is THE arm's write;
  *   - `ambiguous_reads`      — no write and more than one read.
- * Otherwise the arm resolves to its one state-changing request, else its one request. Reads around that write
+ * Otherwise the arm resolves to that write or its one state-changing request, else its one request. Reads around that write
  * (preparation before it, a re-read after it) stay on the sealed ledger as unbound observations and fill no slot.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -21,7 +22,11 @@ import { type DecodableRequest, isReadOperationRequest } from './prove-request-t
 import { QUEUED_JOB_READS } from './prove-sdk-misuse-hints.ts'
 
 /** The wire facts the resolver reads from each recorded exchange of an arm. */
-export type CausalSlotExchange = DecodableRequest & Pick<RecordedProveExchange, 'actorPersona'>
+export type CausalSlotExchange = DecodableRequest &
+  Pick<RecordedProveExchange, 'actorPersona'> & {
+    /** Host-attested from `usedHandles`: the request carried a minted sink handle. Absent = unattested, never a tiebreak. */
+    readonly carriesSinkHandle?: boolean
+  }
 
 export type CausalSlotRefusal =
   | { readonly kind: 'no_exchange' }
@@ -47,6 +52,9 @@ export function resolveCausalSlot<E extends CausalSlotExchange>(
   if (jars.length > 1) return refused({ kind: 'mixed_jar_lineage', jars })
   const writeAt = recorded.flatMap((e, i) => (isReadOperationRequest(e) ? [] : [i]))
   if (writeAt.length > 1) {
+    const [carrier, ...others] = writeAt.filter(i => recorded[i]!.carriesSinkHandle === true)
+    if (carrier !== undefined && others.length === 0)
+      return { kind: 'resolved', exchange: recorded[carrier]! }
     return refused({ kind: 'ambiguous_writes', sent: recorded.length, writes: writeAt.length })
   }
   if (writeAt.length === 1) return { kind: 'resolved', exchange: recorded[writeAt[0]!]! }

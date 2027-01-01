@@ -42,19 +42,27 @@ type Twin = 'vulnerable' | 'clean'
 let twin: Twin = 'vulnerable'
 let origin = ''
 const comments = new Map<string, string>()
+/** Comments saved as a draft: not served until a `PUT` publishes them. */
+const drafts = new Set<string>()
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
 function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
   const url = new URL(req.url ?? '/', 'http://loopback')
   if (req.method === 'POST' && url.pathname === '/comments') {
     const id = randomUUID()
-    comments.set(id, String((JSON.parse(body) as { text?: unknown }).text ?? ''))
+    const sent = JSON.parse(body) as { text?: unknown; draft?: unknown }
+    comments.set(id, String(sent.text ?? ''))
+    if (sent.draft === true) drafts.add(id)
     res.writeHead(201, { 'content-type': 'application/json' })
     return void res.end(JSON.stringify({ id }))
   }
   const text = /^\/comments\/([^/]+)$/.exec(url.pathname)?.[1]
   const stored = text === undefined ? undefined : comments.get(text)
-  if (req.method === 'GET' && stored !== undefined) {
+  if (req.method === 'PUT' && text !== undefined && drafts.delete(text)) {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return void res.end(JSON.stringify({ id: text, published: true }))
+  }
+  if (req.method === 'GET' && stored !== undefined && !drafts.has(text!)) {
     res.writeHead(200, { 'content-type': 'text/html' })
     const shown = twin === 'clean' ? escapeHtml(stored) : stored
     return void res.end(`<html><body><p>${shown}</p></body></html>`)
@@ -256,6 +264,29 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     // The kernel itself rejects: the planted payload never executed, so no isolated-binding witness exists.
     assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
+  })
+
+  it('a probe that plants a draft, then publishes it, confirms on the vulnerable twin alone', async t => {
+    const script = `
+      const alice = kovo.user('alice'), bob = kovo.user('bob')
+      const n = kovo.mint('browserExecNonce')
+      const save = async json => (await (await alice.fetch('/comments', { method: 'POST', json })).json()).id
+      const open = async id => { await (await bob.newPage()).goto('/comments/' + id) }
+      const benign = await kovo.setup(() => save({ text: 'plain benign comment' }))
+      await kovo.control(() => open(benign))
+      let id
+      await kovo.probe(async () => {
+        id = await save({ text: '<script>${BINDING}("' + n + '")</script>', draft: true })
+        await alice.fetch('/comments/' + id, { method: 'PUT', json: { published: true } })
+      }, { after: () => open(id) })`
+    for (const [as, verdict] of [
+      ['vulnerable', [true, 'causal_proof_confirmed']],
+      ['clean', [false, 'binding_not_invoked']],
+    ] as const) {
+      twin = as
+      const out = await host(t).runProofScript({ oracle: 'xss_stored', script })
+      assert.deepEqual([out.confirmed, out.reasonCode], verdict, JSON.stringify(out))
+    }
   })
 
   it('rejects the writer rendering its own stored content (self-render, 0 FP)', async t => {

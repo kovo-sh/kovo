@@ -49,6 +49,13 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
+import { sendWarmUp } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
+import {
+  releaseRoundQuiesce,
+  roundQuiesceLeaseOf,
+} from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const APP = 'https://app.example'
 type Fn = (...a: unknown[]) => unknown
@@ -60,41 +67,12 @@ type Fn = (...a: unknown[]) => unknown
  */
 function roundOf(deleteIntent = false) {
   const counters: string[] = []
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-diff-attribution',
     targetOrigin: APP,
-    forkUniverse: { kind: 'unavailable', reason: 'test_no_fork_universe' },
-    allowedOrigins: new Set([APP]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    personaMap: new Map([
-      [
-        'owner',
-        {
-          id: 'owner',
-          tenant: 'tenant-a',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-      [
-        'outsider',
-        {
-          id: 'outsider',
-          tenant: 'tenant-b',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-    ]),
-    attestedCredentials: new Map(),
-    originQuiesce: { kind: 'unavailable', reason: 'test_no_round_broker' },
-    wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_round_broker' } },
-    dbSnapshots: { kind: 'unavailable', reason: 'test_no_lab_db' },
-    hostPersonaSessions: new Map(),
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
+    personas: [testProvePersona('owner', 'tenant-a'), testProvePersona('outsider', 'tenant-b')],
+    onCounter: name => void counters.push(name),
+  })
   const state = {
     round: 1,
     explore: false,
@@ -186,6 +164,7 @@ function diffOf(state: RoundState) {
     bind: slots => void bound.push(slots),
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -771,5 +750,28 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
     assert.ok(atHook >= 1)
+  })
+})
+
+describe('anti-forgery warm-up on an origin the round holds', () => {
+  test('it carries the lease of that hold', async () => {
+    const leases: (string | undefined)[] = []
+    const core = testProveHostCore({
+      targetOrigin: APP,
+      send: async (_persona, req) => {
+        leases.push(req.leaseToken)
+        throw new Error('the target is down')
+      },
+    })
+    const { state } = roundOf()
+    const clock = new ProveRoundClock(core.runtime)
+    const round = { session: state.session, clock, caller: state.caller }
+    const signal = new AbortController().signal
+    const lease = await roundQuiesceLeaseOf(core, round, APP, signal, CANONICAL_DIAL)
+    assert.equal(typeof lease, 'string')
+    const hop = { url: `${APP}/form`, dial: CANONICAL_DIAL, session: 'warm-up' }
+    await assert.rejects(sendWarmUp(core, state, { ...hop, headers: H({}) }), /the target is down/)
+    releaseRoundQuiesce(core, state.session)
+    assert.deepEqual(leases, [lease])
   })
 })

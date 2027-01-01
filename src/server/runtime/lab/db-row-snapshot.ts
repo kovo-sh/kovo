@@ -195,6 +195,46 @@ export type DbScopeRead =
     }
   | DbLocateFailure
 
+/** One lab database as of one {@link DbScopeRows}. */
+export interface DbScopeRowsOfPlant {
+  readonly plantIndex: number
+  /** Every row once, in any order and each time the same ones. Identical rows of a table without a primary key each on their own. */
+  readonly rows: () => AsyncIterable<DbRowObservation> | Iterable<DbRowObservation>
+  /** Whether a row of `table` is named by a declared key, and so is there once. */
+  readonly isKeyed: (table: string) => boolean
+  /** Whether a table is missing in `rows`. */
+  readonly hasUnread: boolean
+  readonly uniqueColumns: ReadonlyMap<string, readonly string[]>
+}
+
+/**
+ * The rows of a {@link DbScopeRead}, handed over one by one as often as somebody asks: for a reader that compares two states
+ * and keeps what changed. They can be read for as long as the fork they are of lives.
+ */
+export type DbScopeRows =
+  | { readonly kind: 'complete'; readonly plants: readonly DbScopeRowsOfPlant[] }
+  | DbLocateFailure
+
+/** `read` as its rows one by one. */
+export function scopeRowsOf(read: DbScopeRead): DbScopeRows {
+  if (read.kind !== 'complete') return read
+  const plants: DbScopeRowsOfPlant[] = []
+  for (const [plantIndex, { capture }] of read.byPlant) {
+    if (capture.kind !== 'complete') return capture
+    const keyless = read.keylessByPlant.get(plantIndex)
+    const unkeyed = new Set(capture.omittedTables.map(({ table }) => table))
+    plants.push({
+      ...{ plantIndex, rows: () => [...capture.rows, ...(keyless ?? [])] },
+      isKeyed: table => !unkeyed.has(table),
+      hasUnread: !capture.omittedTables.every(
+        ({ reason }) => reason === 'no_primary_key' && keyless !== undefined,
+      ),
+      uniqueColumns: read.uniqueColumnsByPlant.get(plantIndex) ?? new Map(),
+    })
+  }
+  return { kind: 'complete', plants }
+}
+
 /**
  * The run's lab DB row snapshot reader as the prove host consumes it (`ProveDbSnapshotPort`). `bound`: `capture` and
  * `locate` never throw (a failed read is a `refused` / `truncated` read, a refused location). `unavailable`: no lab DB.
@@ -215,6 +255,8 @@ export type DbSnapshotPort =
       ) => Promise<readonly CanaryLocation[]>
       /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeWithKeyless` each). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
+      /** What {@link captureScope} reads, for a reader that keeps only what it looks for. */
+      readonly streamScope: (signal: AbortSignal) => Promise<DbScopeRows>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
       /** Ends the port's read sessions in scope, settling once their clients are gone: before its DBs are reset or removed. */
