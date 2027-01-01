@@ -291,16 +291,16 @@ function servesFormFor<E extends AnonReadEntry>(
   sameTarget: AnonReadPorts<E>['sameTarget'],
 ): boolean {
   const page = URL.parse(e.step.pathAndQuery ?? '', e.origin ?? e.step.origin)
-  return htmlTokens(e.step.body ?? '').some(t =>
-    ['action', 'formaction'].some(name => {
-      const raw = htmlAttributeOf(t, name)
+  return htmlTokens(responsePlane(e.step)).some(t => {
+    const isFormFor = (raw: string | undefined): boolean => {
       const to =
         raw === undefined ? null : URL.parse(decodeHtmlWireCharRefs(raw), page ?? undefined)
       if (!to) return false
       const posted = { ...e, origin: to.origin, step: { ...e.step, pathAndQuery: to.pathname } }
       return sameTarget(posted, probe)
-    }),
-  )
+    }
+    return isFormFor(htmlAttributeOf(t, 'action')) || isFormFor(htmlAttributeOf(t, 'formaction'))
+  })
 }
 
 /**
@@ -332,7 +332,7 @@ export function prgPublicRead<E extends AnonReadEntry>(
       return true
     const plane = responsePlane(e.step)
     const unescaped = decodeHtmlWireCharRefs(plane).toLowerCase()
-    const shown = `${decodedPlaneSpellings(plane, e.step.body ?? '')}\n${unescaped}`
+    const shown = `${decodedPlaneSpellings(plane, plane)}\n${unescaped}`
     return [canary.toLowerCase(), pair.control.address, pair.probe.address].some(v =>
       containsToken(shown, v),
     )
