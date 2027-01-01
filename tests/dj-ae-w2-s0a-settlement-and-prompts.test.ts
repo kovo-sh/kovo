@@ -43,6 +43,8 @@ const ORIGIN = 'http://app-a.test'
 const ITEMS = '/api/items'
 const ORACLE = 'cross_tenant_read'
 const REPORT = 'GET /api/reports/:id'
+const TENANT_A = { authenticated: true, tenant: 'tenant-a' }
+const TENANT_B = { authenticated: true, tenant: 'tenant-b' }
 
 interface Hop {
   readonly status?: number
@@ -54,9 +56,14 @@ function surface() {
   const adapter = new RunSurfaceAdapter({
     ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
     personas: [
-      ...['admin', 'member', 'viewer'].map(role => ({ id: role, authenticated: true, role })),
-      { id: 'member2', authenticated: true, role: 'member' },
-      { id: 'opaque', authenticated: true, role: 'clinical_reviewer' },
+      ...['admin', 'member', 'viewer'].map(role => ({ ...TENANT_A, id: role, role })),
+      { ...TENANT_A, id: 'member2', role: 'member' },
+      { ...TENANT_A, id: 'opaque', role: 'clinical_reviewer' },
+      { ...TENANT_A, id: 'principal_a', role: 'member' },
+      { ...TENANT_B, id: 'principal_b', role: 'member' },
+      { ...TENANT_B, id: 'admin_b', role: 'admin' },
+      { id: 'unplaced_admin', authenticated: true, tenant: 'unresolved', role: 'admin' },
+      { id: 'unplaced_member', authenticated: true, tenant: 'unresolved', role: 'member' },
       { id: 'anonymous', authenticated: false },
     ],
   })
@@ -154,6 +161,29 @@ describe('a seal covers whoever ranks above the sealing persona', () => {
     assert.deepEqual(beside.access().owing, ['member2', 'opaque'])
   })
 
+  it("reverse direction: principal_a's seal on principal_b's object leaves principal_b, its peer in another tenant, owed", () => {
+    const s = surface()
+    s.sendShowing(ITEMS, 'principal_a', 'principal_b')
+    s.send(ITEMS, 'principal_b')
+    s.settle('principal_a')
+    const open = ['principal_b:unjudged']
+    assert.deepEqual(s.access(), { open, owing: ['principal_b'], isOwed: true })
+    s.settle('principal_b')
+    assert.deepEqual(s.access(), { open: [], owing: [], isOwed: false })
+  })
+
+  it('a seal covers a higher rank of its own attested tenant alone', () => {
+    const s = surface()
+    for (const persona of ['principal_a', 'admin', 'admin_b', 'unplaced_admin'])
+      s.send(ITEMS, persona)
+    s.settle('principal_a')
+    assert.deepEqual(s.access().owing, ['admin_b', 'unplaced_admin'])
+    const unplaced = surface()
+    for (const persona of ['unplaced_member', 'unplaced_admin']) unplaced.send(ITEMS, persona)
+    unplaced.settle('unplaced_member')
+    assert.deepEqual(unplaced.access().owing, ['unplaced_admin'])
+  })
+
   it('a signed-out 2xx stays owed', () => {
     const s = surface()
     for (const persona of ['admin', 'member', 'anonymous']) s.send(ITEMS, persona)
@@ -216,8 +246,8 @@ describe('a seal covers whoever ranks above the sealing persona', () => {
             universe: { kind: 'canonical' },
           })
         const personas = [
-          { id: 'olga', authenticated: true, role: 'owner' },
-          { id: 'mia', authenticated: true, role: 'member' },
+          { ...TENANT_A, id: 'olga', role: 'owner' },
+          { ...TENANT_A, id: 'mia', role: 'member' },
         ]
         const adapter = new RunSurfaceAdapter({
           ...{ target: origin, ledger, personas, counter: () => {}, onAnomaly: () => {} },
@@ -243,7 +273,12 @@ describe('a seal covers whoever ranks above the sealing persona', () => {
   })
 
   it('accessOpenFactsOf names a refusal first and leaves a judged persona out', () => {
-    const acted = (persona: string) => ({ persona, rank: 1, servedForeignCanary: false })
+    const acted = (persona: string) => ({
+      persona,
+      rank: 1,
+      tenant: 'tenant-a',
+      servedForeignCanary: false,
+    })
     assert.deepEqual(
       accessOpenFactsOf({
         actedPersonas: ['a', 'b', 'c'].map(acted),

@@ -39,6 +39,7 @@ import {
   accessSubjectOf,
   answeredFamiliesOf,
   type PersonaAccessStanding,
+  type PersonaGrade,
   sealCoveredPersonasOf,
   sealsAccess,
 } from './access-settlement.ts'
@@ -216,13 +217,16 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
 
 /** What orders one persona's access beside another's on an operation. */
 interface AccessOrder {
-  /** A persona's host-declared rank; `null` (none declared) orders it against nobody. */
-  readonly rankOf: (persona: string) => number | null
+  /** A persona's host-declared rank and attested tenant. */
+  readonly gradeOf: (persona: string) => PersonaGrade
   /** {@link accessRefusalsOf} of the operation. */
   readonly refusedPersonas: ReadonlySet<string>
 }
 
-const UNORDERED: AccessOrder = { rankOf: () => null, refusedPersonas: new Set() }
+const UNORDERED: AccessOrder = {
+  gradeOf: () => ({ rank: null, tenant: null }),
+  refusedPersonas: new Set(),
+}
 
 /** What this run drew and judged on one variant of an operation. */
 interface JudgedVariant extends OperationVariant {
@@ -342,7 +346,7 @@ function accessStandingsOf(
   { key, proofs }: OperationVariant,
   acted: readonly SurfaceAnswer[],
   isJudged: (subject: AccessSubject) => boolean,
-  { rankOf, refusedPersonas }: AccessOrder,
+  { gradeOf, refusedPersonas }: AccessOrder,
 ): { readonly accessOpen: readonly AccessOpenFact[]; readonly covered: ReadonlySet<string> } {
   const sealing = proofs.filter(p => p.verdict.kind === 'policy_sealed' && sealsAccess(p))
   const isSealed = accessJudgeOf(
@@ -361,7 +365,7 @@ function accessStandingsOf(
     if (isSealed(subject)) settledByPersona.set(persona, 'policy_sealed')
     else if (isJudged(subject)) settledByPersona.set(persona, 'judged')
     const servedForeignCanary = others.some(owner => canonicalPersonaId(owner) !== persona)
-    return { persona, rank: rankOf(drawn[0]!.persona), servedForeignCanary }
+    return { persona, ...gradeOf(drawn[0]!.persona), servedForeignCanary }
   })
   const reading = { actedPersonas, settledByPersona, refusedPersonas }
   const anonymousJudged = anonymous.every(a => isJudged(accessSubjectOf(a)))
@@ -569,7 +573,7 @@ function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boole
 
 /**
  * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
- * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run. `rankOf`: {@link AccessOrder.rankOf}; without
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run. `gradeOf`: {@link AccessOrder.gradeOf}; without
  * one no seal covers anybody but the persona it was witnessed as.
  */
 export function openOperationsOf(
@@ -577,7 +581,7 @@ export function openOperationsOf(
   mounts: readonly ObservedMountFact[],
   params: ParamFrontier,
   roster: readonly string[],
-  rankOf: AccessOrder['rankOf'] = UNORDERED.rankOf,
+  gradeOf: AccessOrder['gradeOf'] = UNORDERED.gradeOf,
 ): readonly OpenOperationRow[] {
   const refusedOn = accessRefusalsOf(operations)
   const spellingsOf = mountedSpellingsOf(operations, mounts)
@@ -608,7 +612,7 @@ export function openOperationsOf(
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
       const variants = judgedVariantsOf(record, spelledBy, onOrigin, {
-        rankOf,
+        gradeOf,
         refusedPersonas: refusedOn({ origin, operation: at }),
       })
       for (const variant of variants) {

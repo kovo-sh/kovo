@@ -64,6 +64,8 @@ export interface UnsentOperationRow {
 export interface SiblingPersona extends Partial<TypedPersonaPrivilege> {
   readonly id: string
   readonly authenticated: boolean
+  /** Host-attested tenant of its principal; `null` or absent: none attested, so it shares one with nobody. */
+  readonly tenant?: string | null
 }
 
 /** A path `GET` reached and no state-changing method did. */

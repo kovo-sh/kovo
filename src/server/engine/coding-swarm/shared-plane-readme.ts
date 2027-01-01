@@ -270,7 +270,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; accessOpen: once one access verdict settled there, whose access none judged (unjudged), who also ' +
       'drew 401 / 403 there (refusal_recorded) and a signed-out 2xx nobody judged (anonymous_untested); a seal as a ' +
-      'lower-ranked persona leaves a higher-ranked one here with no proof owed, so authz may be settled beside it; ' +
+      'lower-ranked persona leaves a higher-ranked one of its own tenant here with no proof owed, so authz may be ' +
+      'settled beside it; ' +
       'crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +

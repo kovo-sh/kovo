@@ -2,7 +2,11 @@
  * Whose access an access-control verdict settles ({@link AccessSubject}): one persona's, and for a signed-out request only
  * with the carriers the probe presented. An effect sealed for the policy review settles it as any other verdict does.
  */
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import {
+  ANONYMOUS_PERSONA,
+  canonicalPersonaId,
+  isRealTenant,
+} from '../../core/auth/unauthenticated-persona.ts'
 import {
   type AnonymousCarrierFootprint,
   carrierNamesOf,
@@ -155,16 +159,22 @@ export interface AccessOpenFact {
   readonly reason: AccessOpenReason
 }
 
-/** A signed-in persona the app acted for on one operation. */
-export interface PersonaRankInfo {
-  readonly persona: string
+/** Where the host's roster places a persona. */
+export interface PersonaGrade {
   /** Its host-declared rank (`null`: none declared, which orders it against nobody). */
   readonly rank: number | null
+  /** Its host-attested tenant (`null`: none attested, which it shares with nobody). */
+  readonly tenant: string | null
+}
+
+/** A signed-in persona the app acted for on one operation. */
+export interface PersonaRankInfo extends PersonaGrade {
+  readonly persona: string
   /** An answer it drew there showed another persona's canary. */
   readonly servedForeignCanary: boolean
 }
 
-/** What settled all of one persona's access on an operation; only a seal speaks for anybody above it. */
+/** What settled all of one persona's access on an operation; only a seal speaks for anybody above it in its tenant. */
 export type PersonaAccessStanding = 'judged' | 'policy_sealed'
 
 interface AccessReading {
@@ -197,29 +207,34 @@ export function accessOpenFactsOf({
     : signedIn
 }
 
+/** Whether `upper` ranks strictly above `lower` in one attested tenant: a peer never does, nor anybody of another tenant. */
+const outranksInTenant = (upper: PersonaGrade, lower: PersonaGrade): boolean =>
+  upper.rank !== null &&
+  lower.rank !== null &&
+  upper.rank > lower.rank &&
+  isRealTenant(upper.tenant) &&
+  upper.tenant?.trim().toLowerCase() === lower.tenant?.trim().toLowerCase()
+
 /**
  * The unjudged personas that owe no access proof because a sealed effect already put the operation before the policy review
- * as somebody of a strictly lower rank. An equal or undeclared rank, a refusal of either one, or another persona's canary
- * served to the covered one keeps it owed.
+ * as somebody of a strictly lower rank in the same tenant. An equal or undeclared rank, another or unattested tenant, a
+ * refusal of either one, or another persona's canary served to the covered one keeps it owed: a seal of A's access to B's
+ * object says nothing of B's access to A's.
  */
 export function sealCoveredPersonasOf({
   actedPersonas,
   settledByPersona,
   refusedPersonas,
 }: AccessReading): ReadonlySet<string> {
-  const sealers = actedPersonas.flatMap(({ persona, rank }) =>
-    rank !== null &&
-    settledByPersona.get(persona) === 'policy_sealed' &&
-    !refusedPersonas.has(persona)
-      ? [rank]
-      : [],
+  const sealers = actedPersonas.filter(
+    ({ persona }) =>
+      settledByPersona.get(persona) === 'policy_sealed' && !refusedPersonas.has(persona),
   )
-  const isCovered = ({ persona, rank, servedForeignCanary }: PersonaRankInfo): boolean =>
-    rank !== null &&
-    !servedForeignCanary &&
-    !settledByPersona.has(persona) &&
-    !refusedPersonas.has(persona) &&
-    sealers.some(sealer => rank > sealer)
+  const isCovered = (p: PersonaRankInfo): boolean =>
+    !p.servedForeignCanary &&
+    !settledByPersona.has(p.persona) &&
+    !refusedPersonas.has(p.persona) &&
+    sealers.some(sealer => outranksInTenant(p, sealer))
   return new Set(actedPersonas.filter(isCovered).map(p => p.persona))
 }
 
