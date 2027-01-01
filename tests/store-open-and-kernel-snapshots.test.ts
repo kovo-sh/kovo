@@ -50,6 +50,7 @@ import {
   type MigrationStep,
 } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import { killedAtWrite } from './helpers/killed-at-write.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
@@ -670,6 +671,124 @@ test('going back puts the copy in place, keeps the newer database beside it, and
   })
   assert.deepEqual(goBack(image), { kind: 'nothing_to_put_back' })
   assert.deepEqual(beside(image), [STORE_DB_FILE, back.kept])
+})
+
+/** Each form of a data folder that had two changes of the form, with the name that its one workspace has in it. */
+function changedTwice(t: TestContext) {
+  const dir = scratch(t)
+  openPrimedStore(dir).close()
+  const path = join(dir, STORE_DB_FILE)
+  const onDatabase = <T>(action: (client: DatabaseSync) => T): T => {
+    const client = openSqliteDatabase(path)
+    try {
+      return action(client)
+    } finally {
+      client.close()
+    }
+  }
+  const change = (version: number) =>
+    onDatabase(client => changeStoreForm(client, path, [{ version, name: 'x', up() {} }]))
+  const name = (what: string) =>
+    onDatabase(client => client.exec(`UPDATE workspaces SET name = '${what}'`))
+  const now = () => [
+    onDatabase(client => client.prepare('PRAGMA user_version').get()?.user_version),
+    onDatabase(client => client.prepare('SELECT name FROM workspaces').get()?.name),
+  ]
+  onDatabase(client => client.exec(`PRAGMA user_version = ${FIRST}`))
+  name('first')
+  const backup = join(scratch(t), 'backup.sqlite')
+  cpSync(path, backup)
+  change(SECOND)
+  name('second')
+  change(THIRD)
+  return { dir, path, backup, change, name, now }
+}
+const [FIRST, SECOND, THIRD] = [
+  STORE_SCHEMA_VERSION - 2,
+  STORE_SCHEMA_VERSION - 1,
+  STORE_SCHEMA_VERSION,
+]
+const damage = (file: string, from: number) => {
+  const { size, atime, mtime } = statSync(file)
+  const fd = openSync(file, 'r+')
+  writeSync(fd, Buffer.alloc(size - from, 0xff), 0, size - from, from)
+  closeSync(fd)
+  // A fault of the disk leaves the time as it is.
+  utimesSync(file, atime, mtime)
+}
+
+test('a start or a way back that is killed at any of its writes: the next one goes on, and the copy from right before the last change is the one that comes back', t => {
+  const { dir, path, backup, change, name, now } = changedTwice(t)
+  // The user gave up what was done since, and works on with a backup of the first form. The copy of the second one is out of date.
+  for (const end of ['', '-wal', '-shm']) rmSync(`${path}${end}`, { force: true })
+  cpSync(backup, path)
+  name('newest')
+  const before = scratch(t)
+  cpSync(dir, before, { recursive: true, preserveTimestamps: true })
+  const again = (from: string) => {
+    rmSync(dir, { recursive: true })
+    cpSync(from, dir, { recursive: true, preserveTimestamps: true })
+  }
+
+  let kills = 0
+  for (; killedAtWrite(kills + 1, () => change(THIRD)); kills += 1) {
+    assert.deepEqual(now(), [FIRST, 'newest'], `write ${kills + 1}`)
+    change(THIRD)
+    const look = lookAtStore(dir)
+    assert.ok(look.kind === 'database')
+    assert.deepEqual([look.copy?.form, look.older], [FIRST, null], `write ${kills + 1}`)
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [FIRST, 'newest'], `write ${kills + 1}`)
+    again(before)
+  }
+  assert.ok(
+    kills > 7,
+    `${kills} writes: the copy, its mark, its name, the one that goes, and the change`,
+  )
+
+  const changed = scratch(t)
+  cpSync(dir, changed, { recursive: true, preserveTimestamps: true })
+  let steps = 0
+  for (; killedAtWrite(steps + 1, () => void goBack(dir)); steps += 1) {
+    assert.deepEqual(now(), [THIRD, 'newest'], `write ${steps + 1} of the way back`)
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [FIRST, 'newest'])
+    assert.equal(beside(dir).length, 2, 'the newer database is kept once')
+    again(changed)
+  }
+  assert.ok(steps > 1)
+})
+
+test("a damaged older copy is in nobody's way, and a damaged last one is said to be that and is never put back", t => {
+  const { dir, path, change, now } = changedTwice(t)
+  const copy = (form: number) => `${path}.form-${form}`
+  const since = () => {
+    const look = lookAtStore(dir)
+    assert.ok(look.kind === 'database')
+    return [look.copy, look.older].map(one => one && [one.form, one.since])
+  }
+  const whole = scratch(t)
+  cpSync(dir, whole, { recursive: true, preserveTimestamps: true })
+  // All but the first page, and all of it.
+  for (const from of [4096, 0]) {
+    damage(copy(FIRST), from)
+    assert.deepEqual(since()[0], [SECOND, 'nothing'])
+    if (from === 0) assert.deepEqual(since()[1], [FIRST, 'unknown'])
+    assert.equal(goBack(dir).kind, 'back')
+    assert.deepEqual(now(), [SECOND, 'second'])
+    change(THIRD)
+    assert.deepEqual(since(), [[SECOND, 'nothing'], null], 'the next change removes it')
+
+    cpSync(whole, dir, { recursive: true, preserveTimestamps: true })
+    damage(copy(SECOND), from)
+    assert.deepEqual(since(), [
+      [SECOND, 'unknown'],
+      [FIRST, 'nothing'],
+    ])
+    assert.throws(() => goBack(dir), /The copy from before the update is damaged/)
+    assert.deepEqual(now(), [THIRD, 'second'])
+    cpSync(whole, dir, { recursive: true, preserveTimestamps: true })
+  }
 })
 
 test('snapshots take the next attempt index of their own run and store each cited body once', t => {
