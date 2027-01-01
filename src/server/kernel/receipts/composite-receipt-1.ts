@@ -351,7 +351,9 @@ export function buildCanonicalAliasResolver(
       const nxt = raw.get(cur)!
       if (nxt === cur) break
       if (seen.has(nxt)) {
-        cur = [...seen].sort()[0]!
+        // Only loop members name the loop: an alias that merely leads in must not pick its own key.
+        const walked = [...seen]
+        cur = walked.slice(walked.indexOf(nxt)).sort()[0]!
         break
       }
       seen.add(nxt)
