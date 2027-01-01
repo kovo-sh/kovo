@@ -394,18 +394,39 @@ interface SetupWrite {
 
 /**
  * One fact a setup's response states. `text` may name something minted for the run; a `quantity` (a number, or text that
- * reads as one) may only name a renamed object; a `literal` (a flag, a body no JSON codec reads) names nothing.
+ * reads as one) may only name a renamed object; a `literal` (a flag, a body no JSON codec reads) names nothing. A `clock`
+ * is a number that states when this very response was made ({@link readsOwnClock}): no state of the object.
  */
 interface AnsweredFact {
   readonly at: string
   readonly value: string
-  readonly reads: 'text' | 'quantity' | 'literal'
+  readonly reads: 'text' | 'quantity' | 'clock' | 'literal'
 }
 /** A setup's whole sealed response (`facts: null`: not whole, so it never equals another run's). */
 interface SetupAnswer {
   readonly status: number | null
   readonly facts: readonly AnsweredFact[] | null
 }
+
+/** How long before its response's `Date` a create may have stamped its object. */
+const STAMP_LEAD_MS = 2_000
+
+/** The instant of the response's one `Date` line (RFC 9110 IMF-fixdate, exact round trip; `null`: absent or not one). */
+function answeredAt(p: FactEvidenceProjection, { ref }: CustodyArm): number | null {
+  const lines = p.view.wireHeaders(ref, 'response', 'date')
+  if ('kind' in lines || lines.length !== 1) return null
+  const text = p.view.read(lines[0]!)
+  const at = Date.parse(text)
+  return Number.isFinite(at) && new Date(at).toUTCString() === text ? at : null
+}
+
+/**
+ * The number is the epoch time, in seconds or milliseconds, at which its own response was made: never after the second
+ * its `Date` names, and at most {@link STAMP_LEAD_MS} before it. Digits alone prove no time (a capacity and a counter
+ * differ per run too), and a deadline lies later, so both stay quantities.
+ */
+const readsOwnClock = (value: number, date: number | null): boolean =>
+  date !== null && [value, value * 1000].some(ms => ms >= date - STAMP_LEAD_MS && ms < date + 1000)
 
 function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
   const { ref } = arm
@@ -424,11 +445,13 @@ function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
   }
   const leaves = collectJsonLeavesBounded(document.root)
   if (leaves.kind !== 'ok') return unread
+  const date = answeredAt(p, arm)
   const facts = leaves.value.map(({ path, value }): AnsweredFact => {
     const at = JSON.stringify([typeof value, path])
     if (typeof value === 'boolean') return { at, value: String(value), reads: 'literal' }
     const quantity = typeof value === 'number' || readsAsNumber(value)
-    return { at, value: String(value), reads: quantity ? 'quantity' : 'text' }
+    const number = readsOwnClock(Number(value), date) ? 'clock' : 'quantity'
+    return { at, value: String(value), reads: quantity ? number : 'text' }
   })
   // The walk visits no `null` and no empty container, yet both state something (`limit: null` is no limit at all).
   const shape = JSON.stringify(document.root, (_, v: unknown) =>
@@ -680,7 +703,8 @@ function freshSlot(
  * own identity (no other run was served either value there). A default the app served to two runs and changed for the
  * third (the burst object's larger capacity) is state, and so is any quantity that is not a renamed object. A text is
  * read word by word, so an identity never hides the state beside it (`/shifts/7?seats=2`). A word that names no renamed
- * object is state however many runs differ there: `solo` / `duo` / `crew` reads like three join codes.
+ * object is state however many runs differ there: `solo` / `duo` / `crew` reads like three join codes. Two numbers that
+ * each state their own response's time are alike, also when two runs share a second.
  */
 function answeredAlike(
   b: SetupAnswer,
@@ -706,6 +730,7 @@ function answeredAlike(
       if (x.at !== y.at) return false
       if (x.value === y.value) return true
       if (x.reads === 'literal' || y.reads === 'literal') return false
+      if (x.reads === 'clock' && y.reads === 'clock') return true
       const whole = readings(x.at, v => v)
       if (!once(whole, x.value) || !once(whole, y.value)) return false
       if (to.get(x.value) === y.value) return true
