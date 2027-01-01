@@ -559,12 +559,11 @@ function revocationReachesSecondary(i: TemporalRevocationInput, pRt: string, sRt
   if (!typedOutcomeIsForbidden(foldStatus(prim.status))) return true // `isDenied` upstream: a 401
   if (revMethod === 'DELETE' || revMethod === 'POST') return true
   if (i.primarySurface === i.secondarySurface || !pRt) return false
-  if (sameRecordOperation(prim, sec)) return true
-  // The served request, readdressed to the denied path, is the denied read: only the deeper path differs.
+  // `recRt` folds letter case, which a case-insensitive router ignores and the operation key keeps (R3-05 review).
+  if (sRt !== pRt && !(isReadVerb(prim.method) && sRt.startsWith(`${pRt}/`))) return false
+  // The served request, readdressed to the denied path, is the denied operation: only the path spelling or depth differs.
   const readdressed = { ...sec, route: prim.route, pathAndQuery: prim.pathAndQuery }
-  return (
-    isReadVerb(prim.method) && sRt.startsWith(`${pRt}/`) && sameRecordOperation(prim, readdressed)
-  )
+  return sameRecordOperation(prim, readdressed)
 }
 export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamDec {
   if (!input) return deny(F_TEMP, 'missing_input')

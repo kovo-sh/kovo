@@ -136,6 +136,10 @@ test('@kernel temporal_revocation (positives): a partial update confirms when th
       chain(NARROWED, { secondarySurface: 'sse', secondary: { route: '/admin/audit' } }),
     ],
     [
+      'the denied read on another surface, its path in another letter case',
+      chain(NARROWED, { secondarySurface: 'sse', secondary: { route: '/Admin/Audit/' } }),
+    ],
+    [
       'a read below the denied path on another surface',
       chain(NARROWED, {
         secondarySurface: 'async_job',
