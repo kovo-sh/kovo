@@ -33,6 +33,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { runtimeConfigEnv } from '../core/config/index.ts'
 import { kovoServeStateDir, resolveKovoPaths } from '../core/config/kovo-paths.ts'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
 import { acquireProcessLock, releaseProcessLock } from './store-facade-open.ts'
@@ -299,23 +300,20 @@ function readForm(path: string): number {
   }
 }
 
-/** Where users' work leaves its time. A scan and an app stay; a plain action is forgotten after some days (`pruneOperations`). */
-const WORK_TABLES = ['operations', 'projects', 'runs'] as const
-
-/** Was work saved after `at`? No start of a server writes into these tables. An old form may not have all of them. */
+/**
+ * Was work saved after `at`? An app and a scan stay; a plain action is forgotten after some days (`pruneOperations`). No start of a server
+ * writes into these tables. A database with a copy beside it has them: a Kovo that saves copies brought it to its form.
+ */
 const hasWorkSince = (client: DatabaseSync, at: number): boolean =>
-  WORK_TABLES.some(table => {
-    const columns = client.prepare(`PRAGMA table_info(${table})`).all()
-    if (!columns.some(({ name }) => name === 'created_at')) return false
-    return client.prepare(`SELECT 1 FROM ${table} WHERE created_at > ?`).get(at) !== undefined
-  })
+  client
+    .prepare(
+      `SELECT 1 FROM (SELECT created_at FROM operations UNION ALL SELECT created_at FROM projects
+        UNION ALL SELECT created_at FROM runs) WHERE created_at > ?`,
+    )
+    .get(at) !== undefined
 
 /** The copies of an older form than the database has, the newest first. */
-function olderCopies(
-  client: DatabaseSync,
-  path: string,
-  serveState: string,
-): readonly StoreCopy[] {
+function olderCopies(client: DatabaseSync, path: string, serveState: string): readonly StoreCopy[] {
   const form = pragma(client, 'user_version')
   const listened = statSync(serveState, { throwIfNoEntry: false })?.mtimeMs ?? 0
   return copyNames(path)
@@ -330,7 +328,7 @@ function olderCopies(
 }
 
 const serveStateOf = (directory: string): string =>
-  kovoServeStateDir(resolveKovoPaths(process.env).stateDir, directory)
+  kovoServeStateDir(resolveKovoPaths(runtimeConfigEnv()).stateDir, directory)
 
 /** Is the copy whole? */
 function isWhole(copy: string): boolean {

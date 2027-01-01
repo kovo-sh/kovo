@@ -1191,7 +1191,11 @@ const WORKED = {
 function saysWhatIs(pc, { data: { message } }, formBefore, about) {
   assert.doesNotMatch(message, /there is no copy/i, about)
   const isChanged = pc.form() !== formBefore
-  assert.equal(/The update changed Kovo's database/.test(message), isChanged, `${about}: ${message}`)
+  assert.equal(
+    /The update changed Kovo's database/.test(message),
+    isChanged,
+    `${about}: ${message}`,
+  )
 }
 
 test('after an update that nobody saw work, and that was used for weeks, a failed one is taken back with all work kept', async t => {
@@ -1306,7 +1310,10 @@ test('a version that nobody saw work fails weeks after its update: going on with
       pc.docker.stopFails = false
       assert.deepEqual(commands(failed), [`kovo upgrade --dir ${pc.second.home} --json`])
       const { message } = failed.data
-      assert.match(message, isSeen ? /This version has worked since/ : /This version may have worked/)
+      assert.match(
+        message,
+        isSeen ? /This version has worked since/ : /This version may have worked/,
+      )
       assert.match(message, /going on with it loses nothing.* --back.* since then is lost/)
       assert.equal(pc.name(), 'work of 0.0.6')
     }
