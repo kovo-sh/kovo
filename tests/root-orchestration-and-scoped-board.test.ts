@@ -65,7 +65,7 @@ const call = (name: string, args: unknown): SwarmLlmToolCall => ({
 })
 
 function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {
@@ -276,7 +276,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
   })
 
   it('delivers only confirmations, own messages and overlapping-area lifecycle (O(N), not full fan-out)', () => {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const spawn = (id: string, area: string) => {
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
     }
@@ -335,7 +335,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
   const ORIGIN = 'http://127.0.0.1:4013'
 
   it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
     const sink = refusedWriteLeadSink(board, frontier, 'root', n => void counters.push(n))
@@ -376,7 +376,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     assert.equal(leaseAreasOverlap(WHOLE_TARGET_LEASE_AREA, 'src/api'), true)
     assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
     assert.equal(leaseAreasOverlap('src/api', 'web'), false)
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     const lead = board.postLead(
       'host',
@@ -399,7 +399,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
   it('each open lead is handed over once (no host re-surfacing)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
     const controller = new AbortController()
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const counters: string[] = []
     const pool = new SwarmWorkerPool({
       // No worker is launched: the pool only reads the board.

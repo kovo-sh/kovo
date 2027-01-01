@@ -116,7 +116,7 @@ import {
 } from './root-worker-slots.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import type { RootWorkerSpec } from './root-worker-spec.ts'
-import { AuditorSnapshots, type ActiveForks } from './worker-context-fork.ts'
+import { ContextSnapshots, type ActiveForks } from './worker-context-fork.ts'
 import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
 import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
@@ -209,8 +209,8 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private readonly auditorIds = new Set<string>()
-  /** The latest context each auditor published, for the provers that fork it. */
-  readonly auditorSnapshots = new AuditorSnapshots()
+  /** The latest context each sub-worker published, for the provers that fork it. */
+  readonly contextSnapshots = new ContextSnapshots()
   private finished: TerminalDisposition | null = null
   /** Tool results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unreadToolResults = 0
@@ -231,7 +231,7 @@ export class RootOrchestrator {
 
   /** The run is over. */
   dispose(): void {
-    this.auditorSnapshots.dispose()
+    this.contextSnapshots.dispose()
   }
 
   private nextWorkerId(): string {
@@ -275,7 +275,7 @@ export class RootOrchestrator {
       peekEvents: () => {
         const batch = events.peekEvents()
         if (batch === null) return null
-        const workers = this.auditorSnapshots.withActiveForks(batch.workers, this.isRunning)
+        const workers = this.contextSnapshots.withActiveForks(batch.workers, this.isRunning)
         const frontier = rootFrontierOf(host.surfaceTally())
         return { ...batch, workers, frontier, routeCoverageFile: this.coverage?.file ?? null }
       },
@@ -455,7 +455,7 @@ export class RootOrchestrator {
     const source = workerSourceOf(host.liveSourceDirs())
     const focus = parseSpawnFocus(args, board, this.o.leadPacket, source)
     if (typeof focus === 'string') return refusal(focus)
-    const unforkable = this.auditorSnapshots.refusalOf(focus.forkFrom, this.auditorIds)
+    const unforkable = this.contextSnapshots.refusalOf(focus.forkFrom)
     if (unforkable !== null) return refusal(unforkable)
     const slots = this.liveSlots()
     const refused = this.refuseFull(focus.duty, slots)
@@ -467,17 +467,17 @@ export class RootOrchestrator {
       this.spawned -= 1
       return refusal(lease)
     }
-    const lead: SettleableLead = focus.lead ?? UNANCHORED_LEAD
-    const parent = focus.forkFrom ?? focus.lead?.workerId ?? null
+    const poster = focus.lead?.workerId ?? ''
+    const parent = focus.forkFrom ?? (this.auditorIds.has(poster) ? poster : null)
     const request = { workerId, area, brief: forkedProverBrief(focus, lease, brief) }
-    const opened = this.auditorSnapshots.open(focus.duty, parent, request)
+    const opened = this.contextSnapshots.open(focus.duty, parent, request)
     this.launch({
       workerId,
       duty: focus.duty,
       area,
-      // A fork reads this one only after a rollover, which leaves its auditor's reading behind.
+      // An auditor's fork reads this one only after a rollover, which leaves that auditor's reading behind.
       brief: focusedWorkerBrief(focus, lease, brief),
-      lead,
+      lead: focus.lead ?? UNANCHORED_LEAD,
       start: {
         toolCallId,
         lead: focus.lead && { seq: focus.lead.seq, postedBy: focus.lead.workerId },

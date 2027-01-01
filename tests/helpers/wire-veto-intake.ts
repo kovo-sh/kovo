@@ -106,7 +106,7 @@ export async function postedLeads(t: TestContext, routes: readonly string[]) {
   const postSourceLead = bindSwarmLeadPersistence(store, store.run(runId), [])
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
-    board: new SwarmBoard(() => assert.fail('nothing is cut')),
+    board: new SwarmBoard(),
     workerId: 'w1',
     area: 'src',
     role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },

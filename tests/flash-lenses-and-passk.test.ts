@@ -37,7 +37,7 @@ const call = (name: string, args: unknown): SwarmLlmToolCall => ({
 })
 
 function harness() {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {

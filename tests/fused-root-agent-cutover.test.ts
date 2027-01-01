@@ -430,7 +430,7 @@ function orchestrator(f: {
       deadlineMs: NOW + (f.secondsLeft ?? 500) * 1000,
       concurrencyTopology: { explicitOverride: 1 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: ROOT,
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

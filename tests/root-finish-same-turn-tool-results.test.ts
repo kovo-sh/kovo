@@ -71,7 +71,7 @@ function harness(spendUsd = 0.1) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 1, deadlineMs: NOW + 108_000, concurrencyTopology: {} },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

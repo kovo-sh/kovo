@@ -30,7 +30,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
-const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const newBoard = () => new SwarmBoard()
 const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirmationInput => ({
   kind: 'agentic',
   workerId,

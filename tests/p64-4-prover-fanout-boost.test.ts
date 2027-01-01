@@ -86,7 +86,7 @@ function sharedPoolRoot(slots: number) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 15, deadlineMs: NOW + 1_500_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 }),

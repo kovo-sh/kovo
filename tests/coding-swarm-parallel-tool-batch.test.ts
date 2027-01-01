@@ -230,7 +230,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt: workerRuntime(delays, finished),
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',

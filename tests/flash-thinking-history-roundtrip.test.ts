@@ -186,7 +186,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: workerRuntime(),
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -309,7 +309,7 @@ describe('WorkerSession overflow accounting', () => {
     return new WorkerSession({
       o: {
         rt,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',

@@ -81,7 +81,7 @@ function harness(t: TestContext) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -249,7 +249,7 @@ async function runCommands(h: ReturnType<typeof harness>, commands: readonly str
   }
   await runMinimalCodingWorker({
     role: { kind: 'subworker', duty: 'prover', brief: '' },
-    ...{ rt, llm: endsByTask(llm), board: new SwarmBoard(() => {}), ledger: h.run },
+    ...{ rt, llm: endsByTask(llm), board: new SwarmBoard(), ledger: h.run },
     ...{ workerId: 'w1', area: 'src', target: ORIGIN, sessionId: 's-w1' },
     ...hostOnlySession(join(h.dir, 'w1')),
     signal: new AbortController().signal,

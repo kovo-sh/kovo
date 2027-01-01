@@ -162,7 +162,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       repo: null,
     } as unknown as MinimalSwarmRuntime
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const scratch = new WorkerScratch(scratchDir, undefined)
     const s = new WorkerSession({
       o: {

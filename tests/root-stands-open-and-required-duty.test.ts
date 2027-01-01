@@ -51,7 +51,7 @@ function rootOn(source: 'mounted' | 'black_box') {
     elapsedSec: () => 1,
     counter: () => {},
   }
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const root = new RootOrchestrator({
     cfg: {
       budgetUsd: 50,

@@ -629,12 +629,14 @@ class MinimalCodingWorker {
     }
     if (!args.dryRun) this.progress.noteProve(this.turns)
     let outcome: ProofScriptOutcome
+    const seq = ++this.proveSeq
     const requests = this.observer.collectProofRequests()
     try {
       outcome = await rt.kernel.runProofScript({
         oracle,
         script,
         stateSnapshot,
+        roundId: `${this.o.workerId}:p${seq}`,
         ...(args.hypothesis ? { hypothesis: args.hypothesis } : {}),
         ...(args.op ? { opId: args.op } : {}),
         ...(args.path ? { targetPath: args.path } : {}),
@@ -652,7 +654,6 @@ class MinimalCodingWorker {
       requests.stop()
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
-    const seq = ++this.proveSeq
     const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])] as const
     const { board, workerId } = this.o
     const observe = () => board.leads.observeProof(workerId, rounds, outcome)

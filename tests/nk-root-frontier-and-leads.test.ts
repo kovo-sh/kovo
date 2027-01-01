@@ -24,7 +24,7 @@ const ANCHOR: LeadAnchor = {
 
 /** A Root over the real board; `running` is the worker pool's live set (a worker leaves it when it stops). */
 function rootHarness() {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const running = new Set<string>()
   const host: RootOrchestrationHost = {
     launch: spec => void running.add(spec.workerId),

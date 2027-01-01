@@ -62,6 +62,7 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  policySealedFootholds: null,
   transportErrorUnresolved: 0,
   rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
   forbidden: { forbidden: 0, sends: 0 },

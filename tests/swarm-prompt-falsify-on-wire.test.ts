@@ -70,7 +70,7 @@ test('the anti-source-triage doctrine is gone from every prompt surface', () => 
 })
 
 test('a plain spawn opens on the black-box prover brief: explore, post, then prove in the same session', () => {
-  const brief = spawnedBrief({}, new SwarmBoard(() => assert.fail('no truncation expected')))
+  const brief = spawnedBrief({}, new SwarmBoard())
   assert.equal(brief, `${PROVER_LINE}\nB`)
   assert.match(PROVER_LINE, /^\[prover\] Black-box run: explore the live surface of your area/)
   assert.match(PROVER_LINE, /`kovo-board lead <area> --route 'METHOD \/path'/)
@@ -79,7 +79,7 @@ test('a plain spawn opens on the black-box prover brief: explore, post, then pro
 })
 
 test('a spawn on a lead opens on the same brief, then the lead: source triage, then a live proof', () => {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const { seq } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event

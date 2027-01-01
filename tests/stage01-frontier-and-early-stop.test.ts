@@ -65,7 +65,7 @@ function run(t: TestContext) {
   const { sourceRoutes } = ledger
   const plane = { hostDir, mountedAt: '/kovo-shared' }
   sourceRoutes.bind({ repoRoot, plane, routeLedger: adapter, spillRouteCoverage: () => {} })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   let n = 0
   const send = (op: string, status: number, spec: Partial<HopSpec> = {}, workerId = 'w1') => {
     const [method = '', path = ''] = op.split(' ')

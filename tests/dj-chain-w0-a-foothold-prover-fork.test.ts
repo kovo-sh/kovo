@@ -1,0 +1,304 @@
+/**
+ * Policy-sealed footholds and provers forked from a prover (Rung 1, `$0`). The prove host, broker, kernel, run FindingSink,
+ * engine, sessions and board are the production ones; the target is a real 127.0.0.1 app and only the model is scripted.
+ *
+ *   - a proof sealed for policy review hands its author binding-leaf pointers under its board round id, and the Root one
+ *     `policy_sealed_footholds` line; a later proof of the same run still persists as confirmed beside it;
+ *   - clean twin: the app that refuses the same request yields no foothold, no line and no confirmation;
+ *   - a prover forked from a prover opens on its latest whole tool batch, byte for byte, and is told to mint its state again.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
+import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { formatPolicySealedFootholdsLine } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
+import { createConfirmedEscalation } from '../src/server/engine/coding-swarm/seam-confirmed-escalation.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import {
+  buildProverForkHandoffText,
+  ContextSnapshots,
+  endsOnAnsweredBatch,
+  forkedWorkerIn,
+} from '../src/server/engine/coding-swarm/worker-context-fork.ts'
+import type {
+  SwarmLlmMessage,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { bindingLeafPointersOf } from '../src/server/verify/coding-prove/binding-leaf-pointers.ts'
+import {
+  crossScript,
+  openAuthzLab,
+  TWO_WORKSPACES,
+  useAuthzLoopbackHost,
+} from './helpers/authz-core-loopback.ts'
+import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
+import { proveReq } from './helpers/prove-render-req.ts'
+
+useAuthzLoopbackHost()
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/
+const ORACLE = 'cross_tenant_read'
+const SEALED_COUNTER = 'coding_prove.policy_sealed_escalation_attached'
+
+describe('a policy-sealed foothold', () => {
+  it('hands on pointers under its round id, and a later proof still confirms beside it', async () => {
+    const lab = await openAuthzLab({ guard: 'raw_path', tenants: TWO_WORKSPACES })
+    const board = new SwarmBoard()
+    try {
+      const prove = (script: string, more: Partial<ProofScriptInput> = {}) =>
+        lab.rt.kernel.runProofScript({ oracle: ORACLE, script, ...more })
+      const sealed = await prove(crossScript(false), { roundId: 'w1:p1' })
+      assert.equal(sealed.confirmed, false)
+      assert.equal(sealed.reasonCode, 'effect_policy_open', JSON.stringify(sealed.rejectionFacts))
+      const facts = sealed.sealedEscalation ?? assert.fail('no escalation on a sealed proof')
+      assert.equal(facts.kind, 'policy_sealed')
+      assert.equal(facts.roundId, 'w1:p1')
+      assert.deepEqual(facts.footholdRoundIds, [])
+      assert.ok(facts.bindingLeafPaths.some(p => /^[^#]+#\/id$/.test(p)), 'the served report id')
+      for (const path of facts.bindingLeafPaths)
+        assert.doesNotMatch(path.slice(path.indexOf('#')), UUID, 'paths only, never a value')
+      assert.equal(sealed.escalation, undefined, 'the block of a confirmation is another one')
+      const shown = renderProveRun(proveReq(ORACLE), sealed, new KovoRunRecipeCards())
+      assert.equal(shown.confirmed, false)
+      assert.ok(shown.text.includes(`escalation: ${JSON.stringify(facts)}`), shown.text)
+
+      board.leads.observeProof('w1', ['p1'], sealed)
+      const line = formatPolicySealedFootholdsLine(board.leads.sealedFootholds)
+      assert.match(line ?? '', /^policy_sealed_footholds=1 \[w1:p1 GET \/api\/\S+ \(leaves=\S*\/id\S*\)\]$/)
+      assert.equal(board.confirmedCount, 0, 'a foothold is no confirmation')
+      assert.equal(board.head, 0, 'and no board event')
+
+      const asParent = await prove(crossScript(true), { parentReceiptIds: ['w1:p1'] })
+      assert.equal(asParent.reasonCode, 'invalid_parent_receipt')
+
+      const next = await prove(crossScript(true), { roundId: 'w2:p1' })
+      assert.equal(next.confirmed, true, next.hint ?? '')
+      assert.deepEqual(next.escalation?.footholdRoundIds, ['w1:p1'])
+      assert.equal(next.escalation?.siblingReceipts, 0, 'a foothold is no sibling receipt')
+      const [row, ...others] = lab.storage.queryFindings(lab.rt.cell.run.id, {
+        status: 'confirmed',
+      })
+      assert.equal(others.length, 0)
+      assert.equal(row?.id, next.receiptId)
+      assert.equal(lab.rt.counters()[SEALED_COUNTER], 1)
+    } finally {
+      board.dispose()
+      await lab.close()
+    }
+    assert.deepEqual(board.leads.sealedFootholds, [], 'released with the board')
+  })
+  it('clean twin: the app that refuses the same requests leaves no foothold and confirms nothing', async () => {
+    const lab = await openAuthzLab({ guard: 'decoded_path', tenants: TWO_WORKSPACES })
+    const board = new SwarmBoard()
+    try {
+      for (const [n, refused] of [false, true].entries()) {
+        const out = await lab.rt.kernel.runProofScript({
+          ...{ oracle: ORACLE, script: crossScript(refused), roundId: `w1:p${n + 1}` },
+        })
+        assert.equal(out.confirmed, false)
+        assert.notEqual(out.reasonCode, 'effect_policy_open')
+        assert.equal(out.sealedEscalation, undefined)
+        board.leads.observeProof('w1', [`p${n + 1}`], out)
+      }
+      assert.equal(formatPolicySealedFootholdsLine(board.leads.sealedFootholds), null)
+      assert.equal(lab.rt.counters()[SEALED_COUNTER], undefined)
+    } finally {
+      board.dispose()
+      await lab.close()
+    }
+  })
+
+  it('an open policy the host sealed nothing for is no foothold', async () => {
+    const open: ProofScriptOutcome = {
+      ...{ confirmed: false, oracle: ORACLE, round: 1, reasonCode: 'effect_policy_open' },
+    }
+    const runway = { spendUsd: 0, budgetUsd: null, leftUsd: null, elapsedSec: 0, remainingSec: null }
+    const port = createConfirmedEscalation({
+      bump: name => assert.fail(name),
+      roleDenials: () => [],
+      operations: () => [],
+      runway: () => runway,
+      responseBodyOf: () => null,
+    })
+    const kernel = port.observeKernel({ runProofScript: async (_: ProofScriptInput) => open })
+    const out = await kernel.runProofScript({ oracle: ORACLE, script: 's', roundId: 'w1:p1' })
+    assert.equal(out, open)
+  })
+
+  it('states a list answer once per leaf, and no key that is itself an id', () => {
+    const id = '4f9c2a1e-7b3d-4c8e-9a51-2d6f0b7e13c4'
+    const paths = bindingLeafPointersOf(JSON.stringify({ rows: [{ id }, { id }], [id]: { id } }))
+    assert.deepEqual(paths, ['/rows/0/id', '/rows/1/id', '/*/id'])
+    const row = { roundId: 'w2:p3', workerId: 'w2', operation: 'POST /a/:id' }
+    assert.equal(
+      formatPolicySealedFootholdsLine([
+        { ...row, mutation: 'role', bindingLeafPaths: paths.map(p => `ex_1#${p}`) },
+        { ...row, roundId: 'w2:p4', mutation: null, bindingLeafPaths: [] },
+      ]),
+      'policy_sealed_footholds=2 [w2:p3 POST /a/:id (mutation=role leaves=/rows/*/id,/*/id); ' +
+        'w2:p4 POST /a/:id]',
+    )
+  })
+})
+
+type Call = readonly [name: string, args: object]
+type Turn = (req: SwarmLlmRequest) => SwarmLlmResponse
+let callSeq = 0
+const act = (...calls: readonly Call[]): SwarmLlmResponse => ({
+  text: '',
+  toolCalls: calls.map(([name, args]) => ({
+    ...{ id: `c${++callSeq}`, type: 'function' },
+    function: { name, arguments: JSON.stringify(args) },
+  })),
+  ...{ finishReason: 'tool_calls', model: 'fixture' },
+  usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
+})
+const bash = (command: string): Call => ['bash', { command }]
+const spawn = (more: object): Call => [
+  'spawn_worker',
+  { duty: 'prover', area: 'src', brief: 'go', ...more },
+]
+const end: Call = ['end_task', { summary: 'done' }]
+const waiting: Turn = () => ({ ...act(), text: 'Waiting.', finishReason: 'stop' })
+const textOf = (messages: readonly SwarmLlmMessage[]): string =>
+  messages.map(m => m.content ?? '').join('\n')
+
+/** A proof the host sealed for policy review, as the kernel port returns it. */
+const SEALED: ProofScriptOutcome = {
+  ...{ confirmed: false, oracle: ORACLE, round: 2, reasonCode: 'effect_policy_open' },
+  probeOrigin: 'http://app-a.test',
+  decisive: {
+    probe: {
+      ...{ probeMethod: 'GET', dispatch: '', wireRoute: '/api/items/:id', probeAnchor: 'tagged' },
+      ...{ persona: 'alice', protocolOp: null, accessDecision: 'observed' },
+    },
+  },
+  rejectionFacts: {
+    witness: {
+      kind: 'typed_fact',
+      fact: { kind: 'policy_effect_sealed', effect: 'disclosure', sealedClaims: [ORACLE] },
+    } as { readonly kind: string },
+    ...{ contractGaps: [], truncation: { truncated: false } },
+  },
+}
+
+/** One scan whose sessions play `turns` by conversation id; every request and proof input is kept. */
+async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
+  const requests = new Map<string, SwarmLlmRequest[]>()
+  const proofs: ProofScriptInput[] = []
+  const { rt, c } = chaosRuntime({
+    ...{ runId: `dj-chain-w0-a-${++callSeq}`, target: 'http://app-a.test' },
+    kernel: {
+      runProofScript: async input => {
+        proofs.push(input)
+        return SEALED
+      },
+    },
+    llm: {
+      ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
+      complete: async req => {
+        const { id, turn } = req.conversation!
+        requests.set(id, [...(requests.get(id) ?? []), req])
+        const step = turns[id]?.[turn]
+        if (step) return step(req)
+        return id === 'coordinator'
+          ? act(['finish_scan', { disposition: 'inconclusive', summary: 'done' }])
+          : act(end)
+      },
+    },
+  })
+  await codingSwarmEngine.run(rt, {
+    ...{ target: 'http://app-a.test', budgetUsd: 50, deadlineMs: undefined },
+    concurrencyTopology: { explicitOverride: 4 },
+    signal: AbortSignal.timeout(8_000),
+  })
+  const of = (id: string): readonly SwarmLlmRequest[] =>
+    requests.get(id) ?? assert.fail(`${id} never asked the model`)
+  return { of, c, proofs, rootText: () => textOf(of('coordinator').at(-1)!.messages) }
+}
+
+const PROVE = bash(`kovo-run --prove --oracle ${ORACLE} <<'EOF'\nawait kovo.probe(() => 1)\nEOF`)
+
+describe('a prover forked from a prover', () => {
+  it('opens on its latest whole batch, byte for byte, and is told to mint its state again', async () => {
+    const r = await scan({
+      coordinator: [
+        () => act(spawn({})),
+        waiting,
+        () => act(spawn({ fork_from: 'w1', brief: 'chain step two' }), spawn({ fork_from: 'w9' })),
+        waiting,
+        () => act(spawn({ fork_from: 'w2' })),
+        waiting,
+      ],
+      // `end_task` cuts the second batch, so the first is the latest whole one.
+      w1: [() => act(PROVE), () => act(bash('kovo-board leads'), end, bash('ls'))],
+      w2: [() => act(bash('kovo-board leads'))],
+    })
+    const parent = r.of('w1')
+    const [first] = r.of('w2')
+    assert.ok(first)
+    assert.deepEqual(first.conversation, { id: 'w2', turn: 0, forkedFrom: 'w1' })
+    const at = first.messages.findIndex(m => forkedWorkerIn(m.content ?? '') === 'w2')
+    assert.ok(at > 3, 'past the three opening messages')
+    const inherited = first.messages.slice(0, at)
+    assert.deepEqual(
+      inherited.map(m => JSON.stringify(m)),
+      parent[1]!.messages.slice(0, at).map(m => JSON.stringify(m)),
+    )
+    assert.ok(endsOnAnsweredBatch(inherited), 'no dangling tool call')
+    const handoff = first.messages[at]!
+    assert.equal(handoff.role, 'user')
+    assert.match(handoff.content!, /^\[forked context\] worker=w2 parent=w1\n/)
+    assert.match(handoff.content!, /inherits Prover w1's context/)
+    assert.match(handoff.content!, /mint all Step-1 state again/)
+    assert.match(handoff.content!, /chain step two$/)
+    assert.doesNotMatch(handoff.content!, /Auditor w1|read-only code audit/)
+    // A fork of the fork holds both handoffs.
+    const marks = r.of('w3')[0]!.messages.flatMap(m => forkedWorkerIn(m.content ?? '') ?? [])
+    assert.deepEqual(marks, ['w2', 'w3'])
+
+    assert.deepEqual(r.proofs.map(p => p.roundId), ['w1:p1'])
+    const root = r.rootText()
+    assert.match(root, /^spawned w2 .* forked_from=w1 existing_forks=none; /m)
+    assert.match(root, /refused: fork_from: 'w9' is no Source Auditor or prover .* fork from: w1$/m)
+    assert.match(root, /policy_sealed_footholds=1 \[w1:p1 GET \/api\/items\/:id\]/)
+    assert.match(root, / confirmed=0 \(/)
+    assert.equal(r.c('root.spawn.context_forked'), 2)
+  })
+
+  it('a lead a prover posted opens a fresh prover: only its name forks one', async () => {
+    const r = await scan({
+      coordinator: [
+        () => act(spawn({})),
+        waiting,
+        () => act(spawn({ lead: 2 })),
+        waiting,
+      ],
+      w1: [() => act(bash("kovo-board lead src --route 'GET /api/items/:id' no owner check"))],
+    })
+    const [first] = r.of('w2')
+    assert.equal(first!.conversation!.forkedFrom, undefined)
+    assert.match(first!.messages[0]!.content!, /^You are a prover/)
+    assert.equal(r.c('root.spawn.context_forked'), undefined)
+  })
+
+  it('a prover that answered no batch yet cannot be forked, and the refusal says so', () => {
+    const snapshots = new ContextSnapshots()
+    const at = { workerId: 'w1', area: 'src', brief: 'b' }
+    assert.equal(snapshots.open('prover', null, at).context.kind, 'publishes')
+    assert.match(snapshots.refusalOf('w1') ?? '', /prover w1 has completed no turn yet; .* none$/)
+    assert.equal(snapshots.refusalOf(null), null)
+  })
+
+  it('the handoff ends on the brief it was given', () => {
+    const text = buildProverForkHandoffText('w4', '[root brief] step two')
+    assert.ok(text.endsWith('\n\n[root brief] step two'))
+    assert.match(text, /never a `--parent-receipt`/)
+  })
+})

@@ -74,7 +74,7 @@ function poolHarness(scratchRoot: string) {
     telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 0 },
     workspaces: HOST_ONLY_TEST_WORKSPACES,
   } as unknown as MinimalSwarmRuntime
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
     llm,

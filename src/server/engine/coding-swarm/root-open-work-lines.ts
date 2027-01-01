@@ -22,6 +22,42 @@ import {
   type OpenOperationRow,
 } from './unproved-operations.ts'
 
+/** One proof whose live effect is sealed for policy review: a base a second step may build on, never a confirmation. */
+export interface PolicySealedFootholdRow {
+  /** `<worker>:p<N>`. */
+  readonly roundId: string
+  readonly workerId: string
+  readonly operation: string
+  /** The declared parameters it tested (`null`: the host's record names none). */
+  readonly mutation: string | null
+  /** `PolicySealedEscalation.bindingLeafPaths`. */
+  readonly bindingLeafPaths: readonly string[]
+}
+
+// `ex_1#/items/3/id` as `/items/*/id`: a list answer states each leaf once, whatever its length.
+const leafShapeOf = (path: string): string =>
+  path
+    .slice(path.indexOf('#') + 1)
+    .split('/')
+    .map(token => (/^\d+$/.test(token) ? '*' : token))
+    .join('/')
+
+/** `policy_sealed_footholds=N [<round> <operation> (mutation=<names> leaves=<pointers>); ...]`, every row (`null`: none). */
+export function formatPolicySealedFootholdsLine(
+  rows: readonly PolicySealedFootholdRow[],
+): string | null {
+  if (rows.length === 0) return null
+  const named = rows.map(({ roundId, operation, mutation, bindingLeafPaths }) => {
+    const leaves = [...new Set(bindingLeafPaths.map(leafShapeOf))]
+    const facts = [
+      ...(mutation === null ? [] : [`mutation=${mutation}`]),
+      ...(leaves.length === 0 ? [] : [`leaves=${leaves.join(',')}`]),
+    ]
+    return `${roundId} ${operation}${facts.length === 0 ? '' : ` (${facts.join(' ')})`}`
+  })
+  return `policy_sealed_footholds=${rows.length} [${named.join('; ')}]`
+}
+
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
 type NamedRows = ReadonlyMap<string, string>
 

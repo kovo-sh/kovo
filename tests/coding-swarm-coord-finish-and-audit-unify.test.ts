@@ -19,7 +19,7 @@ const NOW = 1_000_000
 function harness() {
   const state = { active: 0, uncollected: 0 }
   const counters: string[] = []
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const host: RootOrchestrationHost = {
     launch: () => void (state.active += 1),
     isRunning: () => state.active > 0,

@@ -231,7 +231,7 @@ describe('wired workspace over the production seam bridge', () => {
         call('cat /kovo-scratch/last-run.out | rg body:'),
         call('ls /kovo-scratch/exchanges'),
       ]),
-      board: new SwarmBoard(() => assert.fail('no board truncation expected')),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'api',

@@ -120,7 +120,7 @@ function poolOf(o: {
     ...(o.kernel ? { kernel: o.kernel } : {}),
   })
   const turns: RuntimeTranscriptTurn[] = []
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const run = new AbortController()
   const live: MinimalSwarmRuntime = {
     ...rt,
@@ -187,7 +187,7 @@ describe('A10-06: the receipt plane is a projection of the board', () => {
   it('boards a confirmation whose capsule the disk refuses, and writes it on the next one', t => {
     const hostDir = tempDir()
     const counts = new Map<string, number>()
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const capsules = new SharedReceiptCapsules({
       runId: 'run-audit10-capsules',
       secrets: () => [],

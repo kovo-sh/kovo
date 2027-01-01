@@ -55,7 +55,7 @@ function harness(open: {
       deadlineMs: NOW + 1260 * 1000,
       concurrencyTopology: { explicitOverride: 3 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

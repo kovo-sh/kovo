@@ -67,7 +67,7 @@ function parkedPool() {
     workspaces: HOST_ONLY_TEST_WORKSPACES,
     loopTimeline: UNRECORDED_LOOP,
   } as unknown as MinimalSwarmRuntime
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const pool = new SwarmWorkerPool({
     rt,

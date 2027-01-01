@@ -162,7 +162,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
 })
 
 function harness(leadPacket: LeadPacketReader = () => null) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const counters: string[] = []
   let launchFails = false
   const running = new Set<string>()

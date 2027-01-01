@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
-const board = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const board = () => new SwarmBoard()
 const GENERAL = {
   ...{ duty: 'prover', source: 'black_box', attempt: null, forkFrom: null },
   ...{ lead: null, packet: null },

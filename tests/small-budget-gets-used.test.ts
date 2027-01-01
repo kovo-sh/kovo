@@ -499,7 +499,7 @@ describe('the Root plans with what the main part may still spend', () => {
         deadlineMs: NOW + 600_000,
         ...(topology ? { concurrencyTopology: topology } : {}),
       },
-      board: new SwarmBoard(() => assert.fail('no truncation expected')),
+      board: new SwarmBoard(),
       host,
       rootId: 'root',
       hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
