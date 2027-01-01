@@ -228,6 +228,8 @@ export interface ProofScriptOutcome {
   readonly hint?: string
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true
+  /** Rejection only: every hop of the rejecting round dialed a lab copy, so the live target's outage cannot explain it. */
+  readonly copiesOnly?: true
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Confirmed universal proof only: which claim this verdict is, so a retest of its finding judges that claim alone. */
   readonly settledClaim?: SettledProofClaim

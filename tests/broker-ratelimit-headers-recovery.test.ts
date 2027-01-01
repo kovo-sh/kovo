@@ -31,7 +31,11 @@ const audit: Grant['audit'] = () => undefined
 
 class ClockBroker extends RequestBroker {
   status(status: number, headers?: Record<string, string>): void {
-    this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
+    this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
+      configuredRps: 10,
+      ...(headers ? { headers } : {}),
+    })
   }
   slot(admissionBudgetMs: number): Promise<() => void> {
     return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {
