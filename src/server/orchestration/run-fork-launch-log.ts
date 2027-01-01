@@ -18,6 +18,7 @@ import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
+import type { CloneRestoreStepMs } from '../runtime/lab/vm/vm-clone-materializer.ts'
 
 const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
 const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
@@ -52,6 +53,9 @@ type VmCloneServed = {
   readonly forkId: string
   readonly templateId: string
   readonly restoreMs: number
+  readonly stepMs: CloneRestoreStepMs
+  /** The host's longest event-loop delay during the restore (`null`: it ended before the first sample). */
+  readonly maxEventLoopDelayMs: number | null
 }
 type VmCloneFailed = {
   readonly runId: string
@@ -154,7 +158,9 @@ export function recordRunForkLaunches(
       VM_CLONE_SERVED,
       VM_CLONE_SERVED,
       'VM clone served.',
-      ({ forkId, templateId, restoreMs }) => ({ forkId, templateId, restoreMs }),
+      ({ forkId, templateId, restoreMs, stepMs, maxEventLoopDelayMs }) => ({
+        ...{ forkId, templateId, restoreMs, stepMs, maxEventLoopDelayMs },
+      }),
     ),
     record<VmCloneFailed>(
       VM_CLONE_FAILED,

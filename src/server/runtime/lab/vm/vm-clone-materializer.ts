@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { RunScope } from '../../../core/fx/run-scope.ts'
 import type { TemplateClone } from '../../../core/ports/fork-entropy.ts'
+import { startEventLoopDelayMonitor } from '../../llm/provider-core-telemetry.ts'
 import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
 import { openCorrelatedQmpSession, qmpConnectionLost } from './qmp-session.ts'
 import type { QmpLiveSession } from './qmp-session.ts'
@@ -48,6 +49,42 @@ import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
 const served = channel('lab.fork.vm_clone_served')
 /** One message per clone resumed over a second QMP connection: `{ by, forkId, lost, found }`. */
 const contRecovered = channel('lab.fork.vm_clone_cont_recovered')
+
+/**
+ * How long each step of one served restore took, in order. A step runs from the end of the one before it, so the steps
+ * add up to `restoreMs`; `continue` also holds the time its caller left the clone paused.
+ */
+export interface CloneRestoreStepMs {
+  readonly templateCheck: number
+  /** The VM's claim and its overlay disk. */
+  readonly overlay: number
+  readonly relays: number
+  readonly launch: number
+  readonly load: number
+  readonly continue: number
+  /** The guest's answers and the gates over them. */
+  readonly guestCheck: number
+  readonly engine: number
+}
+
+/** The clock of one restore, and the host's event-loop delay until `stop` (idempotent). */
+function startRestoreTiming() {
+  const startedAt = performance.now()
+  const loopDelay = startEventLoopDelayMonitor()
+  let lapAt = startedAt
+  return {
+    /** Milliseconds since the last lap, or since the start. */
+    lap: (): number => {
+      const from = lapAt
+      lapAt = performance.now()
+      return lapAt - from
+    },
+    /** From the start to the last lap. */
+    totalMs: (): number => lapAt - startedAt,
+    maxEventLoopDelayMs: loopDelay.maxMs,
+    stop: loopDelay.stop,
+  }
+}
 
 export type ClonePhase = 'restored_paused' | 'gated' | 'serving'
 
@@ -215,9 +252,10 @@ async function checkedTemplate({
 async function restore(
   input: RestoreCloneInput,
   restoredVmstateSha256: string,
-  startedAt: number,
+  timing: ReturnType<typeof startRestoreTiming>,
   scope: RunScope,
 ): Promise<PausedClone> {
+  const templateCheck = timing.lap()
   const { ports, template, forkId, target, signal } = input
   const { host } = ports
   const { guest, identity } = template
@@ -227,9 +265,11 @@ async function restore(
   const { overlayDir, socketDir: socketBaseDir, vmToken } = vm
   const overlayDisk = join(overlayDir, 'disk.qcow2')
   await createOverlayDisk(host.qemuImg, { path: overlayDisk, backing: files.disk }, signal)
+  const overlay = timing.lap()
   const relays = await ports.openRelays({ forkId, socketBaseDir, overlayDir })
   // `launchVm` registers the end of the VM's processes after this, so they are gone before their sockets are.
   scope.defer(() => relays.close())
+  const relaysMs = timing.lap()
   const { pid, qmp, agent, appHostPort } = await launchVm(scope, {
     ...{ host, vm, guest, relays, signal: vmStepSignal(signal, target) },
     machine: {
@@ -237,7 +277,9 @@ async function restore(
       ...{ overlayDisk, backingDisk: files.disk, generationId: cloneGenId },
     },
   })
+  const launch = timing.lap()
   await loadSnapshot(qmp, files.vmstate, vmStepSignal(signal, target))
+  const load = timing.lap()
   // Where `launchVm` has QEMU listen.
   const qmpSocket = join(relays.socketDir, 'qmp.sock')
 
@@ -258,15 +300,24 @@ async function restore(
     }
   }
 
-  const serve = async (gates: CloneGatesReceipt): Promise<ServingClone> => {
+  const serve = async (
+    gates: CloneGatesReceipt,
+    gateMs: Pick<CloneRestoreStepMs, 'continue' | 'guestCheck'>,
+  ): Promise<ServingClone> => {
     const { socketDir } = relays
     const engine = await openGuestEngine(scope, {
       ...{ cloneId: forkId, agent, appHostPort, socketDir, env: ports.env },
     })
+    const stepMs: CloneRestoreStepMs = {
+      ...{ templateCheck, overlay, relays: relaysMs, launch, load },
+      ...{ ...gateMs, engine: timing.lap() },
+    }
+    timing.stop()
     const { templateId } = identity
     served.publish({
       ...{ by: 1, runId: ports.runId, forkId, templateId },
-      restoreMs: performance.now() - startedAt,
+      ...{ restoreMs: timing.totalMs(), stepMs },
+      maxEventLoopDelayMs: timing.maxEventLoopDelayMs(),
     })
     return {
       ...{ ...base, phase: 'serving', gates, engine, agent },
@@ -280,6 +331,7 @@ async function restore(
   }
   const gate = async (stepSignal: AbortSignal): Promise<GatedClone> => {
     await resumeCpus(qmp, scope, { forkId, qmpSocket }, stepSignal)
+    const continueMs = timing.lap()
     // The budget starts here: a `cont` sent again over a new connection has its own reply timeouts.
     const { clock, guestGenId } = await askGuest(
       agent,
@@ -291,7 +343,8 @@ async function restore(
       ...{ template: identity, restoredVmstateSha256 },
       ...{ cloneGenId, guestGenId, clock },
     })
-    return { ...base, phase: 'gated', gates, serve: once(() => serve(gates)) }
+    const gateMs = { continue: continueMs, guestCheck: timing.lap() }
+    return { ...base, phase: 'gated', gates, serve: once(() => serve(gates, gateMs)) }
   }
   return { ...base, phase: 'restored_paused', gate: once(gate) }
 }
@@ -299,12 +352,19 @@ async function restore(
 /** Restore one clone, paused. Rejects only when the caller aborted or the leftovers could not be removed. */
 export async function restoreClone(input: RestoreCloneInput): Promise<CloneRestore> {
   input.signal.throwIfAborted()
-  const startedAt = performance.now()
-  const checked = await checkedTemplate(input)
-  if (checked.kind !== 'usable') return checked
+  const timing = startRestoreTiming()
+  const checked = await checkedTemplate(input).catch((err: unknown) => {
+    timing.stop()
+    throw err
+  })
+  if (checked.kind !== 'usable') {
+    timing.stop()
+    return checked
+  }
   const scope = new RunScope()
+  scope.defer(timing.stop)
   try {
-    const clone = await restore(input, checked.vmstateSha256, startedAt, scope)
+    const clone = await restore(input, checked.vmstateSha256, timing, scope)
     return { kind: 'restored', clone }
   } catch (err) {
     await scope.dispose()

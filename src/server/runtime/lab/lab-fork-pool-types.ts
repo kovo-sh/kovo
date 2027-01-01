@@ -83,6 +83,9 @@ export interface PooledUniverse {
 export type PooledFork<F extends PooledUniverse> = F & {
   /** What its checkout was served from. */
   readonly servedFrom: ForkServedFrom
+  /** How long the two checks of the hand-over that delivered THIS fork took; they overlap (telemetry only). */
+  readonly vitalityMs: number
+  readonly readmitMs: number
   readonly lifetime: ForkLifetime
   /** Tear the fork down; rejects with every failure. Something left behind is retried by the next call or `disposeRun`. */
   dispose(): Promise<void>
