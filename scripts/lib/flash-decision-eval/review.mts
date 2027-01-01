@@ -37,6 +37,7 @@ import {
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSubmitVerdict,
+  exchangeCountsOf,
   submitVerdictTool,
   type VerdictOffer,
 } from '../../../src/server/verify/policy-corroboration/submit-verdict.ts'
@@ -145,6 +146,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   })
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
+    ...exchangeCountsOf(doc),
     operation: reviewedOperationOf(
       snapshot,
       thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),

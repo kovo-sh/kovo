@@ -39,6 +39,8 @@ export interface AssessedReview {
   readonly verdict: Tier2Assessment
   /** `null`: the reviewer gave no usable answer. */
   readonly reply: DefenseAttorneyReply | null
+  /** The omitted exchanges (`r<n>`) its conversation read before that answer; `null` without one. */
+  readonly retrievedExchangeIds: readonly string[] | null
   readonly inspected: readonly CommittedSpanCoord[]
 }
 

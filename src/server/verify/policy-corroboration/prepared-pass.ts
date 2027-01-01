@@ -19,7 +19,7 @@ import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
 import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
 import { spanClaimProbeOf } from './span-claim-check.ts'
-import { submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
+import { exchangeCountsOf, submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
 import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   exclusionDetailOf,
@@ -97,13 +97,15 @@ export function briefOfCase(
     readonly labels: LabelPermutation
   },
 ): AttorneyBrief {
-  const offer: VerdictOffer = { labels: call.labels, ...premise }
+  const { omittedExchanges, omittedCatalogSha256 } = doc
+  const offer: VerdictOffer = { labels: call.labels, ...exchangeCountsOf(doc), ...premise }
   return {
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(),
     caseFile: projectDefenseCaseFile(doc),
     priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),
+    ...{ omittedExchanges, omittedCatalogSha256 },
     ...offer,
   }
 }
@@ -135,7 +137,10 @@ function refusedOutcome(
   }
   return {
     kind: 'abstain',
-    abstention: { lead, assessment, reply: null, observedDenialCount: null, acquittalKey: null },
+    abstention: {
+      ...{ lead, assessment, reply: null, acquittalKey: null },
+      ...{ observedDenialCount: null, omittedExchangeCount: null, retrievedExchangeIds: null },
+    },
   }
 }
 
