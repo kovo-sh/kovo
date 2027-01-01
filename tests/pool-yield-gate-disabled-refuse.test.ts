@@ -91,6 +91,34 @@ describe('a yielding pre-enqueue check on a pool with a gateDisabled node', () =
     )
   })
 
+  it('a critical check that waits for both nodes holds coding work back from the gate node only', () => {
+    const board = memoryBoard()
+    const store = createMemoryLeaseStore()
+    const pick = (rows: Row[], o: Row) =>
+      quiet(
+        () =>
+          pickWithLeases(rows, { noLease: true, ...o }, { store, board, env: {} }).decision,
+      )
+    const full = [node(6), node(6, { name: SLOW, host: SLOW, gateDisabled: true })]
+    const critical = { priority: 'critical', leasePid: process.pid }
+    assert.equal(pick(full, { job: 'pre-enqueue-check', ...critical }).action, 'wait')
+    assert.deepEqual(
+      board.list().map(w => w.nodes),
+      [[W1]],
+    )
+    const coding = { job: 'coding-worker', priority: 'normal', leasePid: process.ppid }
+    const onSlow = pick([node(), slow()], coding)
+    assert.deepEqual([onSlow.action, onSlow.node], ['place', SLOW], JSON.stringify(onSlow))
+    assert.equal(pick([node()], coding).reason, 'priority_yield')
+    // A critical coding job still goes first everywhere.
+    board.drop(board.list()[0]?.owner ?? '')
+    assert.equal(pick(full, { job: 'coding-worker', ...critical }).action, 'wait')
+    assert.deepEqual(
+      board.list().map(w => w.nodes),
+      [[W1, SLOW]],
+    )
+  })
+
   it('negative controls: a merge gate pinned to the gateDisabled node is refused; a coding worker places there', () => {
     const pick = setup()
     const pinned = pick([slow()], {
