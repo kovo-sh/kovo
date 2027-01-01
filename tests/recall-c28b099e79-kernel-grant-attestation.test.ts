@@ -259,6 +259,7 @@ for (const file of [
   './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-tp.json',
   './parity/corpus/r305-recall-c28b099e79-account-read-mailbox-spelling-fp.json',
   './parity/corpus/r305-recall-c28b-plant-flip-save-and-share-fp.json',
+  './parity/corpus/r305-recall-c28b-plant-flip-soft-refusal-fp.json',
   './parity/corpus/r305-recall-c28b-plant-flip-unshared-tp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
