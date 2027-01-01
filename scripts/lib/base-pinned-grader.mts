@@ -9,7 +9,8 @@
  *  1. `git archive` the base's `scripts` / `src` / `tests/fixtures` / `package.json` plus the grader's own
  *     `extraBasePaths` (e.g. the test helpers and parity corpus a fuzzer reads; each path the base has) into a fresh temp dir
  *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp), symlinks resolved (`pwd -P`) so the entry's
- *     argv[1] equals its realpath'd import.meta.url;
+ *     argv[1] equals its realpath'd import.meta.url. The `subject` paths stay out: step 2 replaces them, and to write and
+ *     delete a few thousand files for nothing is slow beside other checks (they share the file system's locks);
  *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
  *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument);
  *  3. link the checkout's installed `node_modules` (never copied) and run `node <tmp>/<entry> <args>` with cwd = the
@@ -126,7 +127,8 @@ function graderProgram(g: BasePinnedGrader, caller: GraderCaller): string {
     `for p in ${q(basePaths)}; do git cat-file -e "$BASE:$p" 2>/dev/null && P="$P $p"; done`,
     '[ -n "$P" ] || fault "base $BASE has no grader tree"',
     '# shellcheck disable=SC2086',
-    'git archive --format=tar -o "$G/base.tar" "$BASE" -- $P || fault "git archive base $BASE"',
+    `git archive --format=tar -o "$G/base.tar" "$BASE" -- $P ${q(subject.map(p => `:(exclude,top,literal)${p}`))} ||`,
+    '  fault "git archive base $BASE"',
     'tar -xf "$G/base.tar" -C "$G/tree" || fault "extract base"',
     'rm -f "$G/base.tar"',
     `for p in ${q(subject)}; do`,
