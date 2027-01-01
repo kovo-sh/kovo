@@ -495,7 +495,11 @@ describe('what a wire answer rules out', () => {
   it('a lead on an executing input needs the input served, and an unknown oracle no status', t => {
     const h = harness(t)
     h.ok('w1', ...lead('sqli', 'raw id'))
-    h.refused('w1', /--oracle "not_an_oracle" is not a routable oracle/, ...lead('not_an_oracle', 'odd'))
+    h.refused(
+      'w1',
+      /--oracle "not_an_oracle" is not a routable oracle/,
+      ...lead('not_an_oracle', 'odd'),
+    )
     // A lead already on the board under such a name still takes no status.
     h.board.postLead(
       'w1',
@@ -642,7 +646,7 @@ describe('openSnapshot', () => {
       h.ok('w1', verb!, area, ...rest)
     }
     at('web', 'bola')
-    at('src', 'csrf')
+    at('src', 'csrf_bypass')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
       return [s.openLeadCount, s.opened.map(r => r.lead.seq)]

@@ -191,7 +191,12 @@ function harness(t: TestContext, target = TARGET) {
         text,
       ),
     /** A lead already on the board under a name `kovo-board lead --oracle` refuses: a sealed claim, or one no route owns. */
-    labelled: (workerId: string, route: string, oracle: string, text = `${route} ${oracle}`) =>
+    labelled: (
+      workerId: string,
+      route: string,
+      oracle: string | null,
+      text = `${route} ${oracle}`,
+    ) =>
       void board.postLead(
         workerId,
         'src',
@@ -435,7 +440,9 @@ describe('(b) the claims a sealed proof settles', () => {
       usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
     })
     const turns = [
-      bash(`kovo-board lead src --route '${REPORT}' --oracle intra_tenant_rbac any member reads it`),
+      bash(
+        `kovo-board lead src --route '${REPORT}' --oracle intra_tenant_rbac any member reads it`,
+      ),
       bash('kovo-board claim 1'),
       bash("kovo-run --prove -e 'await kovo.probe(async () => {})'"),
       bash('kovo-board leads'),

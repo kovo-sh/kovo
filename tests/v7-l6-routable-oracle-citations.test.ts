@@ -52,7 +52,7 @@ const COPY: Readonly<Record<string, string>> = {
 
 /** The names `text` offers as oracles: `--oracle <name>`, and the two sides of the "picks the oracle" line. */
 const citedIn = (text: string): string[] => [
-  ...[...text.matchAll(/--oracle (\w+)/g)].map(m => m[1]!),
+  ...[...text.matchAll(/--oracle (?!(?:ids|name)\b)(\w+)/g)].map(m => m[1]!),
   ...[...text.matchAll(/picks the oracle: (\w+) \/ (\w+)/g)].flatMap(m => [m[1]!, m[2]!]),
 ]
 
@@ -90,9 +90,7 @@ describe('oracle names in prompt copy', () => {
 
 describe('kovo-board lead --oracle', () => {
   test('takes every route, alias and family the host lists, kept as written', () => {
-    const families = NON_AUTHZ_PROVING_PATHS.split(', ').map(
-      e => /\((\w+)\)$/.exec(e)?.[1] ?? e,
-    )
+    const families = NON_AUTHZ_PROVING_PATHS.split(', ').map(e => /\((\w+)\)$/.exec(e)?.[1] ?? e)
     const names = describeOracles().flatMap(r => [r.canonical, ...r.aliases])
     assert.ok(names.length > 0)
     for (const oracle of new Set([...names, ...families])) {
@@ -109,7 +107,10 @@ describe('kovo-board lead --oracle', () => {
     assert.equal(resolveOracleRoute('access_control'), null)
     const { out, leads } = post('lead', 'access_control')
     assert.equal(out.exitCode, 2)
-    assert.match(out.text, /^kovo-board lead: --oracle "access_control" is the class a proof is sealed under/)
+    assert.match(
+      out.text,
+      /^kovo-board lead: --oracle "access_control" is the class a proof is sealed under/,
+    )
     assert.match(out.text, /name the oracle: intra_tenant_rbac$/)
     assert.deepEqual(leads, [])
   })
