@@ -1,6 +1,6 @@
 /**
  * C60 S3a: the pure evidence-binding vocabulary (dimensions, unbound reasons, results, reject suffixes) and the one
- * shared fold from per-dimension reasons to a binding result. Only type imports and the leaf wire-outcome fold, so both `evidence-binding.ts`
+ * shared fold from per-dimension reasons to a binding result. Type-only imports, so both `evidence-binding.ts`
  * (requirement matching over host transcripts) and `kernel/evidence-view/` (`view.bind()` over sealed exchanges)
  * depend on it without either importing the other: the evidence-view tree never reaches `evidence-binding.ts` or the
  * `composite-terminal.ts` cycle behind it. C104a W0-A1: also the one fail-closed kernel seal of the host's broker
@@ -18,12 +18,6 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../core/ports/kernel-host-ports.ts'
-import {
-  foldStatus,
-  outcomeIsClientRejection,
-  outcomeIsOk,
-  outcomeIsRedirect,
-} from '../../protocol/wire-outcome.ts'
 
 export type EvidenceBindingDimension =
   | 'object'
@@ -159,12 +153,7 @@ function sealNecessityProof(p: Readonly<Record<string, unknown>>): NecessityProo
     steady = sealAll(p.steady, c => sealAtom({ carrier: 'cookie', ...c })),
     { status, proofExchangeId } = p
   if (!withheld || !renewed || !steady || !nonBlank(proofExchangeId)) return null
-  if (typeof status !== 'number') return null
-  // The app answered, rather than being too busy or down to: an outage names nobody either.
-  const answer = foldStatus(status)
-  if (answer.kind === 'throttled') return null
-  if (![outcomeIsOk, outcomeIsRedirect, outcomeIsClientRejection].some(is => is(answer)))
-    return null
+  if (typeof status !== 'number' || !Number.isInteger(status)) return null
   const sent = steady.map(({ name, valueHmac }) => Object.freeze({ name, valueHmac }))
   return Object.freeze({
     ...{ withheld, renewed, steady: Object.freeze(sent), status, proofExchangeId },
@@ -176,7 +165,8 @@ const bagOf = (xs: readonly (readonly string[])[]): string =>
 /**
  * Seal the reads that showed each of several renewed `cookies` is needed: one stored read per cookie, that left out this
  * one and carried every steady cookie at its value on this hop and every other renewed one, under one value each in all of
- * them. Without a whole set a mere preference may ride among them. Anything else: `null`.
+ * them. Without a whole set a mere preference may ride among them. Anything else: `null`. Whether each `status` is an
+ * answer at all is the caller's reading ({@link necessityStatusesOf}), as `basis` is in {@link renewedWithin}.
  */
 function sealNecessity(
   raw: unknown,
@@ -354,6 +344,9 @@ export function sharesSealedLineage(a: SealedWireAuthCustody, b: SealedWireAuthC
   }
   return reaches(a, b) || reaches(b, a)
 }
+/** The status of every read that showed a renewed cookie of `c` is needed (none: at most one was renewed). */
+export const necessityStatusesOf = (c: SealedWireAuthCustody): readonly number[] =>
+  ((c && renewalOf(c.hostPersonaBinding))?.necessityProofs ?? []).map(p => p.status)
 /** What {@link renewedWithin} reads of an exchange. */
 interface CustodyHop {
   readonly wireAuthCustody: SealedWireAuthCustody

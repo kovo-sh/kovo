@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/core/ports/kernel-host-ports.ts",
-      "src/server/kernel/support/evidence-binding-types.ts"
+      "src/server/kernel/support/evidence-binding-types.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts"
     ],
     "classes": [
       "bfla"

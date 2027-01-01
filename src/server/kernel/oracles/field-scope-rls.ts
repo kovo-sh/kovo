@@ -51,6 +51,7 @@ import {
 } from '../support/evidence-binding.ts'
 import {
   type RenewalBasis,
+  necessityStatusesOf,
   renewedWithin,
   sealedPersonaSession,
   sharesSealedLineage,
@@ -60,7 +61,10 @@ import {
   exchangeIsPostRedirectGet,
   foldSealedOutcome,
   foldStatus,
+  outcomeIsClientRejection,
   outcomeIsDeniedOrNotFound,
+  outcomeIsOk,
+  outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
@@ -594,6 +598,14 @@ export function renewalBasisOf({
   const refused = outcomeIsDeniedOrNotFound(foldStatus(status))
   return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
 }
+/** The app answered, rather than being too busy or down to: an outage names nobody, whatever cookie was left out. */
+const isSettledAnswer = (status: number): boolean => {
+  const o = foldStatus(status)
+  return (
+    o.kind !== 'throttled' &&
+    (outcomeIsOk(o) || outcomeIsRedirect(o) || outcomeIsClientRejection(o))
+  )
+}
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
  * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the earlier read's
@@ -606,7 +618,9 @@ function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchang
   )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
   const renewed = (a: FactExchange, b: FactExchange): boolean =>
-    placedBefore(v, a, b) && renewedWithin(a, b, renewalBasisOf(a))
+    placedBefore(v, a, b) &&
+    [a, b].every(x => necessityStatusesOf(x.wireAuthCustody).every(isSettledAnswer)) &&
+    renewedWithin(a, b, renewalBasisOf(a))
   const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
   return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }
