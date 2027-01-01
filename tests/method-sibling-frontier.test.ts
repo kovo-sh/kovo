@@ -31,7 +31,7 @@ import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-const AUDITOR_LINE = workerDutyLine('auditor', 'mounted')
+const AUDITOR_LINE = workerDutyLine('auditor')
 
 const TARGET = 'http://app-a.test'
 const AT = 'app/items.py:2'
@@ -58,7 +58,6 @@ function harness(t: TestContext) {
     adapter,
     route: (line: string, stdin?: string) =>
       runKovoBoardCommand(board, 'w1', ['route', ...line.split(' ')], stdin, sources, {
-        repoRoot: () => repoRoot,
         readWire: () => assert.fail('no lead verb expected'),
         recordAcquittal: () => assert.fail('no lead verb expected'),
       }),

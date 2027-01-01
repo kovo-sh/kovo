@@ -43,6 +43,7 @@ import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -157,7 +158,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,

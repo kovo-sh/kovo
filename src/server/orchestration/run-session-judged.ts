@@ -97,7 +97,6 @@ type EmptyLeadSetReason =
 
 /** Why the pass did not run (every open lead stays an internal investigation lead; recorded on `policy.tier2_judged.skipped`). */
 export type Tier2SkipReason =
-  | 'no_mounted_repo'
   | 'repo_unpinned'
   /** The review's signal aborted after the pin, before its wall opened (`startPostLoopReview`). */
   | 'aborted_before_review'
@@ -438,10 +437,6 @@ export function openLeadsToReview(
   session: Tier2JudgedSession,
   { leadSet, timeline }: ReviewedRun,
 ): readonly StoredVerificationLead[] | null {
-  if (session.repoDir === null) {
-    skipJudged(session, timeline, 'no_mounted_repo')
-    return null
-  }
   const { leads: open, whenEmpty, diag } = reviewableLeadsOf(leadSet)
   if (open.length === 0) {
     skipJudged(session, timeline, whenEmpty, diag)

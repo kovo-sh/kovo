@@ -22,6 +22,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const COOLDOWN_MS = FAILURE_POLICY.cooldown.transient.firstFailureMs
@@ -78,7 +79,7 @@ function swarmRuntime(llm: SwarmLlmPort) {
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
   }
   return { rt, c: (k: string) => counters.get(`coding_swarm.${k}`) }
 }

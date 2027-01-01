@@ -184,7 +184,6 @@ describe('(b) nobody owns an open row', () => {
   it('the Root brief says so', () => {
     const brief = renderRootBrief({
       target: ORIGIN,
-      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

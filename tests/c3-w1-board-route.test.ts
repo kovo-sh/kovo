@@ -68,7 +68,7 @@ function checkout(dir: string): string {
   return root
 }
 
-function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
+function harness(t: TestContext) {
   const dir = tempDir(t)
   const store = new Store(dir)
   t.after(() => store.close())
@@ -90,7 +90,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     workerConcurrency: 2,
     workerMaxTurns: 20,
   })
-  const repoRoot = mode === 'whitebox' ? checkout(dir) : null
+  const repoRoot = checkout(dir)
   const hostDir = join(dir, 'shared')
   const counters = new Map<string, number>()
   const routeLedger = new RunSurfaceAdapter({
@@ -167,10 +167,7 @@ describe('file:line anchors fail closed', () => {
     })
   }
 
-  it('a black-box run, an empty batch and a row that is not one method + path are refused', t => {
-    const black = harness(t, 'blackbox').run(['route', '-'], BATCH)
-    assert.equal(black.exitCode, 2)
-    assert.match(black.text, /no \/repos checkout/)
+  it('an empty batch and a row that is not one method + path are refused', t => {
     const h = harness(t)
     for (const batch of ['', '\n', `ANY /x ${VIEW}:1`, `GET x ${VIEW}:1`, 'GET /x'])
       assert.equal(h.run(['route', '-'], batch).exitCode, 2, JSON.stringify(batch))

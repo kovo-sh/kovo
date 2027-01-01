@@ -1,11 +1,10 @@
 /**
- * One open-work path for every target mode (Rung 1, `$0`, < 5s): the real prompt builders hand white-box, hybrid and
- * black-box sessions the same `kovo-board open` frontier, after the related leads and before `end_task`.
+ * One open-work path (Rung 1, `$0`, < 5s): the real prompt builders hand every session the same `kovo-board open`
+ * frontier, after the related leads and before `end_task`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import type { TargetMode } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import {
   SESSION_OPENING_TAIL,
   SESSION_STATIC_HEAD,
@@ -17,16 +16,10 @@ import {
 } from '../src/server/engine/coding-swarm/worker-mode.ts'
 
 const TARGET = 'http://app-a.test'
-const BLACKBOX: TargetMode = { kind: 'blackbox', liveBaseUrl: TARGET }
-const MOUNTED: readonly TargetMode[] = [
-  { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
-  { kind: 'hybrid', repoRoot: '/repos', liveBaseUrl: TARGET },
-]
 
-const openWorkOf = (targetMode: TargetMode): string[] =>
+const openWork = (): string[] =>
   renderRootBrief({
     target: TARGET,
-    targetMode,
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -43,24 +36,19 @@ function assertInOrder(text: string, steps: readonly string[]): void {
 }
 
 describe('open work with source mounted', () => {
-  it('the Root brief carries the black-box open-work lines byte for byte', () => {
-    const blackbox = openWorkOf(BLACKBOX)
-    assert.equal(blackbox.length, 2)
-    assert.match(blackbox[0]!, /^Open work: kovo-board open lists every row nobody else holds/)
-    for (const mode of MOUNTED) assert.deepEqual(openWorkOf(mode), blackbox, mode.kind)
+  it('the Root brief carries the two open-work lines', () => {
+    const lines = openWork()
+    assert.equal(lines.length, 2)
+    assert.match(lines[0]!, /^Open work: kovo-board open lists every row nobody else holds/)
   })
 
   it('every prover brief ends on the open rows, and an auditor is never sent to claim one', () => {
     const covered =
       'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
       "`kovo-board claim 'METHOD /path'` takes one."
-    for (const line of [
-      workerDutyLine('prover', 'mounted'),
-      workerDutyLine('prover', 'black_box'),
-      FORKED_PROVER_LINE,
-    ])
+    for (const line of [workerDutyLine('prover'), FORKED_PROVER_LINE])
       assert.ok(line.endsWith(` ${covered}`), line.slice(-200))
-    for (const text of [workerDutyLine('auditor', 'mounted'), SESSION_STATIC_HEAD.child_auditor])
+    for (const text of [workerDutyLine('auditor'), SESSION_STATIC_HEAD.child_auditor])
       assert.doesNotMatch(text, /kovo-board (?:open|claim)/)
   })
 

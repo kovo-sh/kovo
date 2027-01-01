@@ -20,7 +20,6 @@ const promptOf = (kind: SwarmSessionKind): string =>
     {
       allowedOrigins: ['https://app-a.test'],
       personas: [],
-      repo: null,
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     },

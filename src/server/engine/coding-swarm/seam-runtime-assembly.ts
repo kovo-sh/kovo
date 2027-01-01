@@ -714,7 +714,7 @@ export type SeamWorkspaceBinding =
 /** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
 export function bindSeamWorkspace(
   st: Pick<SeamBridgeState, 'bump'> & {
-    readonly seam: Pick<V9Option7ExecutionSeam, 'signal' | 'v9RepoDir'>
+    readonly seam: Pick<V9Option7ExecutionSeam, 'signal'>
   },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
@@ -726,7 +726,7 @@ export function bindSeamWorkspace(
       const { signal } = st.seam
       const sandbox = createSeamSandbox({
         pool: port.pool,
-        leaseMode: st.seam.v9RepoDir ? 'lazy_shared_pool' : 'sticky_workspace',
+        leaseMode: 'lazy_shared_pool',
         runScratchDir: port.runScratchDir,
         ...(signal ? { runSignal: signal } : {}),
         bump: st.bump,

@@ -9,6 +9,7 @@ import {
   type WorkerShellMounts,
   type WorkerShellSession,
 } from '../src/server/engine/worker-shell-pool.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const plane = { kind: 'shared_plane', sharedDir: '/host/shared' } as const
 const sticky = { kind: 'sticky', scratchDir: '/host/scratch', sharedDir: '/host/shared' } as const
@@ -55,7 +56,7 @@ function lab() {
     },
     assignmentId: 'asg',
     runId: 'run',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 1,
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => void (seen.slowStarts += 1),

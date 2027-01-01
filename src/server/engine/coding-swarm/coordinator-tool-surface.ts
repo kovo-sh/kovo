@@ -71,8 +71,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         type: 'string',
         enum: [...SUB_WORKER_DUTIES],
         description:
-          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt, ' +
-          'and for a black-box run, which has no source to read.',
+          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt.',
       },
       lead: {
         type: 'integer',
