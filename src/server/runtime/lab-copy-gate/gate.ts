@@ -127,7 +127,8 @@ export class LabCopyGate {
     const written = (answer: LabCopyAnswer): Buffer => Buffer.from(JSON.stringify(answer))
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(written(read))
-    if (read.request.kind === 'lost') return Promise.resolve(written(this.#becameOf(read.request.lab)))
+    if (read.request.kind === 'lost')
+      return Promise.resolve(written(this.#becameOf(read.request.lab)))
     const { request } = read
     const either = AbortSignal.any([signal, this.#stopping.signal])
     const mine = this.#turn.then(async () => {
