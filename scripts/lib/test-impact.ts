@@ -26,8 +26,16 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import { listFastTests } from './fast-test-inventory.mts'
-import { buildReverseEdges, toPosixRel, type ImportGraph } from './test-impact-graph.ts'
+import {
+  buildReverseEdges,
+  isCodeFile,
+  listCodeFiles,
+  toPosixRel,
+  type ImportGraph,
+} from './test-impact-graph.ts'
+import { editedKernelTest } from './test-impact-kernel-edit.mts'
 import { NEAR_IMPORT_STEPS, nearFiles } from './test-impact-near.mts'
+import { kernelObservedFiles } from './test-impact-opaque.mts'
 import { corpusCaseScope, corpusScopeReason, type ChangeBase } from './test-impact-parity-routes.ts'
 import { dataFileRoute, everyTestCause, KERNEL_MANIFEST } from './test-impact-routes.mts'
 import { createImportGraphSession, type ImportGraphSession } from './test-impact-session.ts'
@@ -60,15 +68,18 @@ export interface ImpactOptions {
   readonly env?: Readonly<Record<string, string | undefined>>
   /** Import-graph + repo-guard scan memo shared by calls over one unchanged tree (default: a fresh session per call). */
   readonly graphs?: ImportGraphSession
-  /** The ref `changedFiles` were diffed against: tells a new or edited parity case by its own shard (default unknown). */
+  /**
+   * The ref `changedFiles` were diffed against: tells an edited kernel test from a new one, and a new or edited parity case
+   * by its own shard (default unknown: neither is told).
+   */
   readonly changeBase?: ChangeBase
-  /** A kernel test this diff edits or deletes: it selects the kernel tests like a kernel file does. */
-  readonly editedKernelTest?: string
+  /** A new or edited parity case counts as kernel data, never as a change to its own shard alone. */
+  readonly wholeCorpus?: boolean
 }
 
 /**
- * What a diff does to the kernel: `file`: it touches a kernel file or an older kernel test, so every kernel test runs
- * (`isKernelTest`); `data`: only the kernel's manifest or parity data, so the kernel and parity suites run.
+ * What a diff does to the kernel: `file`: it touches a kernel file, a file that kernel code imports, or an older kernel
+ * test (`editedKernelTest`), so every kernel test runs (`kernelTests`); `data`: only the kernel's manifest or parity data, so the kernel and parity suites run.
  */
 type KernelChange =
   | { readonly kind: 'file'; readonly why: string }
@@ -83,7 +94,7 @@ export interface ImpactResult {
   readonly alwaysOnTests: string[]
   /** The changed tests, the tests near a changed file and the suites its data route names. */
   readonly closureTests: string[]
-  /** A changed file is a kernel file, kernel data or an edited kernel test (FULL: false). */
+  /** A changed file is a kernel file, one that kernel code imports, kernel data or an edited kernel test (FULL: false). */
   readonly kernelTouched: boolean
   readonly changedFiles: string[]
   readonly fastTestCount: number
@@ -123,6 +134,17 @@ export function kernelManifestFiles(root: string): ReadonlySet<string> {
 /** True for a confirmation-kernel file: in the manifest, or below a kernel folder. */
 export const isKernelFile = (manifest: ReadonlySet<string>, f: string): boolean =>
   manifest.has(f) || KERNEL_DIRS.some(d => f.startsWith(`${d}/`))
+
+/** The kernel's own code files: what the manifest lists and every code file below a kernel folder. */
+const kernelCode = (root: string, manifest: ReadonlySet<string>): string[] =>
+  [
+    ...new Set([
+      ...[...manifest].filter(isCodeFile),
+      ...KERNEL_DIRS.filter(d => existsSync(resolve(root, d))).flatMap(d => listCodeFiles(root, d)),
+    ]),
+  ]
+    .filter(f => existsSync(resolve(root, f)))
+    .sort()
 
 /**
  * The kernel tests of `universe`: by name, by tag, and every test that imports a kernel file, itself or through a helper
@@ -195,10 +217,11 @@ export function computeImpactedTests(
     const manifest = kernelManifestFiles(root)
 
     // New or edited parity cases alone run only the shards that own them.
+    const base: ChangeBase = opts.changeBase ?? { kind: 'unknown' }
     const corpus = corpusCaseScope(
       root,
       changed,
-      opts.changeBase ?? { kind: 'unknown' },
+      opts.wholeCorpus ? { kind: 'unknown' } : base,
       () => universe,
       f => {
         const route = dataFileRoute(f)
@@ -214,20 +237,22 @@ export function computeImpactedTests(
       routed.push(...route.tests)
       if (route.mode === 'kernel-metadata') kernelData++
     }
-    const kernelFile = changed.find(f => isKernelFile(manifest, f))
-    const kernelWhy =
-      kernelFile === undefined
-        ? opts.editedKernelTest && `kernel test ${opts.editedKernelTest}`
-        : `kernel file ${kernelFile}`
+    const deleted = new Set(changed.filter(f => !existsSync(resolve(root, f))))
+    const kernelFiles = kernelCode(root, manifest)
+    const graph = graphs.graph(root, [...new Set([...universe, ...kernelFiles])], deleted)
+    const inKernel = kernelObservedFiles(graph, kernelFiles)
+    const kernelFile = changed.find(f => isKernelFile(manifest, f) || inKernel(f))
+    const kernelTest = kernelFile ? undefined : editedKernelTest(root, changed, base)
+    const kernelWhy = kernelFile
+      ? `kernel file ${kernelFile}`
+      : kernelTest && `kernel test ${kernelTest}`
     const kernel: KernelChange = kernelWhy
       ? { kind: 'file', why: kernelWhy }
       : kernelData > 0
         ? { kind: 'data', files: kernelData }
         : { kind: 'none' }
 
-    const deleted = new Set(changed.filter(f => !existsSync(resolve(root, f))))
-    const graph = graphs.graph(root, universe, deleted)
-    const near = nearFiles(root, graph, changed, fast)
+    const near = nearFiles(root, graph, changed)
     const foreignShards = cases?.partitionedShards ?? new Set<string>()
     const closureTests = [
       ...new Set([...universe.filter(t => near.has(t)), ...routed.filter(t => fast.has(t))]),

@@ -5,6 +5,8 @@
  *   - a scripts and docs diff, a shell step that another script runs, a config file among the documents;
  *   - a changed browser suite runs, though the list of fast tests does not hold it;
  *   - an edited or deleted kernel test runs the kernel tests, a new one runs itself;
+ *   - a changed program runs the test that starts it, also through a script or a shell script;
+ *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
  *   - an edit to the fast test runner runs everything.
  */
 import assert from 'node:assert/strict'
@@ -121,6 +123,65 @@ describe('gate lane plan routing', { concurrency: true }, () => {
 
     git('rm', '-q', 'tests/kernel-guards.test.ts')
     assertRuns(await plan(), kernelTests)
+  })
+
+  /** A test that starts the program `path` (relative to `tests/`) in a child process, and is its only test. */
+  const STARTS = (path: string): string =>
+    "import { spawnSync } from 'node:child_process'\n" +
+    "import { join } from 'node:path'\n" +
+    "import { test } from 'node:test'\n" +
+    `const PROGRAM = join(import.meta.dirname, '${path}')\n` +
+    "test('runs', () => { spawnSync(process.execPath, [PROGRAM]) })\n"
+
+  for (const [what, file] of [
+    ['a child program among the test helpers', 'tests/helpers/claim-child.mts'],
+    ['a tool command', 'tools/viewer/collect/cli.mts'],
+    ['the shipped CLI', 'packages/cli/bin/app.mjs'],
+    ['a worker entry', 'src/server/graph/worker-entry.ts'],
+  ] as const)
+    test(`${what} runs the test that starts it`, async t => {
+      const { put, plan } = gateLaneFixture(t, {
+        [file]: 'console.log(1)\n',
+        'tests/starts-it.test.ts': STARTS(
+          file.startsWith('tests/') ? `./${file.slice(6)}` : `../${file}`,
+        ),
+      })
+      put(file, 'console.log(2)\n')
+      assertRuns(await plan(), ['tests/starts-it.test.ts'])
+    })
+
+  test('a module of a script, tested by starting the script', async t => {
+    const { put, plan } = gateLaneFixture(t, {
+      'scripts/lib/export-rows.mts': 'export const rows = 1\n',
+      'scripts/export.mjs': "import { rows } from './lib/export-rows.mts'\nconsole.log(rows)\n",
+      'tests/export-rows.test.ts': STARTS('../scripts/export.mjs'),
+    })
+    put('scripts/lib/export-rows.mts', 'export const rows = 2\n')
+    assertRuns(await plan(), ['tests/export-rows.test.ts'])
+  })
+
+  test('a module that a shell script runs, tested by starting the shell script', async t => {
+    const { put, plan } = gateLaneFixture(t, {
+      'scripts/lib/self-check-run.mts': 'console.log(1)\n',
+      'scripts/self-check.sh': '#!/usr/bin/env bash\nnode scripts/lib/self-check-run.mts\n',
+      // Another tested script names the module too.
+      'scripts/lib/phases.mts': "export const runner = 'scripts/lib/self-check-run.mts'\n",
+      'tests/phases.test.ts': "import { runner } from '../scripts/lib/phases.mts'\nvoid runner\n",
+      'tests/self-check.test.ts': STARTS('../scripts/self-check.sh'),
+    })
+    put('scripts/lib/self-check-run.mts', 'console.log(2)\n')
+    assertRuns(await plan(), ['tests/self-check.test.ts'], ['tests/phases.test.ts'])
+  })
+
+  test('a file the kernel imports, though the manifest does not list it, runs the kernel tests', async t => {
+    const { put, plan } = gateLaneFixture(t, {
+      'src/server/terminal.ts': 'export const terminal = 1\n',
+      'src/server/kernel/oracle.ts':
+        "import { terminal } from '../terminal.ts'\nexport const k = terminal\n",
+      'tests/kernel-verdicts.test.ts': 'export {}\n',
+    })
+    put('src/server/terminal.ts', 'export const terminal = 2\n')
+    assertRuns(await plan(), ['tests/kernel-verdicts.test.ts'])
   })
 
   test('an edit to the fast test runner runs everything; one to the picker or the gate does not', async t => {

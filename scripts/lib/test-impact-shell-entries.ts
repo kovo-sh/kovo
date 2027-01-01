@@ -36,8 +36,27 @@ export function shellEntries(root: string): ShellEntry[] {
   return out
 }
 
+/** Each of `files` that a shell script runs → those scripts. */
+export function shellScriptsRunning(
+  root: string,
+  files: Iterable<string>,
+): ReadonlyMap<string, readonly string[]> {
+  const out = new Map<string, string[]>()
+  const named = new Map<string, string[]>()
+  for (const f of files) named.set(posix.basename(f), [...(named.get(posix.basename(f)) ?? []), f])
+  for (const entry of shellEntries(root)) {
+    if (entry.file === NPM_ENTRY) continue
+    for (const word of new Set(entry.text.match(/\w(?:[\w.-]*\w)?/g))) {
+      const run = (named.get(word) ?? []).filter(f => f !== entry.file)
+      if (run.length > 0 && invokes(entry, word))
+        for (const f of run) out.set(f, [...(out.get(f) ?? []), entry.file])
+    }
+  }
+  return out
+}
+
 /** The entrypoints that run `f` themselves. */
-export const shellEntriesRunning = (entries: readonly ShellEntry[], f: string): string[] =>
+const shellEntriesRunning = (entries: readonly ShellEntry[], f: string): string[] =>
   entries.filter(e => e.file !== f && invokes(e, posix.basename(f))).map(e => e.file)
 
 /**

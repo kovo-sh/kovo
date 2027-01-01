@@ -20,7 +20,7 @@ export type ScriptsJsonRoute =
 /** The code roots of the import graph: an untracked file under one bypasses the graph cache. */
 export const GRAPH_CODE_ROOTS = ['src', 'worker', 'tests', 'scripts', 'packages', 'tools'] as const
 /** Nested build inputs and dotfiles: no data. */
-const NESTED_BUILD_INPUT_RE =
+export const NESTED_BUILD_INPUT_RE =
   /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|Dockerfile[^/]*|\.[^/]+|[^/]+\.(?:sh|bash))$/
 /** A flat `scripts/*.json` or a JSON drop-in of a `scripts/<name>.d/` directory. */
 const SCRIPTS_DATA_JSON_RE = /^scripts\/(?:[^/]+\.d\/)?[^/]+\.json$/

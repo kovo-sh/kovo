@@ -3,17 +3,22 @@
  * "can this change have broken that test?" for the search for the change that broke a merge batch (`test-reach-op.mts`) and
  * for a recorded failure of another branch (`pre-enqueue-test-scope.mts`).
  *
- * Every edge of the graph counts: imports, named paths, listed folders, shell and npm entries. `full`: the reach is
- * unknown, so every test counts as reached.
+ * It knows every link the picker knows (the result holds what the picker runs for this change, beside the small set it runs
+ * for any) and, at any distance, imports, named paths, listed folders, shell and npm entries. Where a link cannot be seen, the answer is yes: a test that
+ * reads files no edge bounds (a repo rule test) or whose import cannot be resolved counts as reached by every change, and
+ * `full` (every test counts as reached) is the answer for a file whose readers are unknown.
  */
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { listFastTests } from './fast-test-inventory.mts'
-import { buildReverseEdges, isCodeFile, type ImportGraph } from './test-impact-graph.ts'
-import { reverseReach } from './test-impact-opaque.mts'
-import { dataFileRoute, everyTestCause } from './test-impact-routes.mts'
+import { GRAPH_CODE_ROOTS, NESTED_BUILD_INPUT_RE } from './test-impact-data-routes.mts'
+import { isCodeFile, type ImportGraph } from './test-impact-graph.ts'
+import { stepEdges } from './test-impact-near.mts'
+import { opaqueSelection, reverseReach, type ReachScope } from './test-impact-opaque.mts'
+import { dataFileRoute, KERNEL_MANIFEST } from './test-impact-routes.mts'
 import type { ImportGraphSession } from './test-impact-session.ts'
 import { shellEntries, shellEntrySeeds } from './test-impact-shell-entries.ts'
+import { computeImpactedTests } from './test-impact.ts'
 
 export type TestReachResult =
   | { readonly mode: 'scoped'; readonly reason: string; readonly closureTests: string[] }
@@ -21,6 +26,10 @@ export type TestReachResult =
 
 /** Documents: nothing but a test that names one can observe it. */
 const DOCUMENT_RE = /^(?:(?:docs|plans|\.agents|\.opencode)\/.+|[^/]+\.md)$/
+
+/** Code the graph can hold. Of other code (a config file at the root) only what names it is known. */
+const inCodeRoot = (f: string): boolean =>
+  isCodeFile(f) && GRAPH_CODE_ROOTS.some(dir => f.startsWith(`${dir}/`))
 
 /**
  * Readers of a `scripts/` data JSON: files naming it by path, plus, for a `<name>.d/` drop-in, files naming its
@@ -49,14 +58,14 @@ export function reachedTests(
   graphs: ImportGraphSession,
 ): TestReachResult {
   const full = (reason: string): TestReachResult => ({ mode: 'full', reason, closureTests: [] })
-  const everyTest = everyTestCause(changed)
-  if (everyTest !== undefined) return full(everyTest)
+  const pick = computeImpactedTests(root, changed, { env: {}, graphs })
+  if (pick.mode === 'full') return full(pick.reason)
   try {
     const { universe } = listFastTests(root)
-    const tests = new Set(universe)
     const ghosts = new Set(changed.filter(f => !existsSync(resolve(root, f))))
-    const graph = graphs.graph(root, universe, ghosts, graphs.guards(root).edges)
-    const edges = buildReverseEdges(graph)
+    const guards = graphs.guards(root)
+    const graph = graphs.graph(root, universe, ghosts, guards.edges)
+    const edges = stepEdges(root, graph, changed)
     const entries = shellEntries(root)
     const seeds = new Set<string>(changed)
     for (const f of changed) {
@@ -70,11 +79,27 @@ export function reachedTests(
       observers.push(...shellEntrySeeds(entries, f))
       if (route !== undefined && route.mode !== 'referrers') observers.push(...route.tests)
       const known =
-        isCodeFile(f) || DOCUMENT_RE.test(f) || observers.length > 0 || edges.reverse.has(f)
-      if (!known) return full(`nothing names or reads ${f}`)
+        inCodeRoot(f) || DOCUMENT_RE.test(f) || observers.length > 0 || edges.reverse.has(f)
+      // npm, Docker and the compiler find their files by place, so nobody has to name one.
+      const byPlace = NESTED_BUILD_INPUT_RE.test(f) && !f.endsWith('.sh')
+      if (!known || byPlace) return full(`what reads ${f} is unknown`)
       for (const o of observers) seeds.add(o)
     }
-    const reached = reverseReach({ ...edges, changed: seeds, tests, narrow: undefined }, seeds)
+    // What reads the kernel's files through their manifest has no edge to the files.
+    if (pick.kernelTouched) seeds.add(KERNEL_MANIFEST)
+    const scope: ReachScope = {
+      ...edges,
+      changed: seeds,
+      tests: new Set(universe),
+      narrow: undefined,
+    }
+    const reached = new Set([
+      ...reverseReach(scope, seeds),
+      ...pick.closureTests,
+      ...(pick.kernelTouched ? pick.selectedTests : []),
+      ...guards.tests,
+      ...opaqueSelection(scope, graph).tests,
+    ])
     const closureTests = universe.filter(t => reached.has(t))
     return {
       mode: 'scoped',

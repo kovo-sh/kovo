@@ -3,9 +3,9 @@
  * (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, ~31 CPU-s) runs only when an input it reads changes. It was an
  * always-on repo guard (git over the repo; the quirk-kit / corpus walks with an unresolved root; the full fuzzer's
  * scenario-lane and merge-infra module graphs); now the kernel files and the files near it select it.
- * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, the full run's twin-cell scenario entry, and
- *   a module only the fuzzer it starts imports;
- * - selected: a clean-twin script, the fuzzer, the gate lane, a confirmation-kernel file.
+ * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, the full run's twin-cell scenario entry;
+ * - selected: a clean-twin script, the fuzzer, a module the fuzzer it starts imports, the gate lane, a confirmation-kernel
+ *   file.
  * The gate's base-pinned wiring suite (`tests/pre-enqueue-clean-twin-fuzz-gate.test.ts`) was an always-on repo guard (a
  * git process over the repo for HEAD); it now reads HEAD from the git dir, so only its import closure selects it:
  * - selected: a kernel file, the base-pinned materializer, the kernel-lane / shell-quote leaves, a fuzzer input;
@@ -82,8 +82,6 @@ test('unrelated scripts / src files and the scenario entry never select the lane
     'scripts/lib/kovo-dispatch-gate-repair.mts',
     'src/server/app/cli/doctor-cli.ts',
     'scripts/kernel-clean-twin-scenario-fuzzer.mts',
-    // The lane suite starts the fuzzer by path, so what the fuzzer imports from afar is no link to it.
-    'scripts/lib/clean-twin-bmc-family-csrf.mts',
   ]) {
     const r = selects(file)
     assert.equal(r.selected, false, `${file}: ${r.how}`)
@@ -95,6 +93,8 @@ test('a kernel file, a clean-twin script, the fuzzer and the gate lane select it
     'src/server/kernel/index.ts',
     'scripts/lib/clean-twin-mutator.mts',
     'scripts/kernel-clean-twin-fuzzer.mts',
+    // The lane suite starts the fuzzer by path: a step like an import.
+    'scripts/lib/clean-twin-bmc-family-csrf.mts',
     'scripts/lib/clean-twin-fuzz-grader.mts',
   ]) {
     const r = selects(file)

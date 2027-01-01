@@ -66,13 +66,12 @@ export function reverseReach(
 /**
  * FAIL-CLOSED KERNEL CLOSURE: what the confirmation kernel observes — the forward closure (import AND path edges) of
  * `roots`, plus every file below a directory a closure member names. An opaque member leaves the closure unbounded,
- * so every file counts as observed. `dynamic`: a member resolved a dynamic import (a concrete-only graph may then
- * have skipped its scope edges; the caller recomputes on a full graph).
+ * so every file counts as observed.
  */
 export function kernelObservedFiles(
   graph: ImportGraph,
   roots: readonly string[],
-): { observes: (f: string) => boolean; dynamic: boolean } {
+): (f: string) => boolean {
   const seen = new Set(roots)
   const stack = [...roots]
   while (stack.length > 0) {
@@ -83,12 +82,11 @@ export function kernelObservedFiles(
       }
     }
   }
-  const dynamic = [...seen].some(f => graph.dynamicFiles.has(f))
-  if ([...seen].some(f => graph.opaque.has(f))) return { observes: () => true, dynamic }
+  if ([...seen].some(f => graph.opaque.has(f))) return () => true
   const dirs = [graph.dirRefs, graph.runtimeDirRefs].flatMap(refs =>
     [...refs].filter(([, rs]) => [...rs].some(r => seen.has(r))).map(([d]) => `${d}/`),
   )
-  return { observes: f => seen.has(f) || dirs.some(d => f.startsWith(d)), dynamic }
+  return f => seen.has(f) || dirs.some(d => f.startsWith(d))
 }
 
 export interface OpaqueSelection {

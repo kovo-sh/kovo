@@ -2,11 +2,11 @@
  * Which tests the check before queueing and the merge check run (`scripts/lib/test-impact.ts`), on small fixture repos:
  *
  *  1. Every changed or new test.
- *  2. Every test at most `NEAR_IMPORT_STEPS` import steps from a changed file, and none farther away.
- *  3. A path that a file merely names is no link, except for a changed file nobody can import, and for a changed file under
- *     `scripts/` or `.github/` with the tests that name it.
+ *  2. Every test at most `NEAR_IMPORT_STEPS` steps from a changed file, and none farther away.
+ *  3. Starting a program is a step like importing it: a test that names a file's path and a shell script that runs it are one
+ *     step from it. A path that other code names is no link, except for a changed file nobody can import.
  *  4. The repo rule tests (`test-impact-repo-guards.mts`) and a small fixed set always run.
- *  5. A kernel change runs every kernel test and the near ones, not the rest.
+ *  5. A change to a kernel file, or to one that kernel code imports, runs every kernel test and the near ones, not the rest.
  *  6. Only a file that can change how every test runs, or an error, runs every test.
  *  7. An import the picker cannot resolve selects nothing by itself.
  *
@@ -136,7 +136,7 @@ describe('the tests near a change', () => {
     assertPicks(root, ['src/hub.ts'], users)
   })
 
-  test('a name is no link: a product change runs no test that covers only the script naming it', t => {
+  test('a product change runs the tests that name its file, none that covers only the script naming it', t => {
     const root = repo(t, {
       'src/view.ts': 'export const view = 1\n',
       'tests/view.test.ts': USES('../src/view.ts'),
@@ -144,7 +144,31 @@ describe('the tests near a change', () => {
       'scripts/check-view.mts': "export const subject = 'src/view.ts'\n",
       'tests/check-view.test.ts': USES('../scripts/check-view.mts'),
     })
-    assertPicks(root, ['src/view.ts'], ['tests/view.test.ts'])
+    assertPicks(root, ['src/view.ts'], ['tests/census.test.ts', 'tests/view.test.ts'])
+  })
+
+  test('starting a program is a step like importing it, also through a test helper or a shell script', t => {
+    const root = repo(t, {
+      'packages/tool/src/core.mjs': 'export const core = 1\n',
+      'packages/tool/bin/tool.mjs': "import '../src/core.mjs'\n",
+      // The program is imported as well, and another file names it.
+      'src/wraps.ts': "import '../packages/tool/bin/tool.mjs'\n",
+      'tests/helpers/run-tool.ts': "export const tool = 'packages/tool/bin/tool.mjs'\n",
+      'tests/runs-tool.test.ts': USES('./helpers/run-tool.ts'),
+      'scripts/tool.sh': 'node packages/tool/bin/tool.mjs\n',
+      'scripts/outer.sh': 'bash scripts/tool.sh\n',
+      'tests/runs-shell.test.ts': NAMES('scripts/tool.sh'),
+      'tests/runs-outer.test.ts': NAMES('scripts/outer.sh'),
+    })
+    const near = ['tests/runs-shell.test.ts', 'tests/runs-tool.test.ts']
+    assertPicks(root, ['packages/tool/src/core.mjs'], near)
+    assertPicks(root, ['packages/tool/bin/tool.mjs'], ['tests/runs-outer.test.ts', ...near])
+    const { closureTests } = reachedTests(
+      root,
+      ['packages/tool/src/core.mjs'],
+      importGraphSession(),
+    )
+    assert.deepEqual(closureTests, ['tests/runs-outer.test.ts', ...near])
   })
 
   for (const file of [
@@ -216,6 +240,39 @@ describe('the tests near a change', () => {
     assert.equal(reach('src/orphan.txt').mode, 'full')
     assert.equal(reach('package.json').mode, 'full')
   })
+
+  test('a link nobody can see counts for every change', t => {
+    const root = repo(t, {
+      'src/a.ts': '',
+      'src/named.ts': "export const config = 'site.config.ts'\n",
+      'tests/named.test.ts': USES('../src/named.ts'),
+      'site.config.ts': '',
+      'other.config.ts': '',
+      'packages/tool/package.json': '{}',
+      'src/lists.ts':
+        "import { readdirSync } from 'node:fs'\nexport const all = () => readdirSync('packages/tool')\n",
+      'tests/lists.test.ts': USES('../src/lists.ts'),
+      'src/loader.ts': 'export const load = (f: string) => import(f)\n',
+      'tests/loads-any.test.ts': USES('../src/loader.ts'),
+      'tests/walks-root.test.ts':
+        "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport { test } from 'node:test'\n" +
+        "const ROOT = join(import.meta.dirname, '..')\n" +
+        "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
+    })
+    const graphs = importGraphSession()
+    const reach = (f: string) => reachedTests(root, [f], graphs)
+    // An import that cannot be resolved, and a test that reads the whole repository.
+    const unseen = ['tests/loads-any.test.ts', 'tests/walks-root.test.ts']
+    assert.deepEqual(reach('src/a.ts').closureTests, unseen)
+    assert.deepEqual(reach('site.config.ts').closureTests, [
+      'tests/loads-any.test.ts',
+      'tests/named.test.ts',
+      'tests/walks-root.test.ts',
+    ])
+    // Tools find these by their place.
+    for (const file of ['other.config.ts', 'packages/tool/package.json'])
+      assert.equal(reach(file).mode, 'full', file)
+  })
 })
 
 describe('what runs every test', () => {
@@ -274,6 +331,7 @@ describe('the tests that always run, and the kernel tests', () => {
   const GUARD = 'tests/walks-root.test.ts'
   const FIXED = ['tests/finding-ledger.test.ts', 'tests/kernel-parity-pin.test.ts']
   const KERNEL = 'src/server/kernel/core.ts'
+  const MANIFEST = 'scripts/kernel-manifest.json'
   const KERNEL_TESTS = [
     'tests/kernel-other.test.ts',
     'tests/some-contract.test.ts',
@@ -284,18 +342,25 @@ describe('the tests that always run, and the kernel tests', () => {
   /** A rule test that walks the repository, kernel tests of every kind, and a product chain that ends at the kernel. */
   const kernelRepo = (t: After): string =>
     repo(t, {
-      'scripts/kernel-manifest.json': JSON.stringify({ version: 1, files: [KERNEL, 'src/k2.ts'] }),
+      [MANIFEST]: JSON.stringify({ version: 1, files: [KERNEL, 'src/k2.ts'] }),
       [GUARD]:
         "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport { test } from 'node:test'\n" +
         "const ROOT = join(import.meta.dirname, '..')\n" +
         "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
       ...Object.fromEntries(FIXED.map(f => [f, T('')])),
-      [KERNEL]: 'export const k = 1\n',
+      [KERNEL]: "import '../../shared.ts'\nexport const k = 1\n",
+      'src/shared.ts': "import type { Shape } from './shape.ts'\nexport const s = 1 as Shape\n",
+      'src/shape.ts': 'export type Shape = number\n',
+      // No test reaches this kernel file.
+      'src/server/kernel/alone.ts': "import '../../only-alone.ts'\n",
+      'src/only-alone.ts': 'export const only = 1\n',
       'src/k2.ts': 'export const k2 = 1\n',
       'tests/kernel-other.test.ts': T(''),
       'tests/some-contract.test.ts': T(''),
       'tests/tagged.test.ts': `// @kernel\n${T('')}`,
       'tests/uses-core.test.ts': USES(`../${KERNEL}`),
+      'scripts/lib/kernel-list.mts': `export const list = '${MANIFEST}'\n`,
+      'tests/reads-list.test.ts': USES('../scripts/lib/kernel-list.mts'),
       'tests/helpers/core.ts': "import '../../src/k2.ts'\n",
       'tests/uses-helper.test.ts': USES('./helpers/core.ts'),
       'src/p1.ts': `import './server/kernel/core.ts'\n`,
@@ -322,8 +387,32 @@ describe('the tests that always run, and the kernel tests', () => {
     const root = kernelRepo(t)
     const expected = [...FIXED, GUARD, ...KERNEL_TESTS, 'tests/p2.test.ts']
     for (const more of [[], ['tests/parity/corpus/a.json', 'scripts/kernel-manifest.json']]) {
-      assertPicks(root, [KERNEL, ...more], expected)
+      // The test near the manifest runs only with it.
+      const reader = more.length > 0 ? ['tests/reads-list.test.ts'] : []
+      assertPicks(root, [KERNEL, ...more], [...expected, ...reader])
       assert.equal(pick(root, [KERNEL, ...more]).kernelTouched, true)
+    }
+  })
+
+  test('a file that kernel code imports at run time counts as a kernel file, whatever the manifest lists', t => {
+    const root = kernelRepo(t)
+    const all = [...FIXED, GUARD, ...KERNEL_TESTS]
+    assertPicks(root, ['src/shared.ts'], all)
+    assertPicks(root, ['src/only-alone.ts'], all)
+    assertPicks(root, ['src/shape.ts'], [...FIXED, GUARD])
+  })
+
+  test('a kernel change can have broken a test that reads the kernel through its manifest', t => {
+    const root = kernelRepo(t)
+    const graphs = importGraphSession()
+    for (const [file, reads] of [
+      [KERNEL, true],
+      ['src/shared.ts', true],
+      ['src/view.ts', false],
+    ] as const) {
+      const reached = new Set<string>(reachedTests(root, [file], graphs).closureTests)
+      assert.equal(reached.has('tests/reads-list.test.ts'), reads, file)
+      assert.equal(reached.has('tests/kernel-other.test.ts'), reads, file)
     }
   })
 

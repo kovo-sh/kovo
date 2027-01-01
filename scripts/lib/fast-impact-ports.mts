@@ -25,7 +25,11 @@ export function portsInCheckout(
   const graphs = importGraphSession()
   return {
     changedFiles,
-    impact: computeImpactedTests(root, changedFiles, { graphs }),
+    impact: computeImpactedTests(root, changedFiles, {
+      graphs,
+      changeBase: { kind: 'git', ref: baseSha },
+      wholeCorpus: true,
+    }),
     selection: selectGateTests(root, changedFiles, baseSha, { graphs }),
     missingGuards: guardSuites.filter(g => !existsSync(join(root, g))),
   }
