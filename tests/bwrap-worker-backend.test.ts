@@ -245,7 +245,10 @@ echo $(( \${to/./} - \${from/./} ))`,
     const script = join(tempDir('startup'), 'start.sh')
     writeFileSync(script, `${lanes.map(l => `(\n${l.join('\n')}\n) &`).join('\n')}\nwait\n`)
     const { stdout } = await promisify(execFile)('bash', [script])
-    const times = stdout.trim().split('\n').map(us => Number(us) / 1000)
+    const times = stdout
+      .trim()
+      .split('\n')
+      .map(us => Number(us) / 1000)
     assert.equal(times.length, names.length, 'every sandbox answered')
     const p95 = times.sort((x, y) => x - y)[Math.floor(times.length * 0.95)]!
     const check = { file: import.meta.filename, name: 'bwrap startup p95 at 16', budgetMs: 29 }
