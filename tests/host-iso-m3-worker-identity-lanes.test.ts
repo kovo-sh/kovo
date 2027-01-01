@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   ExploreScriptInput,
   ProofScriptInput,
@@ -34,8 +33,9 @@ import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const dirs: string[] = []
@@ -48,23 +48,16 @@ const tmp = (prefix: string): string => {
   return d
 }
 
-const persona = (id: string, tenant: string | null) => ({
-  id,
-  authenticated: true,
-  tenant,
-  role: 'member',
-})
-/** Five configured tenants, an untenanted persona and the anonymous one. */
-const ROSTER = [
-  { id: 'anonymous', authenticated: false, tenant: null, role: null },
-  persona('e-user', 'tenant-e'),
-  persona('a-user', 'tenant-a'),
-  persona('b-user', 'tenant-b'),
-  persona('a-admin', 'tenant-a'),
-  persona('c-user', 'tenant-c'),
-  persona('d-user', 'tenant-d'),
-  persona('loose', null),
-]
+/** Five configured tenants and an untenanted persona; every run adds the anonymous one. */
+const ROSTER = {
+  'e-user': account('tenant-e'),
+  'a-user': account('tenant-a'),
+  'b-user': account('tenant-b'),
+  'a-admin': account('tenant-a'),
+  'c-user': account('tenant-c'),
+  'd-user': account('tenant-d'),
+  loose: account(null),
+}
 
 describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
   it('stamps the worker caller on broker sends, explore rounds and proof rounds', async () => {
@@ -116,7 +109,7 @@ describe('withWorkerIdentity: one caller rides Round 0 and Rounds 1-2', () => {
 })
 
 describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
-  it('three children share one system prompt; no brief partitions the roster', async () => {
+  it('three children share one system prompt; no brief partitions the roster', async t => {
     const dir = tmp('kovo-m3-pool-')
     const controller = new AbortController()
     const firstRequests = new Map<string, SwarmLlmRequest>()
@@ -137,27 +130,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
         } satisfies SwarmLlmResponse
       },
     })
-    const rt = {
-      allowedOrigins: ['http://127.0.0.1:9'],
-      hostRuntime: liveHostRuntime,
-      personas: ROSTER,
-      repo: null,
-      kernel: {
-        postSourceLead: () => {},
-        listOracles: () => [],
-        runProofScript: async () => ({ confirmed: false }),
-      },
-      broker: {
-        send: async () => ({ status: 200, headers: {}, body: '{}' }),
-        factLogCount: () => 0,
-      },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      surface: { read: () => null },
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      loopTimeline: UNRECORDED_LOOP,
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-      workspaces: HOST_ONLY_TEST_WORKSPACES,
-    } as unknown as MinimalSwarmRuntime
+    const { rt } = await realSwarmRuntime(t, { personas: ROSTER })
     const board = new SwarmBoard(() => {})
     const counters: string[] = []
     const pool = new SwarmWorkerPool({
@@ -219,16 +192,9 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
 })
 
 describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
-  it('the fresh conversation re-opens with the same brief and system prompt', async () => {
+  it('the fresh conversation re-opens with the same brief and system prompt', async t => {
     const scratchDir = tmp('kovo-m3-checkpoint-')
-    const rt = {
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-      surface: { read: () => null },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-      workspaces: HOST_ONLY_TEST_WORKSPACES,
-    } as unknown as MinimalSwarmRuntime
+    const { rt } = await realSwarmRuntime(t)
     const s = new WorkerSession({
       o: {
         rt,

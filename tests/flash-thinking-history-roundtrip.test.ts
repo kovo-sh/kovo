@@ -12,10 +12,9 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import { normalizeContext, type Message, type Model } from '@earendil-works/pi-ai'
 import { convertResponsesMessages } from '@earendil-works/pi-ai/api/openai-responses-shared'
-import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { decodeAssistantTurn } from '../src/server/engine/live-turn-kv-prefix.ts'
 import type {
@@ -36,11 +35,9 @@ import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoi
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
-  type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
@@ -89,33 +86,6 @@ const bashCall = (n: number): AssistantContentPart => ({
   arguments: { command: `ls dir${n}` },
 })
 
-function workerRuntime(): MinimalSwarmRuntime {
-  return {
-    ...inertScanRuntimePorts(),
-    hostRuntime: liveRuntimeAtWall(() => 0),
-    allowedOrigins: [TARGET],
-    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-    broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
-    kernel: testKernelPort({
-      listOracles: () => ['bola'],
-    }),
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    repo: null,
-    sandbox: {
-      execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `out:${command}` }),
-    },
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: {
-      recordEvent: () => undefined,
-      recordCounter: () => {},
-      spendUsd: () => 0,
-      mainPartMoney: () => ({ kind: 'unlimited' }),
-      elapsedSec: () => 0,
-    },
-  }
-}
-
 describe('live content mapper', () => {
   test('captures every thinking block verbatim with its serving wire (signed, redacted, empty-text)', () => {
     const actions = extractActionsFromContent(
@@ -148,7 +118,7 @@ describe('live content mapper', () => {
 })
 
 describe('multi-turn worker history -> responses wire body', () => {
-  test('replays turns 1..N reasoning verbatim and keeps every request a byte prefix of the next', async () => {
+  test('replays turns 1..N reasoning verbatim and keeps every request a byte prefix of the next', async t => {
     const script: AssistantContentPart[][] = [
       [thinking(1), { type: 'text', text: 'look around' }, bashCall(1)],
       [thinking(2), bashCall(2)],
@@ -182,9 +152,15 @@ describe('multi-turn worker history -> responses wire body', () => {
       ),
     )
     const root = tempDir('flash-thinking-worker-')
+    const { rt } = await realSwarmRuntime(t, {
+      target: TARGET,
+      personas: { alice: account(null) },
+      clock: liveRuntimeAtWall(() => 0),
+      container: command => `out:${command}`,
+    })
     const r = await runMinimalCodingWorker({
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
-      rt: workerRuntime(),
+      rt,
       llm,
       board: new SwarmBoard(() => {}),
       ledger: createSwarmRunLedger(),
@@ -297,15 +273,9 @@ describe('grouped turn encoding + replay scope', () => {
 })
 
 describe('WorkerSession overflow accounting', () => {
-  function session() {
+  async function session(t: TestContext) {
+    const { rt } = await realSwarmRuntime(t)
     const scratchDir = tempDir('flash-thinking-checkpoint-')
-    const rt = {
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-      surface: { read: () => null },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-    } as unknown as MinimalSwarmRuntime
     return new WorkerSession({
       o: {
         rt,
@@ -340,14 +310,14 @@ describe('WorkerSession overflow accounting', () => {
   }
   const usage = { inputTokens: 7_000, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }
 
-  test('replayed reasoning is counted once, via the provider outputTokens (never re-added as bytes)', async () => {
+  test('replayed reasoning is counted once, via the provider outputTokens (never re-added as bytes)', async t => {
     // Window 10k x ratio 0.8 = 8000 tokens. Reasoning tokens arrive in `outputTokens`; appending the same reasoning
     // verbatim to history (Law 1) must not add its bytes a second time.
     for (const [outputTokens, resets] of [
       [999, 0],
       [1_000, 1],
     ] as const) {
-      const s = session()
+      const s = await session(t)
       await s.open()
       s.noteResponse({ usage: { ...usage, outputTokens } })
       await s.append({
