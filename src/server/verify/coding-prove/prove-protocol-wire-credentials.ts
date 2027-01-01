@@ -209,8 +209,10 @@ function requestCarriersOf(
 
 /** Field values of a body the wire grammar decodes as a form (declared url-encoded / multipart media type); none otherwise. */
 function formFieldValuesOf(ex: ScriptRequest): string[] {
-  const view = requestBodyViewOf(ex)
-  return view.kind === 'form' ? view.pairs.map(([, v]) => v) : []
+  const reading = requestBodyViewOf(ex)
+  return reading.kind === 'decoded' && reading.body.format === 'form'
+    ? reading.body.pairs.map(([, v]) => v)
+    : []
 }
 
 /** Texts of a script request a value it sent occurs in: path + query, every script-set header, body (also decoded). */

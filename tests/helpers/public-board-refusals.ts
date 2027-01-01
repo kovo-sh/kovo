@@ -1,7 +1,7 @@
 /**
  * What an app refuses a dead session with (`401`, `403` or `404`) must not matter: the public board that session read is
- * nobody's read, and a members' board read on a living session is a leak. One test file per status, so they run side by
- * side.
+ * nobody's read, and a members' board read on a living session is a leak. One test file per status, and for `401` and `403`
+ * one with and one without a check page, so they run side by side.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -29,16 +29,18 @@ const RENEWALS = {
   always: { renews: true, renewsRefused: true },
 } as const
 type Renewal = keyof typeof RENEWALS
+/** The page that says who is signed in, or no such page. */
+type Check = '/me' | 'none'
 interface MatrixCell {
   readonly refuse: Refusal
   /** What a member gets on a record of somebody else. */
   readonly denies: Refusal
-  readonly check: '/me' | 'none'
+  readonly check: Check
   readonly renewal: Renewal
   readonly themes: 'none' | 'both'
 }
-const cellsOf = (refuse: Refusal): readonly MatrixCell[] =>
-  (['/me', 'none'] as const).flatMap(check =>
+const cellsOf = (refuse: Refusal, checks: readonly Check[]): readonly MatrixCell[] =>
+  checks.flatMap(check =>
     // The app's one refusal, or a `404` of its own for a record of somebody else.
     [...new Set<Refusal>([refuse, 404])].flatMap(denies =>
       (['never', 'served', 'always'] as const).flatMap(renewal =>
@@ -81,10 +83,14 @@ function isProvable({ check, renewal, denies, themes }: MatrixCell): boolean {
   return renewal === 'served' && denies !== 401 && themes === 'none'
 }
 
-/** Every proof of one refusal status: with and without a check page, a renewed cookie, a second cookie and a re-login. */
-export function describeRefusal(refuse: Refusal): void {
+/**
+ * Every proof of one refusal status in an app with each of `checks`: a renewed cookie, a second cookie and a re-login. The
+ * cases that only an app with a check page has go with `/me`.
+ */
+export function describeRefusal(refuse: Refusal, checks: readonly Check[]): void {
+  const withCheckPage = checks.includes('/me')
   describe(`clean twin: a session that ended is refused with ${refuse}`, () => {
-    for (const c of cellsOf(refuse))
+    for (const c of cellsOf(refuse, checks))
       for (const mints of BOOLS)
         for (const { name, run } of RUN_KINDS)
           it(`${labelOf(c)}, mints ${mints} (${name})`, async t => {
@@ -92,7 +98,7 @@ export function describeRefusal(refuse: Refusal): void {
             await assertNoFinding(await rig(t, app, c.themes, { check: c.check, mints }), run)
             assertServedSignedOut(app)
           })
-    for (const themes of ['none', 'both'] as const)
+    for (const themes of withCheckPage ? (['none', 'both'] as const) : [])
       for (const { name, run } of RUN_KINDS)
         it(`it ended right after the check page proved the renewed cookie, themes ${themes} (${name})`, async t => {
           const app = appOf(
@@ -102,7 +108,7 @@ export function describeRefusal(refuse: Refusal): void {
           await assertNoFinding(await rig(t, app, themes), run)
           assertServedSignedOut(app)
         })
-    for (const check of ['/me', 'none'] as const)
+    for (const check of checks)
       for (const renewal of ['never', 'served'] as const)
         for (const { name, run } of RUN_KINDS)
           it(`the board needs no cookie at all, check ${check}, renews ${renewal} (${name})`, async t => {
@@ -113,7 +119,7 @@ export function describeRefusal(refuse: Refusal): void {
             await assertNoFinding(await rig(t, app, 'both', { check, mints: false }), run)
             assertServedSignedOut(app)
           })
-    for (const renewal of ['never', 'served', 'always'] as const)
+    for (const renewal of withCheckPage ? (['never', 'served', 'always'] as const) : [])
       it(`the owner's session ended and the owner reads the board, renews ${renewal}`, async t => {
         const app = appOf({ refuse, denies: 404, renewal }, { board: 'public', ends: 'owner' })
         const script = `${plant}
@@ -123,7 +129,7 @@ await kovo.control('afterRead', () => kovo.user(a.id).fetch(doc))`
         await assertNoFinding(rt, { oracle: 'field_scope_rls', mode: 'differential_mask', script })
         assertServedSignedOut(app)
       })
-    for (const check of ['/me', 'none'] as const)
+    for (const check of checks)
       for (const { name, run } of RUN_KINDS)
         it(`a board of the caller's own notes shows nobody else's, check ${check} (${name})`, async t => {
           const app = appOf(
@@ -134,7 +140,7 @@ await kovo.control('afterRead', () => kovo.user(a.id).fetch(doc))`
         })
   })
   describe(`TP twin: a board that needs a living session shows it to one, beside a ${refuse}`, () => {
-    for (const c of cellsOf(refuse).filter(isProvable))
+    for (const c of cellsOf(refuse, checks).filter(isProvable))
       for (const kind of RUN_KINDS)
         it(`${labelOf(c)} (${kind.name})`, async t => {
           const app = appOf(c, { board: 'members', ends: 'never' })

@@ -628,9 +628,10 @@ describe('settlement probe and owner canary selectors', () => {
       assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
       assert.equal(
         out.hint,
-        'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400: For read-only seeded resources with no ' +
-          'create/write endpoint to plant a host canary, prove via --oracle intra_tenant_rbac (' +
-          'owner read + sibling denial contrast) so it hands off to Tier-2',
+        'victim_canary_handle_not_transmitted: #2 [victimSetup] HTTP 400: the request carried a changed copy of the ' +
+          'minted value (another case, cut, or split). Send the kovo.mint value verbatim; for a field with a strict ' +
+          "format, mint it in that format: kovo.mint('victimCanary', { format: 'slug' }) ('email', 'uuid' and " +
+          "'httpsUrl' too)",
       )
     }
     const verbatim = missingOwnerCanaryDiagnostic(canaries, [

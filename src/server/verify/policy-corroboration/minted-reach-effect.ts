@@ -38,11 +38,10 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { attestedAccountOpenedBy } from './attested-account-opened.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
-import { comparableReadWith, ranOnForeignFork, stateUniverseOf } from './fork-universe-scope.ts'
-import { surelyBefore } from './grant-candidates.ts'
+import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
+import { windowOf, type RoundWindow } from './recorded-window.ts'
 import {
-  claimReferencedIds,
   decodedRequestOf,
   dominatesOnWire,
   isAnonymousKisFact,
@@ -64,7 +63,7 @@ function sentCredentialsOf(f: KisFact): ReadonlySet<string> | null {
 }
 
 /** Sent under no account and with no credential but the cookies any visitor is handed. */
-function isCredentialFree(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
+export function isCredentialFree(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
   const custody = custodyOf(f)
   if (custody === null || !isAnonymousKisFact(snapshot, f)) return false
   const guest = new Set<string>(custody.guestAtomHmacs ?? [])
@@ -85,7 +84,7 @@ const setCookiesOf = (f: KisFact): readonly string[] =>
 const isSignedOutOrJar = ({ actorPersona: who }: KisFact): boolean =>
   isUnauthenticatedPersonaId(who) || isJarAccountPersona(who ?? '')
 
-const wasRefused = (f: KisFact): boolean =>
+export const wasRefused = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f))).kind === 'denied'
 
 /**
@@ -129,7 +128,7 @@ type MintSender =
   | { readonly kind: 'persona' }
 
 /** `null`: a request that may have presented another account's credential or secret, as an ordinary sign-in does. */
-function senderOf(
+export function senderOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   { precedes }: RoundWindow,
@@ -181,25 +180,6 @@ function issuedCredentialsOf(
   ].filter(({ hmacs }) => hmacs.size > 0)
 }
 
-/** The recorded order of the capsule, and whether another write may have run between two of its exchanges. */
-function windowOf(snapshot: KernelInputSnapshotV1, probe: KisFact) {
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
-  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
-  const writes = snapshot.facts.filter(
-    f =>
-      f !== probe &&
-      !decodedRequestOf(f).isReadOperation &&
-      statusMayHaveLanded(f.status) &&
-      !ranOnForeignFork(f, [probe]),
-  )
-  const isQuiet = (first: KisFact, last: KisFact): boolean =>
-    writes.every(w => w === first || w === last || precedes(w, first) || precedes(last, w))
-  return { precedes, isQuiet }
-}
-type RoundWindow = ReturnType<typeof windowOf>
-
 /** Whether a persona is neither the probe's sender nor an account a jar opened. */
 function isAnotherThan(snapshot: KernelInputSnapshotV1, probe: KisFact): (who: string) => boolean {
   const { account } = principalOf(snapshot, probe)
@@ -207,7 +187,7 @@ function isAnotherThan(snapshot: KernelInputSnapshotV1, probe: KisFact): (who: s
 }
 
 /** The persona whose planted value the read shows, when every holder of that value is another one (`isAnotherThan`). */
-function plantedOwnerOf(
+export function plantedOwnerOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   read: KisFact,
@@ -226,7 +206,7 @@ function plantedOwnerOf(
 }
 
 /** The cookies and tokens `f` sent are exactly the ones `probe` did. */
-function sentSameCredentials(f: KisFact, probe: KisFact): boolean {
+export function sentSameCredentials(f: KisFact, probe: KisFact): boolean {
   const [mine, theirs] = [sentCredentialsOf(f), sentCredentialsOf(probe)]
   return (
     mine !== null &&
@@ -258,7 +238,11 @@ const refusalsOfProbe = (
   )
 
 /** The wire ranks the probe's sender above `owner`: a rank that may be meant to open that persona's data. */
-function outranksOwner(snapshot: KernelInputSnapshotV1, probe: KisFact, owner: string): boolean {
+export function outranksOwner(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  owner: string,
+): boolean {
   const theirs = snapshot.facts.find(f => f.actorPersona === owner && f.origin === probe.origin)
   return theirs !== undefined && dominatesOnWire(snapshot, probe.actorPersona, theirs)
 }

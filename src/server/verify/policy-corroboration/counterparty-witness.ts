@@ -36,7 +36,7 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
-import { surelyBefore } from './state-pollution.ts'
+import { surelyBefore } from './recorded-window.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,

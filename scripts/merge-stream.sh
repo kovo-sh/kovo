@@ -1327,6 +1327,9 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
 # The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
 # (lib/merge-docker-suite.mts `--lane`, which gives no verdict (75) without it).
+# A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
+# (lib/docker-landing-stand.mts) it starts none and stops those that run, and is no verdict (75), since the landing check
+# of its own branch runs them all. A suite that failed before that keeps its failure. Landing suites never stop each other.
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
@@ -1489,6 +1492,66 @@ run_docker_fidelity() {
       sleep 0.1
     done
   }
+  # landing_stands: whether this is a pre-queue check and a landing's suite runs or waits. The first call asks for the
+  # board's directory; a later one starts a process only when something is on the board, to see that its owner lives.
+  local landings="" landings_asked=0
+  local gives_way="a landing's Docker suites go first; no verdict: the landing check of this branch runs its suites"
+  landing_stands() {
+    local rc=0
+    [[ "$lane" == pre-queue ]] || return 1
+    (( landings_asked == 0 )) || { [[ -n "$landings" ]] && compgen -G "${landings}/*.json" >/dev/null; } || return 1
+    landings_asked=1
+    landings="$(node "${SCRIPT_DIR:-}/lib/docker-landing-stand.mts")" || rc=$?
+    (( rc != 3 )) || return 0 # LANDING_STANDS_EXIT
+    (( rc == 0 )) || { landings=""; echo "merge-stream: cannot tell whether a landing's suites run; this check goes on" >&2; }
+    return 1
+  }
+  # run_docker_suites <what they check> <suite...>: run these (images: suite_images) side by side. 0, or the exit code that
+  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed.
+  local -A suite_images=()
+  run_docker_suites() {
+    local what="$1" suite suite_rc i alive ended names rc=0
+    local -A running=()
+    shift
+    ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+    for suite in "$@"; do
+      run_docker_suite "$suite" "${suite_images[$suite]}" &
+      running["$!"]="$suite"
+    done
+    while (( ${#running[@]} > 0 )); do
+      # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
+      alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
+      for i in "${!running[@]}"; do
+        [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
+      done
+      if [[ -z "$ended" ]]; then
+        landing_stands || { sleep 0.1; continue; }
+        names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
+        stop_suites "${!running[@]}"
+        echo "merge-stream: stopped ${names}: ${gives_way}" >&2
+        (( rc != 0 )) || rc=75
+        break
+      fi
+      suite_rc=0
+      wait "$ended" || suite_rc=$?
+      suite="${running[$ended]}"
+      unset "running[$ended]"
+      (( suite_rc != 0 )) || continue
+      echo "merge-stream: ${what} (${suite}) exited ${suite_rc}" >&2
+      if (( suite_rc == 1 )); then
+        rc=1
+        DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
+        (( ${#running[@]} > 0 )) || break
+        echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
+        stop_suites "${!running[@]}"
+        break
+      fi
+      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
+      # A suite's own failure outranks another's missing verdict (75).
+      (( rc != 0 && rc != 75 )) || rc="$suite_rc"
+    done
+    return "$rc"
+  }
   # A diff to a tagged suite runs it as well, whatever else it touches.
   local test_files=() tagged="" tag_rc=0
   mapfile -t test_files < <(printf '%s\n' "$files" | grep -E '^tests/[^/]+\.test\.ts$' || true)
@@ -1505,13 +1568,13 @@ run_docker_fidelity() {
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
   pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
   [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
+  ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
   # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
   ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
-    local rev hits hit suite images suite_rc i alive ended suites=()
-    local -A suite_images=() running=()
+    local rev hits hit suite images i suites=()
     # The base's suites too: a diff that deletes or untags one still answers for it.
     for rev in "$base_sha" "$tip_sha"; do
       i=0
@@ -1533,54 +1596,22 @@ run_docker_fidelity() {
       echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
       return 1
     fi
-    # Side by side: the landing waits for the slowest suite, not for their sum, and for none once one of them failed.
-    for suite in "${suites[@]}"; do
-      run_docker_suite "$suite" "${suite_images[$suite]}" &
-      running["$!"]="$suite"
-    done
-    while (( ${#running[@]} > 0 )); do
-      # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
-      alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
-      for i in "${!running[@]}"; do
-        [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
-      done
-      [[ -n "$ended" ]] || { sleep 0.1; continue; }
-      suite_rc=0
-      wait "$ended" || suite_rc=$?
-      suite="${running[$ended]}"
-      unset "running[$ended]"
-      (( suite_rc != 0 )) || continue
-      echo "merge-stream: warm-fork docker resets (${suite}) exited ${suite_rc}" >&2
-      if (( suite_rc == 1 )); then
-        rc=1
-        DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
-        (( ${#running[@]} > 0 )) || break
-        echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
-        stop_suites "${!running[@]}"
-        break
-      fi
-      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
-      # A suite's own failure outranks another's missing verdict (75).
-      (( rc != 0 && rc != 75 )) || rc="$suite_rc"
-    done
+    run_docker_suites "warm-fork docker resets" "${suites[@]}" || rc=$?
     (( rc == 0 )) || return "$rc"
   fi
   if [[ -n "$pool_touched" ]]; then
     echo "== merge-stream: container pool reuse (${pool_touched})" >&2
-    run_docker_suite "$CONTAINER_POOL_TEST" kovo-worker:tree || rc=$?
-    if (( rc != 0 )); then
-      echo "merge-stream: container pool reuse (${CONTAINER_POOL_TEST}) exited ${rc}" >&2
-      DOCKER_FAILED_SUITES=("$CONTAINER_POOL_TEST")
-      return "$rc"
-    fi
+    suite_images["$CONTAINER_POOL_TEST"]=kovo-worker:tree
+    run_docker_suites "container pool reuse" "$CONTAINER_POOL_TEST" || return
   fi
   [[ -n "$touched" ]] || return 0
-  DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when the call below fails
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
-    run_docker_suite "$DOCKER_FIDELITY_TEST" kovo-worker:tree
+    suite_images["$DOCKER_FIDELITY_TEST"]=kovo-worker:tree
+    run_docker_suites "docker boundary fidelity" "$DOCKER_FIDELITY_TEST"
     return
   fi
+  DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when what follows fails
   local gap
   gap="$(worker_image_gap)"
   if [[ -n "$gap" ]]; then
