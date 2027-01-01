@@ -131,9 +131,10 @@ const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(i
  * Tests-only machines (pool-registry `testsOnly`) take test-only shards, late joins and test shards' retries; the checks
  * only while the primary is awaited. Files one of them failed, skipped cases of or left without a result run again at once on another pool node
  * through that same retry path (tests-only-failures.mts), beside the running siblings, and only that run counts. When no
- * other node takes them, the primary runs them after its own shard. A file it fails fails the branch; one it skips cases
- * of too stays open. When the second run gives no verdict the whole check stays inconclusive. What such a
- * machine printed is quoted, never relayed (tests-only-trust.mts).
+ * other node takes them, the primary runs them after its own shard. The second run decides as any Linux run does: a file
+ * it fails fails the branch, and one without a failed case is settled, whatever it skipped. When the second run gives no
+ * verdict, or no receipt row for a file, the whole check stays inconclusive. What a tests-only machine printed is quoted,
+ * never relayed (tests-only-trust.mts).
  *
  * An awaited primary (pre-enqueue-mac-first.mts): a tests-only machine plans, such machines start the stream, and one runs
  * the checks (pre-enqueue-mac-checks.mts). When they passed there and every file is proven, the check passes without a
@@ -395,18 +396,6 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     placedRuns.add(settled)
     return settled.finally(() => placedRuns.delete(settled))
   }
-  /** The second run of `files` on the primary; a file it leaves open as well is no verdict. */
-  const secondRunOnPrimary = async (
-    files: readonly string[],
-    settle: (tree: TreeRun) => ShardResult,
-  ): Promise<ShardResult> => {
-    const result = await runOnPrimary(files, settle)
-    if (result.kind === 'inconclusive' || !result.value.ok) return result
-    const still = openFiles(result.value, files, rules.usual).map(o => o.file)
-    return still.length
-      ? inconclusive('no_verdict', `${worker().node} left open too: ${still.join(', ')}`)
-      : result
-  }
   /** The files no tests-only machine may run, on the primary as soon as it is there. */
   const runKeptOff = async (files: readonly string[]) => {
     wanted(`${files.length} file(s) kept off tests-only machines`)
@@ -437,12 +426,18 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         const suites = settled.value.suites ?? []
         recordSecondRun({ repo, tip, merged, env: process.env, say, first, second, open, suites })
       }
-      return settled
+      if (settled.kind === 'inconclusive' || !settled.value.ok) return settled
+      // Skipped cases count here as in any Linux run; a file without a passing row has no result.
+      const unproven = openFiles(settled.value, files, rules.usual).filter(o => o.why !== 'skipped')
+      const missing = unproven.map(o => o.file).join(', ')
+      return missing
+        ? inconclusive('no_verdict', `${again.node.node} gave no result for: ${missing}`)
+        : settled
     }
     const none = inconclusive('no_verdict', why)
     // A primary that came late has room for them; the wait showed that the other nodes have none.
     const other = first ? none : await retry(shard, files, tree.node, none, ordinary(), settle)
-    const result = ran ? other : await secondRunOnPrimary(files, settle)
+    const result = ran ? other : await runOnPrimary(files, settle)
     say(
       `PRE_ENQUEUE_SECOND_RUN shard=${shard} first=${tree.node.node} files=${files.length} ` +
         `verdict=${result.kind === 'inconclusive' ? 'none' : result.value.ok ? 'pass' : 'fail'} ` +
