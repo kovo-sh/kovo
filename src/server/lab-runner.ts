@@ -583,8 +583,8 @@ export class LabRunner extends LabRunnerBase {
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
       const proxyDir = createLabProxyDir(params.runId, containerUser)
       undo.splice(undo.indexOf(forgetRun), 0, () => {
-        safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-        this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, 'removed')
+        const { ok } = safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+        this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, ok ? 'removed' : 'retained')
       })
       this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
       const proxyContainerName = `kovo-lab-proxy-${shortRand}`

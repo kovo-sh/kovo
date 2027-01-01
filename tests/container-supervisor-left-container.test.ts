@@ -12,8 +12,8 @@ import type { TestContext } from 'node:test'
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const RUN = 'run-left-a'
 const ID = '7f37324af8d7'

@@ -51,7 +51,6 @@ import {
 } from '../src/server/runtime/lab/vm/vm-template-store.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hashFrozenStateDigest } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { FRESH_STATE, hostAttachForks, testS0State } from './helpers/fork-db-ports.ts'
@@ -63,6 +62,7 @@ import {
   published,
 } from './helpers/vm-host-artifacts.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const RUN_ID = 'run-vm-loopback'
 const DB_IMAGE = 'postgres:16-alpine'

@@ -25,7 +25,6 @@ import { hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-h
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { FRESH_STATE, hostAttachForks, databasesOf } from './helpers/fork-db-ports.ts'
 import {
@@ -37,6 +36,7 @@ import {
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 /** What rootless Podman 6.2 `inspect` reports for `--tmpfs /tmp:size=64m,mode=1777`. */
 const PODMAN_TMPFS = 'size=64m,mode=1777,rprivate,nosuid,nodev,tmpcopyup'

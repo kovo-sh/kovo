@@ -39,7 +39,6 @@ import { restoreClone } from '../src/server/runtime/lab/vm/vm-clone-materializer
 import { templateFiles } from '../src/server/runtime/lab/vm/vm-template-store.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
@@ -53,6 +52,7 @@ import {
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 describe('a run over one sealed template', () => {
   it('clones again after a start that QEMU refused', async t => {

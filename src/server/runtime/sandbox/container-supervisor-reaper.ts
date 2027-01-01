@@ -4,17 +4,17 @@
  * Label scans and orphan recovery live in the `ContainerSupervisor` facade class; the bounded forwarder close and the
  * snapshot-VM kill pass live in `container-supervisor-forwarders.ts` and `container-supervisor-vm-reap.ts`.
  */
-import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS,
   LAB_CONTAINER_RM_TIMEOUT_MS,
 } from '../../run-safety-budgets.ts'
-import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
+import { isOk } from '../../core/fx/result.ts'
+import { LAB_LABELS, removeLabTempDirs, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { resumeContainer } from './container-supervisor-artifact-helpers.ts'
+import { resourcesEmpty, resumeContainer } from './container-supervisor-artifact-helpers.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
@@ -122,7 +122,7 @@ function claimedNames(claims: readonly LedgerClaim[]) {
   const containers: string[] = []
   const volumes: string[] = []
   const forkNetworks: string[] = []
-  const proxyDirs: string[] = []
+  const scratchDirs: string[] = []
   const images: string[] = []
   const pausedContainers: string[] = []
   const vmTemplates: LabVmTemplateRecord[] = []
@@ -139,7 +139,8 @@ function claimedNames(claims: readonly LedgerClaim[]) {
         forkNetworks.push(claim.name)
         break
       case 'proxy_dir':
-        proxyDirs.push(claim.path)
+      case 'left_dir':
+        scratchDirs.push(claim.path)
         break
       case 'image':
         images.push(claim.name)
@@ -159,7 +160,7 @@ function claimedNames(claims: readonly LedgerClaim[]) {
         assertNever(claim)
     }
   }
-  const names = { containers, volumes, forkNetworks, proxyDirs, images, pausedContainers }
+  const names = { containers, volumes, forkNetworks, scratchDirs, images, pausedContainers }
   return { ...names, vmTemplates, vmClones }
 }
 
@@ -230,8 +231,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   registerActiveRun(runId: string, state: SupervisedTargetState): void {
     registerExitReaper(this)
     trackForwarderSockets(state.forwarder)
-    this.inFlightBootIds.delete(runId)
     this.absorbBootRecord(runId, state)
+    this.inFlightBootIds.delete(runId)
     this.active.set(runId, state)
     this.persistState(runId)
   }
@@ -580,8 +581,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
           return gone
         }
         case 'proxy_dir':
-          safeRemoveLabTempDir(claim.path, [LAB_PATHS.proxyPrefix])
-          return !existsSync(claim.path)
+        case 'left_dir':
+          return removeLabTempDirs([claim.path]).left.length === 0
         case 'image':
           return removedSync(['image', 'rm', '--force', claim.name], claim.name)
         case 'paused_container':
@@ -615,15 +616,14 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         image =>
           LAB_IMAGE_REF_RE.test(image) && !removedSync(['image', 'rm', '--force', image], image),
       )
-      safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-      safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
+      const dirsLeft = removeLabTempDirs([state.handle.sanitizedRepoDir, state.proxyDir]).left
       this.dropClaims(runId, claims)
-      if (networkGone && volumesLeft.length + imagesLeft.length + claimsLeft === 0) {
+      if (networkGone && volumesLeft.length + imagesLeft.length + dirsLeft.length + claimsLeft === 0) {
         if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
       } else
         console.warn(
           `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll ` +
-            `(${imagesLeft.length} image(s), ${claimsLeft} claimed artifact(s) pending)`,
+            `(${imagesLeft.length} image(s), ${dirsLeft.length} scratch folder(s), ${claimsLeft} claimed artifact(s) pending)`,
         )
     }
     this.active.clear()
@@ -633,11 +633,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     const state = this.active.get(runId)
     if (!state) {
       // A booting run's write-ahead record is owned by the boot, and one naming live claims by the forks that hold
-      // them: neither is dropped by a stray stop. Nor is one naming VMs or paused containers: no label finds them again.
+      // them: neither is dropped by a stray stop. Nor is one still naming anything, or one that cannot be read.
       if (this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)) return
       const record = readLabRunRecord(this.stateDir, runId)
-      if (!record?.vmClones && !record?.vmTemplates && !record?.pausedContainers)
-        removeLabRunRecord(this.stateDir, runId)
+      if (isOk(record) && resourcesEmpty(record.value)) removeLabRunRecord(this.stateDir, runId)
       return
     }
     this.active.delete(runId)
@@ -673,9 +672,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       ],
       networkName: state.handle.networkName,
     })
-    safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-    for (const dir of [state.proxyDir, ...claimed.proxyDirs])
-      safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix])
+    const { sanitizedRepoDir, startedAt } = state.handle
+    const dirs = removeLabTempDirs([sanitizedRepoDir, state.proxyDir, ...claimed.scratchDirs])
     this.dropClaims(runId, claims) // whatever the engine still holds is in the residual below
     this.settleRunRecord(
       runId,
@@ -691,13 +689,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         pausedContainers,
         vmTemplates: vms.vmTemplates,
         vmClones: vms.vmClones,
+        leftDirs: dirs.left,
         listingIncomplete: labelledImages.kind === 'unlisted' || sweep.kind === 'unproven',
       },
-      {
-        sanitizedRepoDir: state.handle.sanitizedRepoDir,
-        proxyDir: state.proxyDir,
-        startedAt: state.handle.startedAt,
-      },
+      startedAt,
     )
   }
 

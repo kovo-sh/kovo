@@ -34,7 +34,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import {
   ContainerSupervisor,
   LabRunner,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
 import { buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -72,6 +71,7 @@ import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const LIVE_PG = {
   engine: 'postgres',

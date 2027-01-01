@@ -58,7 +58,7 @@ test('a 75+ byte TMPDIR still yields a proxy dir whose run and fork sockets bind
   await bind(t, join(dir, SINKHOLE_SOCKET_FILE))
   await bind(t, join(mkdtempSync(join(dir, 'f')), SINKHOLE_SOCKET_FILE))
   // The recorded-path cleanup removes it, live sockets and fork subdirs included, though it left `baseDir`.
-  assert.equal(safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix]), true)
+  assert.deepEqual(safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix]), { ok: true, value: 'removed' })
   assert.equal(existsSync(dir), false)
 })
 

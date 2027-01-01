@@ -14,7 +14,6 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
@@ -22,6 +21,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const OWNER_PID = 5_001
 const IMAGE = 'kovo-lab-img-app-1:local'

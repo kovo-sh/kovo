@@ -19,6 +19,8 @@ import {
 } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { basename, join } from 'node:path'
+import { err, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { validateLabRunId } from '../../lab-proxy.ts'
 import { isVmCloneRecord, isVmTemplateRecord } from './container-supervisor-artifact-helpers.ts'
 import { isFullContainerId } from './container-supervisor-contract.ts'
@@ -131,31 +133,36 @@ export function readTrustedLabRunRecordText(
 
 /**
  * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
- * physical record-byte guard above, which refuses oversize files fail-closed (`null`). The owner identity
- * (`pid`, `pidNs`, `pidStartTime`, `sessionId`) round-trips as written. A malformed VM or paused-container entry
- * refuses the whole record, which is then kept on disk: nothing else names either, so dropping the entry would orphan it.
+ * physical record-byte guard above, which refuses oversize files fail-closed. The owner identity
+ * (`pid`, `pidNs`, `pidStartTime`, `sessionId`) round-trips as written. A malformed VM, paused-container or left-folder
+ * entry refuses the whole record: nothing else names them, so dropping the entry would orphan it. Only `missing` means
+ * there is no record; a `refused` one may name anything, so no caller deletes or overwrites it.
  */
-export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
+export function readLabRunRecord(
+  stateDir: string,
+  runId: string,
+): Result<LabRunRecord, 'missing' | 'refused'> {
   const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
-  if (!read.ok) return null
+  if (!read.ok) return err(read.reason === 'missing' ? 'missing' : 'refused')
   let parsed: Partial<LabRunRecord>
   try {
     parsed = JSON.parse(read.text) as Partial<LabRunRecord>
   } catch {
-    return null
+    return err('refused')
   }
-  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
-  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
-  const { vmTemplates = [], vmClones = [], pausedContainers = [] } = parsed
-  if (!Array.isArray(vmTemplates) || !vmTemplates.every(isVmTemplateRecord)) return null
-  if (!Array.isArray(vmClones) || !vmClones.every(isVmCloneRecord)) return null
-  if (!Array.isArray(pausedContainers) || !pausedContainers.every(isFullContainerId)) return null
+  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return err('refused')
+  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return err('refused')
+  const { vmTemplates = [], vmClones = [], pausedContainers = [], leftDirs = [] } = parsed
+  if (!Array.isArray(vmTemplates) || !vmTemplates.every(isVmTemplateRecord)) return err('refused')
+  if (!Array.isArray(vmClones) || !vmClones.every(isVmCloneRecord)) return err('refused')
+  if (!Array.isArray(pausedContainers) || !pausedContainers.every(isFullContainerId)) return err('refused')
+  if (!Array.isArray(leftDirs) || !leftDirs.every(dir => typeof dir === 'string')) return err('refused')
   const strings = (raw: unknown): string[] =>
     Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
   const images = strings(parsed.images)
   const forkNetworks = strings(parsed.forkNetworks)
   const isTextOrNull = (v: unknown): v is string | null => typeof v === 'string' || v === null
-  return {
+  return ok({
     version: 1,
     runId,
     networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
@@ -174,13 +181,14 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
       ? { sanitizedRepoDir: parsed.sanitizedRepoDir }
       : {}),
     ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
+    ...(leftDirs.length > 0 ? { leftDirs } : {}),
     startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
     ...(isTextOrNull(parsed.pidNs) ? { pidNs: parsed.pidNs } : {}),
     ...(isTextOrNull(parsed.pidStartTime) ? { pidStartTime: parsed.pidStartTime } : {}),
     ...(typeof parsed.sessionId === 'string' ? { sessionId: parsed.sessionId } : {}),
-  }
+  })
 }
 
 export interface TrustedLabRunRecordScan {
