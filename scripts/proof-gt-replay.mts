@@ -60,6 +60,7 @@ import {
   renderArmDemandLine,
   renderSubbucketLines,
 } from './lib/proof-gt-arm-demand.mts'
+import { publicHandle } from './lib/proof-gt-bundle-pin.mts'
 import {
   type BundleFreshnessVerdict,
   bundleFreshness,
@@ -67,7 +68,6 @@ import {
   bundleSha256,
   type HeadInfo,
   headInfo,
-  publicHandle,
   renderProvenanceLine,
   renderStaleBanner,
   type Staleness,

@@ -1,9 +1,10 @@
 /**
  * How two Proof-GT replays of the same cases differ: the one rule for a lost real finding, used by
  * `scripts/proof-gt-replay.mts --baseline` and by the pre-enqueue guard (pre-enqueue-proof-gt-replay.mts), which
- * compares main's `--json` report with the merged tree's. Kernel-free: the guard never loads the replay's import graph.
+ * compares main's `--json` report with the merged tree's. Dependency-free: the guard never loads the kernel's types.
  */
-import { PROOF_GT_REPORT_SCHEMA } from './proof-gt-pair-accounting.mts'
+/** The ONE replay-report schema: `proof-gt-replay --baseline`, the post-land hook, and the falsifiers all pin it. */
+export const PROOF_GT_REPORT_SCHEMA = 'proof_gt_replay_report_v2'
 
 export interface ReplayedCase {
   readonly caseId: string
