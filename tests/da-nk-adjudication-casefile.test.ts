@@ -558,6 +558,16 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
         PUBLIC,
         'only the container is refused',
       )
+      for (const file of [DOC, `${DOC}.pdf`])
+        assert.deepEqual(
+          verdictOf(
+            ...at(`org_${ORG}/${file}`),
+            refused('refusal', 'member_a', `/orgs/${ORG}/billing`),
+            served('owner', 'owner_a', `/orgs/${ORG}`),
+          ),
+          PUBLIC,
+          `a later id names the record: ${file}`,
+        )
     })
   })
 
