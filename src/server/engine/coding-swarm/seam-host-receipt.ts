@@ -700,7 +700,10 @@ function persistHostConfirmedReceipt(
     ...{ headers: f.requestHeaders ?? {}, body: f.rawRequestBody ?? null },
   }))
   const dispatch = confirmedDispatchOf(target, cited, mutation, deps.operationOf)
-  const title = redact(titleOf(r, `${attribution.label} on ${method}`, pathAndQuery, dispatch), secrets)
+  const title = redact(
+    titleOf(r, `${attribution.label} on ${method}`, pathAndQuery, dispatch),
+    secrets,
+  )
   const receipt = kernelCustodyReceiptRow({
     vulnClass: r.vulnClass,
     target: { origin, method: wireVerb, pathAndQuery },

@@ -13,6 +13,7 @@ import {
   type OperationSpelling,
 } from '../core/coverage/operation-identity.ts'
 import type { MutationIdentity } from '../core/dedup/finding-fingerprint.ts'
+import type { HeaderBag } from '../core/http/header-read.ts'
 import { declarableFormPairsOf } from '../core/http/request-dispatch-identity.ts'
 import { sentFormFieldsOf } from '../protocol/sent-form-fields.ts'
 
@@ -31,7 +32,7 @@ export interface CitedRequest {
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: HeaderBag
   /** `null`: none, or not fully recorded. */
   readonly body: string | null
 }
@@ -67,9 +68,7 @@ export function confirmedDispatchOf(
   const isKept =
     (plane: 'query' | 'body') =>
     ([name]: Param): boolean =>
-      mutation.kind !== 'input' ||
-      mutation.input.location !== plane ||
-      mutation.input.name !== name
+      mutation.kind !== 'input' || mutation.input.location !== plane || mutation.input.name !== name
   const query = unchangedIn(
     queryOf(pathAndQuery),
     sent.map(r => queryOf(r.pathAndQuery)),
@@ -77,7 +76,10 @@ export function confirmedDispatchOf(
   const [form = [], ...otherForms] = sent.map(sentFormFieldsOfCited)
   const formPairs = declarableFormPairsOf(unchangedIn(form, otherForms).filter(isKept('body')))
   const search = new URLSearchParams(query.map(([name, value]) => [name, value])).toString()
-  const named = operationOf({ origin, method, path: search ? `${path}?${search}` : path }, formPairs)
+  const named = operationOf(
+    { origin, method, path: search ? `${path}?${search}` : path },
+    formPairs,
+  )
   return named.kind === 'identified' ? named.identity.operation.dispatch : ''
 }
 
