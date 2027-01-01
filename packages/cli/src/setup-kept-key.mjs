@@ -203,7 +203,7 @@ export async function hasSavedKey(ctx, home, deps, sink) {
 }
 
 /** {@link hasSavedKey}, and that is the provider the user wants. @param {import('./setup-state.mjs').SetupState} state */
-const savedBySignIn = async (ctx, home, state, deps, sink) =>
+export const savedBySignIn = async (ctx, home, state, deps, sink) =>
   isOpenRouter(wantedPlace(state)) && (await hasSavedKey(ctx, home, deps, sink))
 
 /**

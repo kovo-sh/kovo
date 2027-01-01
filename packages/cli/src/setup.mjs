@@ -760,7 +760,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     dropPendingKey(home, kept)
     return null
   }
-  const hasNewKey = rechecked.isSignedIn || keyReceived(home)
+  const hasNewKey = rechecked.opensKeyStep || keyReceived(home)
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
