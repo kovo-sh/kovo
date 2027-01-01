@@ -10,7 +10,12 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
-import { queuePath, readQueue, setHold, withQueue } from '../scripts/lib/merge-train-queue-store.mts'
+import {
+  queuePath,
+  readQueue,
+  setHold,
+  withQueue,
+} from '../scripts/lib/merge-train-queue-store.mts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { compileCacheEnv } from './helpers/drainer-fixture.ts'
 import { seedBaseRepo } from './helpers/no-commits-fixture.ts'
@@ -40,7 +45,10 @@ function host(t: TestContext) {
   const queue = queuePath(env)
   const touch = (name: string) => writeFileSync(join(dir, name), '')
   const start = (run: string, jobs: object[], { stop = 0, ...how }: Run = {}) => {
-    writeFileSync(join(dir, `${run}.json`), JSON.stringify({ jobs, lands: null, fills: false, ...how }))
+    writeFileSync(
+      join(dir, `${run}.json`),
+      JSON.stringify({ jobs, lands: null, fills: false, ...how }),
+    )
     writeFileSync(join(dir, `${run}.log`), '')
     const { child } = spawnDisposable(t, process.execPath, [DISPATCHER, dir, run, String(stop)], {
       env: { ...process.env, ...env, ...compileCacheEnv() },
@@ -57,7 +65,10 @@ function host(t: TestContext) {
         const seen = marks.find(mark => log().includes(mark))
         if (seen !== undefined) return seen
         const ended = child.exitCode !== null || child.signalCode !== null
-        assert.ok(!t.signal.aborted && !ended, `${run}: no ${marks.join(' or ')}\n${log()}${errors}`)
+        assert.ok(
+          !t.signal.aborted && !ended,
+          `${run}: no ${marks.join(' or ')}\n${log()}${errors}`,
+        )
         await sleep(10)
       }
     }
@@ -166,24 +177,28 @@ describe('the claim of an exclusive job', { concurrency: 4 }, () => {
     assert.equal(await c.until('QUEUE_WAIT id=c', 'BODY_START c'), 'QUEUE_WAIT id=c', c.log())
   })
 
-  test('killed after any change on disk, it stays exactly while its ticket can land', { timeout }, async t => {
-    const killedAt = async (stop: number) => {
-      const h = host(t)
-      h.finish('a')
-      const a = h.start('run-a', [exclusive('a')], { stop, ends: { a: 'queued' } })
-      await a.closed
-      const canLand = readQueue(h.queue).entries.some(e => e.state === 'queued')
-      const b = h.start('run-b', [exclusive('b')])
-      const seen = await b.until(WAITS, WORKS)
-      assert.equal(seen, canLand ? WAITS : WORKS, `change ${stop}\n${a.log()}--- b\n${b.log()}`)
-      return { canLand, done: a.log().includes('RESULT') }
-    }
-    const seen = new Set<boolean>()
-    for (let next = 1, done = false; !done; next += 4) {
-      const ends = await Promise.all([0, 1, 2, 3].map(i => killedAt(next + i)))
-      for (const e of ends) seen.add(e.canLand)
-      done = ends.some(e => e.done)
-    }
-    assert.deepEqual([...seen], [false, true])
-  })
+  test(
+    'killed after any change on disk, it stays exactly while its ticket can land',
+    { timeout },
+    async t => {
+      const killedAt = async (stop: number) => {
+        const h = host(t)
+        h.finish('a')
+        const a = h.start('run-a', [exclusive('a')], { stop, ends: { a: 'queued' } })
+        await a.closed
+        const canLand = readQueue(h.queue).entries.some(e => e.state === 'queued')
+        const b = h.start('run-b', [exclusive('b')])
+        const seen = await b.until(WAITS, WORKS)
+        assert.equal(seen, canLand ? WAITS : WORKS, `change ${stop}\n${a.log()}--- b\n${b.log()}`)
+        return { canLand, done: a.log().includes('RESULT') }
+      }
+      const seen = new Set<boolean>()
+      for (let next = 1, done = false; !done; next += 4) {
+        const ends = await Promise.all([0, 1, 2, 3].map(i => killedAt(next + i)))
+        for (const e of ends) seen.add(e.canLand)
+        done = ends.some(e => e.done)
+      }
+      assert.deepEqual([...seen], [false, true])
+    },
+  )
 })

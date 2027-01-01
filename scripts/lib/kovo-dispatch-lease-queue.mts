@@ -622,7 +622,11 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
 const conflictWhy = (c: ActiveLeaseConflict) =>
   `lease:${c.runId}/${c.stream}(${c.overlappingFiles.join(',')})`
 
-export const claimDeps = async (env: Env, pid: number, isPidAlive: IsPidAlive): Promise<ClaimDeps> => ({
+export const claimDeps = async (
+  env: Env,
+  pid: number,
+  isPidAlive: IsPidAlive,
+): Promise<ClaimDeps> => ({
   ...{ pid, isPidAlive, overlap: leaseGlobsOverlap },
   ticketOf: await claimTickets(env),
 })
