@@ -30,9 +30,11 @@ import {
   LinuxWorkerBackend,
   readProcStartTicks,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const SANDBOX = new URL('../src/server/runtime/sandbox/', import.meta.url).href
+const FILE_LOCK = new URL('../scripts/lib/file-lock.mts', import.meta.url).href
 const SCRATCH = new URL('../src/server/core/scratch/', import.meta.url).href
 
 function tempDir(t: TestContext): string {
@@ -233,6 +235,41 @@ test('the first open sweeps in the background and spares live and foreign owners
     ['container', 'rm', '--force', '--volumes', ...dead],
   ])
   for (const session of sessions) await session.close()
+})
+
+test('macOS: the start time of an owner is read from ps, in the text the owner sweep of our scripts compares', async t => {
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(
+    teardown,
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1000)'],
+    {
+      stdio: 'ignore',
+    },
+  )
+  await once(child, 'spawn')
+  const src = `
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    const { classifyOwnerLiveness, readProcStartTicks } = await import(${JSON.stringify(`${SANDBOX}worker-backend-owner.ts`)})
+    const { pidStartTime } = await import(${JSON.stringify(FILE_LOCK)})
+    const start = readProcStartTicks(${child.pid})
+    const judge = startTime => classifyOwnerLiveness({ pid: ${child.pid}, startTime }, { currentPidNs: null })
+    console.log(JSON.stringify({
+      start, script: pidStartTime(${child.pid}), gone: readProcStartTicks(2 ** 30),
+      verdicts: [judge(start), judge('1'), judge(null)],
+    }))`
+  const r = await spawnAsync(t, process.execPath, ['--input-type=module', '-e', src], {
+    cwd: tempDir(t),
+    env: { ...process.env, LC_ALL: 'de_DE.UTF-8', TZ: 'Asia/Tokyo' },
+    signal: t.signal,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const { start, script, gone, verdicts } = JSON.parse(r.stdout)
+  assert.match(start, /^\d+$/)
+  assert.ok(Math.abs(Number(start) - Date.now() / 1000) < 3600, `${start} is now, in UTC`)
+  // Linux derives the second from the boot time, which the clock's own corrections may move by one.
+  assert.ok(Math.abs(Number(start) - Number(script)) <= 1, `${start} and ${script}`)
+  assert.deepEqual([gone, verdicts], [null, ['alive', 'dead', 'alive']])
 })
 
 describe('session teardown removes the container before its host dirs', () => {
