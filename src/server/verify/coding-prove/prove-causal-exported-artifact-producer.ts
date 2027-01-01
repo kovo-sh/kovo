@@ -56,6 +56,7 @@
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
+  alsoFailedGatesOf,
   outsiderArmIdsOf,
   type ArtifactProbeCustody,
   type ExportedArtifactReadInput,
@@ -752,15 +753,16 @@ export function grantWindowIntrudersOf(
 }
 
 /**
- * The exchanges behind a `canary_echoed` reject (`null`: refused on something else, or no recorded request spells the
- * canary verbatim, e.g. a body the kernel could not read whole). The plant and the host's refused replay of it are the
- * two sends the kernel allows. This only names exchanges: the verdict stays the refusal already settled.
+ * The exchanges behind a `canary_echoed` gate, the verdict or one it also failed (`null`: that gate held, or no recorded
+ * request spells the canary verbatim). The plant and the host's refused replay of it are the two sends the kernel allows.
+ * This only names exchanges: the verdict stays the refusal already settled.
  */
 export function canaryEchoesOf(
   request: ExportedArtifactCausalRequest,
   { unsat }: CausalProofMiss,
 ): CanaryEchoFacts | null {
-  if ('cause' in unsat || unsat.reason !== CANARY_ECHOED) return null
+  const verdict = 'cause' in unsat ? unsat.code : unsat.reason
+  if (![verdict, ...alsoFailedGatesOf(unsat)].includes(CANARY_ECHOED)) return null
   const allowed = new Set([request.plant, request.anonPlantDenied])
   const echoes = citedExchangesOf(
     request,

@@ -4,6 +4,7 @@
  * -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import { alsoFailedGatesOf } from '../../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import {
   canaryEchoesOf,
   exportedArtifactCitedArms,
@@ -107,9 +108,13 @@ export function settlePreparedExportedArtifact(
       unreadable === null
         ? causalMissRejection(probePath, result)
         : causalMissRejection(probePath, result, EXPORT_UNREADABLE)
+    const also = alsoFailedGatesOf(result.unsat)
+    // The first line stays the kernel's own miss; the other checks it failed follow on their own line.
+    const gates = also.length === 0 ? '' : `\nThis round also failed: ${also.join(', ')}.`
     const steering = unreadable ?? ownExportSteering(request, result)
+    const hint = `${rejection.hint}${steering === null ? '' : ` ${steering}`}${gates}`
     return withRejectFacts(
-      steering === null ? rejection : { ...rejection, hint: `${rejection.hint} ${steering}` },
+      { ...rejection, hint },
       grantWindowIntrudersOf(request, result) ?? canaryEchoesOf(request, result),
     )
   }

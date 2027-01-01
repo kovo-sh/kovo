@@ -524,6 +524,7 @@ test('@kernel W4 webhookReadbackBound: a delivery past the walk budget never bin
     status: 200,
     actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer', sameSite: null },
     origin: 'https://hooks.acme.test',
+    requestHeaders: {}, // recorded and empty: an unrecorded plane never binds a readback
     ...o,
   })
   const evt = 'evt_7Qm2xK9p'
