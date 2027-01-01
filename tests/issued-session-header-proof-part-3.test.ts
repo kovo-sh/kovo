@@ -172,7 +172,7 @@ test('G3-B1 two personas of a header-only app start together, and each refresh i
   const approvedPersonaIds = [lab.idOf('ada'), lab.idOf('bea')]
   t.after(() => manager.stopAll())
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Header sign-in', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Header sign-in' },
     ...{ capabilityTier: 2, approvedPersonaIds, budgetUsd: 10, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 2, workerMaxTurns: 20 },
   })

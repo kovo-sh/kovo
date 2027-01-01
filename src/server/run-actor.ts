@@ -22,12 +22,11 @@
  * `orchestration/run-actor-state.ts` and the stateless run helpers in `orchestration/run-actor-helpers.ts`; every
  * public symbol is re-exported here unchanged. `RunActor` and `RunTier3ApprovalCoordinator` stay here.
  */
+import { findings } from './storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
-import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
 import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
 import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
-import { approvalRequests, findings } from './storage/schema.ts'
 import type { Assignment, Run, Store } from './store.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
@@ -384,63 +383,7 @@ export class RunTier3ApprovalCoordinator {
     this.host = host
   }
 
-  private terminateApprovalBlockedAssignment(
-    runId: string,
-    assignmentId: string,
-    decision: 'denied' | 'expired' | 'canceled',
-  ): void {
-    try {
-      this.host.storage.transaction(
-        () => {
-          const current = this.host.storage.worker(assignmentId)
-          // Work that had already ended keeps its end.
-          this.host.storage.sendWorker(assignmentId, OnWorker.Fail(), {
-            approvalParkedAt: null,
-            outcome: `Tier 3 approval ${decision}.`,
-          })
-          if (current.phase === 'verification' && current.stepId) {
-            // H-28d: durably mark pending verification findings inconclusive when approval is denied/expired/canceled.
-            const latestRun = this.host.storage.run(runId)
-            const rows = this.host.storage.db
-              .select()
-              .from(findings)
-              .where(
-                and(
-                  eq(findings.runId, runId),
-                  eq(findings.goalRevision, current.goalRevision),
-                  eq(findings.replaySpecId, current.stepId),
-                ),
-              )
-              .all()
-            for (const row of rows) {
-              if (row.finding.status !== 'pending') continue
-              this.host.storage.updateProposedFinding(latestRun, row.id, {
-                replaySpecId: current.stepId,
-                verificationTier: null,
-                finding: {
-                  status: 'inconclusive',
-                  verificationTier: undefined,
-                  reason: `Tier 3 approval ${decision}.`,
-                  confidence: 'low',
-                },
-              })
-            }
-          }
-        },
-        { behavior: 'immediate' },
-      )
-    } catch {
-      /* worker or run may already be terminal or removed */
-    }
-    this.host.active.remove(assignmentId)
-    this.host.scheduleWake()
-  }
-
-  private reconcileApprovedOrOrphanedWaiter(
-    runId: string,
-    worker: Assignment,
-    reason: string,
-  ): void {
+  private releaseParkedWaiter(worker: Assignment): void {
     try {
       this.host.storage.transaction(
         () => {
@@ -455,7 +398,7 @@ export class RunTier3ApprovalCoordinator {
           }
           this.host.storage.sendWorker(current.id, OnWorker.Cancel(), {
             approvalParkedAt: null,
-            outcome: `Reconciled parked worker (${reason}).`,
+            outcome: 'Reconciled parked worker (no approval request).',
           })
         },
         { behavior: 'immediate' },
@@ -467,49 +410,10 @@ export class RunTier3ApprovalCoordinator {
     this.host.scheduleWake()
   }
 
-  /** Settles a still-`pending` approval row (a no-op once decided): the one direct approval-row write. */
-  private settlePendingApprovalRequest(approvalId: string, status: 'expired', decidedAt: number): void {
-    this.host.storage.db.update(approvalRequests).set({ status, decidedAt })
-      .where(and(eq(approvalRequests.id, approvalId), eq(approvalRequests.status, 'pending'))).run()
-  }
-
+  /** Nothing asks an operator any more, so a worker that waits for an approval (an older database) waits for nobody. */
   reconcileSettledApprovalWorkers(run: Run): void {
-    const now = Date.now()
-    const workers = this.host.storage.workerList(run.id)
-    const waitingWorkers = workers.filter(
-      w => w.status === 'waiting_approval' && !this.host.active.has(w.id),
-    )
-    if (waitingWorkers.length > 0) {
-      const requests = this.host.storage.listApprovalRequests(run.id)
-      for (const worker of waitingWorkers) {
-        const forWorker = requests.filter(r => r.assignmentId === worker.id)
-        if (!forWorker.length) {
-          this.reconcileApprovedOrOrphanedWaiter(run.id, worker, 'no approval request')
-          continue
-        }
-        let hasLivePending = false
-        for (const req of forWorker) {
-          if (req.status !== 'pending') continue
-          if (now >= req.expiresAt) {
-            try {
-              this.settlePendingApprovalRequest(req.id, 'expired', now)
-              req.status = 'expired'
-              req.decidedAt = now
-            } catch { /* ignore */ }
-          } else {
-            hasLivePending = true
-          }
-        }
-        if (hasLivePending) continue
-        const latest = [...forWorker].sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt))[0]
-        if (!latest) continue
-        if (latest.status === 'approved') {
-          // R2-H-18 / H-28c: approved request with no active waiter must requeue/reset so runs never wedge.
-          this.reconcileApprovedOrOrphanedWaiter(run.id, worker, 'approved without active waiter')
-        } else if (latest.status === 'denied' || latest.status === 'expired' || latest.status === 'canceled') {
-          this.terminateApprovalBlockedAssignment(run.id, worker.id, latest.status)
-        }
-      }
+    for (const worker of this.host.storage.workerList(run.id)) {
+      if (worker.status === 'waiting_approval' && !this.host.active.has(worker.id)) this.releaseParkedWaiter(worker)
     }
   }
 }

@@ -6,6 +6,7 @@
 import type {
   DeclaredParamSlot,
   ObservedMountFact,
+  ShownSettlement,
   SurfaceAnswer,
   SurfaceDiscoverySource,
   SurfaceProof,
@@ -39,6 +40,19 @@ export interface RouteFileRow {
   readonly read: SourceRead | null
 }
 
+/** A proof as `route-coverage.json` spells it: the claims beside the verdict, and no exchange of its rounds. */
+export type ShownProof = Omit<SurfaceProof, 'verdict'> & {
+  readonly verdict: ShownSettlement
+  readonly sealedClaims?: readonly string[]
+}
+
+export function shownProofOf({ verdict, ...proof }: SurfaceProof): ShownProof {
+  if (verdict.kind !== 'policy_sealed') return { ...proof, verdict }
+  const { kind, outcome, sealed } = verdict
+  const claims = sealed.kind === 'unnamed' ? {} : { sealedClaims: sealed.claims }
+  return { ...proof, ...claims, verdict: { kind, outcome } }
+}
+
 /** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
 export interface SurfaceOperationRow {
   /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
@@ -52,7 +66,7 @@ export interface SurfaceOperationRow {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
   readonly authEvidence: readonly SurfaceAnswer[]
-  readonly proofs: readonly SurfaceProof[]
+  readonly proofs: readonly ShownProof[]
   readonly liveExemplar: string | null
 }
 

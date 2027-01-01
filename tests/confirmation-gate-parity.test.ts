@@ -47,7 +47,6 @@ function makeFixture(t: test.TestContext) {
   const project = store.createProject(newProject.parse({
     requestId: randomUUID(),
     name: 'Parity App',
-    environment: 'public',
     seeds: [ORIGIN],
   }))
   const createdRun = store.createRun(newRun.parse({

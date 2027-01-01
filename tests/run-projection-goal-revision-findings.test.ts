@@ -42,7 +42,6 @@ function fixture(t: test.TestContext) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'App A',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

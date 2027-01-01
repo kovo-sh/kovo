@@ -67,7 +67,6 @@ test(
         const { id: projectId } = storage.createProject({
           requestId: randomUUID(),
           name: 'Auth loopback',
-          environment: 'local-lab',
           seeds: [fixture.origin],
         })
         const { id, handle } = createProjectPersona(storage, {

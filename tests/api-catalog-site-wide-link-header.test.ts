@@ -72,7 +72,6 @@ async function discover(t: TestContext, origin: string) {
     requestId: randomUUID(),
     name: 'api catalog',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'api catalog' }),

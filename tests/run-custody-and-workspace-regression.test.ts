@@ -117,7 +117,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       projectId,
       goal: opts.goal ?? 'Verify run-scoped lifecycle invariants',
-      sourceMode: 'public',
       capabilityTier: opts.tier ?? 2,
     } as Parameters<Store['createRun']>[0])
 
@@ -232,19 +231,16 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'H22 Project A',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const projectB = store.createProject({
       requestId: randomUUID(),
       name: 'H22 Project B',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const projectC = store.createProject({
       requestId: randomUUID(),
       name: 'H22 Project C',
       seeds: [origin],
-      environment: 'local-lab',
     })
 
     const personaA = createProjectPersona(store, {
@@ -427,7 +423,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M16 Queue Isolation',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const runA = createLocalLabRun(store, project.id, { goal: 'Run A (will be deleted mid-batch)' })
     const runB = createLocalLabRun(store, project.id, { goal: 'Run B (stays alive)' })
@@ -508,7 +503,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M16 Non-FK Error',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const run = createLocalLabRun(store, project.id)
     const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'worker-io', 'Work')
@@ -564,7 +558,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M28 Vault Cleanup',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const runA = createLocalLabRun(store, project.id, { goal: 'Vault run A' })
     const runB = createLocalLabRun(store, project.id, { goal: 'Vault run B' })

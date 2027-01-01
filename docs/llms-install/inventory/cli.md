@@ -25,6 +25,7 @@
 - [openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - [openrouter-auth.mjs] Per-cause fixes for low credit. «Add credit on OpenRouter at » «or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.»
 - [setup-kept-key.mjs] A refused key is named. «refused the key »
+- [model-recheck.mjs] A refused key that Kovo could not test again: setup goes on and says why. «was refused before, and Kovo could not check whether it works again: »
 - [model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with » «: say so if you prefer one.»
 - [model-providers.mjs] A provider nobody tested with a real account: the answer that saves its key says so. «Nobody has tested Kovo with a real »
 

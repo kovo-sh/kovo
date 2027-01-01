@@ -145,10 +145,10 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Canary Project', seeds: [labOrigin], environment: 'local-lab',
+    requestId: randomUUID(), name: 'Canary Project', seeds: [labOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 20, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 10,
   })
 
@@ -602,10 +602,10 @@ test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewe
 
   // --- 6B. (origin, cwe) Chain Finding Dedup in SQLite Store & Markdown Export ---
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], environment: 'public',
+    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 30, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 15,
   })
   storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })

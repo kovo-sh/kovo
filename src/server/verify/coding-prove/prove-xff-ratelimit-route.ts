@@ -86,7 +86,8 @@ function anonymousWireIdentityOf(
 function bindArm(factLog: HostFactLog, arm: RecordedProveExchange): ArmBinding {
   const fact = factLog.getExchange(arm.exchangeId)
   if (!fact) return { kind: 'unattested', why: `${arm.exchangeId} is not in the host fact log` }
-  if (arm.egressIp === undefined)
+  const egressIp = fact.egressIp ?? arm.egressIp
+  if (egressIp === undefined)
     return {
       kind: 'unattested',
       why: `${arm.exchangeId} carries no broker-observed egress address`,
@@ -126,7 +127,7 @@ function bindArm(factLog: HostFactLog, arm: RecordedProveExchange): ArmBinding {
       requestBodyHash: createHash('sha256')
         .update(fact.rawRequestBody ?? '', 'utf8')
         .digest('hex'),
-      egressIp: arm.egressIp,
+      egressIp,
       requestHeaders: { ...fact.requestHeaders },
       responseHeaders: { ...fact.responseHeaders },
     },

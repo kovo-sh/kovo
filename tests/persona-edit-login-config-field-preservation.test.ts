@@ -35,7 +35,6 @@ function openStore(t: { after: (fn: () => void) => void }): { store: Store; proj
     requestId: randomUUID(),
     name: 'Persona edit preservation',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   return { store, projectId }
 }

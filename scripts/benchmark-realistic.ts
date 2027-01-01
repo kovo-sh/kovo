@@ -248,7 +248,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       requestId: randomUUID(),
       name: `realistic-bench ${app} seed ${seed} (${args.mode})`,
       seeds: [briefing.origin],
-      environment: 'local-lab',
     })
     projectId = project.id
 
@@ -293,7 +292,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       requestId: randomUUID(),
       projectId,
       goal: plan.mission,
-      sourceMode: 'public',
       capabilityTier: plan.capabilityTier,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,

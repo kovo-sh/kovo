@@ -151,7 +151,10 @@ describe('an access verdict answers for its own persona', () => {
 describe('only a confirmation, a refutation or a sealed effect settles', () => {
   const OP = 'GET /reports/:id'
   const JUDGED_OPEN: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
-  const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
+  const SEALED: ProofSettlementState = {
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+  }
   const ALL = ['authz', 'input_execution', 'header_contract']
   for (const [reasonCode, verdict] of [
     ['baseline_already_authorized', JUDGED_OPEN], // a refuted-table code that faults the attempt

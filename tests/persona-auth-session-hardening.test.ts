@@ -89,7 +89,6 @@ function makeStore(t: { after: (fn: () => void) => void }, prefix: string) {
     requestId: randomUUID(),
     name: 'Session hardening',
     seeds: [APP],
-    environment: 'public',
   })
   return { storage, projectId }
 }
@@ -393,7 +392,6 @@ test('post-refresh session reload failure surfaces as persona.refresh_failed (no
     requestId: randomUUID(),
     projectId,
     goal: 'reload failure surfacing',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [created.id],
     budgetUsd: 5,

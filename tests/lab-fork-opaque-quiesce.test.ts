@@ -59,6 +59,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
@@ -273,7 +274,7 @@ async function rig(t: TestContext): Promise<Rig> {
       const copies: AttachForkVolumeClone[] = []
       cleanup.defer(() => reapForkClones(io, runId, copies, run => run(), signal))
       const stack = { runId, sources: s0.sources, helperImage: IMAGE }
-      const sources = await cloneStackSources(io, stack, copies, signal)
+      const sources = clonedOrThrow(await cloneStackSources(io, stack, copies, signal))
       const ledger: ForkLedger = { runId, created: [] }
       cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
       const networkId = (await raw(['network', 'inspect', '--format', '{{.Id}}', network])).trim()
@@ -423,15 +424,17 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const { signal } = t
     const copies: AttachForkVolumeClone[] = []
     const fork = { runId: r.runId, sources: s0.sources, helperImage: IMAGE }
-    const isolation = await startForkIsolation(
-      forkIo,
-      {
-        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
-        ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
-        sources: cloneStackSources(io, fork, copies, signal),
-        appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
-      },
-      ledger,
+    const isolation = clonedOrThrow(
+      await startForkIsolation(
+        forkIo,
+        {
+          ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+          ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+          sources: cloneStackSources(io, fork, copies, signal),
+          appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
+        },
+        ledger,
+      ),
     )
     const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
     const dialer = ['run', '--rm', ...HARDENED, '--network', isolation.network]
@@ -1011,20 +1014,25 @@ await freezeStackS0(
     cleanup.defer(() => stopForkIsolation(forkIo, ledger))
     const { netns } = again.stack.members[0] ?? assert.fail('no primary')
     assert.ok(netns.kind === 'segments')
-    const isolation = await startForkIsolation(
-      forkIo,
-      {
-        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
-        ...{ peers, resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
-        ...{ sources, appNetworks: netns.endpoints.map(({ network }) => network) },
-      },
-      ledger,
+    const isolation = clonedOrThrow(
+      await startForkIsolation(
+        forkIo,
+        {
+          ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+          ...{ peers, resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+          ...{ sources, appNetworks: netns.endpoints.map(({ network }) => network) },
+        },
+        ledger,
+      ),
     )
     assert.equal(isolation.appBridges.length, 1)
     assert.equal(copies.length, 1, 'the app and the worker share the fork copy')
     const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     ledger.created.push({ kind: 'container', name: app })
-    const own = forkMountValue(await sources, s0.app.mounts[0] ?? assert.fail('no app mount'))
+    const own = forkMountValue(
+      clonedOrThrow(await sources),
+      s0.app.mounts[0] ?? assert.fail('no app mount'),
+    )
     const run = ['run', '--detach', ...kovoOwned, '--name', app, ...base]
     run.push('--network', isolation.network)
     const launch = [...run, '--log-driver', 'none', '--mount', own, IMAGE, 'sleep', '600']

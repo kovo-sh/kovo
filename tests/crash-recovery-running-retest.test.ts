@@ -32,7 +32,6 @@ function reopenAfterCrash(t: TestContext, crashPoint: 'retest_queued' | 'retest_
     requestId: randomUUID(),
     name: 'Crash during Verify Fix',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const { id: runId } = before.createRun(
     newRun.parse({

@@ -61,7 +61,6 @@ async function checkAtApi(
 
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Asked sibling', seeds: listed ? [APP, API] : [APP] },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },

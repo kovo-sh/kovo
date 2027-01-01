@@ -69,8 +69,8 @@ Browsers go to `~/.cache/ms-playwright` unless you set `PLAYWRIGHT_BROWSERS_PATH
 
 `scripts/release-smoke-vm.sh` boots a disposable Ubuntu VM to smoke-test published images in a clean room. It needs
 hardware virtualization, `/dev/kvm` with read and write access (`sudo usermod -aG kvm "$USER"`, then log in again),
-`qemu-system-x86_64`, `qemu-img`, and a seed-ISO builder (`cloud-localds`, `xorriso`, `genisoimage`, or `mkisofs`). To
-list missing pieces with install hints, run:
+`qemu-system-x86_64`, `qemu-img`, a systemd user session (the VMs run in `kovo-vm-isolated.slice`), and a seed-ISO
+builder (`cloud-localds`, `xorriso`, `genisoimage`, or `mkisofs`). To list missing pieces with install hints, run:
 
 ```sh
 bash scripts/release-smoke-vm.sh --check-prereqs

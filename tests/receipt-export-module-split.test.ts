@@ -216,13 +216,11 @@ function seedScopedRun(storage: Store) {
     requestId: randomUUID(),
     name: 'composite export gate',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'composite receipt export gate',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 1,
     budgetRequests: 10,

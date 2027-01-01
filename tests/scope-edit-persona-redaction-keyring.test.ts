@@ -39,7 +39,6 @@ function setupInvestigatingRun(t: test.TestContext) {
     requestId: randomUUID(),
     name: 'Scope keyring',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: personaId } = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -56,7 +55,6 @@ function setupInvestigatingRun(t: test.TestContext) {
       requestId: randomUUID(),
       projectId,
       goal: 'Scope keyring retention',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [personaId],
     }),

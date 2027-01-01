@@ -195,7 +195,6 @@ test('the browser sign-in types a stored username, new or old, into the sign-in 
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Username sign-in', seeds: [origin] },
-    environment: 'local-lab',
   })
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {

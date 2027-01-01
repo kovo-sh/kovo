@@ -5,6 +5,7 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { OnWorker } from '../storage/assignment-machine.ts'
 import { On } from '../storage/run-machine.ts'
 import { tryRecordEvent } from '../core/fx/try-store.ts'
@@ -61,24 +62,20 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
   return Object.fromEntries(out)
 }
 
-/** Public Tier-3 state change: active operator lease (shared `authorizeStateChange`, as v8), else Tier-3 `yolo` (never `prod_readonly`
+/** Public Tier-3 state change: approved only under Tier-3 `yolo` (never `prod_readonly`
  * or race/RCE/compressed/method-override shapes). Denials emit an explicit `state_change_requires_approval` event; never silent. */
 function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[], denied: Set<string>,
   origin: CanonicalOrigin, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
-  const leaseAuthorizes = host.storage.approvalLeaseAuthorizer(f.id)
-  const leased = authorizeStateChange({
-    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, leaseAuthorizes,
-  })
-  if (leased.approved) return STATE_CHANGE_APPROVED
-  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400), readOnlyEnv = f.environmentMode === 'prod_readonly'
+  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+  const readOnlyEnv = host.storage.scopePolicy(f).mode === 'prod_readonly'
   const hardEscalation = !c || Boolean(c.isRaceBurst || c.isRceProof || c.hasCompressedBody || c.hasMethodOverride), worker = host.storage.worker(assignmentId)
   if (f.capabilityTier >= 3 && f.approvalPolicy === 'yolo' && !readOnlyEnv && !hardEscalation && worker) {
     host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null, rationale: 'v9 Option 7 autonomous Tier-3 state change',
-      requestPreview: preview, decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
+      decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
     return STATE_CHANGE_APPROVED
   }
   const detail = readOnlyEnv ? 'prod_readonly environment never permits state changes' : f.capabilityTier < 3 ? 'run capability tier is below 3' : f.approvalPolicy === 'strict' ? 'strict approval policy'
-    : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no active approval lease for this route'
+    : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no approval for this route'
   const key = `${origin} ${method.toUpperCase()} ${pathAndQuery} ${detail}`
   if (!denied.has(key) && denied.size < 200 && denied.add(key)) host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${V9_STATE_CHANGE_DENIAL_CODE}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
     path: redact(pathAndQuery, secrets).slice(0, 512), reason: V9_STATE_CHANGE_DENIAL_CODE, code: V9_STATE_CHANGE_DENIAL_CODE, detail })
@@ -112,7 +109,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
   const worker = host.storage.worker(assignmentId)
   const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
   if (worker) host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null,
-    rationale: 'v9 local-lab shared explore hop state change', requestPreview: preview, decision: 'denied', decidedBy: 'auto-review:local-lab',
+    rationale: 'v9 local-lab shared explore hop state change', decision: 'denied', decidedBy: 'auto-review:local-lab',
     riskLevel: 'high', policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`, secrets })
   else host.storage.event(f.id, 'v9.state_change_denied', `v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
@@ -162,7 +159,7 @@ export function buildV9Grant(
   reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort,
 ): Grant {
   const project = host.storage.project(run.projectId)
-  const allowLocalLab = project.environment === 'local-lab'
+  const allowLocalLab = isLabProject(project)
   const permittedAtAdmission = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const readMaxRps = (): number => { try { return host.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin } catch { return run.maxRpsPerOrigin } }
   const deniedStateChanges = new Set<string>(), allowedPorts = v9ApprovedOriginPorts(permittedAtAdmission)
@@ -177,7 +174,6 @@ export function buildV9Grant(
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,
-    approvalLeases: (o, m, p, ph) => allowLocalLab ? false : host.storage.approvalLeaseAuthorizer(run.id)(o, m, p, ph),
     mintCanary: (purpose, origin) => { const m = host.canaryBroker.mintCanary(run.id, purpose, origin, { storage: host.storage, assignmentId }); return { httpUrl: m.httpUrl, url: m.url } },
     canRead: origin => {
       if (host.signal.aborted) return false

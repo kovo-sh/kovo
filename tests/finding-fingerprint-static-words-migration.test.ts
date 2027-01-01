@@ -26,7 +26,6 @@ function approvedRun(store: Store) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Rekey App',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )
@@ -124,7 +123,7 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
   store = new Store(dir)
   assert.deepEqual(
     store.migrationReport.applied.map(a => a.version),
-    [16, 17, 18, 19, 20, 21],
+    [16, 17, 18, 19, 20, 21, 22],
   )
   const read = (id: string) => ({
     ...store.client

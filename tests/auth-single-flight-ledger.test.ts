@@ -468,7 +468,7 @@ function vaultRun(
   const dir = mkdtempSync(join(tmpdir(), 'kovo-auth-ledger-'))
   const storage = new Store(dir)
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Auth ledger', seeds: [LAB_ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Auth ledger', seeds: [LAB_ORIGIN] },
   })
   const fields = {
     ...{ projectId, roleLabel: 'Member', originAllowlist: [LAB_ORIGIN] },
@@ -479,7 +479,7 @@ function vaultRun(
     loginConfig: login.loginConfig as never,
   })
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'auth ledger', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'auth ledger' },
     ...{ capabilityTier: 2, approvedPersonaIds: [personaId], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

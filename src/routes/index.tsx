@@ -88,8 +88,6 @@ function CreateProjectSheet({
             requestId: crypto.randomUUID(),
             name: projectName,
             seeds: String(form.get('seeds')).split(/[\s,]+/).filter(Boolean),
-            // Kovo scans only an app on this computer or in a local lab.
-            environment: 'local-lab',
           } })
           let syncError: string | undefined
           let failed: string[] = []

@@ -91,14 +91,15 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
 
 /**
  * @param {any} ctx @param {any} conn @param {import('./setup-state.mjs').SetupState} state
- * @param {import('./model-in-use.mjs').KeyPorts} deps @returns {Promise<KeyStanding>}
+ * @param {import('./model-in-use.mjs').KeyPorts} deps @param {boolean} [notKnown] the key was tested again without an answer
+ *   (`model-recheck.mjs`), so the step stays as it is @returns {Promise<KeyStanding>}
  */
-export async function keyStanding(ctx, conn, state, deps) {
+export async function keyStanding(ctx, conn, state, deps, notKnown = false) {
   const keys = await lostKeys(ctx, conn, deps)
   if (keys.kind === 'none') return { kind: 'fine' }
   const { model_key: step } = state.steps
   const said = keys.lost.map(fault => (/[.!?]$/.test(fault.said) ? fault.said : `${fault.said}.`)).join(' ')
-  const isOpen = keys.kind === 'all' && step.status === 'done' && state.modelKeyChoice !== 'skip'
+  const isOpen = keys.kind === 'all' && step.status === 'done' && state.modelKeyChoice !== 'skip' && !notKnown
   const place = wantedPlace(state)
   const signIn = isOpenRouter(place) ? 'Sign in to OpenRouter for a new key' : `Give Kovo a new ${keyName(place)}`
   const fixes = [
@@ -188,7 +189,7 @@ const keyThere = (ctx, state, deps, { passed, isGone = false, ...look }) => find
  * @param {object} ctx @param {string} home @param {Pick<typeof import('./setup-deps.mjs').setupDeps, 'bootId' | 'listSavedModels'>} deps
  * @param {import('./openrouter-signin.mjs').SignInSink} sink
  */
-async function hasSavedKey(ctx, home, deps, sink) {
+export async function hasSavedKey(ctx, home, deps, sink) {
   /** @type {Parameters<typeof settleReport>[4]} */
   const isThere = async ({ profileId }) => {
     try {
@@ -202,7 +203,7 @@ async function hasSavedKey(ctx, home, deps, sink) {
 }
 
 /** {@link hasSavedKey}, and that is the provider the user wants. @param {import('./setup-state.mjs').SetupState} state */
-const savedBySignIn = async (ctx, home, state, deps, sink) =>
+export const savedBySignIn = async (ctx, home, state, deps, sink) =>
   isOpenRouter(wantedPlace(state)) && (await hasSavedKey(ctx, home, deps, sink))
 
 /**
@@ -212,13 +213,14 @@ const savedBySignIn = async (ctx, home, state, deps, sink) =>
  * was refused, by itself when nothing else works (`keyStanding`).
  * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {Record<string, unknown>} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
+ * @param {boolean} notKnown as for {@link keyStanding}
  */
-export async function wantsOtherKey(ctx, home, state, flags, deps) {
+export async function wantsOtherKey(ctx, home, state, flags, deps, notKnown) {
   const step = state.steps.model_key
   if (step.status === 'skipped') return Boolean(flags['model-key'] || flags['found-key'] || flags['model-provider'])
   if (step.status !== 'done') return false
   const declined = flags['found-key'] === 'no'
-  const keys = await keyStanding(ctx, localConnection(ctx, home), state, deps)
+  const keys = await keyStanding(ctx, localConnection(ctx, home), state, deps, notKnown)
   if (keys.kind === 'open') return true
   // The sign-in has saved another one, which is used beside it until the step has run.
   if (keys.kind === 'named' && keys.fixes.length > 0 && (declined || flags['model-key'] || (await hasSavedKey(ctx, home, deps, 'save'))))

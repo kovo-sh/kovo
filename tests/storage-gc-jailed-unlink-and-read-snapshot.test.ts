@@ -58,7 +58,6 @@ function seedRun(store: Store, now: number, status: 'complete' | 'running' = 'co
     newProject.parse({
       requestId: randomUUID(),
       name: `GC ${randomUUID().slice(0, 6)}`,
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   ).id

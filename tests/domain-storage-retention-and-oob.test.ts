@@ -67,11 +67,11 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     const store = new Store(dir)
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
-      requestId: randomUUID(), name: `v6 ${label}`, seeds: [ORIGIN], environment: 'public',
+      requestId: randomUUID(), name: `v6 ${label}`, seeds: [ORIGIN], 
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(), projectId, goal: 'Exercise store scale limits.',
-      sourceMode: 'public', capabilityTier: 2, budgetUsd: 5, budgetRequests: 5000,
+      capabilityTier: 2, budgetUsd: 5, budgetRequests: 5000,
       maxRpsPerOrigin: 50, workerConcurrency: 2, workerMaxTurns: 20,
     })
     const run = store.run(runId)
@@ -122,6 +122,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     // Simulate a pre-v6 database: no collection_path column and the old 4-column unique index.
     const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
     raw.exec(`
+    ALTER TABLE projects ADD COLUMN environment TEXT NOT NULL DEFAULT 'local-lab';
     PRAGMA user_version = 0;
     DROP INDEX IF EXISTS resource_samples_key;
     DROP TABLE resource_samples;
@@ -229,10 +230,10 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const store = new Store(dir)
     const { id: projectId } = store.createProject({
-      requestId: randomUUID(), name: 'teardown', seeds: [ORIGIN], environment: 'public',
+      requestId: randomUUID(), name: 'teardown', seeds: [ORIGIN], 
     })
     const { id: runId } = store.createRun({
-      requestId: randomUUID(), projectId, goal: 'Flush on teardown.', sourceMode: 'public',
+      requestId: randomUUID(), projectId, goal: 'Flush on teardown.', 
       capabilityTier: 1, budgetUsd: 1, budgetRequests: 50, maxRpsPerOrigin: 10,
       workerConcurrency: 1, workerMaxTurns: 5,
     })
@@ -250,7 +251,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     }
   })
 
-  test('v6 recover pauses runs, resets board/assignments, expires approvals and reclaims containers idempotently', t => {
+  test('v6 recover pauses runs, resets board/assignments and reclaims containers idempotently', t => {
     const { store, runId, workerId, asset } = makeStore(t, 'recover')
     const run = store.run(runId)
     const failedWorker = store.makeWorker(run, 'verification', asset, 'Permanently failed', 'Fail once.')
@@ -258,10 +259,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     const approvalWorker = store.makeWorker(run, 'verification', asset, 'Needs approval', 'Wait for a lease.')
     placeWorker(store, workerId, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
     store.updateBoardMemberState(runId, 'coordinator', { state: 'working', activeAssignmentId: workerId })
-    const approval = store.createApprovalRequest(run, approvalWorker, {
-      origin: ORIGIN, method: 'POST', pathAndQuery: '/api/orders',
-      rationale: 'State-changing probe', requestPreview: '{"id":1}', expiresInMs: -1_000,
-    })
+    placeWorker(store, approvalWorker.id, { status: 'waiting_approval' })
     store.recordLabContainer({ runId, assignmentId: workerId, containerName: 'kovo-lab-live', imageName: 'lab:1' })
     store.recordLabContainer({ runId, containerName: 'kovo-lab-orphan', status: 'orphaned' })
 
@@ -272,7 +270,6 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     assert.equal(report.requeuedAssignments, 1, 'the review that waited is queued again')
     assert.equal(report.canceledAssignments, 1, 'nothing starts a scan worker again, so it ends')
     assert.equal(report.resetBoardMembers, 1)
-    assert.equal(report.expiredApprovals, 1)
     assert.equal(report.reclaimedContainers.length, 2)
     assert.equal(report.changed, true)
 
@@ -282,7 +279,6 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     assert.equal(store.worker(failedWorker.id).status, 'failed', 'permanently failed assignments are never re-queued')
     assert.equal(store.boardMember(runId, 'coordinator')?.state, 'waiting')
     assert.equal(store.boardMember(runId, 'coordinator')?.activeAssignmentId, null)
-    assert.equal(store.getApprovalRequest(runId, approval.id).status, 'expired')
     assert.equal(store.listLabContainers(runId).length, 0)
     const recoveryNotes = () => Number((store.client.prepare(
       "SELECT count(*) AS c FROM events WHERE kind = 'recovery.completed'",
@@ -295,7 +291,6 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     assert.equal(second.pausedRuns, 0)
     assert.equal(second.requeuedAssignments, 0)
     assert.equal(second.canceledAssignments, 0)
-    assert.equal(second.expiredApprovals, 0)
     assert.equal(second.reclaimedContainers.length, 0)
     assert.equal(recoveryNotes(), eventsBefore, 'second recovery emits no duplicate notes')
   })
@@ -358,11 +353,11 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     const store = new Store(dir, options)
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
-      requestId: randomUUID(), name: `v6 fts ${label}`, seeds: [ORIGIN], environment: 'public',
+      requestId: randomUUID(), name: `v6 fts ${label}`, seeds: [ORIGIN], 
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(), projectId, goal: 'Exercise FTS retention.',
-      sourceMode: 'public', capabilityTier: 2, budgetUsd: 5, budgetRequests: 5000,
+      capabilityTier: 2, budgetUsd: 5, budgetRequests: 5000,
       maxRpsPerOrigin: 50, workerConcurrency: 2, workerMaxTurns: 20,
     })
     const run = store.run(runId)
@@ -373,7 +368,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
 
   function createRun(store: Store, projectId: string, goal: string): { runId: string; workerId: string } {
     const { id: runId } = store.createRun({
-      requestId: randomUUID(), projectId, goal, sourceMode: 'public', capabilityTier: 1,
+      requestId: randomUUID(), projectId, goal, capabilityTier: 1,
       budgetUsd: 1, budgetRequests: 500, maxRpsPerOrigin: 10, workerConcurrency: 1, workerMaxTurns: 10,
     })
     const run = store.run(runId)
@@ -509,7 +504,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const seed = new Store(dir)
     const { id: projectId } = seed.createProject({
-      requestId: randomUUID(), name: 'guard', seeds: [ORIGIN], environment: 'public',
+      requestId: randomUUID(), name: 'guard', seeds: [ORIGIN], 
     })
     seed.close()
     const dbBytes = statSync(join(dir, 'kovo.sqlite')).size

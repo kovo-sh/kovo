@@ -30,7 +30,7 @@ const CONFIG = { adapter: 'browser_session' as const, email: EMAIL, idpOrigins: 
 function lab(environment: 'local-lab' | 'public' = 'local-lab') {
   const seeds = [environment === 'local-lab' ? APP : 'https://app-a.example']
   const name = `Hosted page ${randomUUID()}`
-  const projectId = store().createProject({ requestId: randomUUID(), name, seeds, environment }).id
+  const projectId = store().createProject({ requestId: randomUUID(), name, seeds }).id
   if (environment === 'local-lab')
     registerLabSignInProvider(store(), {
       ...{ requestId: randomUUID(), projectId, vendor: 'clerk', devApp: 'user', assetHosts: [] },

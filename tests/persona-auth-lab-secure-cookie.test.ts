@@ -61,7 +61,6 @@ function labStore(t: TestContext, seed: string) {
     requestId: randomUUID(),
     name: 'Lab secure cookie',
     seeds: [seed],
-    environment: 'local-lab',
   })
   return { storage, projectId }
 }

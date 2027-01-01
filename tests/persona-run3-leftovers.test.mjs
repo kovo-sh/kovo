@@ -204,7 +204,6 @@ test('a failed sign-in reports the check page as never opened, not with the sign
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Rejected check', seeds: [origin] },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },

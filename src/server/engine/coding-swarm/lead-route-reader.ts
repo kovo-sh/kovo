@@ -47,7 +47,7 @@ import { operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
 
 /** The ledger facts leads are matched on. */
 export type LeadRouteLedger = DeclaredVariants &
-  Pick<RunSurfaceLedger, 'answerRevision' | 'snapshot'>
+  Pick<RunSurfaceLedger, 'answerRevision' | 'snapshot' | 'recordDroppedProof' | 'droppedProofs'>
 
 /** A request as it was sent; one with no attested origin is matched to no mount. */
 export interface SentOperation {
@@ -92,6 +92,10 @@ type MatchUse = 'settles' | 'may_contest'
 const NO_LEDGER: LeadRouteLedger = {
   declaredPairsOf: () => new Set(),
   answerRevision: 0,
+  droppedProofs: () => [],
+  recordDroppedProof: () => {
+    throw new Error('a dropped case reached a board no surface ledger is bound to')
+  },
   snapshot: () => ({
     ...{ operations: [], mounts: [], declaredSpecOps: 0, unanchoredSiblingFiles: [] },
     rejected: {
@@ -104,7 +108,7 @@ const NO_LEDGER: LeadRouteLedger = {
 }
 
 export class LeadRouteReader {
-  private ledger: LeadRouteLedger = NO_LEDGER
+  ledger: LeadRouteLedger = NO_LEDGER
   private read: LedgerRead | null = null
   /** Every route a posted lead names: one more literal than another lead's keeps its own requests. */
   private readonly boarded = new Set<CanonicalOperationKey>()

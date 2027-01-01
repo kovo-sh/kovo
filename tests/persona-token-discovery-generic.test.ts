@@ -45,7 +45,6 @@ function setup(t: { after: (fn: () => void) => void }, loginConfig: Record<strin
     requestId: randomUUID(),
     name: 'Token discovery',
     seeds: [APP],
-    environment: 'public',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),

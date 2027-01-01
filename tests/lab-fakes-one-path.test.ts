@@ -216,13 +216,11 @@ describe('a scan reads the records of the lab it scans', () => {
       requestId: randomUUID(),
       name: 'Lab',
       seeds: [APP],
-      environment: 'local-lab',
     })
     const run = store.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'lab records',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 1,
       budgetRequests: 0,

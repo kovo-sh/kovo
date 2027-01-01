@@ -308,7 +308,7 @@ describe('oobCanary { reply }: declarative Stage-1 DTD reply', () => {
       ],
       [
         `new Response('a', { headers: { 'content-type': 'text/plain', 'x-a': '1' } })`,
-        /only content-type.*x-a/,
+        /only content-type and content-disposition.*x-a/,
       ],
       [`new Response(new Uint8Array([1]))`, /needs a content-type/],
       [`new Response('${big}')`, /4097 bytes/],

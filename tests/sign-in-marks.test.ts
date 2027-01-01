@@ -92,7 +92,6 @@ async function patientApp(t: TestContext, visits: 'answered' | 'lost' | null = n
 function accountAt(origin: string, adapter: 'json' | 'browser_session') {
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Sign-in marks', seeds: [origin] },
-    environment: 'local-lab',
   })
   const urls =
     adapter === 'json'
@@ -220,7 +219,7 @@ test('a sign-in for a run without a list says so in the events of the run', asyn
   const app = await patientApp(t)
   const { projectId, personaId, signIn } = accountAt(app.origin, 'json')
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Sign-in marks', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Sign-in marks' },
     ...{ capabilityTier: 2, approvedPersonaIds: [personaId], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

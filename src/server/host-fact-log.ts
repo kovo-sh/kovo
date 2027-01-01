@@ -314,6 +314,8 @@ interface HostExchangeCommonFields {
   startedAt?: number
   endedAt?: number
   timestampMs?: number
+  /** The broker's own socket address for the hop, as the target saw its peer; absent = not observed. */
+  egressIp?: string
   arm?: ImpactStep['arm']
   armProvenance?: ArmProvenance
   sessionRole?: string | null
@@ -548,6 +550,7 @@ const FACT_SCALAR_KEYS = [
   ...COMMON_EXCHANGE_KEYS, // the object-valued ones are re-set (frozen / derived) after the pick in `recordExchange`
   'actorRoleLabel',
   'timestampMs',
+  'egressIp',
   'arm',
   'sessionRole',
   'evidenceRole',
@@ -2092,7 +2095,10 @@ export class HostFactLog {
   recordBrokerExchange(
     exchangeId: string,
     request: Ports.KernelBrokerRequestPort,
-    exchange: Ports.KernelBrokerExchangePort & { readonly bodyTruncated: boolean },
+    exchange: Ports.KernelBrokerExchangePort & {
+      readonly bodyTruncated: boolean
+      readonly egressIp?: string | null
+    },
     meta?: {
       arm?: ImpactStep['arm']
       armProvenance?: ArmProvenance
@@ -2130,6 +2136,7 @@ export class HostFactLog {
         durationMs: exchange.durationMs,
         endedAt: meta?.startedAt !== undefined ? meta.startedAt + exchange.durationMs : undefined,
         timestampMs: Number.isFinite(meta?.startedAt) ? meta?.startedAt : undefined, // hop start; else unattested
+        egressIp: exchange.egressIp || undefined,
         arm: meta?.arm || undefined,
         evidenceRole: meta?.evidenceRole || undefined,
         sessionId: request.session || undefined,

@@ -454,7 +454,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
     requestId: randomUUID(),
     name: 'Preflight',
     seeds: [app],
-    environment: 'public',
   })
   for (const [label, firstExpSec, wantPreflight] of [
     ['expired', -120, true],
@@ -482,7 +481,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
       requestId: randomUUID(),
       projectId,
       goal: 'preflight',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [created.id],
       ...{

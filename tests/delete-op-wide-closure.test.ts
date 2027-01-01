@@ -211,7 +211,10 @@ describe('a write refused for its input', () => {
 
 describe('a verdict answers its own family and scope', () => {
   const WRITE = 'POST /notes'
-  const SEALED = { kind: 'policy_sealed', outcome: 'open' } as const
+  const SEALED: ProofSettlementState = {
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+  }
   const REFUTED = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
   const CONFIRMED = { kind: 'confirmed', receiptId: 'r1' } as const
 

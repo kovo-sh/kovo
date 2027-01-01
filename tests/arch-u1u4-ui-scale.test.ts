@@ -198,14 +198,11 @@ test('U1: buildBoundedRunProjection caps inline slices with exact totals and que
     requestId: randomUUID(),
     name: 'Scale Test App',
     seeds: ['https://app.acme.co.uk'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const run = db.createRun({
     requestId: randomUUID(),
     projectId: proj.id,
     goal: 'Check large-run bounded projection',
-    sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     budgetUsd: 5,
@@ -424,7 +421,7 @@ test('U4: server computes the authoritative scope ranking and consent.tsx no lon
       approved: [],
       candidates: [
         { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true },
-        { id: 'discovered', origin: 'https://api.app-a.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'app-a.example' } },
+        { id: 'discovered', origin: 'https://api.app-a.example', source: 'subdomain_discovery', thirdParty: false },
         ...named,
         { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false },
       ],

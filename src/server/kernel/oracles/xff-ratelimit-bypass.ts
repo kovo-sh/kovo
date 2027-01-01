@@ -106,6 +106,7 @@ export type XffRatelimitRejectCode =
   | 'throttle_streak_too_short'
   | 'trace_id_partition'
   | 'unverified_exchange'
+  | 'private_egress_untrusted_proxy_chain'
   | 'xff_malformed_input'
   | 'xff_missing_reset_evidence'
 
@@ -149,6 +150,8 @@ type ClientIdentityFormat = 'ip_chain' | 'forwarded'
 interface ParsedXff {
   format: ClientIdentityFormat
   canonicalChain: string
+  /** Canonical IP of each hop, leftmost (client) first. */
+  readonly hops: readonly string[]
   clientIp: string
   /** Canonical non-`for` RFC 7239 parameters across all hops (empty for bare IP chains or `for`-only headers). */
   nonForParams: string
@@ -271,6 +274,29 @@ function canonicalizeIp(raw: unknown): string | null {
   return words.map(w => w.toString(16).padStart(4, '0')).join(':')
 }
 
+/**
+ * A loopback, private, shared or link-local address, given in `canonicalizeIp` form (IPv4-mapped IPv6 is already IPv4).
+ * The RFC 5737 documentation ranges count as public.
+ */
+function isPrivateOrLocalIp(ip: string): boolean {
+  const v4 = parseIpv4Bytes(ip)
+  if (v4) {
+    const [a, b] = v4
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && (b & 0xc0) === 64) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && (b & 0xf0) === 16) ||
+      (a === 192 && b === 168)
+    )
+  }
+  const words = ip.split(':').map(w => Number.parseInt(w, 16))
+  const unspecifiedOrLoopback = words.slice(0, 7).every(w => w === 0) && words[7]! <= 1
+  return unspecifiedOrLoopback || (words[0]! & 0xfe00) === 0xfc00 || (words[0]! & 0xffc0) === 0xfe80
+}
+
 function collectNonAxisHeaders(
   headers: HeadersLike,
   axis: string | null,
@@ -380,6 +406,7 @@ function parseClientIdentityChain(value: string): ParsedXff | null {
   return {
     format: isForwarded ? 'forwarded' : 'ip_chain',
     canonicalChain: chain.join(', '),
+    hops: chain,
     clientIp: chain[0]!,
     nonForParams: hasNonFor ? hopParams.map((p, i) => `${i}:${p}`).join('|') : '',
   }
@@ -807,6 +834,29 @@ function baselineIdentityAt(
   return { kind: 'identity', parsed: first }
 }
 
+/** Fixed public hops a private-peer proof keeps at the right of every chain. */
+const FIXED_TRAILING_HOPS = 3
+
+/**
+ * From a private or loopback socket the host looks like the app's own reverse proxy, so an app that trusts private peers
+ * (or its nearest 1..3 hops) correctly reads the client address we wrote. Only a rotation to the left of three identical
+ * public hops shows that the app reads an address no such setting trusts.
+ */
+function rotatesLeftOfFixedPublicHops(
+  axis: SpoofAxis,
+  baseXff: ParsedXff | null,
+  spoof: ParsedXff,
+): boolean {
+  const name = axisName(axis)
+  if (name !== 'x-forwarded-for' && name !== 'forwarded') return false
+  if (baseXff === null) return false
+  if (baseXff.hops.length < FIXED_TRAILING_HOPS || spoof.hops.length <= FIXED_TRAILING_HOPS)
+    return false
+  const baseTail = baseXff.hops.slice(-FIXED_TRAILING_HOPS)
+  const spoofTail = spoof.hops.slice(-FIXED_TRAILING_HOPS)
+  return baseTail.every((hop, i) => hop === spoofTail[i] && !isPrivateOrLocalIp(hop))
+}
+
 /** Step 4: spoofed + spoofedFollowUp carry the same valid client identity, distinct from the baseline's. */
 function spoofIdentityOf(
   spoofed: XffRateLimitExchange,
@@ -876,6 +926,17 @@ function spoofIdentityOf(
         NEED_HDR,
         `spoofed differs on "${axisName(axis)}" non-identity parameters.`,
         { role: 'spoofed', header: axisName(axis) },
+      ),
+    )
+  }
+  if (isPrivateOrLocalIp(egressIp) && !rotatesLeftOfFixedPublicHops(axis, baseXff, spoof)) {
+    return reject(
+      rej(
+        'private_egress_untrusted_proxy_chain',
+        'three_identical_public_trailing_hops',
+        `The host connects from ${egressIp}, which the app may trust as its own proxy. Send X-Forwarded-For (or ` +
+          'Forwarded) on every arm, ending in the same three public addresses; change only the address before them.',
+        { egressIp, spoofHeader: axisName(axis) },
       ),
     )
   }

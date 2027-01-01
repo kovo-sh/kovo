@@ -18,6 +18,7 @@
  * attestation of the round canaries those bytes carry, so a retest settles an upload on the facts it was confirmed on.
  */
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import { hostCustodyFactStamps } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import {
   type BrokerRawCapture,
   currentWireSecrets,
@@ -225,7 +226,12 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     origin: res.origin || req.origin,
     pathAndQuery: res.pathAndQuery || req.pathAndQuery,
     status: res.status,
-    requestHeaders: recordedRequestHeaders(req, res.reqHeaders),
+    ...hostCustodyFactStamps(
+      hop.scriptRequest.hostCookieCustody,
+      recordedRequestHeaders(req, res.reqHeaders),
+      // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
+      { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
+    ),
     rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,
@@ -237,6 +243,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     durationMs: res.durationMs,
     ...hop.clock,
     timestampMs: hop.clock.startedAt,
+    ...responseEgressAttestationOf(res),
     // One stamp rule with the live seam: an anonymous hop's round jar is broker isolation, never an actor identity. A
     // cookie that jar replays stays on the fact's own recorded `Cookie` header.
     ...(req.persona && req.session ? { sessionId: req.session } : {}),

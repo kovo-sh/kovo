@@ -61,7 +61,6 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     requestId: randomUUID(),
     name: 'JSON Login Project',
     seeds: [targetOrigin, secondaryOrigin],
-    environment: 'local-lab',
   })
 
   const rawPassword = 'UltraSecretJsonPassword!42'
@@ -231,7 +230,6 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     requestId: randomUUID(),
     projectId,
     goal: 'Test login persona refresher lifecycle',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [created.id],
     budgetUsd: 10,
@@ -267,7 +265,6 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     requestId: randomUUID(),
     name: 'Captcha Guard Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   const created = createProjectPersona(storage, {
@@ -326,7 +323,6 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     requestId: randomUUID(),
     name: 'JSON Login Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   // --- 1. JSON Set-Cookie ---
@@ -436,7 +432,6 @@ test('browser_session login succeeds on clean login forms', async t => {
     requestId: randomUUID(),
     name: 'Browser Login Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   const pForm = createProjectPersona(storage, {
@@ -518,7 +513,6 @@ test('browser_session login fails closed when the login page renders no credenti
     requestId: randomUUID(),
     name: 'Browser Login No Inputs',
     seeds: [targetOrigin],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -635,7 +629,6 @@ async function declaredFieldLogin(
     requestId: randomUUID(),
     name: 'Declared Field Login',
     seeds: [targetOrigin],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

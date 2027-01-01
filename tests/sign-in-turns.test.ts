@@ -324,7 +324,7 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Turns', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Turns', seeds: [origin] },
   })
   const accountOf = (handle: string, secret: string) => ({
     ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member' },
@@ -336,7 +336,7 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
   )
   const idOf = (handle: string): string => ids[handles.indexOf(handle)] ?? assert.fail(handle)
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Turns', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Turns' },
     ...{ capabilityTier: 2, approvedPersonaIds: ids, budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

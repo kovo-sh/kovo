@@ -102,7 +102,6 @@ async function site(t: TestContext, fates: readonly Fate[]) {
       requestId: randomUUID(),
       name: 'Many accounts',
       seeds: [origin],
-      environment: 'local-lab',
     },
   })
   const ids = fates.map(

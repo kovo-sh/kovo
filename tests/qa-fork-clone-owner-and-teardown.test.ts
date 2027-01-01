@@ -73,7 +73,10 @@ test('an S_0 volume the engine created before its CLI failed is removed with the
       throw new Error('engine: connection lost')
     },
   })
-  await assert.rejects(h.port.fork(signal(), FRESH_STATE), /connection lost/)
+  assert.deepEqual(await h.port.fork(signal(), FRESH_STATE), {
+    ...{ kind: 'unavailable', reason: 'fork_volume_clone_failed' },
+    detail: `lab volume clone create ${made} failed: engine: connection lost`,
+  })
   assert.ok(made !== '' && h.pg.removedVolumes.includes(made))
   await assertNothingLeaks(h)
 })

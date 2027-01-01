@@ -428,7 +428,6 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
       requestId: randomUUID(),
       name: 'R4-H-17 Login Cookie Guard',
       seeds: ['https://app.northstar.example'],
-      environment: 'public',
     })
     const created = createProjectPersona(store, {
       requestId: randomUUID(),
@@ -539,7 +538,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'Northstar Scoped Project',
       seeds: ['https://app.northstar.example'],
-      environment: 'public',
     })
     const sampleState: PlaywrightStorageState = {
       cookies: [{
@@ -584,7 +582,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'PSL Tenant Project',
       seeds: ['https://tenant-a.vercel.app'],
-      environment: 'public',
     })
     assert.throws(
       () => assertOriginsWithinProjectScope(store, pslProject.id, ['https://tenant-b.vercel.app']),
@@ -610,7 +607,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'Northstar Refresher Contract',
       seeds: [targetOrigin],
-      environment: 'public',
     })
 
     const storageState: PlaywrightStorageState = {
@@ -637,7 +633,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       idpOrigins: [idpOrigin],
     })
 
-    // Start an active run with a routeDenylist on the target
+    // Start an active run on the target
     const createdRun = store.createRun(newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
@@ -645,10 +641,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       capabilityTier: 2,
       approvedPersonaIds: [persona.id],
     }))
-    const run = store.setRouteDenylist(
-      store.setEnvironmentMode(store.run(createdRun.id), 'staging_isolated'),
-      ['/admin/delete-all'],
-    )
+    const run = store.run(createdRun.id)
 
     const stubCapture = {
       launchCount: 0,
@@ -679,11 +672,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       return { aborted, continued }
     }
 
-    // ScopePolicy routeDenylist is enforced on the live production refresher route guard
+    // The run's ScopePolicy is enforced on the live production refresher route guard
     assert.deepEqual(
-      await evalRoute(`${targetOrigin}/admin/delete-all`, 'GET'),
+      await evalRoute('https://elsewhere.example/', 'GET'),
       { aborted: true, continued: false },
-      'Denylisted route MUST be aborted by forwarded ScopePolicy',
+      'An origin outside the run MUST be aborted by forwarded ScopePolicy',
     )
     // Non-GET/HEAD target mutation is aborted
     assert.deepEqual(

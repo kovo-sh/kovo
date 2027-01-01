@@ -67,7 +67,6 @@ async function sendAs(t: TestContext, account: Account, method: 'GET' | 'POST') 
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Declared token', seeds: [origin] },
-    environment: 'local-lab',
   })
   const base = {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Owner' },

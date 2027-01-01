@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Finding } from '../src/domain.ts'
-import { assetOriginForEnvironment, labAssetOrigin, publicAssetOrigin, scopedAssetOrigin } from '../src/domain.ts'
+import { assetOriginForProject, labAssetOrigin, publicAssetOrigin, scopedAssetOrigin } from '../src/domain.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -72,7 +72,7 @@ test('A2 local-lab origin gating: public projects never relax; lab origins need 
     for (const bad of ['https://example.com:8443', 'https://10.0.0.5', 'http://example.com'])
       assert.equal(scopedAssetOrigin.safeParse(bad).success, false, `scoped must reject ${bad}`)
     assert.equal(scopedAssetOrigin.parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
-    assert.equal(assetOriginForEnvironment('local-lab').parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+    assert.equal(assetOriginForProject({ seeds: ['http://localhost:3000'] }).parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
     assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
     assert.equal(publicAssetOrigin.parse('example.com'), 'https://example.com')
   })
@@ -83,7 +83,7 @@ test('A2 local-lab origin gating: public projects never relax; lab origins need 
     assert.equal(labAssetOrigin.safeParse('http://metadata.google.internal').success, false)
     assert.equal(labAssetOrigin.safeParse('http://8.8.8.8:80').success, false, 'public IP literals are not lab origins')
     assert.equal(publicAssetOrigin.safeParse('http://127.0.0.1:8080').success, false, 'public schema unchanged even with env')
-    assert.equal(assetOriginForEnvironment('public').safeParse('http://127.0.0.1:8080').success, false)
+    assert.equal(assetOriginForProject({ seeds: ['https://app.example.com'] }).safeParse('http://127.0.0.1:8080').success, false)
     assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
   })
 })
@@ -619,9 +619,9 @@ test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', asyn
   mkdirSync(freshDir)
   const store = new Store(freshDir)
   t.after(() => store.close())
-  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'Closure Test', seeds: ['https://closure.example'], environment: 'public' })
+  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'Closure Test', seeds: ['https://closure.example'] })
   const { id: runId } = store.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify closure ledger', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify closure ledger', 
     capabilityTier: 1, budgetUsd: 1, budgetRequests: 50, maxRpsPerOrigin: 5, workerConcurrency: 2, workerMaxTurns: 10,
   })
   const run = store.run(runId)
@@ -644,7 +644,6 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
     requestId: randomUUID(),
     name: 'Public Project',
     seeds: ['https://northstar.example'],
-    environment: 'public',
   })
   assert.throws(
     () => storage.updateProjectLabConfig({

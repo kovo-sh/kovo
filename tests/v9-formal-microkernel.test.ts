@@ -36,6 +36,7 @@ import {
   isDistinctCrossRouteExportReadback,
   isReadOnlyDirectoryOrMetadataImpact,
   isSignatureCarrierKey,
+  sha256Hex,
   signHostRecord,
   verifyDerivedCryptoBindingWitness,
   verifyHostRecordSignature,
@@ -392,8 +393,13 @@ test('@kernel V9-C1 crypto forgery: host-record HMAC integrity is canonical, con
 
 test('@kernel V9-C1 crypto forgery: Layer-1 derived_crypto_binding requires a monotonic host attestation from an emitted source', () => {
   const edge: Extract<CausalEdgeBinding, { kind: 'derived_crypto_binding' }> = { kind: 'derived_crypto_binding', fromHopId: 'h1', toHopId: 'h2', sourceCapabilityId: 'cap:h1:key', alg: 'hmac-sha256' }
-  const att = (o: Record<string, unknown> = {}) => ({ derivedFromCapabilityId: 'cap:h1:key', alg: 'HMAC-SHA256', artifactDigest: 'c'.repeat(64), timestampMs: 1_500, ...o })
-  const to = (a: ReturnType<typeof att>, ts = 2_000) => ex('dc-to', 'probe', 'POST', 200, '/webhooks/inbound', { ts, extra: { cryptoAttestations: [a as never] } })
+  const sentSig = 'sha256=fixture-sig'
+  const att = (o: Record<string, unknown> = {}) => ({
+    derivedFromCapabilityId: 'cap:h1:key', alg: 'HMAC-SHA256', artifactDigest: sha256Hex(sentSig), timestampMs: 1_500, ...o,
+  })
+  const to = (a: ReturnType<typeof att>, ts = 2_000) => ex('dc-to', 'probe', 'POST', 200, '/webhooks/inbound', {
+    ts, headers: { 'x-signature': sentSig }, extra: { cryptoAttestations: [a as never] },
+  })
   const sources = [{ sourceId: 'dc-src', timestampMs: 1_000 }]
   const ok = verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', sources, [to(att())])
   assert.equal(ok.ok, true)
@@ -403,6 +409,8 @@ test('@kernel V9-C1 crypto forgery: Layer-1 derived_crypto_binding requires a mo
   assert.equal(verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', [], [to(att())]).ok, false, 'source capability never emitted')
   assert.equal(verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', sources, [to(att({ alg: 'md5' }))]).ok, false, 'algorithm mismatch')
   assert.equal(verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', sources, [to(att({ artifactDigest: 'zz' }))]).ok, false, 'malformed artifact digest')
+  const neverSent = to(att({ artifactDigest: 'c'.repeat(64) }))
+  assert.equal(verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', sources, [neverSent]).ok, false, 'digest of bytes never sent')
   assert.equal(verifyDerivedCryptoBindingWitness(edge, 'h1', 'h2', sources, [to(att({ derivedFromCapabilityId: 'cap:other' }))]).ok, false, 'attestation from another capability')
 })
 

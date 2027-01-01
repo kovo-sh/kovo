@@ -276,13 +276,11 @@ test('R3-H-7: exportRunReceiptBundle emits a shell-safe commandHint for adversar
     requestId: randomUUID(),
     name: 'R3-H-7 Receipt Curl Escaping',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify receipt commandHint quoting',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 10,

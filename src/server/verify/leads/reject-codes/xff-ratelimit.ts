@@ -62,6 +62,8 @@ const REFUTED = {
 const KERNEL = {
   missing_post_spoof_control: 'flash_suppliable',
   missing_spoof_followup: 'flash_suppliable',
+  // The host connects from a private address the app may trust as its proxy: re-send with three fixed public hops.
+  private_egress_untrusted_proxy_chain: 'flash_suppliable',
   xff_malformed_input: 'script_defect',
   // BH100: absent baseline reset/Retry-After evidence; the host re-probes a limiter that reports it.
   xff_missing_reset_evidence: 'flash_suppliable',

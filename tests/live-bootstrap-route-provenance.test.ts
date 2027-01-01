@@ -28,7 +28,6 @@ test('stored declared-source endpoints stay declared; only wire-observed rows ar
     requestId: randomUUID(),
     name: 'route provenance',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'route provenance' }),

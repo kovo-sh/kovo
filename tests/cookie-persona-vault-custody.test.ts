@@ -455,7 +455,6 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
       requestId: randomUUID(),
       name: 'Opaque cookie principal',
       seeds: [origin],
-      environment: 'public',
     })
     const create = (handle: string, extra: { principalIdentifier?: string }) =>
       createProjectPersona(

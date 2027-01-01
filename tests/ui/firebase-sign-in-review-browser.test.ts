@@ -310,7 +310,7 @@ describe("Kovo's sign-in browser", () => {
     const store = new Store(join(lab.dir, 'data'))
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
-      ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
+      ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin] },
     })
     const { routes } = lab
     const asked = { requestId: randomUUID(), projectId, routes }

@@ -33,11 +33,7 @@ export function addCandidateCommand(
   if (run.candidates.some(candidate => candidate.origin === input.candidate.origin)) {
     throw new Error('This host is already in the inventory.')
   }
-  const asset = host.projects.saveCandidate(
-    run.projectId,
-    { ...input.candidate, includeSubdomains: input.candidate.includeSubdomains ?? false },
-    false,
-  )
+  const asset = host.projects.saveCandidate(run.projectId, input.candidate, false)
   const discovery = host
     .workerList(run.id)
     .find(worker => worker.phase === 'discovery' && worker.assetId === null)
@@ -146,7 +142,10 @@ export function boardPostCommand(
   postOperatorMessage(host, run, post, mentions.includes('coordinator') || mentions.includes('all'))
 }
 
-/** `inject_hint`: the operator's follow-up, which the coordinator's chat model is to answer. */
+/**
+ * `inject_hint`: the operator's follow-up, which the coordinator's chat model is to answer. It is about the host it
+ * names, or about none: a host outside the approved scope is refused, and no other host stands in for it.
+ */
 export function injectHintCommand(
   host: RunsFacadeHost,
   run: Run,
@@ -157,7 +156,8 @@ export function injectHintCommand(
   if (!canUseModel) throw new Error(NoStep.NoModel)
   const targetAsset = input.targetAssetId
     ? run.candidates.find(c => c.id === input.targetAssetId && run.approved.includes(c.id))
-    : run.candidates.find(c => run.approved.includes(c.id))
+    : null
+  if (targetAsset === undefined) throw new Error(NoStep.OutOfScope)
   const step = host.addChainStep(run, {
     title: targetAsset
       ? `Operator hint · ${new URL(targetAsset.origin).hostname}`

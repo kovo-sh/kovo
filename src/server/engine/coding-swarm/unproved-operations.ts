@@ -15,6 +15,7 @@ import {
   type ObservedMountFact,
   carrierNamesOf,
   type AnonymousCarrierFootprint,
+  type RunSurfaceSnapshot,
   type SurfaceAnswer,
   type SurfaceDiscoverySource,
   type SurfaceOperationRecord,
@@ -36,6 +37,7 @@ import {
   accessSubjectOf,
   answeredFamiliesOf,
   sealsAccess,
+  servedIdsAddressedBy,
 } from './access-settlement.ts'
 import { type ActedBasis, hasActed, isTellingRedirect, rowBasisOf } from './acted-basis.ts'
 import { anonymousCarrierSplitsOf, type AnonymousCarrierSplit } from './anonymous-carrier-split.ts'
@@ -191,7 +193,7 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
     case 'confirmed':
       return true
     case 'policy_sealed':
-      return family === 'authz' && sealsAccess(proof)
+      return family === 'authz' && sealsAccess(verdict.sealed)
     case 'host_unarmed':
       return false
     case 'kernel_judged':
@@ -242,6 +244,8 @@ export function testedInputsOf(
 interface SettledCoverage {
   /** Who was answered `2xx` there and has no access-control verdict on every served id sent there, first-seen order. */
   readonly unjudgedPersonas: readonly string[]
+  /** Who the app served or acted for there and has no access-control verdict on every served id sent there. */
+  readonly owedSubjects: readonly AccessSubject[]
   /** {@link OpenOperationRow.outstandingProofFamilies}. */
   readonly outstanding: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.untriedProofFamilies}. */
@@ -290,17 +294,20 @@ function settledCoverageOf(
   const unjudgedPersonas = personasDrawing(o.answers, a => isServedAnswer(a) && isOwed(a))
   // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
   // owes the same verdict as an answer of `2xx`.
-  const isAccessOwed =
-    operation !== null && o.answers.some(a => hasActed(a, operation, observedMounts) && isOwed(a))
+  const actedOwed =
+    operation === null
+      ? []
+      : o.answers.filter(a => hasActed(a, operation, observedMounts) && isOwed(a))
   const asked = askedProofFamiliesOf({
     ...{ answers: o.answers, operation, observedMounts },
     sources: record?.sources ?? [],
   })
   const outstanding = asked.filter(
-    family => !closed.has(family) || (family === 'authz' && isAccessOwed),
+    family => !closed.has(family) || (family === 'authz' && actedOwed.length > 0),
   )
   const untried = outstanding.filter(family => !tried.has(family))
-  return { unjudgedPersonas, outstanding, untried, provedParams }
+  const owedSubjects = actedOwed.map(accessSubjectOf)
+  return { unjudgedPersonas, owedSubjects, outstanding, untried, provedParams }
 }
 
 /** Whether two personas were answered `2xx` on the live target, or on forks of one `S_0`: a fork's answer never pairs with a live one. */
@@ -496,16 +503,23 @@ function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boole
   return roster.some(persona => !answered.has(canonicalPersonaId(persona)))
 }
 
-/**
- * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
- * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
- */
-export function openOperationsOf(
+/** One variant the open list asks about, before any family is read as settled or not. */
+interface ListedVariant {
+  readonly origin: CanonicalOrigin
+  readonly at: SurfaceOperation
+  readonly variant: JudgedVariant
+  /** Every record that spells the operation. */
+  readonly declaredBy: readonly SurfaceOperationRecord[]
+  /** Those of its origin. */
+  readonly observedMounts: readonly string[]
+}
+
+/** Every variant that is listed while it owes a family, first-seen order; one spelled twice comes twice. */
+function listedVariantsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
-  params: ParamFrontier,
   roster: readonly string[],
-): readonly OpenOperationRow[] {
+): readonly ListedVariant[] {
   const spellingsOf = mountedSpellingsOf(operations, mounts)
   const catchAlls = catchAllProjectionOf(operations)
   const mountsOn = signInMountsOf(mounts)
@@ -521,32 +535,90 @@ export function openOperationsOf(
       else known.push(o)
     }
   }
-  // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
-  const open = new Map<string, OpenOperationRow>()
-  for (const { o, mounted } of spelled) {
-    if (o.sources.length === 0 && !isAdmitted(o, roster)) continue
-    if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
+  return spelled.flatMap(({ o, mounted }): ListedVariant[] => {
+    if (o.sources.length === 0 && !isAdmitted(o, roster)) return []
+    if (standsAsSpelled(mounted) && catchAlls.hides(o)) return []
     const { origin, operation } = o.identity
-    const onOrigin = mountsOn(origin)
+    const observedMounts = mountsOn(origin)
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const named = standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted
-    for (const { operation: at, record } of named) {
+    return named.flatMap(({ operation: at, record }) => {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const variants = judgedVariantsOf(record, spelledBy, onOrigin)
-      for (const variant of variants) {
-        const knowledge = params.coverageOn(
-          declaredBy,
-          origin,
-          at.key,
-          variant.settled.provedParams,
-        )
-        const row = openRowOf(origin, at, variant, knowledge, onOrigin)
-        if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
-      }
-    }
+      return judgedVariantsOf(record, spelledBy, observedMounts).map(variant => ({
+        ...{ origin, at, variant, declaredBy, observedMounts },
+      }))
+    })
+  })
+}
+
+/**
+ * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
+ */
+export function openOperationsOf(
+  operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
+  params: ParamFrontier,
+  roster: readonly string[],
+): readonly OpenOperationRow[] {
+  // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
+  const open = new Map<string, OpenOperationRow>()
+  for (const listed of listedVariantsOf(operations, mounts, roster)) {
+    const { origin, at, variant, declaredBy, observedMounts } = listed
+    const { provedParams } = variant.settled
+    const knowledge = params.coverageOn(declaredBy, origin, at.key, provedParams)
+    const row = openRowOf(origin, at, variant, knowledge, observedMounts)
+    if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
   }
   return [...open.values()]
+}
+
+const subjectKeyOf = ({ persona, carrierFootprint: f }: AccessSubject): string =>
+  JSON.stringify([persona, f.kind, f.kind === 'presented' ? carrierNamesOf(f) : []])
+
+/**
+ * The subjects whose access-control effect the host sealed on every served id of the variant, and that its row still lists
+ * `authz` for. What was sealed is read off the raw verdicts, never off {@link isSettling} or `accessJudgeOf`: a rule that no
+ * real seal can meet must show here, not hide itself.
+ */
+function sealedStillOwedOf({ key, proofs, settled }: JudgedVariant): readonly string[] {
+  if (!settled.outstanding.includes('authz')) return []
+  const ids = servedIdParamsOfVariant(key)
+  const seals = proofs.filter(
+    p => p.verdict.kind === 'policy_sealed' && sealsAccess(p.verdict.sealed),
+  )
+  const bySubject = Map.groupBy(seals, p => subjectKeyOf(accessSubjectOf(p)))
+  const owed = new Set(settled.owedSubjects.map(subjectKeyOf))
+  return [...bySubject].flatMap(([subject, sealed]) => {
+    // Each of several ids is an object of its own, sealed by a round that varied it alone.
+    const alone = sealed
+      .map(p => servedIdsAddressedBy(p.probedInput ?? { kind: 'unattributed' }, ids))
+      .filter(varied => varied.size === 1)
+    const isSealedWhole = ids.length <= 1 || new Set(alone.flatMap(v => [...v])).size === ids.length
+    // A row that names nobody it is owed for is open for the sealed subject too.
+    return isSealedWhole && (owed.size === 0 || owed.has(subject)) ? [subject] : []
+  })
+}
+
+/**
+ * `frontier.sealed_still_open`: the `(operation, subject)` pairs with a `policy_sealed` access-control verdict that the open
+ * list still names `authz` for. Anything but `0` is open work no prove round can close.
+ */
+export function sealedStillOpenOf(
+  { operations, mounts }: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>,
+  roster: readonly string[],
+): number {
+  const pairs = listedVariantsOf(operations, mounts, roster).flatMap(({ origin, at, variant }) => {
+    const { method, path } = splitLeadOperationKey(at.key)
+    const row = rowKeyOf({
+      op: `${method} ${variantPathOf(path, variant.key)}`,
+      origin,
+      wireObservedServedIdParams: servedIdParamsOfVariant(variant.key),
+    })
+    return sealedStillOwedOf(variant).map(subject => JSON.stringify([row, subject]))
+  })
+  return new Set(pairs).size
 }
 
 /** An open row's operation, as {@link UnprovedOperationRow.op} spells it. */

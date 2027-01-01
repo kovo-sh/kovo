@@ -75,7 +75,6 @@ function newProj(store: Store, tenantId?: string) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Blob GC App',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

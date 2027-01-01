@@ -76,7 +76,7 @@ function oldRun(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ projectId, requestId: randomUUID(), handle: 'user_a', roleLabel: 'Member' },
@@ -84,7 +84,7 @@ function oldRun(t: TestContext) {
     secret: `sid=${SECRET}`,
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'An older run', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'An older run' },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

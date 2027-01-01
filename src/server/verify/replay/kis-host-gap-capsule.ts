@@ -31,6 +31,11 @@ import {
   type KisJarTakeoverPlane,
 } from './kis-takeover-db-codecs.ts'
 import {
+  decodeKisSealedClaims,
+  withSealedClaims,
+  type KisSealedClaimsPlane,
+} from './kis-sealed-claims-codec.ts'
+import {
   decodeKisUnfetchedListing,
   withUnfetchedListing,
   type KisUnfetchedListingPlane,
@@ -156,6 +161,11 @@ export interface HostGapRound {
 export interface RejectedRoundGap extends HostGapRound {
   /** Sealed name of every claim no kernel can settle (`effect_policy_open`): `oracle` itself, other candidates, or none. */
   readonly openClaims: readonly string[]
+  /**
+   * `folds_into_open_claim`: the round's own rejection only says that one AuthZ attempt fell short beside a sibling AuthZ
+   * claim the review admits, so where no kernel judged the round, that claim's capsule stands for both.
+   */
+  readonly rejection: 'own_capsule' | 'folds_into_open_claim'
   /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
   readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
   readonly custody: CapsuleCustody &
@@ -166,11 +176,11 @@ export interface RejectedRoundGap extends HostGapRound {
   readonly deliveries: readonly SealedDeliveryFact[]
 }
 
-/** A round the host rejected before any kernel oracle ran. */
+/** A round the host rejected before any kernel oracle ran; only such a one may seal several claims. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,
-  meta: KisReadbackCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealWithPlanes('host_gap', round, meta)
+  meta: KisReadbackCaptureMeta & KisSealedClaimsPlane = {},
+): KisHostGapSnapshotV1 => withSealedClaims(sealWithPlanes('host_gap', round, meta), meta)
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
@@ -200,7 +210,11 @@ function sealRound(
   meta: Pick<KisReadbackCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
   plane: Pick<
     KisSnapshotEnvelope,
-    'runGrantCustody' | 'jarTakeovers' | 'zeroMutationPostReads' | 'unfetchedListing'
+    | 'runGrantCustody'
+    | 'jarTakeovers'
+    | 'zeroMutationPostReads'
+    | 'unfetchedListing'
+    | 'sealedClaims'
   >,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
@@ -255,6 +269,9 @@ export function parseHostGapCapsule(
   if (postReads.kind === 'malformed') return null
   const unfetched = decodeKisUnfetchedListing({ claims, unfetchedListing: v.unfetchedListing })
   if (unfetched.kind === 'malformed') return null
+  const sealed = decodeKisSealedClaims({ oracle, reasonCode, sealedClaims: v.sealedClaims })
+  if (sealed.kind === 'malformed' || (sealed.kind === 'recorded' && custody !== 'host_gap'))
+    return null
   const gap = sealRound(
     custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
@@ -264,6 +281,7 @@ export function parseHostGapCapsule(
       ...(takeovers.kind === 'recorded' ? { jarTakeovers: takeovers.facts } : {}),
       ...(postReads.kind === 'recorded' ? { zeroMutationPostReads: postReads.reads } : {}),
       ...(unfetched.kind === 'recorded' ? { unfetchedListing: unfetched.listing } : {}),
+      ...(sealed.kind === 'recorded' ? { sealedClaims: sealed.claims } : {}),
     },
   )
   return isDeepStrictEqual(gap, v) ? gap : null

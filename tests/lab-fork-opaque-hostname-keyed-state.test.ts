@@ -36,6 +36,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -145,7 +146,7 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const copies: AttachForkVolumeClone[] = []
   cleanup.defer(() => reapForkClones(io, runId, copies, step => step(), signal))
   const own = { runId, sources: frozen, helperImage: IMAGE }
-  const sources = await cloneStackSources(io, own, copies, signal)
+  const sources = clonedOrThrow(await cloneStackSources(io, own, copies, signal))
   const [networkName = ''] = stack.networks
   const bridges = mirroredBridges([{ networkName, bridge: forkNetwork }])
   const ledger: ForkLedger = { runId, created: [] }

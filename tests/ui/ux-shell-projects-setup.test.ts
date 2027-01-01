@@ -101,15 +101,13 @@ async function seedWorkspace(dataDir: string): Promise<Seeded> {
       requestId: randomUUID(),
       name: 'Specs Only Co',
       seeds: ['https://app.specs-only.example', 'https://api.specs-only.example'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     for (const [origin, thirdParty] of [
       ['https://staging.specs-only.example', false],
       ['https://beta.specs-only.example', false],
       ['https://cdn.vendor.example', true],
     ] as const) {
-      store.projectsRepo.saveCandidate(specsOnly.id, { origin, source: 'phase0_subdomain_discovery', thirdParty, includeSubdomains: false })
+      store.projectsRepo.saveCandidate(specsOnly.id, { origin, source: 'phase0_subdomain_discovery', thirdParty })
     }
     for (const name of SPEC_NAMES) {
       store.upsertProjectSpecRaw(specsOnly.id, { name, kind: 'openapi', content: OPENAPI_STUB })
@@ -120,8 +118,6 @@ async function seedWorkspace(dataDir: string): Promise<Seeded> {
       requestId: randomUUID(),
       name: 'Linked Repos Co',
       seeds: ['https://app.linked.example'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     for (const name of SPEC_NAMES.slice(0, 3)) {
       store.upsertProjectSpecRaw(linked.id, { name, kind: 'openapi', content: OPENAPI_STUB })

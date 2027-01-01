@@ -721,8 +721,6 @@ test('run-completed hook SQL runs against the real Store schema', async () => {
       requestId: randomUUID(),
       name: 'Telemetry Target',
       seeds: ['https://telemetry-target.example.com'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     const run = store.createRun(
       newRun.parse({

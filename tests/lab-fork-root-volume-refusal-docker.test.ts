@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import type { StackSourceCopy } from '../src/server/runtime/lab/lab-fork-stack-mounts.ts'
-import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import {
   ENGINE_SKIP,
   ROOT_ONLY_DIR,
@@ -44,11 +43,10 @@ test(
     }
     await together(
       () => refused(r.copy(bind, 'root')),
-      async () =>
-        assert.rejects(
-          r.copy(await r.volume('bind-backed', ...options), 'root'),
-          (err: unknown) => err instanceof LabVolumeCloneError,
-        ),
+      async () => {
+        const copy = await r.copy(await r.volume('bind-backed', ...options), 'root')
+        assert.equal(copy.kind === 'unsettled' && copy.fault, 'fork_volume_clone_failed')
+      },
       async () => {
         const live = await r.volume('secret-dir')
         assert.ok(live.kind === 'volume')

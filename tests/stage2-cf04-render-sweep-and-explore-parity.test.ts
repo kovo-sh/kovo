@@ -318,7 +318,6 @@ async function jsonSignIn(t: TestContext, labAtSignIn: boolean) {
     requestId: randomUUID(),
     name: 'cf04',
     seeds: [at],
-    environment: 'local-lab',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

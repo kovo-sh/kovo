@@ -187,7 +187,6 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       requestId: randomUUID(),
       name: 'R3-08 Entry Guard App',
       seeds: [origin],
-      environment: 'public',
     })
     const persona = registerBrowserSessionPersonaFromAction(store, {
       requestId: randomUUID(),
@@ -210,18 +209,14 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
         origins: [],
       },
     })
-    const run = store.setRouteDenylist(
-      store.setEnvironmentMode(
-        store.run(store.createRun(newRun.parse({
+    const run = store.run(
+      store.createRun(newRun.parse({
           requestId: randomUUID(),
           projectId: project.id,
           goal: 'Verify production refresher entry guard',
           capabilityTier: 2,
           approvedPersonaIds: [persona.id],
-        })).id),
-        'staging_isolated',
-      ),
-      ['/admin/danger'],
+        })).id,
     )
 
     const capture = { launches: 0, routeHandlers: [] as Array<(route: AuthBrowserRoute) => Promise<void> | void>, visited: [] as string[] }
@@ -238,11 +233,11 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
 
     let aborted = false
     await capture.routeHandlers[0]!({
-      request: () => ({ url: () => `${origin}/admin/danger`, method: () => 'GET', headers: () => ({}) }),
+      request: () => ({ url: () => 'https://elsewhere.example/', method: () => 'GET', headers: () => ({}) }),
       abort: async () => { aborted = true },
       continue: async () => undefined,
     })
-    assert.equal(aborted, true, 'Host-derived ScopePolicy routeDenylist MUST abort denylisted route at production entry')
+    assert.equal(aborted, true, 'Host-derived ScopePolicy MUST abort an origin outside the run at production entry')
 
     // Record a run mutation against /settings -> next refresh via PersonaAuthManager MUST block before launching browser.
     const assignmentId = randomUUID()
@@ -309,7 +304,6 @@ describe('R3-08 entry guard: scope-origin-admission', () => {
       requestId: randomUUID(),
       name: 'Tenant A Project',
       seeds: ['https://tenant-a.vercel.app'],
-      environment: 'public',
     })
     const state: PlaywrightStorageState = {
       cookies: [{
@@ -344,19 +338,19 @@ describe('R3-08 entry guard: scope-origin-admission', () => {
 })
 
 // ============================================================================
-// 3. approval-lease-authority (authorizeStateChange with leaseAuthorizes spy)
+// 3. approval authority (authorizeStateChange)
 // ============================================================================
-describe('R3-08 entry guard: approval-lease-authority', () => {
-  test('production authorizeStateChange approves only an exact single-use grant, never a durable lease', () => {
+describe('R3-08 entry guard: approval authority', () => {
+  test('production authorizeStateChange approves only an exact single-use grant', () => {
     const origin = requireCanonicalOrigin('https://app.northstar.example')
     const at = { runId: 'run-r3-08', origin, method: 'POST', pathAndQuery: '/api/v1/orders', scopeRevision: 1 }
     const headers = { 'content-type': 'application/json' }
     const context = { personaHandle: 'alice', body: '{"qty":1}', headers, assignmentId: 'worker-1' }
     const ledger = new StateChangeApprovalLedger()
     const ask = (over: Partial<Parameters<typeof authorizeStateChange>[0]> = {}) =>
-      authorizeStateChange({ ...at, context, ledger, leaseAuthorizes: () => true, ...over })
+      authorizeStateChange({ ...at, context, ledger, ...over })
 
-    assert.deepEqual(ask(), { approved: false, via: 'none' }, 'a lease that says yes authorizes nothing')
+    assert.deepEqual(ask(), { approved: false, via: 'none' }, 'nothing was granted')
     const headersDigest = computeApprovalHeadersDigest(headers)
     ledger.grant({ ...at, ...context, headersDigest }, { expiresAt: Date.now() + 60_000 })
     assert.equal(ask({ context: null }).approved, false, 'a call without its request facts')

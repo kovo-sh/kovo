@@ -66,7 +66,6 @@ function project(environment: 'local-lab' | 'public', routes: LabVendorRoutes | 
     requestId: randomUUID(),
     name: 'Checkout',
     seeds: [seed],
-    environment,
   })
   if (routes !== null) {
     const input = { requestId: randomUUID(), projectId: id, routes }

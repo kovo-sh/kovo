@@ -196,7 +196,6 @@ test('CLI routingHeaders persist in an owner-only sidecar and ride the persona w
     requestId: randomUUID(),
     name: 'Routing',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const ids: string[] = []
   for (const [handle, tenantRef] of [
@@ -256,7 +255,6 @@ test('CLI persona file and @bundle forward parentTenantRef into vault custody (H
     requestId: randomUUID(),
     name: 'ParentTenant',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const file = join(dir, 'hq_branch.json')
   const secret = (): string => `tok_${randomBytes(16).toString('hex')}`

@@ -343,7 +343,6 @@ function harness(t: { after(fn: () => void): void }): Harness {
       requestId: randomUUID(),
       name: 'inspect',
       seeds: [STORE_ORIGIN],
-      environment: 'public',
     })
     const run = store.run(
       store.createRun(

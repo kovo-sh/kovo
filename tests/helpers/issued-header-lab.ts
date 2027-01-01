@@ -90,7 +90,6 @@ export async function issuedHeaderLab(t: TestContext, app: IssuedHeaderApp) {
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Issued headers', seeds: [origin] },
-    environment: 'local-lab',
   })
   const cookies = app.cookies ?? []
   const cookie = cookies.map(({ name, value }) => `${name}=${value}`).join('; ')

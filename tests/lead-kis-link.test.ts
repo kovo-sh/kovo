@@ -44,7 +44,6 @@ function storeHarness() {
     requestId: randomUUID(),
     name: 'lead-kis',
     seeds: ['https://app.lead-kis-fixture.example'],
-    environment: 'public',
   })
   const runOf = () =>
     store.createRun(

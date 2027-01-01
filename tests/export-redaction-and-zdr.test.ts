@@ -52,7 +52,6 @@ function setupReportedRun(store: Store, goal: string, withPersona: boolean) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'DA2',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

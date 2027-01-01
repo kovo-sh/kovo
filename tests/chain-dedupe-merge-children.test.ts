@@ -35,7 +35,6 @@ function setupApprovedRun(store: Store) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Dedupe App',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

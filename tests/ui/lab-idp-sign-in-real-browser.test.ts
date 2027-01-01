@@ -244,7 +244,6 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
     requestId: randomUUID(),
     name: 'Lab sign-in UI',
     seeds: [app.origin],
-    environment: 'local-lab',
   })
   registerLabVendorRoutes(
     store,

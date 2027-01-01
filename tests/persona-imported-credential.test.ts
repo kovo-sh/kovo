@@ -166,7 +166,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     name: 'Imported Custody Local App',
     seeds: [server.origin],
-    environment: 'local-lab',
   })
 
   const authManager = new PersonaAuthManager()
@@ -216,7 +215,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     name: 'Imported Custody Refresh Project',
     seeds: [server.origin],
-    environment: 'local-lab',
   })
   const primary = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -284,7 +282,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     projectId: project2,
     goal: 'Test imported refresher + session pool',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [primary.id],
     budgetUsd: 10,
@@ -331,7 +328,6 @@ test('imported custody fails closed on malformed, expired, or empty credentials 
     requestId: randomUUID(),
     name: 'Imported Failure Project',
     seeds: [origin],
-    environment: 'public',
   })
   const createImported = (handle: string, secret: string) =>
     createProjectPersona(storage, {

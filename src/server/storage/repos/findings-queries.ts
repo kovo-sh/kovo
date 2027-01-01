@@ -16,7 +16,6 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { tableColumns } from './evidence-pins.ts'
 import * as tables from '../schema.ts'
 import {
-  evidenceTitle,
   type Assignment,
   type BrokerExchange,
   type DbSession,
@@ -285,7 +284,7 @@ export abstract class FindingsQueriesRepository {
   }
 
   artifact(runId: string, artifactId: string) {
-    const run = this.session.requireRun(runId)
+    this.session.requireRun(runId)
     const item = this.session.db
       .select()
       .from(tables.evidence)
@@ -296,7 +295,6 @@ export abstract class FindingsQueriesRepository {
     if (content === null) throw new Error('Artifact not found.')
     return {
       ...item,
-      title: evidenceTitle(run, item.kind, item.title),
       content,
     }
   }

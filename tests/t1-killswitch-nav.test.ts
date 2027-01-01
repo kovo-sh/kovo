@@ -351,8 +351,6 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
     requestId: randomUUID(),
     name: 'Instant Nav App',
     seeds: ['http://instant-nav.localhost:3000'],
-    environment: 'local-lab',
-    includeSubdomains: true,
   })
   mountSourceRepo(dir, project.id)
 
@@ -361,7 +359,6 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Assess instant-nav.localhost',
-    sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     approvedPersonaIds: [],
@@ -387,18 +384,17 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
 
 test('a start covers the lab\'s named hosts, as the server ranks them', () => {
   const manyCandidates = [
-    { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false, dnsSource: null },
-    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS export · A', thirdParty: false, dnsSource: { zone: 'acme.example' } },
-    { id: 'discovered', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.example' } },
-    { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true, dnsSource: null },
+    { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false },
+    { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS export · A', thirdParty: false },
+    { id: 'discovered', origin: 'https://api.acme.example', source: 'subdomain_discovery', thirdParty: false },
+    { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true },
     ...Array.from({ length: 30 }, (_, i) => ({
       id: `svc-${i}`,
       origin: `http://svc-${i}.app-a.localhost:3000`,
       source: 'kovo lab address',
       thirdParty: false,
-      dnsSource: null,
     })),
-    { id: 'api', origin: 'http://api.app-a.localhost:3000', source: 'kovo lab address', thirdParty: false, dnsSource: null },
+    { id: 'api', origin: 'http://api.app-a.localhost:3000', source: 'kovo lab address', thirdParty: false },
   ]
 
   // Ranking is server-authoritative (`computeServerScopeRanking`); the client only filters the

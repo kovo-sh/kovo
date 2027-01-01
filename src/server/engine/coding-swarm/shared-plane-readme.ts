@@ -229,7 +229,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin, siblingActedPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
+      'unsent_mutating_ops: [{op, origin, guardNotes, siblingActedPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
       'handlerFileSiblingsActed: [op]}], unsent_source_reads: [the same fields], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
