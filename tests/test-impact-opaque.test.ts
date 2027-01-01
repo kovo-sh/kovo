@@ -236,7 +236,7 @@ for (const { loader, suite, files } of loadedByReviewedImports())
   test(`registry: a change in a file that ${loader} loads picks the suite reaching it`, () => {
     assert.ok(registryKeys().includes(loader))
     assert.ok(files.length > 0)
-    const graph = buildImportGraph(ROOT, [suite], false, new Set(), true)
+    const graph = buildImportGraph(ROOT, [suite], new Set(), true)
     assert.ok(graph.dynamicFiles.has(loader), `${suite} no longer reaches ${loader}`)
     assert.equal(graph.opaque.has(loader), false)
     // Only the edges out of the loader, and those that lead to it: no other way from the file to the suite counts.
@@ -257,7 +257,7 @@ for (const { loader, suite, files } of loadedByReviewedImports())
   })
 
 test('registry: the table names no folder of the CLI, so a change there does not pick the suites of the selector', () => {
-  const { runtimeDirRefs } = buildImportGraph(ROOT, [REGISTRY], true)
+  const { runtimeDirRefs } = buildImportGraph(ROOT, [REGISTRY])
   const named = [...runtimeDirRefs].filter(([, from]) => from.has(REGISTRY)).map(([dir]) => dir)
   assert.ok(named.length > 0)
   assert.deepEqual(
@@ -268,7 +268,7 @@ test('registry: the table names no folder of the CLI, so a change there does not
 
 test('registry: the eval spec loader stays opaque, since --spec can name any file', () => {
   const loader = 'scripts/lib/flash-dx-eval-spec.mts'
-  assert.ok(buildImportGraph(ROOT, [loader], false, new Set(), true).opaque.has(loader))
+  assert.ok(buildImportGraph(ROOT, [loader], new Set(), true).opaque.has(loader))
 })
 
 test('registry: a key makes no edge; a deleted one still selects this suite, a real import still counts', () => {
@@ -281,13 +281,13 @@ test('registry: a key makes no edge; a deleted one still selects this suite, a r
     [],
   )
   assert.equal(live.forward.get('scripts/flash-dx-eval.mts')?.get(key), 'import')
-  const gone = buildImportGraph(ROOT, [suite], false, new Set([key]))
+  const gone = buildImportGraph(ROOT, [suite], new Set([key]))
   assert.equal(gone.forward.get(REGISTRY)?.get(key), 'path')
   assert.equal(gone.forward.get(suite)?.get(REGISTRY), 'import')
 })
 
 test('gate rules: only the repo-invariants check loads rules by folder, and every gate declares all its parts', () => {
-  const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], false, new Set(), true)
+  const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], new Set(), true)
   const rules = new Set([...graph.ruleDirRefs.values()].flatMap(refs => [...refs]))
   assert.ok(rules.size > 0)
   assert.deepEqual(
@@ -363,7 +363,6 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
     kernelTouched: boolean
     alwaysOnTests: string[]
     selectedTests: string[]
-    opaqueTests: string[]
   }
   assert.equal(out.mode, 'scoped', r.stdout)
   assert.equal(out.kernelTouched, false)
@@ -373,12 +372,8 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
     false,
     'kernel-* is kernel-lane only',
   )
-  assert.ok(out.opaqueTests.includes('tests/opaque.test.ts'), 'the fixture env loader stays opaque')
-  assert.equal(
-    out.opaqueTests.includes('tests/launch.test.ts'),
-    false,
-    'a mkdtemp(tmpdir()) loader is external',
-  )
+  for (const loader of ['tests/opaque.test.ts', 'tests/launch.test.ts'])
+    assert.ok(!out.selectedTests.includes(loader), `${loader} is not near src/c.ts`)
 })
 
 const shardFiles = (kind: MjsShardKind): string[] =>

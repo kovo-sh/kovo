@@ -1,6 +1,6 @@
 /**
  * Tree-keyed on-disk cache of the test-impact session's whole-tree derivations (consumer: `test-impact-session.ts`):
- * the folded import graph, the repo-guard scan, and the gate-machinery closure. Each is a pure function of the
+ * the folded import graph and the repo-guard scan. Each is a pure function of the
  * analysed tree's bytes, the selector checkout's code (the graph / guard analysers), the parser version, and its
  * arguments, so a warm plan over an unchanged tree reads it back instead of re-scanning ~6k files.
  *
@@ -17,8 +17,7 @@
  *     into those); their names join the key (a literal may still name the directory itself). Any other ignored
  *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: `bypass`.
  * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes; a dirty-tree `bypass`
- * names its first `DIRTY_PATHS_SHOWN` offending paths. The machinery slot keys
- * on the selector checkout's `scripts/` subtree only (`MACHINERY_SUBTREE`), still behind the same whole-checkout checks.
+ * names its first `DIRTY_PATHS_SHOWN` offending paths.
  *
  * The guards slot keys on the guard analyser's code alone (`guardAnalyzerId`: the running scan module and its
  * guard-logic leaves, never the selector modules around them), never the analysed tree's HEAD: a landing that
@@ -55,7 +54,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { atomicWriteJsonSync } from './atomic-json.mts'
-import { GRAPH_CODE_ROOTS } from './test-impact-routes.mts'
+import { GRAPH_CODE_ROOTS } from './test-impact-data-routes.mts'
 import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
 import { guardAnalyzerId as analyzerIdAt } from './test-impact-repo-guards-analyzer.mts'
 import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
@@ -64,32 +63,20 @@ import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.
 /** Bumped whenever an encoding below changes shape. */
 const SCHEMA = 4
 const CACHE_DIR = 'test-impact-graph-cache'
-/** Retained entries: a few trees' graph + guard + machinery slots (one graph entry is ~1-2 MB). */
+/** Retained entries: a few trees' graph + guard slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
 
 type Env = Readonly<Record<string, string | undefined>>
 type TreeIdentity =
-  | {
-      readonly kind: 'clean'
-      readonly id: string
-      /** The identity of subtree `path` alone (its `HEAD:<path>` tree + its tolerated ignored names); null if absent. */
-      readonly subtree: (path: string) => string | null
-    }
+  | { readonly kind: 'clean'; readonly id: string }
   | { readonly kind: 'bypass'; readonly reason: string }
 /**
- * Which bytes of a checkout key a slot: the whole tree, only the gate machinery's `scripts/` subtree, or none (the
- * slot's tree-side inputs are revalidated from its entry; the checkout must still pass the whole-checkout checks).
+ * Which bytes of a checkout key a slot: the whole tree, or none (the slot's tree-side inputs are revalidated from its
+ * entry; the checkout must still pass the whole-checkout checks).
  */
-type TreeScope = 'whole' | 'machinery' | 'revalidated'
+type TreeScope = 'whole' | 'revalidated'
 /** The checkout whose guard analyser runs: this one (`test-impact.ts` loads the scan module beside this file). */
 const GUARD_ANALYZER_ROOT = fileURLToPath(new URL('../..', import.meta.url))
-/**
- * The machinery closure's whole input domain: `gateSelectorFiles` (test-impact-routes.mts) follows only `scripts/`
- * import targets, and the graph resolves only relative / root-absolute specifiers (bare ones are external), so the
- * closure is a pure function of the `scripts/` subtree's paths and bytes. Keying it there (not on the whole tree)
- * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
- */
-const MACHINERY_SUBTREE = 'scripts'
 /** How many offending paths a dirty-tree `bypass` reason names (telemetry only; the count is always given). */
 const DIRTY_PATHS_SHOWN = 5
 
@@ -175,13 +162,7 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
     tolerated.push(rel)
   }
   tolerated.sort()
-  const subtree = (path: string): string | null => {
-    const r = git('rev-parse', '--verify', '--quiet', `HEAD:${path}`)
-    if (!r.ok) return null
-    const names = tolerated.filter(rel => rel === path || rel.startsWith(`${path}/`))
-    return sha(JSON.stringify([path, r.out.trim(), names]))
-  }
-  return { kind: 'clean', id: sha(JSON.stringify([tree, tolerated])), subtree }
+  return { kind: 'clean', id: sha(JSON.stringify([tree, tolerated])) }
 }
 
 interface Codec<T> {
@@ -320,19 +301,10 @@ const guardCodec = (root: string, env: Env): Codec<RepoGuardScan> => ({
       : RESCAN,
 })
 
-const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
-  encode: s => [...s],
-  decode: raw => new Set(raw as string[]),
-  cacheable: () => true,
-  changed: KEY_COVERS_ALL,
-  extend: () => RESCAN,
-}
-
-/** The session's disk tier: `graph` / `guards` per analysed tree (and the selector), `machinery` per selector. */
+/** The session's disk tier: `graph` / `guards` per analysed tree (and the selector). */
 export interface TreeGraphCache {
   readonly graph: (root: string, args: unknown, build: () => ImportGraph) => ImportGraph
   readonly guards: (root: string, scan: () => RepoGuardScan) => RepoGuardScan
-  readonly machinery: (scan: () => ReadonlySet<string>) => ReadonlySet<string>
 }
 
 /** `selectorRoot`: the checkout whose analyser code runs (test-impact-routes.mts `SELECTOR_ROOT`). */
@@ -365,9 +337,8 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
     }
     for (const [label, tree, scope] of trees) {
       const id = identity(tree)
-      const scoped = id.kind === 'bypass' ? id : scopedId(id.id, id.subtree, scope)
-      if (scoped.kind === 'bypass') return bypass(tree, scoped.reason)
-      if (scoped.kind === 'id') components.push([label, scoped.id])
+      if (id.kind === 'bypass') return bypass(tree, id.reason)
+      if (scope === 'whole') components.push([label, id.id])
     }
     for (const [label, id] of code) {
       const resolved = id()
@@ -465,15 +436,6 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
         guardCodec(root, env),
         scan,
       ),
-    machinery: scan =>
-      cached(
-        'machinery',
-        [['selector', selectorRoot, 'machinery']],
-        [],
-        null,
-        MACHINERY_CODEC,
-        scan,
-      ),
   }
 }
 
@@ -483,32 +445,6 @@ type CodeId = () =>
 /** The running guard analyser's code identity, read once per process (the checkout's code does not change under it). */
 let guardAnalyzerMemo: ReturnType<CodeId> | undefined
 const guardAnalyzerId: CodeId = () => (guardAnalyzerMemo ??= analyzerIdAt(GUARD_ANALYZER_ROOT))
-
-function scopedId(
-  whole: string,
-  subtree: (path: string) => string | null,
-  scope: TreeScope,
-):
-  | { readonly kind: 'id'; readonly id: string }
-  | { readonly kind: 'revalidated' }
-  | { readonly kind: 'bypass'; readonly reason: string } {
-  switch (scope) {
-    case 'whole':
-      return { kind: 'id', id: whole }
-    case 'revalidated':
-      return { kind: 'revalidated' }
-    case 'machinery': {
-      const id = subtree(MACHINERY_SUBTREE)
-      return id === null
-        ? { kind: 'bypass', reason: `no ${MACHINERY_SUBTREE}/ subtree at HEAD` }
-        : { kind: 'id', id }
-    }
-    default:
-      throw new Error(
-        `test-impact-graph-cache: unknown scope ${JSON.stringify(scope satisfies never)}`,
-      )
-  }
-}
 
 /** Refresh a hit's mtime (the prune order); a concurrent prune may already have removed it (ENOENT). */
 function touch(path: string): void {

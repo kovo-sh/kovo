@@ -64,7 +64,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile } from '../test-tiers.ts'
 import type { FastImpactPorts } from './fast-impact-ports.mts'
-import type { MergeGraphSelection } from './gate-graph-select.mts'
+import type { GateTestSelection } from './gate-graph-select.mts'
 import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -152,7 +152,7 @@ export interface FastImpactInput {
   /** test-impact `pre-enqueue-closure` lane (no ratio fallback). */
   readonly impact: (files: readonly string[]) => ImpactResult
   /** The merge gate's own fail-closed selector (kernel manifest, protected tests, test-impact FULL triggers). */
-  readonly select: (files: readonly string[]) => MergeGraphSelection
+  readonly select: (files: readonly string[]) => GateTestSelection
   readonly exists: (file: string) => boolean
 }
 
@@ -270,7 +270,7 @@ const strings = (v: unknown): v is string[] =>
 function portsOf(v: unknown, changedFiles: readonly string[]): FastImpactPorts | null {
   const o = (v ?? {}) as Partial<Record<keyof FastImpactPorts, unknown>>
   const impact = (o.impact ?? {}) as Partial<Record<keyof ImpactResult, unknown>>
-  const selection = (o.selection ?? {}) as Partial<Record<keyof MergeGraphSelection, unknown>>
+  const selection = (o.selection ?? {}) as Partial<Record<keyof GateTestSelection, unknown>>
   if (!strings(o.changedFiles) || o.changedFiles.join('\0') !== changedFiles.join('\0')) return null
   if (!strings(o.missingGuards)) return null
   const impactOk =
@@ -284,7 +284,7 @@ function portsOf(v: unknown, changedFiles: readonly string[]): FastImpactPorts |
   return {
     changedFiles: o.changedFiles,
     impact: impact as ImpactResult,
-    selection: selection as MergeGraphSelection,
+    selection: selection as GateTestSelection,
     missingGuards: o.missingGuards,
   }
 }

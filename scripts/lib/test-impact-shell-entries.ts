@@ -36,20 +36,23 @@ export function shellEntries(root: string): ShellEntry[] {
   return out
 }
 
+/** The entrypoints that run `f` themselves. */
+export const shellEntriesRunning = (entries: readonly ShellEntry[], f: string): string[] =>
+  entries.filter(e => e.file !== f && invokes(e, posix.basename(f))).map(e => e.file)
+
 /**
  * Shell/npm entrypoints that run `f`, transitively (an entry run by another entry). The suites that spawn or
  * path-reference these entries observe `f`.
  */
 export function shellEntrySeeds(entries: readonly ShellEntry[], f: string): string[] {
-  const names = [posix.basename(f)]
   const hit = new Set<string>()
-  for (let i = 0; i < names.length; i++) {
-    for (const e of entries) {
-      if (hit.has(e.file) || e.file === f || !invokes(e, names[i])) continue
-      hit.add(e.file)
-      if (e.file !== NPM_ENTRY) names.push(posix.basename(e.file))
+  const queue = [f]
+  for (const script of queue)
+    for (const e of shellEntriesRunning(entries, script)) {
+      if (hit.has(e) || e === f) continue
+      hit.add(e)
+      if (e !== NPM_ENTRY) queue.push(e)
     }
-  }
   return [...hit].sort()
 }
 

@@ -1,17 +1,17 @@
 /**
  * The FAST_IMPACT_P0 admission ports (post-merge-full-sweep.mts `planFastImpactGate`) answered inside one checkout: the
- * test-impact closure and the merge gate's own selection over the same import graph.
+ * test-impact selection and the merge gate's own selection over the same import graph.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { type MergeGraphSelection, selectMergeGateTests } from './gate-graph-select.mts'
+import { type GateTestSelection, selectGateTests } from './gate-graph-select.mts'
 import { computeImpactedTests, importGraphSession, type ImpactResult } from './test-impact.ts'
 
 /** The tip checkout's answers to the admission ports (`fast-impact-ports`, run where `tipExecutor` says). */
 export interface FastImpactPorts {
   readonly changedFiles: readonly string[]
   readonly impact: ImpactResult
-  readonly selection: MergeGraphSelection
+  readonly selection: GateTestSelection
   readonly missingGuards: readonly string[]
 }
 
@@ -25,12 +25,8 @@ export function portsInCheckout(
   const graphs = importGraphSession()
   return {
     changedFiles,
-    impact: computeImpactedTests(root, changedFiles, {
-      kernelScope: 'pre-enqueue-closure',
-      maxClosureRatio: 1,
-      graphs,
-    }),
-    selection: selectMergeGateTests(root, changedFiles, baseSha, 'full', graphs),
+    impact: computeImpactedTests(root, changedFiles, { graphs }),
+    selection: selectGateTests(root, changedFiles, baseSha, { graphs }),
     missingGuards: guardSuites.filter(g => !existsSync(join(root, g))),
   }
 }

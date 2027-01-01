@@ -101,7 +101,6 @@ export interface PreEnqueueHealth {
   readonly shardEligibleChecks: number
   /** Shard-eligible checks that ran on one node (`sharded=0`, or a fanout no peer joined: `sharded=1`), over all of them. */
   readonly preEnqueueSingleNodeFallbackPct: Pct
-  readonly avgMatchedGuards: number | null
   readonly timedTests: number
   readonly opaqueTests: number
   readonly timedTestCpuSec: number
@@ -407,7 +406,6 @@ export function reducePreEnqueue(
 ): PreEnqueueHealth {
   const elapsed = preEnqueueElapsedMs(texts)
   const phases = new Map<PreEnqueuePhaseField, number[]>(PRE_ENQUEUE_PHASE_FIELDS.map(f => [f, []]))
-  const guards: number[] = []
   let failures = 0
   let eligible = 0
   let singleNode = 0
@@ -429,8 +427,6 @@ export function reducePreEnqueue(
       eligible++
       if (Number(sharded[1]) <= 1) singleNode++
     }
-    const g = /\bmatched_guards=(\d+)/.exec(rest)
-    if (g) guards.push(Number(g[1]))
   }
   const timed = timings ?? {}
   const cpuMs = Object.values(timed).reduce((a, b) => a + b, 0)
@@ -447,9 +443,6 @@ export function reducePreEnqueue(
     ) as Record<PreEnqueuePhaseField, PhaseQuantiles>,
     shardEligibleChecks: eligible,
     preEnqueueSingleNodeFallbackPct: pct(singleNode, eligible),
-    avgMatchedGuards: guards.length
-      ? Math.round((guards.reduce((a, b) => a + b, 0) / guards.length) * 10) / 10
-      : null,
     timedTests: Object.keys(timed).length,
     opaqueTests: testFiles.filter(f => !(f in timed)).length,
     timedTestCpuSec: Math.round(cpuMs / 100) / 10,

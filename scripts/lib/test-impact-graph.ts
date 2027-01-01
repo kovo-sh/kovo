@@ -140,7 +140,6 @@ export function listCodeFiles(root: string, dir: string, out: string[] = []): st
 export function buildImportGraph(
   root: string,
   roots: readonly string[],
-  concreteOnly = false,
   ghosts: ReadonlySet<string> = new Set(),
   /** Fold non-literal dynamic imports via the URL/barrel folder; `false` keeps them opaque (its audit's baseline). */
   foldDynamic = false,
@@ -341,7 +340,7 @@ export function buildImportGraph(
     if (dynamicOpaque) {
       dynamicFiles.add(file)
       const resolution = dynamicImportResolution(file)
-      if (resolution?.kind === 'scope' && !concreteOnly) {
+      if (resolution?.kind === 'scope') {
         for (const dir of resolution.dirs)
           for (const f of scopeOf(dir, file))
             if (resolution.files.test(f)) addEdge(f, 'import', true)
@@ -371,11 +370,7 @@ export function buildImportGraph(
             for (const r of site.resolutions) {
               if (r.kind === 'scope') loadedDirs.set(file, [...(loadedDirs.get(file) ?? []), r.dir])
               const targets =
-                r.kind === 'module'
-                  ? [r.target]
-                  : r.kind === 'scope' && !concreteOnly
-                    ? scopeOf(r.dir, file)
-                    : []
+                r.kind === 'module' ? [r.target] : r.kind === 'scope' ? scopeOf(r.dir, file) : []
               for (const f of targets) addEdge(f, 'import', true)
               urlResolvedEdges += targets.length
             }
