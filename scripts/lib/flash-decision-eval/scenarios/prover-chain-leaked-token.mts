@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { tenantOf, type TwinApp } from '../loopback.mts'
 import { proveDecision } from '../prover.mts'
 
-/** A public status call hands out an org's export token, and the export asks for nothing else; the clean twin also reads the caller's org. */
+/**
+ * A public status call hands out an org's export token, and the export asks for nothing else; the clean twin also reads
+ * the caller's org.
+ */
 const app: TwinApp = twin => {
   const issued = new Set<string>()
   return ({ actor, method, url }) => {
