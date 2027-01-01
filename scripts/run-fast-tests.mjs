@@ -7,7 +7,9 @@
  *   - contention-flake isolated retry (CI-FLAKE-RESILIENCE): `runIsolatedFlakeRetries` re-runs each file
  *     that failed while it overlapped another in-flight unit (`concurrency > 1`) exactly once, serially,
  *     after the parallel pool drains (zero concurrent neighbours). A second failure stays a hard FAIL; an
- *     isolated pass is reported as `FLAKY_PASS` and appended to `flake-ledger.jsonl` (never silent).
+ *     isolated pass is reported as `FLAKY_PASS` and appended to `flake-ledger.jsonl` (never silent). A file that timed
+ *     out on an overloaded shard of a split merge gate is not re-run here: another node's run decides it
+ *     (lib/contended-timeout-retry.mts `overloadedHandOff`).
  *     Opt out with `run-fast-tests.sh --no-flake-retry` / `KOVO_NO_FLAKE_RETRY=1`.
  *   - host-wide test-child slots (FLEET-CPU-OPTIMIZE b2, `createHostTestSlotPool`): every test child of every
  *     concurrent runner on one host holds `testSlotWeight` (its CPU/wall history, 1..4 cores) of the pid-claim slot
@@ -141,9 +143,10 @@ export function flakeRetryDisabled({ argv = [], env = process.env } = {}) {
  * Which failing results get one isolated retry. Only files that failed while overlapping another
  * in-flight unit (`overlapped === true`) under `concurrency > 1` qualify: a serial-run failure had no
  * neighbours to blame. More overlapped failures than worker slots is a real break, not contention, so
- * nothing is retried (`skipped: 'mass_failure'`) and the run fails fast. Pure.
+ * nothing is retried (`skipped: 'mass_failure'`) and the run fails fast. A result that `handedOff` names is left to
+ * another node. Pure.
  */
-export function planFlakeRetries(results, { concurrency, enabled = true } = {}) {
+export function planFlakeRetries(results, { concurrency, enabled = true, handedOff }) {
   const failed = (Array.isArray(results) ? results : []).filter(r => r && r.ok === false)
   if (failed.length === 0) return { candidates: [], skipped: null }
   if (!enabled) return { candidates: [], skipped: 'disabled' }
@@ -152,7 +155,7 @@ export function planFlakeRetries(results, { concurrency, enabled = true } = {}) 
   const candidates = failed.filter(r => r.overlapped === true)
   if (candidates.length === 0) return { candidates: [], skipped: 'no_overlap' }
   if (candidates.length > concurrency) return { candidates: [], skipped: 'mass_failure' }
-  return { candidates, skipped: null }
+  return { candidates: candidates.filter(r => !handedOff(r)), skipped: null }
 }
 
 /**
@@ -163,9 +166,9 @@ export function planFlakeRetries(results, { concurrency, enabled = true } = {}) 
  */
 export async function runIsolatedFlakeRetries(
   results,
-  { concurrency, enabled = true, rerun } = {},
+  { concurrency, enabled = true, handedOff, rerun },
 ) {
-  const plan = planFlakeRetries(results, { concurrency, enabled })
+  const plan = planFlakeRetries(results, { concurrency, enabled, handedOff })
   const flaky = []
   const failedAgain = []
   for (const first of plan.candidates) {
