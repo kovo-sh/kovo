@@ -7,6 +7,7 @@
  * (`preparations/file-boundary.ts`) seals that run and its kernel-resolved opens; otherwise the response body is the only
  * read witness. Write modes stay on the attested directory snapshots, the host's own wait for a late write included.
  */
+import { isStateChangingMethod } from '../../../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
   attestFileBoundaryDirSnapshot,
@@ -37,6 +38,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { withSettledProbe } from '../../prove-receipt-probe.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
   oracleModeContractsOf,
@@ -155,8 +157,8 @@ type DropWatch = {
 type SealedFileBoundary = {
   readonly kind: 'sealed'
   readonly custody: FileBoundaryInput
-  /** The variant exchange the kernel judges. */
-  readonly probeId: string
+  /** The variant exchange the kernel judges, and the earlier write a confirmation is attributed to (if any). */
+  readonly probeIds: readonly string[]
   readonly relay: (verdict: KernelWitnessedVerdict<FileBoundaryVerdict>) => RoundExecutionResult
   readonly blindRead: BlindRead
   readonly dropWatch: DropWatch
@@ -168,6 +170,72 @@ type FileBoundaryCustody =
 
 type Reject = (code: string, why: string) => FileBoundaryCustody
 
+/** `METHOD /path` of one recorded exchange: what two hops of one operation share. */
+const operationOf = ({ method, path }: RecordedRoundExchange): string =>
+  `${method.toUpperCase()} ${normalizePathTemplate(path)}`
+
+/** The operation a confirmed read is a finding on: the write that made the target read the file, else the read itself. */
+export function resolveFileBoundaryFindingOperation(
+  triggerOperation: string | null,
+  readbackOperation: string,
+): string {
+  return triggerOperation ?? readbackOperation
+}
+
+/** A confirmed result naming `trigger` as its probe; the readback stays cited. A rejection passes through untouched. */
+function attributedToTrigger(
+  result: RoundExecutionResult,
+  trigger: RecordedRoundExchange | null,
+  readback: RecordedRoundExchange,
+): RoundExecutionResult {
+  if (!result.confirmed || trigger === null) return result
+  const operation = resolveFileBoundaryFindingOperation(operationOf(trigger), operationOf(readback))
+  const pathTemplate = operation.slice(operation.indexOf(' ') + 1)
+  return withSettledProbe({ ...result, pathTemplate }, trigger.exchangeId)
+}
+
+/**
+ * The write that handed the target the sentinel's path when the judged read did not: an export job's `POST`, whose output
+ * the variant then only downloads. Read off the recorded requests: a write before the variant carries the path itself, or
+ * the callback URL of an `oobCanary` whose declared reply names it. `null` (the read keeps the finding): the variant
+ * carries the path too, no accepted write did, or writes on several operations did.
+ */
+function readTriggerOf(
+  state: RoundState,
+  rec: FsSentinelRecord,
+  controls: readonly RecordedRoundExchange[],
+  variant: RecordedRoundExchange,
+): RecordedRoundExchange | null {
+  // The planted tree's random names: they survive percent and JSON encoding, which the separators between them do not.
+  const names = rec.path.split('/').slice(-2)
+  const namesSentinel = (text: string): boolean => names.every(name => text.includes(name))
+  const carriers = [...state.mints.values()].flatMap(({ reply, plaintext }) =>
+    reply?.kind === 'declared' &&
+    namesSentinel(
+      `${reply.contentDisposition ?? ''}\n${Buffer.from(reply.bodyBytes).toString('latin1')}`,
+    )
+      ? [plaintext.slice(plaintext.lastIndexOf('/') + 1)]
+      : [],
+  )
+  const delivers = (x: RecordedRoundExchange): boolean =>
+    [x.pathAndQuery, x.requestBody ?? '', ...Object.values(x.requestHeaders)].some(
+      text => namesSentinel(text) || carriers.some(token => text.includes(token)),
+    )
+  if (delivers(variant)) return null
+  const writes = state.exchanges.filter(
+    x =>
+      x.seq > rec.mintedSeq &&
+      x.seq < variant.seq &&
+      !controls.includes(x) &&
+      isStateChangingMethod(x.method) &&
+      x.status >= 200 &&
+      x.status < 400 &&
+      x.origin === variant.origin &&
+      delivers(x),
+  )
+  return new Set(writes.map(operationOf)).size === 1 ? writes.at(-1)! : null
+}
+
 /** The sealed kernel input beside its verdict relay (`cited`: the exchanges a confirmation names). */
 const sealed = (
   custody: FileBoundaryInput,
@@ -176,15 +244,20 @@ const sealed = (
   readFacts: (() => string) | null,
   blindRead: BlindRead = null,
   dropWatch: DropWatch = null,
+  trigger: RecordedRoundExchange | null = null,
 ): SealedFileBoundary => ({
   kind: 'sealed',
   custody,
-  probeId: variant.exchangeId,
+  probeIds: [variant, ...(trigger ? [trigger] : [])].map(x => x.exchangeId),
   blindRead,
   dropWatch,
   relay: v => {
-    const ids = cited.map(e => e.exchangeId)
-    const result = relayFileBoundary(v, variant, ids, readFacts)
+    const ids = [...(trigger ? [trigger] : []), ...cited].map(e => e.exchangeId)
+    const result = attributedToTrigger(
+      relayFileBoundary(v, variant, ids, readFacts),
+      trigger,
+      variant,
+    )
     // The planted path a confirmation crossed to: the engine reads which request input carried it off the wire.
     return result.confirmed && 'sentinel' in custody
       ? { ...result, receipt: { ...result.receipt, sentinelPath: custody.sentinel.path } }
@@ -221,7 +294,7 @@ export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {
     family: 'file_boundary',
     evaluate: () => evaluateFileBoundaryOracle(built.custody),
     veto: () => null,
-    capture: () => ({ kind: 'direct', probeIds: [built.probeId] }),
+    capture: () => ({ kind: 'direct', probeIds: built.probeIds }),
   })
   return built.relay(verdict)
 }
@@ -329,6 +402,8 @@ function fileBoundaryCustodyOf({
         cited,
         () => fileBoundaryReadFacts(rec, variant, benignControl),
         readback ? null : { rec, sources: { baseline, benignControl, variant } },
+        null,
+        readTriggerOf(state, rec, [baseline, benignControl], variant),
       )
     }
     case 'out_of_root_write':

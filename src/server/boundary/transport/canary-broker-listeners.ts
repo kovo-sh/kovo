@@ -738,6 +738,9 @@ export abstract class CanaryBrokerListenerBase {
             'cache-control': 'no-store',
             connection: 'close',
             ...(redirect ? { location: redirect.location } : {}),
+            ...(reply?.contentDisposition === undefined
+              ? {}
+              : { 'content-disposition': reply.contentDisposition }),
           },
           req.method === 'HEAD',
         )
