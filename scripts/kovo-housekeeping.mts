@@ -60,10 +60,10 @@ import {
 import { workerLogsDir } from './lib/housekeeping-throttle.mts'
 import { type JsonlRotation, rotateJsonl } from './lib/jsonl-rotation.mts'
 import { DISPATCH_REJECTIONS_FILE } from './lib/dispatch-rejection-ledger.mts'
-import { type BootIdentity, ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { readDagRuns } from './lib/dag-run-dir-reap.mts'
-import { assertNever } from './lib/merge-infra-verdict.mts'
-import { judgeUnreadableOwner, readStateRecord, recordOwnerLive } from './lib/state-record-read.mts'
+import { dispatcherAlive, mayLive, readSession, storedKind } from './lib/kovo-dispatch-session.mts'
+import { judgeUnreadableOwner } from './lib/state-record-read.mts'
 import {
   resolveKovoStateDir,
   resolveKovoStatePath,
@@ -123,66 +123,30 @@ function queueHolders(queueDir: string): Holder[] {
     .map(e => ({ key: `queue:${e.branch}`, worktree: null, branch: e.branch }))
 }
 
-/** The fields of a `dispatch-jobs/<stream>.json` record a holder needs. */
-interface DispatchJobHold {
-  readonly branch: string
-  readonly worktreePath: string
-  readonly pid: number
-  readonly owner: BootIdentity | null
-  readonly running: boolean
-}
-
-function decodeDispatchJob(v: unknown): DispatchJobHold | null {
-  const r = v as Record<string, unknown> | null
-  const state = r?.state as { kind?: unknown } | undefined
-  const shaped =
-    typeof r?.branch === 'string' &&
-    typeof r.worktreePath === 'string' &&
-    Number.isInteger(r.pid) &&
-    typeof state?.kind === 'string'
-  if (!shaped) return null
-  const { branch, worktreePath, pid } = r as { branch: string; worktreePath: string; pid: number }
-  return {
-    branch,
-    worktreePath,
-    pid,
-    owner: parseBootIdentity(r?.owner),
-    running: state?.kind === 'running',
-  }
-}
-
 /**
- * `dispatch-jobs/<stream>.json` (kovo-dispatch-resume.mts), read through the shared state-record reader: a running
- * record or a live dispatcher holds (boot-safe owner; a reused PID never holds). An unreadable record (torn by a host
- * crash) holds nothing once the dispatcher it still names is dead (kovo-dispatch-resume reads it as gone too); while
- * that dispatcher may be live, or it names none, it holds its own stream's branch (fail closed for that one record).
+ * `dispatch-jobs/<stream>.json`, read by its owner kovo-dispatch-session.mts: a running record or a live dispatcher holds
+ * (boot-safe owner; a reused PID never holds). An unreadable record (torn by a host crash) holds nothing once the
+ * dispatcher it still names is dead; while that dispatcher may be live, or it names none, it holds its own stream's
+ * branch (fail closed for that one record).
  */
 function dispatchJobHolders(stateRoot: string): Holder[] {
-  const dir = join(stateRoot, 'dispatch-jobs')
   const out: Holder[] = []
-  for (const name of listDir(dir)) {
+  for (const name of listDir(join(stateRoot, 'dispatch-jobs'))) {
     if (name.startsWith('.') || !name.endsWith('.json')) continue
     const key = `dispatch-job:${name}`
-    const read = readStateRecord(join(dir, name), decodeDispatchJob)
-    switch (read.kind) {
-      case 'absent':
-        break
-      case 'unreadable': {
-        const owner = judgeUnreadableOwner(read.text, { kind: 'none' }, ownerAlive)
-        if (owner.kind === 'dead') break
-        const branch = `${STREAM_BRANCH_PREFIX}${name.slice(0, -'.json'.length)}`
-        out.push({ key: `${key}(${read.why};owner=${owner.kind})`, worktree: null, branch })
-        break
-      }
-      case 'parsed': {
-        const r = read.value
-        if (!r.running && !recordOwnerLive(r.pid, r.owner, ownerAlive)) break
-        out.push({ key, worktree: canonicalPath(r.worktreePath), branch: r.branch })
-        break
-      }
-      default:
-        assertNever(read)
+    const stream = name.slice(0, -'.json'.length)
+    const read = readSession(stream, { KOVO_STATE_DIR: stateRoot })
+    if (!read.ok) {
+      const { why, text } = read.error
+      const owner = judgeUnreadableOwner(text, { kind: 'none' }, mayLive)
+      if (owner.kind === 'dead') continue
+      const branch = `${STREAM_BRANCH_PREFIX}${stream}`
+      out.push({ key: `${key}(${why};owner=${owner.kind})`, worktree: null, branch })
+      continue
     }
+    const s = read.value
+    if (s.kind === 'Free' || (storedKind(s) !== 'running' && !dispatcherAlive(s.job))) continue
+    out.push({ key, worktree: canonicalPath(s.job.worktreePath), branch: s.job.branch })
   }
   return out
 }
