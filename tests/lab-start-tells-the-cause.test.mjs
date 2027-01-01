@@ -40,7 +40,7 @@ const HEALTHY = { db: { condition: 'service_healthy' } }
  */
 async function failedStart(
   t,
-  { services, logs, states = {}, started = {}, since = SINCE, checks = {}, secrets = [] },
+  { services, logs, states = {}, started = {}, since = SINCE, checks = {}, secrets = [], waitedMs = null },
 ) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-start-cause-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -90,7 +90,7 @@ async function failedStart(
       stderr: `dependency failed to start: container ${PROJECT}-web-1 exited (2)\n`,
     },
     saved: null,
-    waitedMs: null,
+    waitedMs,
     boot: { project: PROJECT, before: { kind: 'known', rows: [] }, since },
     ...{ signIn: { kind: 'off' }, supabase: { kind: 'off' } },
   }
@@ -150,6 +150,69 @@ test('a failed health check says itself why, without a secret, a mail address or
   // Docker cuts the output inside the secret.
   const cut = await answer(`${'x '.repeat(2043)}${secret.slice(0, 10)}...`)
   assert.ok(!cut.all.includes(secret.slice(0, 10)), cut.all.slice(-300))
+})
+
+const STARTING = { State: 'running', Health: 'starting', ExitCode: 0 }
+const answered = (ExitCode, Output = '') => ({ Status: 'starting', Log: [{ ExitCode, Output }] })
+
+test('a check that has not passed yet is not quoted beside a service that ended, whichever comes first', async t => {
+  for (const app of ['app', 'web'])
+    for (const [state, sentence] of [
+      [{ State: 'restarting', ExitCode: 3 }, `${app} keeps ending with exit code 3, and Docker`],
+      [{ State: 'exited', ExitCode: 3 }, `${app} ended with exit code 3.`],
+    ])
+      for (const check of [answered(1), answered(127, 'sh: pg_isready: not found')]) {
+        const { result } = await failedStart(t, {
+          services: { db: DB, [app]: { image: 'app-a' } },
+          logs: {},
+          states: { db: STARTING, [app]: { Health: '', ...state } },
+          checks: { db: check },
+        })
+        assert.ok(result.hint.includes(` ${sentence}`), result.hint)
+        assert.match(result.hint, /Fix \.kovo\/lab\.compose\.yml using the log tails/)
+        const { health } = labData({ ...result, kind: 'failed', blockedHosts: [] })
+        assert.doesNotMatch(result.hint + JSON.stringify(health), /health check of|"check"/)
+      }
+})
+
+test('a check that Docker has judged is quoted, also beside a service that ended', async t => {
+  const { result } = await failedStart(t, {
+    services: { db: DB, web: web() },
+    logs: {},
+    states: { db: { ...STARTING, Health: 'unhealthy' } },
+    checks: { db: answered(1, 'access denied') },
+  })
+  assert.match(result.hint, / web ended with exit code 2\. The health check of db failed .*denied/)
+})
+
+test('a check that can never run is quoted while Docker still says "starting", also when the time is over', async t => {
+  const exec = 'OCI runtime exec failed: exec failed: exec: "nosuch": executable file not found'
+  const given = (check, waitedMs) => ({
+    services: { web: web() },
+    logs: {},
+    states: { web: STARTING },
+    checks: { web: check },
+    waitedMs,
+  })
+  for (const waitedMs of [null, 300_000])
+    for (const [code, said] of [
+      [127, '/bin/sh: 1: nosuch: not found'],
+      [126, '/bin/sh: 1: nosuch: Permission denied'],
+      [-1, exec],
+    ]) {
+      const { result } = await failedStart(t, given(answered(code, said), waitedMs))
+      assert.equal(result.fixBy, 'compose_file', result.hint)
+      assert.ok(
+        result.hint.includes(`health check of web failed (exit code ${code}) and said "${said}"`),
+        result.hint,
+      )
+    }
+  // Docker gives a check that took too long the same exit code as one it cannot run.
+  for (const check of [answered(1), answered(-1, 'Health check exceeded timeout (1s)')]) {
+    const { result } = await failedStart(t, given(check, 300_000))
+    assert.equal(result.fixBy, 'kovo', result.hint)
+    assert.match(result.hint, /web goes on starting/)
+  }
 })
 
 // ---- 1. A database that is called ready too early ----

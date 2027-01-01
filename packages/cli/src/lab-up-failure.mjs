@@ -11,6 +11,7 @@ import { updateKovo } from './install-behind.mjs'
 import {
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
+  endedText,
   killedNote,
   ranOutOfTime,
   sandboxHost,
@@ -22,7 +23,7 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { healthAnswersText, lastHealthAnswer } from './lab-health-check.mjs'
+import { cannotRun, healthAnswersText, lastHealthAnswer } from './lab-health-check.mjs'
 import { isInEveryLab } from './lab-helpers.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
@@ -327,18 +328,24 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   // Images without a `build:` are pulled by `compose up` itself.
   const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
   if (fault?.kind === 'network') return known('start', 'network', services, fault.hint)
-  const slow = waitedMs === null ? null : await stillStarting(engine, boot, { model, added: readOverride(override), states })
-  if (slow?.kind === 'starting')
+  const slow = await stillStarting(engine, boot, { model, added: readOverride(override), states })
+  const stuck = slow.kind === 'starting' ? services.filter(s => s.check !== undefined && cannotRun(s.check)).map(s => s.name) : []
+  if (waitedMs !== null && slow.kind === 'starting' && stuck.length === 0)
     return known(stage, 'kovo', services, stillStartingHint(slow, waitedMs, up), [
       { text: 'Go on with the start: nothing has to change first', command: 'kovo lab boot --json' },
     ])
   const killed = killedNote(oom)
-  const checks = healthAnswersText(services)
+  const ended = slow.kind === 'ended' ? endedText(slow.services) : ''
+  // A check that has not passed while its service starts is no fault, unless it cannot run at all and nothing else failed.
+  const isCause = (/** @type {string} */ name) =>
+    stuck.includes(name) || states.some(s => s.service === name && s.state === 'running' && s.health === 'unhealthy')
+  const blamed = services.map(({ check, ...service }) => (check !== undefined && isCause(service.name) ? { ...service, check } : service))
+  const checks = healthAnswersText(blamed)
   const hint =
-    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${checks}${killed} ` +
+    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${ended}${checks}${killed} ` +
     `${killed === '' ? 'Fix' : 'If the log tails show another error, fix'} ${shown} using ${checks === '' ? '' : 'that and '}the log tails, ` +
     `${retry}.`
-  return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
+  return { stage, fixBy: 'compose_file', services: blamed, hint, fixes: [], known: false }
 }
 
 /** Another port than Kovo's own, easy to tell from it. @param {number} port */
