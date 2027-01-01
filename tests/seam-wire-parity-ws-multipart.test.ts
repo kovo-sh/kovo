@@ -9,24 +9,18 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback request against a host-owned fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { decodeRecordedBody } from '../src/server/core/http/body-observation.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { readRawCapture } from '../src/server/engine/engine-contracts.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -92,66 +86,48 @@ before(async () => {
 })
 after(() => new Promise<void>(resolve => server.close(() => resolve())))
 
-function harness() {
-  const persona = {
-    id: 'persona-member',
-    handle: 'member',
-    roleLabel: 'member',
-    privilege: 'member',
-    tenantRef: 'ws-7',
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: PERSONA_SECRET,
-    canaryMarkers: [],
-  } as unknown as ResolvedPersona
-  const events: Array<{ type: string; payload: Record<string, unknown> }> = []
-  const store = {
-    event: (_r: string | null, type: string, _m: string, payload: Record<string, unknown>) => {
-      events.push({ type, payload })
-    },
+/**
+ * `renewed`: the account signs in anew after the run opened, so its token is not among the secrets the run was opened with.
+ */
+function harness(t: TestContext, credential: 'bearer' | 'renewed' = 'bearer') {
+  const signedIn = (token: string) => ({
+    cookies: [],
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 300 },
+    personas: [
+      {
+        ...{ handle: 'member', tenantRef: 'ws-7' },
+        ...(credential === 'bearer'
+          ? { authKind: 'bearer', secret: PERSONA_SECRET }
+          : { authKind: 'login', signedIn: signedIn('pk_persona_before_the_renewal') }),
+      },
+    ],
+  })
+  if (credential === 'renewed') {
+    run.signInAgain('member', signedIn(PERSONA_SECRET))
+    run.broker.setMintIsolatedSession(async () =>
+      mintedLogin({ headers: { Authorization: `Bearer ${PERSONA_SECRET}` } }),
+    )
   }
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([['member', persona]]),
-  }
-  const persisted: Array<{ body: string; respHeaders: Record<string, string> }> = []
-  const facts: Array<{ rawRequestBody: string | null }> = []
-  let n = 0
-  const e = {
+  const { exchangeRecorder } = run.graph
+  type Recorded = Parameters<typeof exchangeRecorder.record>[0]
+  /** What the broker handed the run's recorder, before the recorder masks anything itself. */
+  const persisted: Recorded['exchange'][] = []
+  const egress = {
+    ...realEgressContext(run),
     host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: store as never }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
+      ...run.graph,
       exchangeRecorder: {
-        record: (x: { exchange: { body: string; respHeaders: Record<string, string> } }) => {
-          persisted.push(x.exchange)
-          return { id: `ex-${++n}` }
+        record: (input: Recorded) => {
+          persisted.push(input.exchange)
+          return exchangeRecorder.record(input)
         },
       },
-      trace: { count: () => {} },
     },
-    run: { id: 'run-seam-wire-parity', scopeRevision: 1 },
-    assignmentId: 'asg-seam-wire',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog: { recordExchange: (f: { rawRequestBody: string | null }) => void facts.push(f) },
-  } as unknown as V9EgressCtx
-  const transport = createV9BrokerTransport(e)
+  }
+  const transport = createV9BrokerTransport(egress)
   const call = (
     req: Partial<V9EngineHttpRequest> & { path: string },
   ): Promise<EngineHttpResponse> =>
@@ -164,47 +140,51 @@ function harness() {
       principalId: 'member',
       ...req,
     })
-  return { call, events, persisted, facts }
+  return { call, events: run.stored.events, persisted, factLog: egress.factLog }
 }
 
-describe('exact-value live wire scrubbing keeps target tokens readable', () => {
-  test('Set-Cookie, hidden CSRF input and echoed persona bearer: only the persona secret is scrubbed', async () => {
-    const h = harness()
-    const res = await h.call({ path: '/form', session: 'explore:1' })
-    assert.equal(res.status, 200)
-    assert.ok(res.bodyText?.includes('value="tok_live_9988"'), 'hidden CSRF input readable')
-    assert.ok(
-      res.headers?.['set-cookie']?.includes('app_csrf=abc123'),
-      'target Set-Cookie readable',
-    )
-    assert.ok(!res.bodyText?.includes(PERSONA_SECRET), 'persona secret scrubbed from body')
-    assert.ok(
-      !JSON.stringify(res.headers).includes(PERSONA_SECRET),
-      'persona secret scrubbed from headers',
-    )
-    // The raw capture stays host-only: it still carries the pre-scrub bytes for host sealing.
-    assert.ok(readRawCapture(res)?.body.includes(PERSONA_SECRET))
-    // Persisted broker exchange keeps the broker's redaction (never the persona secret).
-    assert.ok(!h.persisted.at(-1)!.body.includes(PERSONA_SECRET))
-  })
+for (const [credential, whose] of [
+  ['bearer', ''],
+  ['renewed', ', of a login renewed during the run'],
+] as const)
+  describe(`exact-value live wire scrubbing keeps target tokens readable${whose}`, () => {
+    test('Set-Cookie, hidden CSRF input and echoed persona bearer: only the persona secret is scrubbed', async t => {
+      const h = harness(t, credential)
+      const res = await h.call({ path: '/form', session: 'explore:1' })
+      assert.equal(res.status, 200)
+      assert.ok(res.bodyText?.includes('value="tok_live_9988"'), 'hidden CSRF input readable')
+      assert.ok(
+        res.headers?.['set-cookie']?.includes('app_csrf=abc123'),
+        'target Set-Cookie readable',
+      )
+      assert.ok(!res.bodyText?.includes(PERSONA_SECRET), 'persona secret scrubbed from body')
+      assert.ok(
+        !JSON.stringify(res.headers).includes(PERSONA_SECRET),
+        'persona secret scrubbed from headers',
+      )
+      // The raw capture stays host-only: it still carries the pre-scrub bytes for host sealing.
+      assert.ok(readRawCapture(res)?.body.includes(PERSONA_SECRET))
+      // Persisted broker exchange keeps the broker's redaction (never the persona secret).
+      assert.ok(!h.persisted.at(-1)!.body.includes(PERSONA_SECRET))
+    })
 
-  test('JSON JWT + reset token stay readable for the agent; the persisted exchange stays heuristic-redacted', async () => {
-    const h = harness()
-    const res = await h.call({ path: '/tokens' })
-    const parsed = JSON.parse(res.bodyText ?? '{}') as Record<string, string>
-    assert.equal(parsed.jwt, TARGET_JWT)
-    assert.equal(parsed.resetToken, 'rst_1')
-    assert.ok(!parsed.echo?.includes(PERSONA_SECRET), 'echoed persona bearer scrubbed')
-    assert.ok(
-      !h.persisted.at(-1)!.body.includes(TARGET_JWT),
-      'persisted body keeps heuristic JWT redaction',
-    )
+    test('JSON JWT + reset token stay readable for the agent; the persisted exchange stays heuristic-redacted', async t => {
+      const h = harness(t, credential)
+      const res = await h.call({ path: '/tokens' })
+      const parsed = JSON.parse(res.bodyText ?? '{}') as Record<string, string>
+      assert.equal(parsed.jwt, TARGET_JWT)
+      assert.equal(parsed.resetToken, 'rst_1')
+      assert.ok(!parsed.echo?.includes(PERSONA_SECRET), 'echoed persona bearer scrubbed')
+      assert.ok(
+        !h.persisted.at(-1)!.body.includes(TARGET_JWT),
+        'persisted body keeps heuristic JWT redaction',
+      )
+    })
   })
-})
 
 describe('in-memory binary bodies reach the wire byte-identical', () => {
-  test('bodyBase64 PNG signature is sent verbatim as raw bytes and recorded only as a digest', async () => {
-    const h = harness()
+  test('bodyBase64 PNG signature is sent verbatim as raw bytes and recorded only as a digest', async t => {
+    const h = harness(t)
     const res = await h.call({
       method: 'POST',
       path: '/upload',
@@ -215,17 +195,17 @@ describe('in-memory binary bodies reach the wire byte-identical', () => {
     const got = received.filter(r => r.path === '/upload').at(-1)!
     assert.equal(Buffer.compare(got.body, PNG), 0)
     assert.equal(got.contentType, 'image/png')
-    const telemetry = h.events.find(ev => ev.type === 'verify.transport.binary_multipart_sent')
-    assert.equal(telemetry?.payload.bodyKind, 'raw')
-    assert.equal(telemetry?.payload.binaryBytes, PNG.byteLength)
-    const recorded = h.facts.at(-1)!.rawRequestBody ?? ''
+    const telemetry = h.events('verify.transport.binary_multipart_sent')[0]
+    assert.equal(telemetry?.detail.bodyKind, 'raw')
+    assert.equal(telemetry?.detail.binaryBytes, PNG.byteLength)
+    const recorded = h.factLog.orderedExchanges().at(-1)!.rawRequestBody ?? ''
     const obs = decodeRecordedBody(recorded)
     assert.equal(obs.kind, 'digest')
     assert.equal(obs.kind === 'digest' && obs.bytes, 16)
   })
 
-  test('multipartParts binary part is sent as raw Buffer bytes beside a text part', async () => {
-    const h = harness()
+  test('multipartParts binary part is sent as raw Buffer bytes beside a text part', async t => {
+    const h = harness(t)
     await h.call({
       method: 'POST',
       path: '/upload',
@@ -246,14 +226,16 @@ describe('in-memory binary bodies reach the wire byte-identical', () => {
     const start = got.body.indexOf('\r\n\r\n', head) + 4
     assert.equal(Buffer.compare(got.body.subarray(start, start + PNG.length), PNG), 0)
     assert.ok(got.body.includes('avatar'))
-    const telemetry = h.events.find(ev => ev.type === 'verify.transport.binary_multipart_sent')
-    assert.equal(telemetry?.payload.bodyKind, 'multipart')
-    assert.equal(telemetry?.payload.binaryPartCount, 1)
-    assert.ok(!(h.facts.at(-1)!.rawRequestBody ?? '').includes(PNG.toString('latin1')))
+    const telemetry = h.events('verify.transport.binary_multipart_sent')[0]
+    assert.equal(telemetry?.detail.bodyKind, 'multipart')
+    assert.equal(telemetry?.detail.binaryPartCount, 1)
+    assert.ok(
+      !(h.factLog.orderedExchanges().at(-1)!.rawRequestBody ?? '').includes(PNG.toString('latin1')),
+    )
   })
 
-  test('conflicting body shapes fail closed before any egress', async () => {
-    const h = harness()
+  test('conflicting body shapes fail closed before any egress', async t => {
+    const h = harness(t)
     const before = received.length
     await assert.rejects(
       h.call({ method: 'POST', path: '/upload', body: 'x', bodyBase64: PNG.toString('base64') }),
@@ -268,8 +250,8 @@ describe('in-memory binary bodies reach the wire byte-identical', () => {
 })
 
 describe('round-isolated session jars', () => {
-  test('GET Set-Cookie rides the same-round POST; distinct rounds never share cookies', async () => {
-    const h = harness()
+  test('GET Set-Cookie rides the same-round POST; distinct rounds never share cookies', async t => {
+    const h = harness(t)
     const cookieOf = (r: EngineHttpResponse) =>
       (JSON.parse(r.bodyText ?? '{}') as { cookie: string }).cookie
     await h.call({ path: '/set?v=r1', session: 'prove:round-1' })
