@@ -232,7 +232,7 @@ export interface SealedRoundFacts extends RoundClaimFacts {
   readonly tenancy: SealedRoundTenancy
   /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
   readonly settleSeries: readonly SealedSettleSeries[]
-  /** Whether the host ledger pins every owner arm of one polled queued export (`ledgerArmsOf`). */
+  /** Whether the host ledger pins every owner arm of one polled or synchronous export (`ledgerArmsOf`). */
   readonly queuedExport: boolean
   /** The twin custody of the round's ONE `kovo.probe` call (`none`: no race, or several calls). */
   readonly twinKind: ProveTwinKind | 'none'
