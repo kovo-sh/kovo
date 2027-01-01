@@ -12,7 +12,7 @@ import { keyStanding } from '../packages/cli/src/setup-kept-key.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { listModelProviders } from '../src/server/runtime/llm/model-providers.ts'
 import { listModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import { harness } from './helpers/cli-setup-harness.ts'
+import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const LOW = { kind: 'low', cause: 'balance', amountUsd: 0 }
 const noCredit = async () => {
@@ -211,6 +211,57 @@ test('a refused key that also had too little credit is tested once for both', as
   saveSetupState(h.home, { ...now, steps: { ...now.steps, model_key: low } })
   const out = await run(['setup'])
   assert.deepEqual([out.data.complete, codes(out), tests], [true, [], [id]], out.stdout)
+})
+
+test('a refused key that nobody can check, and the user has left for another provider: setup still asks for that key', async t => {
+  const { id, run, refuse, refusals, works } = await finishedWithRealModels(t)
+  await refuse(id, NO_SCOPE)
+  refusals[KEY] = refusal(503, 'down')
+  const asked = await run(['setup', '--model-provider', 'together'])
+  assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+  const still = await run(['setup'])
+  assert.equal(still.envelope.status, 'needs_human', still.stdout)
+  assert.match(still.data.message, /Together/)
+  works(KEY)
+  const done = await run(['setup'])
+  assert.deepEqual([done.data.complete, codes(done)], [true, []], done.stdout)
+})
+
+test('a browser sign-in that ends while setup tests the refused key is taken up, and the old model goes off', async t => {
+  const h = harness(t)
+  const at = { endpoint: 'https://openrouter.ai/api/v1', model: h.model.model, region: 'any' }
+  const models = [{ ...at, id: 'profile', providerId: 'old', name: 'OpenRouter', enabled: true }]
+  const health = { old: { state: 'ok' }, new: { state: 'ok' } }
+  const signedIn = { ...h.model, profileId: 'signed' }
+  const { kind: _, ...profile } = signedIn
+  const report = { kind: 'saved', pid: process.pid, sink: 'save', profile }
+  let tested = 0
+  const setup = {
+    listSavedModels: async () => models,
+    listSavedKeys: async () =>
+      ['old', 'new'].map(id => ({ id, name: 'openrouter.ai', keyHealth: health[id] })),
+    enableModel: async (_ctx, _conn, id, enabled) =>
+      void (models.find(one => one.id === id).enabled = enabled),
+    // The listener of the sign-in saves the key in the server and writes its report while the test call runs.
+    testModel: async () => {
+      tested += 1
+      models.push({ ...at, id: 'signed', providerId: 'new', name: 'OpenRouter (2)', enabled: true })
+      mkdirSync(runDir(h.home), { recursive: true })
+      writeFileSync(join(runDir(h.home), 'openrouter-signin.json'), JSON.stringify(report))
+      health.old = { state: 'ok' }
+      return { ok: true }
+    },
+    browserSignIn: async () => (tested > 0 ? signedIn : waitingSignIn()),
+  }
+  await h.cli(['setup', '--json', '--app-current'])
+  health.old = { state: 'rejected', error: 'The provider rejected the API key.', at: 1 }
+  await h.cli(['setup', '--json'], { setup })
+  assert.equal(tested, 1)
+  assert.equal(loadSetupState(h.home, 0).steps.model_key.details.profileId, 'signed')
+  assert.deepEqual(
+    models.filter(({ enabled }) => enabled).map(({ id }) => id),
+    ['signed'],
+  )
 })
 
 test('a browser sign-in that has saved another key is taken up, without a test of the refused one', async t => {
