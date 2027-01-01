@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -18,6 +18,7 @@ import type {
   BrowserVisitResult,
   BrowserXhrRecord,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { mergeRunSecretsWithCustody } from '../src/server/boundary/custody/principal.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -25,6 +26,9 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
 
@@ -175,7 +179,7 @@ function driver(stats: DriverStats): BrowserHandle {
   return { visitPage } as BrowserHandle
 }
 
-function harness(maxConcurrent = 2, signal?: AbortSignal) {
+function harness(t: TestContext, maxConcurrent = 2, signal?: AbortSignal) {
   const stats: DriverStats = { inFlight: 0, maxInFlight: 0, closes: 0, signals: [] }
   const port = createBrowserPort({
     openBrowser: async () => ({
@@ -185,11 +189,9 @@ function harness(maxConcurrent = 2, signal?: AbortSignal) {
       },
     }),
   })
-  const grant = {
-    canRead: () => true,
-    audit: () => undefined,
-    secrets: [{ value: SESSION_CANARY, placeholder: '[redacted:sid]' }],
-  } as unknown as Grant
+  const { grant, secrets } = realGrant(t, { origins: [origin] })
+  // The run learned this session while it went on.
+  mergeRunSecretsWithCustody(secrets, [{ value: SESSION_CANARY, placeholder: '[redacted:sid]' }])
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin], maxConcurrent })
   const counters = new Map<string, number>()
   const visit = (path: string, opts: { readonly attest?: boolean } = {}) =>
@@ -227,10 +229,10 @@ function codingHost(counters: Map<string, number>, browserPort?: ProveBrowserPor
 }
 
 describe('browser pages and visits over the ScopedBrowser grant binder', () => {
-  test('rendered visit sees hydrated DOM a raw GET cannot; telemetry + wire capture; zero credential leakage', async () => {
+  test('rendered visit sees hydrated DOM a raw GET cannot; telemetry + wire capture; zero credential leakage', async t => {
     const raw = await (await fetch(`${origin}/app`)).text()
     assert.match(raw, /<title>Loading<\/title>/)
-    const { visit, stats, counters, host } = harness()
+    const { visit, stats, counters, host } = harness(t)
     const result = await visit('/app', { attest: true })
     assert.equal(result.title, 'Dashboard')
     assert.match(result.domText, /Dashboard/)
@@ -253,8 +255,8 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(stats.closes, 2, 'lease torn down after the page load')
   })
 
-  test('session maps interactive steps; a script locator is validated fail-closed', async () => {
-    const { runtime, host, stats } = harness()
+  test('session maps interactive steps; a script locator is validated fail-closed', async t => {
+    const { runtime, host, stats } = harness(t)
     const result = await runtime.runSession(
       'alice',
       `${origin}/app`,
@@ -284,8 +286,8 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(stats.signals.length, loads, 'a refused action never reaches the browser')
   })
 
-  test('origin and persona denial fail closed before anything loads', async () => {
-    const { runtime, stats, counters, host } = harness()
+  test('origin and persona denial fail closed before anything loads', async t => {
+    const { runtime, stats, counters, host } = harness(t)
     const refusal = async (persona: string, url: string) => {
       const out = await host.runExploreScript({
         script: `const id = ${persona}; await (await kovo.user(id).newPage()).goto(${JSON.stringify(url)})`,
@@ -313,9 +315,9 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(counters.get('coding_prove.browser.origin_denied'), 2)
   })
 
-  test('AbortSignal cancellation tears the lease down and frees the pool slot', async () => {
+  test('AbortSignal cancellation tears the lease down and frees the pool slot', async t => {
     const round = new AbortController()
-    const { visit, stats } = harness(1, round.signal)
+    const { visit, stats } = harness(t, 1, round.signal)
     const pending = visit('/slow')
     const queued = visit('/app')
     while (slowStarted === 0) await new Promise(r => setImmediate(r))
@@ -325,12 +327,12 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(stats.signals[0]?.aborted, true)
     assert.equal(stats.closes, 1)
     while (slowAborted === 0) await new Promise(r => setImmediate(r))
-    const fresh = harness(1)
+    const fresh = harness(t, 1)
     assert.equal((await fresh.visit('/app')).title, 'Dashboard')
   })
 
-  test('timeout tears down; hardware-bounded FIFO pool never exceeds its width', async () => {
-    const { visit, runtime, stats } = harness(1)
+  test('timeout tears down; hardware-bounded FIFO pool never exceeds its width', async t => {
+    const { visit, runtime, stats } = harness(t, 1)
     await assert.rejects(
       runtime.visitPage('alice', `${origin}/slow`, {
         requestGuard: UNGUARDED_REQUESTS,
@@ -345,9 +347,9 @@ describe('browser pages and visits over the ScopedBrowser grant binder', () => {
     assert.equal(stats.closes, 4)
   })
 
-  test('user.newPage() is wired onto the real CodingProveHost sandbox (explore + --prove), fail-closed without a port', async () => {
+  test('user.newPage() is wired onto the real CodingProveHost sandbox (explore + --prove), fail-closed without a port', async t => {
     const counters = new Map<string, number>()
-    const { runtime } = harness()
+    const { runtime } = harness(t)
     const host = (browserPort?: ProveBrowserPort) => codingHost(counters, browserPort)
     const wired = host(withRenderedLivePages(runtime))
     const explore = await wired.runExploreScript({

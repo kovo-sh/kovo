@@ -12,10 +12,7 @@ import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { crossSiteCookieHmac } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
 import { attachCrossSiteWireRecorder } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import type {
-  PlaywrightBrowserContext,
-  PlaywrightLivePage,
-} from '../src/server/boundary/browser/launch.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 import { createWsHandshakeWireObserver } from '../src/server/boundary/egress/ws-handshake-wire-observer.ts'
 import {
   cswshRoundTraffic,
@@ -53,7 +50,7 @@ async function pageWithSocket(
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
   const recorder = await attachCrossSiteWireRecorder(
-    { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext,
+    { newCDPSession: async () => cdp },
     {} as unknown as PlaywrightLivePage,
     browserContextId,
     SESSION_KEY,

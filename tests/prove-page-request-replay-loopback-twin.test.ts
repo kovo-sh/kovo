@@ -86,14 +86,17 @@ async function capturedRequest(
   roundId = 'round-a',
 ) {
   const body = spec.body ?? null
-  const request = {
+  const request: Pick<
+    PlaywrightRequest,
+    'headers' | 'method' | 'postData' | 'postDataBuffer' | 'resourceType' | 'url'
+  > = {
     url: () => spec.url ?? `${APP}/items/7`,
     method: () => spec.method ?? 'POST',
     headers: () => spec.headers ?? {},
     postData: () => spec.lossyText ?? (body === null ? null : body.toString('utf8')),
     postDataBuffer: () => (spec.lossyText === undefined ? body : null),
     resourceType: () => 'fetch',
-  } as unknown as PlaywrightRequest
+  }
   const page = { waitForRequest: async () => request } as unknown as PlaywrightLivePage
   const g: LivePageGuards = {
     scrub: t => t,
