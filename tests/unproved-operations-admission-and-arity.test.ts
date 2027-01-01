@@ -192,7 +192,7 @@ describe('an operation answered only by a redirect', () => {
 describe('a route only exploration found', () => {
   const OP = 'GET /admin/api-keys'
   const untested = (s: ReturnType<typeof surface>) =>
-    s.adapter.frontier().flatMap(i => (i.kind === 'operation' ? [i.untestedPersonas] : []))
+    s.adapter.frontier().flatMap(i => (i.kind === 'operation' ? [i.row.untestedPersonas] : []))
 
   for (const status of [400, 401, 403, 404, 405, 422])
     it(`stays open after a ${status}, naming who has not been tried`, () => {

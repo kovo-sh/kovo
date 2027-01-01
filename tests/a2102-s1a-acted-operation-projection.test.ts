@@ -102,9 +102,10 @@ describe('a GET that issues a session by redirect', () => {
       s.send(CALLBACK, 'anonymous', 302, { location, setCookie: COOKIE })
       assert.equal(s.basis(CALLBACK), 'credential_issuing_3xx')
       const ALL = '(authz,input_execution,header_contract,cross_site,protocol_state)'
-      assert.equal(s.named(), `${CALLBACK} ${ALL}`)
+      const reach = 'coverage=redirect_only served=none untested=mia,bob'
+      assert.equal(s.named(), `${CALLBACK} ${ALL} ${reach} proves=0`)
       s.refute(CALLBACK, 'anonymous', 'intra_tenant_rbac')
-      assert.equal(s.named(), `${CALLBACK} ${ALL.replace('authz,', '')}`)
+      assert.equal(s.named(), `${CALLBACK} ${ALL.replace('authz,', '')} ${reach} proves=1`)
       assert.equal(s.hasLeadRow(CALLBACK), true)
       assert.deepEqual(s.writes(), [], 'it is no write')
     })
@@ -128,16 +129,16 @@ describe('a GET that issues a session by redirect', () => {
 
 describe('a write the app acted on', () => {
   const ANSWERS = [
-    ['served_2xx', 200, {}],
-    ['prg_write_3xx', 303, { location: '/admin/jobs' }],
+    ['served_2xx', 200, {}, 'coverage=single_persona_2xx served=mia'],
+    ['prg_write_3xx', 303, { location: '/admin/jobs' }, 'coverage=redirect_only served=none'],
   ] as const
-  for (const [basis, status, answer] of ANSWERS)
+  for (const [basis, status, answer, reach] of ANSWERS)
     it(`TP: stays listed under input_execution once access control is settled (${basis})`, () => {
       const s = surface()
       s.send(JOB, 'mia', status, answer)
       assert.equal(s.basis(JOB), basis)
       s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
-      assert.equal(s.named(), `${JOB} (input_execution) untested=anonymous`)
+      assert.equal(s.named(), `${JOB} (input_execution) ${reach} untested=anonymous,bob proves=2`)
       assert.deepEqual(s.writes(), [JOB])
     })
 
@@ -184,7 +185,8 @@ describe('a read served to one persona', () => {
   it('TP: a plain one is named with its open claims, as the counts have it', () => {
     const s = surface()
     for (const path of ['/about', '/profile', '/help']) s.send(`GET ${path}`, 'mia', 200)
-    const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+    const ALL =
+      '(authz,input_execution,header_contract) coverage=single_persona_2xx served=mia untested=anonymous,bob proves=0'
     assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
   })

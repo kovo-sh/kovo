@@ -377,7 +377,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [
-      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) untested=anonymous]',
+      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0]',
       `${UNSENT}3 [GET /api/a; GET /api/b; GET /api/c]`,
     ])
     // After a session's first footer only the runway, the worker counts, the coverage file pointer and

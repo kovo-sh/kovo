@@ -4,6 +4,7 @@
  *       cross-round multi-persona `200`-vs-`200` write and a cross-worker status split exactly once per change;
  *   (b) a finished explore round's host notes carry the ledger diff and the raw round footer;
  *   (c) the post-verdict disposition keys operations method-exactly (`GET` never keys the `PATCH`);
+ *   (c1) an open policy is `policy_sealed` only when the host attests the seal;
  *   (c2) a verdict no kernel round produced retires no route, a role-rank verdict judges only its probing actor, and
  *       operations multiplexed on one URL keep their `#protocol-op` in every ledger key;
  *   (d) the Root footer's `reject_split(...)` and the per-worker `last_reject` fact.
@@ -337,6 +338,47 @@ describe('(c) proveDispositionOf', () => {
         verdict({ confirmed: true, receiptId: 'rc' }),
       ).kind,
       'confirmed',
+    )
+  })
+})
+
+describe('(c1) proveDispositionOf splits a sealed open policy from an unsealed one', () => {
+  const input = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
+  const sealedFacts = {
+    witness: { kind: 'typed_fact', fact: { kind: 'policy_effect_sealed', effect: 'delta' } },
+  } as unknown as NonNullable<ProofScriptOutcome['rejectionFacts']>
+  const policyOpen = verdict({ reasonCode: 'effect_policy_open' })
+  const sealed = { ...policyOpen, rejectionFacts: sealedFacts }
+
+  it('a host-attested seal is policy_sealed and retires nothing operation-wide', () => {
+    const d = proveDispositionOf(input, sealed)
+    assert.equal(d.kind, 'policy_sealed')
+    assert.equal(d.scope.kind, 'claim')
+    assert.equal(settlesOperation(d), false)
+  })
+
+  it('clean twin: no seal is kernel_open, a refusal is not_applicable, and none confirms', () => {
+    const refused = {
+      ...verdict({ reasonCode: 'not_applicable' }),
+      rejectionFacts: sealedFacts,
+    }
+    assert.equal(proveDispositionOf(input, policyOpen).kind, 'kernel_open')
+    assert.equal(proveDispositionOf(input, refused).kind, 'not_applicable')
+    // A round that never ran, or whose script threw, attests no seal whatever facts it carries.
+    const unsent = proveDispositionOf(input, { ...sealed, preflightRefused: true })
+    assert.equal(unsent.kind, 'no_round')
+    const threw = proveDispositionOf(input, { ...sealed, errorClass: 'script_error' })
+    assert.equal(threw.kind, 'host_unarmed')
+    const tally = new ProveRejectTally()
+    for (const outcome of [policyOpen, refused, sealed]) tally.settle(input, outcome)
+    const { policySealed, kernelOpen, notApplicable } = tally.facts().split
+    assert.deepEqual(
+      { policySealed, kernelOpen, notApplicable },
+      {
+        policySealed: 1,
+        kernelOpen: 1,
+        notApplicable: 1,
+      },
     )
   })
 })

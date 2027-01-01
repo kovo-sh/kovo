@@ -639,7 +639,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     diag.stage = 'export'
     let finalRun = storage.run(runId)
     if (finalRun.status === 'running') {
-      storage.command({ requestId: randomUUID(), runId, action: 'stop' })
+      storage.lostAnswers.endBeforeForcing(runId, () =>
+        storage.command({ requestId: randomUUID(), runId, action: 'stop' }),
+      )
+      await storage.lostAnswers.settleEnd(runId)
       finalRun = storage.run(runId)
     }
 

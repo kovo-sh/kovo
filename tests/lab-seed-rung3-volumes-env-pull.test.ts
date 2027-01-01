@@ -176,10 +176,9 @@ describe('lab env keys', () => {
 
 /** Exposes the protected launch so the real wiring (provision → run → inspect → diagnose → remove) runs end to end. */
 class LaunchProbe extends LabRunner {
-  launch(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
+  launch(params: Omit<LaunchLabServiceParams, 'profile'>): Promise<LaunchedLabService> {
     const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
-    this.launchProfiles.set(params.runId, profile)
-    return this.launchServiceContainer(params)
+    return this.launchServiceContainer({ ...params, profile })
   }
 }
 
@@ -347,9 +346,9 @@ describe('kovo seed pin image pull', () => {
 })
 
 describe('kovo seed --help', () => {
-  it('documents the KOVO_ALLOW_LOCAL_LAB=1 opt-in the lab runner enforces', () => {
+  it('asks for no local-lab opt-in: the lab runner needs none', () => {
     const help = formatSeedCliHelp()
-    assert.ok(help.includes('KOVO_ALLOW_LOCAL_LAB=1'))
-    assert.ok(help.includes('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.'))
+    assert.ok(help.includes('KOVO_INSECURE_NO_SANDBOX=1'), 'the environment section is there')
+    assert.ok(!help.includes('KOVO_ALLOW_LOCAL_LAB'))
   })
 })

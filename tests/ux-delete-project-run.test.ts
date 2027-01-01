@@ -14,6 +14,7 @@ import {
 import * as tables from '../src/server/storage/schema.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { insertWorker, placeWorker } from './helpers/place-worker.ts'
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
   return async () => {
@@ -39,7 +40,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
   const sessionId = `sess-${randomUUID()}`
   const assignmentId = randomUUID()
 
-  store.db.insert(tables.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -52,7 +53,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     title: 'Investigate target',
     objective: 'Check endpoints',
     createdAt: now,
-  }).run()
+  })
 
   const factId = randomUUID()
   store.db.insert(tables.facts).values({
@@ -630,7 +631,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
   // Simulate an active running state + running worker + lab target
   placeRun(store, run.id, { status: 'running', phase: 'investigation' })
   const workerId = randomUUID()
-  store.db.insert(tables.assignments).values({
+  insertWorker(store, {
     id: workerId,
     runId: run.id,
     phase: 'investigation',
@@ -643,7 +644,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     title: 'Active worker',
     objective: 'Probe',
     createdAt: Date.now(),
-  }).run()
+  })
 
   let wakeCount = 0
   let labStoppedFor: string[] = []
@@ -654,7 +655,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
       // Emulate Execution.wake() canceling workers on stopped runs
       const current = store.client.prepare(`SELECT status FROM runs WHERE id = ?`).get(run.id) as { status: string } | undefined
       if (current?.status === 'stopped') {
-        store.client.prepare(`UPDATE assignments SET status = 'canceled' WHERE run_id = ? AND status = 'running'`).run(run.id)
+        for (const w of store.workerList(run.id)) if (w.status === 'running') placeWorker(store, w.id, { status: 'canceled' })
         activeLabRuns.delete(run.id)
       }
     },

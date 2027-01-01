@@ -31,6 +31,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const northstar = 'https://northstar.example'
 const apiOrigin = 'https://api.northstar.example'
@@ -82,14 +83,14 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   )
   assert.equal(attempted.length, 0)
 
-  // local-lab requires BOTH grant.allowLocalLab=true AND KOVO_ALLOW_LOCAL_LAB=1
+  // A local-lab grant alone reaches this computer, and no process switch: a name that also resolves elsewhere is refused.
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
     assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
-      /public addresses/,
+      /resolved to public address \(93\.184\.216\.34\); a lab is only on this computer/,
     ),
   )
   {
@@ -662,7 +663,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
   })
   const worker1 = storage.makeWorker(run1, 'investigation', assetA, step1.title, step1.hypothesis, { stepId: step1.id })
   storage.updateChainStep(step1.id, { status: 'complete', assignedWorkerId: worker1.id })
-  storage.updateWorker(worker1.id, { status: 'complete' })
+  placeWorker(storage, worker1.id, { status: 'complete' })
   const fact1 = storage.addFact(run1, worker1, {
     kind: 'endpoint',
     origin: northstar,
@@ -682,7 +683,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     parentFactIds: [fact1.id],
   })
   storage.updateChainStep(step2.id, { status: 'complete', assignedWorkerId: worker2.id })
-  storage.updateWorker(worker2.id, { status: 'complete' })
+  placeWorker(storage, worker2.id, { status: 'complete' })
   const fact2 = storage.addFact(run1, worker2, {
     kind: 'policy_gap',
     origin: apiOrigin,
@@ -699,7 +700,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
 
   // Independent completed worker & 5 facts strictly on origin B (NOT dependent on origin A) for cold-graph compaction
   const cleanWorker = storage.makeWorker(run1, 'investigation', assetB, 'Clean api recon', 'Independent api recon')
-  storage.updateWorker(cleanWorker.id, { status: 'complete' })
+  placeWorker(storage, cleanWorker.id, { status: 'complete' })
   for (let i = 0; i < 5; i += 1) {
     storage.addFact(run1, cleanWorker, {
       kind: 'header',

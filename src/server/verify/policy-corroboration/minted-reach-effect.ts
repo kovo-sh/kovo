@@ -1,7 +1,8 @@
 /**
- * What a token exchange opened: the probe's answer issued a bearer token or a session cookie, and a later request that rode
- * it reached another persona, where the sender of the probe is refused that request without it. A read was served a value the
- * host planted as that persona, or that persona's own account (`attested-account-opened.ts`); a write changed or deleted a
+ * What a token exchange opened: the probe's answer issued a token or a session cookie, and a later request that rode it (a
+ * token in whatever credential header the application reads, beside a signed-in sender's own credentials or not) reached
+ * another persona, where the sender of the probe is refused that request without it. A read was served a value the host
+ * planted as that persona, or that persona's own account (`attested-account-opened.ts`); a write changed or deleted a
  * record of that persona's (`minted-write-reach.ts`).
  * The exchange itself answers with a token alone, so its own body shows nobody's data.
  *
@@ -17,6 +18,8 @@
  *   - all three ran on one attested state, and no other write that may have landed lies between them.
  */
 import { assertNever } from '../../run-status.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type {
   MintedCredentialReachWitness,
@@ -275,6 +278,7 @@ function refusedTwinOf(
     if (!isSameOperation(f, read, null) || !namesProbedObject(snapshot, f, read)) continue
     if (!decodedRequestOf(read).isReadOperation && !isSameWrite(f, read)) continue
     if (!wasRefused(f)) continue
+    if (read.actorPersona === probe.actorPersona && !sentSameOtherHeaders(f, read)) continue
     if (!comparableReadWith(probe, f)) continue
     if (precedes(f, probe)) {
       if (isSender(f) && isQuiet(f, read))
@@ -287,6 +291,21 @@ function refusedTwinOf(
       return { kind: 'refused_without_credential', exchangeId: f.exchangeId }
   }
   return null
+}
+
+/**
+ * Every header `read` sent that is no credential was sent by its refused twin too: a header only the read carried, such as
+ * a role or an access code, may be what opened it. Asked of a read the probe's own sender made; a jar is another account.
+ */
+function sentSameOtherHeaders(twin: KisFact, read: KisFact): boolean {
+  const credentials = new Set(custodyOf(read)?.wireCredentialAtoms.map(a => a.name.toLowerCase()))
+  return Object.keys(read.requestHeaders ?? {}).every(
+    name =>
+      isTransportHeaderKey(name) ||
+      name.toLowerCase() === 'cookie' ||
+      credentials.has(name.toLowerCase()) ||
+      headerCI(twin.requestHeaders, name) === headerCI(read.requestHeaders, name),
+  )
 }
 
 /** What the credential `probe` was issued opened of another persona's, or `null` (module doc). */
@@ -315,8 +334,11 @@ export function mintedReachEffectOf(
     counterpartyIn: (read: KisFact) => MintedReachCounterparty | null,
   ): MintedCredentialReachWitness | null => {
     const rides = (f: KisFact): boolean => [...hmacs].some(v => sentCredentialsOf(f)?.has(v))
+    // A signed-in sender may also ride the token beside its own credentials, which were refused before the probe.
+    const isRider = (f: KisFact): boolean =>
+      isSignedOutOrJar(f) || (sender.kind === 'persona' && f.actorPersona === probe.actorPersona)
     for (const read of snapshot.facts) {
-      if (!rides(read) || !isSignedOutOrJar(read)) continue
+      if (!rides(read) || !isRider(read)) continue
       if (!comparableReadWith(probe, read) || !isQuiet(probe, read)) continue
       const counterparty = counterpartyIn(read)
       if (counterparty === null) continue

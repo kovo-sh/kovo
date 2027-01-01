@@ -224,7 +224,12 @@ test('served twin reports only frontier changes and shows raw facts for untouche
   assert.deepEqual(unsentReads(), [`GET ${ADMIN}`])
   await exercise('GET', ADMIN, 'member')
   assert.deepEqual(unsentReads(), [])
-  assert.equal(push(), `[worker events e4] reports=0 running=0\n${COVERAGE}`)
+  const refused = `GET ${ADMIN} (answered=member:403 untested=anonymous,owner)`
+  assert.deepEqual(push().split('\n'), [
+    '[worker events e4] reports=0 running=0',
+    `frontier_added ${JSON.stringify({ probedUnservedOps: [refused] })}`,
+    COVERAGE,
+  ])
 })
 
 test('clean twin reports refusals and attachment headers as coverage and clears exercised work', async t => {

@@ -563,6 +563,7 @@ describe('write-side guard basis', () => {
   const READ = offerOf(LABELS, {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: [],
   })
@@ -574,7 +575,11 @@ describe('write-side guard basis', () => {
   test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
     const convicting = (effect: 'read' | 'write') =>
       RESTRICTION_BASES.filter(b =>
-        basisConvicts(b, { operation: { kind: 'decoded', effect }, effectPlane: 'state' }),
+        basisConvicts(b, {
+          operation: { kind: 'decoded', effect },
+          effectPlane: 'state',
+          gatedCredential: 'none',
+        }),
       )
     assert.deepEqual(convicting('read'), [
       'same_entity_read_restricted',
@@ -593,11 +598,12 @@ describe('write-side guard basis', () => {
         !basisConvicts(b, {
           operation: { kind: 'decoded', effect: 'write' },
           effectPlane: 'state',
+          gatedCredential: 'none',
         }),
     ))
       assert.equal(
         reasonOf(conviction({ restrictionBasis: basis })),
-        basis === 'unescaped_stored_sink'
+        basis === 'unescaped_stored_sink' || basis === 'shipped_source_credential'
           ? 'restriction_basis_not_offered'
           : 'restriction_contradicts_restriction_basis',
         basis,

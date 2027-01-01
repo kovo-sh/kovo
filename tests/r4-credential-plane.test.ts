@@ -55,9 +55,10 @@ import {
 } from '../src/server/runtime/llm/provider-stream.ts'
 import { redact } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 function streamFromText(text: string, chunkSize = 11): ReadableStream<Uint8Array> {
   const buf = Buffer.from(text, 'utf8')
@@ -700,7 +701,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
 
     // 2. Simulate the active run recording a write exchange (POST /dashboard?tab=1) in broker_exchanges
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId,
       runId: run.id,
       phase: 'investigation',
@@ -717,7 +718,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       title: 'Test write exchange',
       objective: 'Test',
       createdAt: Date.now(),
-    }).run()
+    })
 
     store.db.insert(brokerExchanges).values({
       id: randomUUID(),

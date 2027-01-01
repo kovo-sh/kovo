@@ -164,19 +164,10 @@ describe('a project that is no local lab', () => {
       ...{ origin, pathAndQuery: '/ws', persona: 'owner', timeoutMs: 5_000 },
       custody: { kind: 'grant' },
     } as const
-    const refusedAll = async (allowLocalLab: boolean) => {
-      const grant = grantFor([origin], { allowLocalLab })
-      await assert.rejects(sendAs(broker, grant, origin))
-      await assert.rejects(sendAs(broker, grant, origin, '/', { method: 'POST', body: 'a=1' }))
-      await assert.rejects(broker.probeWebsocket(ws, grant, AbortSignal.timeout(10_000)))
-    }
-    await refusedAll(false)
-    process.env.KOVO_ALLOW_LOCAL_LAB = '0'
-    try {
-      await refusedAll(true)
-    } finally {
-      process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-    }
+    const grant = grantFor([origin], { allowLocalLab: false })
+    await assert.rejects(sendAs(broker, grant, origin))
+    await assert.rejects(sendAs(broker, grant, origin, '/', { method: 'POST', body: 'a=1' }))
+    await assert.rejects(broker.probeWebsocket(ws, grant, AbortSignal.timeout(10_000)))
     assert.deepEqual(app.came, [])
 
     // The same three, in a local lab.

@@ -4,6 +4,7 @@
  */
 import type { Server as TcpServer } from 'node:net'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
+import type { LabLaunchProfile } from '../lab/lab-launch-profile.ts'
 import type { SeededPersonaSummary } from '../lab/lab-runner-types.ts'
 
 export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
@@ -253,6 +254,8 @@ export interface SupervisedTargetState {
   forwarder: TcpServer
   proxyContainerName: string
   proxyDir: string
+  /** What its services were launched with, and its callback listener. */
+  readonly profile: LabLaunchProfile
   storage?: LabContainerStore
 }
 

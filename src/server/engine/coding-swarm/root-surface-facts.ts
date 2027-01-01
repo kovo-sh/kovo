@@ -24,7 +24,11 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
-import { formatPolicySealedFootholdsLine, unsentNamesOf } from './root-open-work-lines.ts'
+import {
+  formatPolicySealedFootholdsLine,
+  probedUnservedOf,
+  unsentNamesOf,
+} from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
   namedOpenRowsOf,
@@ -40,8 +44,8 @@ import {
 
 /**
  * What is left to try, by name: the lists whose changes each `[worker events]` push carries. Their counts, and other
- * facts, are on the `[host progress]` line; the operations no request reached are on the `[host facts]` lines of every
- * turn (`RootOpenWork`), so no push repeats them. Facts, never a hold.
+ * facts, are on the `[host progress]` line; the unsent reads are on the `[host facts]` lines of every turn
+ * (`RootOpenWork`) alone. Facts, never a hold.
  */
 export interface RootFrontier {
   /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
@@ -53,6 +57,13 @@ export interface RootFrontier {
   readonly untriedFamilyWrites: readonly string[]
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedServedReads: readonly string[]
+  /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
+  readonly unsentMutating: readonly string[]
+  /**
+   * Every open operation sent to that the app acted on no request of, with what each persona drew and who is untested:
+   * `GET /a (answered=ada:403 untested=anonymous,bob)`.
+   */
+  readonly probedUnservedOps: readonly string[]
   /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
   readonly unsentForms: readonly string[]
   /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
@@ -187,7 +198,12 @@ function unprovedNonAuthzOf({
 }
 
 /** The named lists of one surface tally, unclipped. */
-export function rootFrontierOf({ open, siblings, tracedSinks }: RouteLedgerTally): RootFrontier {
+export function rootFrontierOf({
+  open,
+  probedUnserved,
+  siblings,
+  tracedSinks,
+}: RouteLedgerTally): RootFrontier {
   const untried = namedOpenRowsOf(untriedWritesOf(open))
   const isAccessUntried = (r: OpenOperationRow): boolean => r.untriedProofFamilies.includes('authz')
   const otherwiseUntried = untried.filter(r => !isAccessUntried(r))
@@ -200,6 +216,10 @@ export function rootFrontierOf({ open, siblings, tracedSinks }: RouteLedgerTally
       namedOpenRowsOf(
         owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
       ),
+    ),
+    unsentMutating: unsentNamesOf(siblings.unsentMutating),
+    probedUnservedOps: [...probedUnservedOf(probedUnserved)].map(
+      ([name, facts]) => `${name} (${facts})`,
     ),
     unsentForms: unsentNamesOf(siblings.unsentForms),
     unsentAllowed: unsentNamesOf(

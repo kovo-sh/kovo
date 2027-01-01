@@ -11,7 +11,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   open: [],
   discovered: 0,
   wireSent: 0,
-  probedUnserved: 0,
+  probedUnserved: [],
   unsent: 0,
   live: 0,
   verbsSent: {},

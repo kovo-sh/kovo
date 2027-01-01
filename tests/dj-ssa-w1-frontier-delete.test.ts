@@ -452,13 +452,17 @@ describe('raw facts, stated once', () => {
     assert.deepEqual(names, ['GET /plain', 'DELETE /items/:id', 'POST /drafts'])
   })
 
-  it('the footer repeats no unchanged count but the worker ones, and has no key for a deleted list', t => {
+  it('the footer repeats no unchanged count but the worker and open work ones, and has no key for a deleted list', t => {
     const s = surface(t)
     s.answer('POST', '/drafts', 201)
     const first = renderRootFooterDelta(s.footerSegments(), FRESH_ROOT_FOOTER)
-    assert.match(first.text, / open_work\(untried_2xx_writes=1 /)
+    const work = / (open_work\(untried_2xx_writes=1 .*\))$/.exec(first.text)?.[1]
+    assert.ok(work !== undefined, first.text)
     const again = renderRootFooterDelta(s.footerSegments(), first.state)
-    assert.equal(again.text, 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=1')
+    assert.equal(
+      again.text,
+      `left=$10.00 (100%) / none active_children=0 idle_worker_slots=1 ${work}`,
+    )
     for (const key of ROOT_FOOTER_KEYS) assert.doesNotMatch(key, /^(unproved_|unvisited_graph_)/)
   })
 

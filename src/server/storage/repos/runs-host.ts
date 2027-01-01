@@ -20,7 +20,7 @@ export interface RunsFacadeHost {
   scopePolicy: R['scopePolicy']
   approvedOriginsFor: R['approvedOriginsFor']
   workerList: R['workerList']
-  updateWorker: R['updateWorker']
+  sendWorker: R['sendWorker']
   makeWorker: R['makeWorker']
   recordInventory: R['recordInventory']
   addChainStep: R['addChainStep']
