@@ -224,7 +224,9 @@ export abstract class CanaryBrokerListenerBase {
   /** Private internal TLS base the internal sentinel routes are also served under, else null. */
   internalHttpsBaseUrl(): string | null {
     const { internal } = this.listeners
-    return internal ? privateBaseUrl(this.listeners.callback('internal_tls')?.baseUrl ?? null) : null
+    return internal
+      ? privateBaseUrl(this.listeners.callback('internal_tls')?.baseUrl ?? null)
+      : null
   }
 
   /** The broker's in-process ephemeral TLS credentials (one self-signed key pair per broker). */
@@ -431,10 +433,9 @@ export abstract class CanaryBrokerListenerBase {
    */
   addressClass(): CanaryAddressClass {
     return {
-      externalIsPrivate:
-        isCoBoundInternalSource(this.listeners.internal?.source ?? null)
-          ? null
-          : baseIsPrivate(this.effectiveBaseUrl()),
+      externalIsPrivate: isCoBoundInternalSource(this.listeners.internal?.source ?? null)
+        ? null
+        : baseIsPrivate(this.effectiveBaseUrl()),
       internalIsPrivate: baseIsPrivate(this.imdsBaseUrl()),
     }
   }
@@ -546,12 +547,14 @@ export abstract class CanaryBrokerListenerBase {
         return err(BindFailure.Refused({ refusal: { reason } }))
       },
     })
-    if (plain?.kind !== 'internal' || !this.listeners.isUp(part, plain)) return this.internalSentinelPort()
+    if (plain?.kind !== 'internal' || !this.listeners.isUp(part, plain))
+      return this.internalSentinelPort()
     if (!coBound) this.listeners.forgetRefusal()
     const { address } = plain
     const secure = this.callbackHandler(host, 'internal', 'https')
     await this.bindTls('internal_tls', secure, address, advertiseHost)
-    if (this.listeners.isUp(part, plain)) await this.tcpSentinels.open(address, plain.server.headersTimeout)
+    if (this.listeners.isUp(part, plain))
+      await this.tcpSentinels.open(address, plain.server.headersTimeout)
     return this.internalSentinelPort()
   }
 
@@ -565,7 +568,15 @@ export abstract class CanaryBrokerListenerBase {
     await this.listeners.bind(
       part,
       listenerBind(stop =>
-        this.bindCanaryHttpServer(handler, host, 0, advertiseHost, 'https', stop, this.tlsCredentials()),
+        this.bindCanaryHttpServer(
+          handler,
+          host,
+          0,
+          advertiseHost,
+          'https',
+          stop,
+          this.tlsCredentials(),
+        ),
       ),
     )
   }
@@ -729,10 +740,7 @@ export abstract class CanaryBrokerListenerBase {
 
   /** Every listener but the relay's, which `closeOob` closes. Nothing is bound once it is over. */
   async stopListener(): Promise<void> {
-    await Promise.all([
-      this.stopImdsListener(),
-      this.listeners.close(['http', 'https', 'dns']),
-    ])
+    await Promise.all([this.stopImdsListener(), this.listeners.close(['http', 'https', 'dns'])])
   }
 
   /** Backwards-compatible alias for stopListener(). */

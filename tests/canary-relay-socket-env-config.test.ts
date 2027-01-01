@@ -224,10 +224,14 @@ describe('startExecution() relay socket wiring', () => {
     const late = lifecycleHarness(t)
     const real = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server
     const reached = Promise.withResolvers<() => void>()
-    const held = t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
-      reached.resolve(() => void real.call(this, ...args))
-      return this
-    })
+    const held = t.mock.method(
+      Server.prototype,
+      'listen',
+      function (this: Server, ...args: unknown[]) {
+        reached.resolve(() => void real.call(this, ...args))
+        return this
+      },
+    )
     const binding = late.lifecycle.start()
     const go = await reached.promise
     held.mock.restore()

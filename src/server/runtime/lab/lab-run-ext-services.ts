@@ -145,12 +145,15 @@ export class LabRunExtServices {
     binding: LabRunExtServicesBinding,
     targets: LabRunSensorContainers,
   ): Promise<LabExtResolverMap> {
-    const resolver = tryResult(() => {
-      const now = this.#runs.read(runId)
-      if (now.kind === 'Bound' || now.kind === 'Closing' || now.kind === 'Left')
-        throw new Error(`lab run ${runId} ${No[now.kind]}`)
-      return LabExtResolverMap.fromEndpoints(binding.endpoints, binding.canonical)
-    }, error => error)
+    const resolver = tryResult(
+      () => {
+        const now = this.#runs.read(runId)
+        if (now.kind === 'Bound' || now.kind === 'Closing' || now.kind === 'Left')
+          throw new Error(`lab run ${runId} ${No[now.kind]}`)
+        return LabExtResolverMap.fromEndpoints(binding.endpoints, binding.canonical)
+      },
+      error => error,
+    )
     if (isErr(resolver)) {
       const closed = await giveAllBack([() => binding.close()])
       if (isErr(closed))
@@ -209,9 +212,15 @@ export class LabRunExtServices {
     }
     const recorded = this.#runs.send(runId, On.Bind({ services: bound }))
     if (isErr(recorded)) throw new Error(`lab run ${runId} ${recorded.error}`)
-    const opened = await tryResultAsync(() => sensors, error => error)
+    const opened = await tryResultAsync(
+      () => sensors,
+      error => error,
+    )
     if (isOk(opened)) return resolver.value
-    const released = await tryResultAsync(() => this.release(runId), error => error)
+    const released = await tryResultAsync(
+      () => this.release(runId),
+      error => error,
+    )
     if (isErr(released))
       throw new AggregateError(
         [opened.error, released.error],

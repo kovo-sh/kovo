@@ -126,7 +126,10 @@ describe('a boot that fails', () => {
       assert.match(String(error), /the sweep broke/)
       return true
     })
-    const made = lab.calls.find(call => call.startsWith('network create'))?.split(' ').at(-1)
+    const made = lab.calls
+      .find(call => call.startsWith('network create'))
+      ?.split(' ')
+      .at(-1)
     assert.ok(lab.calls.includes(`network rm ${made}`), 'the later steps ran')
     assert.equal(supervisor.isBooting(runId), false)
   })

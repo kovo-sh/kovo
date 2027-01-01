@@ -147,8 +147,7 @@ const stopping = jobOf<In<'Stopping'>, Lab, LabTools>()({
     if (left.kind !== 'boot') return giveAllBack(others)
     return giveAllBack([...left.boot.giveBack(), () => tools.settleBoot(runId), ...others])
   },
-  done: ({ then }) =>
-    then.kind === 'fail' ? Lab.Failed({ failure: then.failure }) : begin(then),
+  done: ({ then }) => (then.kind === 'fail' ? Lab.Failed({ failure: then.failure }) : begin(then)),
   failed: ({ then }, failure) => {
     if (then.kind !== 'fail') return Lab.Failed({ failure })
     // Why the boot failed comes first; what it could not give back must not hide it.
@@ -228,7 +227,9 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
     on: {
       // The recovery removes whatever carries the run's name, so a start waits for its end.
       Start: (s, { boot }) =>
-        s.then.kind === 'rest' ? Lab.Recovering({ ...s, then: { kind: 'boot', boot } }) : No.Booting,
+        s.then.kind === 'rest'
+          ? Lab.Recovering({ ...s, then: { kind: 'boot', boot } })
+          : No.Booting,
       Replace: No.NotBooting,
       Up: No.NotBooting,
       Stop: (_, { by }) => Lab.Stopping({ left: { kind: 'no_lab' }, by, then: rest }),
