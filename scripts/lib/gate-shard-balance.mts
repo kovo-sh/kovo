@@ -318,6 +318,9 @@ export interface HeldMachines {
 
 const sumOf = (values: readonly number[]) => values.reduce((a, b) => a + b, 0)
 
+/** Only a file that could run twice in the time the tail takes on `slots`: whoever has it, the gate does not wait for it. */
+const runsTwice = (ms: number, tailMs: number, slots: number) => 2 * ms <= tailMs / slots
+
 /** What `held` machines can do beside pool shards of `poolCap` cores for `files`. */
 function machineReach(
   files: readonly string[],
@@ -328,12 +331,10 @@ function machineReach(
   const slots = poolCap + sumOf(held.capacities)
   const tailMs = (1 - DYNAMIC_HEAD_SHARE) * sumOf(files.map(msOf))
   return {
-    slots,
     tailMs,
     /** The machines' part of the work. */
     share: 1 - poolCap / slots,
-    /** Only a file that could run twice in the time the tail takes: whoever has it, the gate does not wait for it. */
-    fits: (f: string) => held.may(f) && 2 * msOf(f) <= tailMs / slots,
+    fits: (f: string) => held.may(f) && runsTwice(msOf(f), tailMs, slots),
   }
 }
 
@@ -371,6 +372,11 @@ export interface GateWork {
  * The least wall time of `work` on pool shards of `capacities` beside `held` machines (null: none). No shorter than its
  * longest file, than what only the pool may run takes there, and than all of it takes everywhere, where a machine stops
  * early: its last work must leave time for a second run of the longest file it may get (`paysNow`, tests-only-work.mts).
+ *
+ * More slots shorten the tail, so fewer files may run on a machine, and each machine stops early: using all of them can
+ * predict a longer gate than using some. The gate can leave any of them out, so this is the least over every choice of
+ * them, none included, and one more machine never raises it. Largest first would not do: beside one of 12 cores, one of
+ * 10 may be the better one alone.
  */
 export function predictedWallMs(
   { files, timings, poolMs }: GateWork,
@@ -382,10 +388,18 @@ export function predictedWallMs(
   const allMs = poolMs + sumOf(files.map(msOf))
   const longest = files.reduce((ms, f) => Math.max(ms, msOf(f)), 0)
   if (!held) return Math.max(longest, allMs / poolCap)
-  const { slots, fits } = machineReach(files, poolCap, msOf, held)
-  const theirs = files.filter(fits).map(msOf)
-  const idleMs = theirs.reduce((a, b) => Math.max(a, b), 0) * (slots - poolCap)
-  return Math.max(longest, (allMs - sumOf(theirs)) / poolCap, (allMs + idleMs) / slots)
+  const tailMs = (1 - DYNAMIC_HEAD_SHARE) * sumOf(files.map(msOf))
+  const allowed = files.filter(f => held.may(f)).map(msOf)
+  const wallBeside = (cores: number) => {
+    const slots = poolCap + cores
+    const theirs = allowed.filter(ms => runsTwice(ms, tailMs, slots))
+    const idleMs = theirs.reduce((a, b) => Math.max(a, b), 0) * cores
+    return Math.max(longest, (allMs - sumOf(theirs)) / poolCap, (allMs + idleMs) / slots)
+  }
+  // Only the cores of a choice count, so machines of one size add few choices.
+  const choices = new Set([0])
+  for (const cores of held.capacities) for (const c of [...choices]) choices.add(c + cores)
+  return [...choices].reduce((ms, cores) => Math.min(ms, wallBeside(cores)), Infinity)
 }
 
 /** The fewest of the pool shards of `capacities`, first ones first, that beside `held` need no longer than all of them alone. */
