@@ -13,7 +13,7 @@ import type {
 } from '../../core/ports/session-custody-port.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
+import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
 import {
   clockArmOf,
   clockSpanOf,
@@ -22,12 +22,18 @@ import {
 } from '../../kernel/support/host-order.ts'
 import { stepMayMutate } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
+import { universeStampOf } from './prove-prior-run-grants.ts'
 
 /** The exchange ids of one chain edge: the producer, the consumer and the consumer's decoy-first ablation. */
 export interface ChainCustodyArms {
   readonly producer: string
   readonly decoy: string
   readonly consumer: string
+}
+
+/** The one universe the chain's hops and decoys ran in: its host-attested probe fork, or `null` on the live target. */
+export interface ChainCustodyScope {
+  readonly forkId: string | null
 }
 
 const isWindowed = (e: HostTranscriptEntry): boolean => {
@@ -41,14 +47,29 @@ const before = (a: HostTranscriptEntry, b: HostTranscriptEntry): boolean =>
   isWindowed(b) &&
   strictlyBeforeByHostOrder(clockArmOf(a), clockArmOf(b), legacyClockStrictlyBefore)
 
-/** A write that may have changed state: only a whole, uncut 401 / 403 proves it did not land. */
+/**
+ * An exchange that may have changed state. A `GET` may write too (an emailed accept link), so a read counts as well, by the
+ * kernel's own rule (`refusedSinceEveryWrite`). Only a whole, uncut refusal proves nothing landed: a 401 / 403, or for a
+ * read also a 404.
+ */
 const mayHaveLanded = (log: HostFactLog, e: HostTranscriptEntry): boolean =>
-  stepMayMutate(e.step) &&
   !(
-    isHttpAuthDenied(e.step.status) &&
+    (stepMayMutate(e.step) ? isHttpAuthDenied : isHttpDeniedOrNotFound)(e.step.status) &&
     !carriesBrokerCutMark(e.step.responseHeaders) &&
     log.getExchange(e.exchangeId)?.responseSetCookieHeaderTruncated !== true
   )
+
+/** Whether `e` may have touched the chain's universe: only an exchange attested on another fork provably did not. */
+function mayReachScope(
+  log: HostFactLog,
+  e: HostTranscriptEntry,
+  scope: ChainCustodyScope,
+): boolean {
+  const fact = log.getExchange(e.exchangeId)
+  if (fact === undefined) return true
+  const { stateUniverse: at } = universeStampOf(log, fact)
+  return at.kind !== 'fork' || at.forkId === scope.forkId
+}
 
 /** Two attested principals the host proves distinct; anything unattested or caller-credentialed may be the same one. */
 function provenDistinct(
@@ -92,19 +113,33 @@ const poisoned = (cause: SessionPoisonCause, by: readonly string[]): SessionCust
   return first === undefined ? null : { kind: 'poisoned', cause, by: [first, ...rest] }
 }
 
-/** Poison outranks a gap and a gap outranks clean; an equal reading keeps the first. */
-const outranks = (next: SessionCustody, known: SessionCustody): boolean =>
-  known.kind === 'clean' || (known.kind === 'unattested' && next.kind === 'poisoned')
+/**
+ * Poison outranks a gap and a gap outranks clean; an equal reading keeps the first, except that an intervening write is
+ * never masked by the `own_commit` another edge of a shared consumer read.
+ */
+const outranks = (next: SessionCustody, known: SessionCustody): boolean => {
+  if (known.kind === 'clean') return true
+  if (next.kind !== 'poisoned') return false
+  return (
+    known.kind === 'unattested' ||
+    (known.cause === 'own_commit' && next.cause === 'intervening_commit')
+  )
+}
 
-/** The custody stamps of every edge's arms (`ScopeEdits.sessionCustody`); the worst reading of a shared arm wins. */
-export function chainSessionCustodyOf(
+/**
+ * The custody stamps of every edge's arms (`ScopeEdits.sessionCustody`) over the exchanges that may have reached the
+ * chain's universe; the worst reading of a shared arm wins. A consumer's window opens when its producer was sent, so a
+ * write that completed before the decoy still poisons it.
+ */
+export function chainSessionCustodyForScope(
   log: HostFactLog,
   edges: readonly ChainCustodyArms[],
   acceptedWrites: ReadonlySet<string>,
+  scope: ChainCustodyScope,
 ): ReadonlyMap<string, SessionCustody> {
   const entries = log.toHostSignedTranscript().entries ?? []
   const byId = new Map(entries.map(e => [e.exchangeId, e]))
-  const writes = entries.filter(e => mayHaveLanded(log, e))
+  const writes = entries.filter(e => mayHaveLanded(log, e) && mayReachScope(log, e, scope))
   const out = new Map<string, SessionCustody>()
   const stamp = (id: string, custody: SessionCustody): void => {
     const known = out.get(id)
@@ -118,21 +153,21 @@ export function chainSessionCustodyOf(
   for (const { producer, decoy, consumer } of edges) {
     for (const id of [producer, consumer])
       if (acceptedWrites.has(id)) stamp(id, { kind: 'poisoned', cause: 'accepted_write', by: [id] })
-    const [n, t] = [byId.get(decoy), byId.get(consumer)]
+    const [p, n, t] = [byId.get(producer), byId.get(decoy), byId.get(consumer)]
     if (n === undefined || t === undefined) continue
     const others = (self: string) => writes.filter(x => x.exchangeId !== self)
     const own = others(consumer).filter(
       x => x.exchangeId === producer && !provenDistinct(identityOf(producer), identityOf(consumer)),
     )
     const intervening = others(consumer).filter(
-      x => x.exchangeId !== producer && !before(x, n) && !before(t, x),
+      x => x.exchangeId !== producer && !(p !== undefined && before(x, p)) && !before(t, x),
     )
     const overlapping = others(decoy).filter(x => !before(x, n) && !before(n, x))
     const ids = (xs: readonly HostTranscriptEntry[]) => xs.map(x => x.exchangeId)
     stamp(
       consumer,
-      poisoned('own_commit', ids(own)) ??
-        poisoned('intervening_commit', ids(intervening)) ??
+      poisoned('intervening_commit', ids(intervening)) ??
+        poisoned('own_commit', ids(own)) ??
         cleanOrGap(t),
     )
     stamp(decoy, poisoned('intervening_commit', ids(overlapping)) ?? cleanOrGap(n))

@@ -65,7 +65,7 @@ import {
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { ScopeEdits } from '../../host-fact-custody-seal.ts'
-import { chainSessionCustodyOf } from './prove-session-custody.ts'
+import { chainSessionCustodyForScope } from './prove-session-custody.ts'
 import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
 import type {
@@ -462,6 +462,8 @@ function settleDeclaredChain(
     decoy: String(e.ablation.exchange),
     consumer: String(e.consumer),
   }))
+  // `chainForkScopeRefusalOf` proved one universe for every hop and decoy, so the first hop's fork is the chain's.
+  const forkId = state.fork.scopes.find(s => s.exchangeId === hops[0]?.exchangeId)?.forkId ?? null
   const correlations = new Map<string, string[]>()
   const correlate = (id: string, cid: string) =>
     correlations.set(id, [...(correlations.get(id) ?? []), cid])
@@ -483,7 +485,7 @@ function settleDeclaredChain(
       tainted: new Set([...decoyIds, ...acceptedWrites]),
       correlations,
       entities,
-      sessionCustody: chainSessionCustodyOf(runLog, custodyArms, acceptedWrites),
+      sessionCustody: chainSessionCustodyForScope(runLog, custodyArms, acceptedWrites, { forkId }),
     },
     planes,
   )
