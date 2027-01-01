@@ -286,7 +286,7 @@ describe('the chain the Script API teaches', () => {
     return out
   }
 
-  it('confirms on the leaked token as it is written, and not on the twin that binds the token', async () => {
+  it('TP twin: confirms on the leaked token as it is written, and not on the twin that binds the token', async () => {
     assert.deepEqual(await grade(chainDecision, TAUGHT), { pass: true })
   })
 

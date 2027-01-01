@@ -11,7 +11,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** The place of a path's last segment that carried the planted file's own path. No sent path holds a raw brace. */
 const FILE_LEAF = '{file}'
-// @syntactic-regex: rfc RFC 3986 §2.1 a percent-encoded path separator, encoded once or more, or a raw backslash
+// @syntactic-regex: rfc RFC 3986 §2.1 — a percent-encoded path separator, encoded once or more, or a raw backslash
 const ENCODED_SEPARATOR = /%(?:25)*(?:2f|5c)|\\/i
 
 /** One route the host saw serve a file outside the web root. */
@@ -27,7 +27,7 @@ type ReadRequest = Readonly<
   Pick<RecordedProveExchange, 'origin' | 'method'> & { readonly pathAndQuery: string }
 >
 
-const rawPathOf = (pathAndQuery: string): string => pathAndQuery.split(/[?#]/)[0]!
+const rawPathOf = (pathAndQuery: string): string => pathAndQuery.split('?')[0]!.split('#')[0]!
 const segmentsOf = (path: string): readonly string[] =>
   normalizePathTemplate(path).split('/').filter(Boolean)
 
