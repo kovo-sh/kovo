@@ -1,5 +1,4 @@
 /** What the lab of a run can be, what can happen to it, and what follows. The `ContainerSupervisor` keeps the state. */
-import { assertNever } from '../../../shared/run-status.ts'
 import { err, isErr, ok, type Result, tryResultAsync } from '../../core/fx/result.ts'
 import {
   type AnyOf,
@@ -26,19 +25,26 @@ export const LabFailure = failures({
 })
 type LabFailure = AnyOf<typeof LabFailure>
 type NotBooted = Extract<LabFailure, { kind: 'NotBooted' }>
-type NotRemoved = Extract<LabFailure, { kind: 'NotRemoved' }>
+export type NotRemoved = Extract<LabFailure, { kind: 'NotRemoved' }>
+
+/** One step of a clean-up. */
+export type GiveBack = () => unknown
 
 /** One start of a lab. Its own launch profile tells it from every other start. */
 export interface LabBoot {
   readonly profile: LabLaunchProfile
   /** Takes what the lab needs and brings it up (`registerActiveRun`). It gives nothing back itself. */
   readonly run: (stop: AbortSignal) => Promise<Result<void, NotBooted>>
-  /** Gives back all that `run` took, in order. */
-  readonly giveBack: () => Promise<void>
+  /** The steps that give back all that `run` took, in order. */
+  readonly giveBack: () => readonly GiveBack[]
 }
 /** Who asked for the stop also knows what else goes with the lab. `removeContainers` is the supervisor's part. */
 export interface LabStop {
-  readonly takeDown: (runId: string, removeContainers: () => Promise<void>) => Promise<void>
+  readonly takeDown: (runId: string, removeContainers: GiveBack) => readonly GiveBack[]
+}
+/** Removes what an earlier process left of the run. */
+export interface LabRecovery {
+  readonly run: () => Promise<Result<unknown, NotRemoved>>
 }
 type Stack = SupervisedTargetState
 
@@ -53,10 +59,11 @@ type Then =
   | { readonly kind: 'rest' }
   | { readonly kind: 'boot'; readonly boot: LabBoot }
   | { readonly kind: 'fail'; readonly failure: LabFailure }
+type RestOrBoot = Exclude<Then, { readonly kind: 'fail' }>
 const none: Old = { kind: 'none' }
-const rest: Then = { kind: 'rest' }
+const rest: RestOrBoot = { kind: 'rest' }
 /** A boot that failed by itself: nobody asked for more than its own cleanup. */
-const onlyTheBoot: LabStop = { takeDown: (_, removeContainers) => removeContainers() }
+const onlyTheBoot: LabStop = { takeDown: (_, removeContainers) => [removeContainers] }
 
 export const Lab = states({
   NotRunning: {},
@@ -64,6 +71,8 @@ export const Lab = states({
   Running: { stack: live<Stack>('proxyDir') },
   Stopping: { left: live<Left>('kind'), by: live<LabStop>('takeDown'), then: live<Then>('kind') },
   Failed: { failure: live<LabFailure>('kind') },
+  /** What an earlier process left is being removed. */
+  Recovering: { recovery: live<LabRecovery>('run'), then: live<RestOrBoot>('kind') },
 })
 export type Lab = AnyOf<typeof Lab>
 type In<K extends Lab['kind']> = Extract<Lab, { kind: K }>
@@ -77,12 +86,15 @@ export const On = events({
   Stop: { by: live<LabStop>('takeDown') },
   /** The process exits, and has removed every lab that served. */
   Reaped: {},
+  Recover: { recovery: live<LabRecovery>('run') },
 })
 
 export const No = {
   Booting: 'is already booting; a concurrent startLabTarget is refused.',
   NotBooting: 'is not booting, so no lab can come up.',
   Running: 'already runs a lab.',
+  Stopping: 'is being stopped.',
+  Recovering: 'is being recovered.',
 } as const
 type No = (typeof No)[keyof typeof No]
 
@@ -109,9 +121,10 @@ const booting = jobOf<In<'Booting'>, Lab, LabTools>()({
   crashed: (s, error) => failed(s, LabFailure.Crashed({ error })),
 })
 
+const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 /** Every step runs, whatever the others do; what went wrong is one failure. */
-const all = async (
-  steps: readonly (() => Promise<void> | void)[],
+export const giveAllBack = async (
+  steps: readonly GiveBack[],
 ): Promise<Result<void, NotRemoved>> => {
   const errors: unknown[] = []
   for (const step of steps) {
@@ -119,32 +132,35 @@ const all = async (
     if (isErr(end)) errors.push(end.error)
   }
   if (errors.length === 0) return ok(undefined)
-  const text = errors.map(e => (e instanceof Error ? e.message : String(e))).join('; ')
+  const text = errors.map(textOf).join('; ')
   return err(
     LabFailure.NotRemoved({
       error: errors.length === 1 ? errors[0] : new AggregateError(errors, text),
     }),
   )
 }
+const begin = (then: RestOrBoot): Lab =>
+  then.kind === 'rest' ? Lab.NotRunning() : Lab.Booting({ boot: then.boot, old: none })
 const stopping = jobOf<In<'Stopping'>, Lab, LabTools>()({
   run: (runId, { left, by }, tools) => {
-    const rest = () => by.takeDown(runId, () => tools.removeContainers(runId, left))
-    if (left.kind !== 'boot') return all([rest])
-    return all([left.boot.giveBack, () => tools.settleBoot(runId), rest])
+    const others = by.takeDown(runId, () => tools.removeContainers(runId, left))
+    if (left.kind !== 'boot') return giveAllBack(others)
+    return giveAllBack([...left.boot.giveBack(), () => tools.settleBoot(runId), ...others])
   },
-  done: ({ then }) => {
-    switch (then.kind) {
-      case 'rest':
-        return Lab.NotRunning()
-      case 'boot':
-        return Lab.Booting({ boot: then.boot, old: none })
-      case 'fail':
-        return Lab.Failed({ failure: then.failure })
-      default:
-        return assertNever(then)
-    }
+  done: ({ then }) => (then.kind === 'fail' ? Lab.Failed({ failure: then.failure }) : begin(then)),
+  failed: ({ then }, failure) => {
+    if (then.kind !== 'fail') return Lab.Failed({ failure })
+    // Why the boot failed comes first; what it could not give back must not hide it.
+    const errors = [then.failure.error, failure.error]
+    const error = new AggregateError(errors, errors.map(textOf).join('; '))
+    return Lab.Failed({ failure: LabFailure.NotRemoved({ error }) })
   },
-  failed: (_, failure) => Lab.Failed({ failure }),
+  crashed: (_, error) => Lab.Failed({ failure: LabFailure.Crashed({ error }) }),
+})
+const recovering = jobOf<In<'Recovering'>, Lab, LabTools>()({
+  run: (_, { recovery }) => recovery.run(),
+  done: ({ then }) => begin(then),
+  failed: ({ then }) => begin(then), // whoever asked for the recovery has the failure
   crashed: (_, error) => Lab.Failed({ failure: LabFailure.Crashed({ error }) }),
 })
 
@@ -157,6 +173,8 @@ const noLab = {
     Stop: (_: Lab, { by }: { readonly by: LabStop }) =>
       Lab.Stopping({ left: { kind: 'no_lab' }, by, then: rest }),
     Reaped: ignore,
+    Recover: (_: Lab, { recovery }: { readonly recovery: LabRecovery }) =>
+      Lab.Recovering({ recovery, then: rest }),
   },
 } as const
 
@@ -177,6 +195,7 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
           then: rest,
         }),
       Reaped: ({ boot }) => Lab.Booting({ boot, old: none }),
+      Recover: No.Booting,
     },
   },
   Running: {
@@ -187,6 +206,7 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
       Up: No.Running,
       Stop: ({ stack }, { by }) => Lab.Stopping({ left: { kind: 'lab', stack }, by, then: rest }),
       Reaped: () => Lab.NotRunning(),
+      Recover: No.Running,
     },
   },
   Stopping: {
@@ -199,6 +219,22 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
       Up: No.NotBooting,
       Stop: s => (s.then.kind === 'boot' ? Lab.Stopping({ ...s, then: rest }) : ignore),
       Reaped: ignore,
+      Recover: No.Stopping,
+    },
+  },
+  Recovering: {
+    work: recovering,
+    on: {
+      // The recovery removes whatever carries the run's name, so a start waits for its end.
+      Start: (s, { boot }) =>
+        s.then.kind === 'rest'
+          ? Lab.Recovering({ ...s, then: { kind: 'boot', boot } })
+          : No.Booting,
+      Replace: No.NotBooting,
+      Up: No.NotBooting,
+      Stop: (_, { by }) => Lab.Stopping({ left: { kind: 'no_lab' }, by, then: rest }),
+      Reaped: ignore,
+      Recover: No.Recovering,
     },
   },
 })
@@ -224,9 +260,7 @@ export const isBootingIn = (s: Lab): boolean =>
 /** Whether this start has no answer yet: it waits, it boots, or it gives back what it took. */
 export const isUndecided = (s: Lab, boot: LabBoot): boolean => {
   if (s.kind === 'Booting') return s.boot === boot
-  if (s.kind !== 'Stopping') return false
-  return (
-    (s.left.kind === 'boot' && s.left.boot === boot) ||
-    (s.then.kind === 'boot' && s.then.boot === boot)
-  )
+  if (s.kind !== 'Stopping' && s.kind !== 'Recovering') return false
+  if (s.then.kind === 'boot' && s.then.boot === boot) return true
+  return s.kind === 'Stopping' && s.left.kind === 'boot' && s.left.boot === boot
 }

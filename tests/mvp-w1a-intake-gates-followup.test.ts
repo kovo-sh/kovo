@@ -7,16 +7,26 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { newRun } from '../src/domain.ts'
+import { pathToFileURL } from 'node:url'
+import {
+  newRun,
+  registerLabSignInProviderSchema,
+  registerLabVendorRoutesSchema,
+} from '../src/domain.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { checkGrant, type CheckScope } from '../src/server/boundary/auth/persona-check-ask.ts'
+import { payPersonaCheckout } from '../src/server/boundary/auth/persona-checkout.ts'
+import { registerLabSignInProvider } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
+import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { Execution } from '../src/server/execution.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { Store } from '../src/server/store.ts'
@@ -24,9 +34,17 @@ import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import {
+  cdpSessionStandIn,
+  contextStandIn,
+  standInEvents,
+} from './helpers/sign-in-browser-stand-in.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
+const labCa = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/lab-ca.mjs')).href
+)
 const LAB = 'http://127.0.0.1:9'
 const OUTSIDE = ['https://app-a.example', 'http://10.0.0.5:8080']
 const REFUSED = /only an app on this computer or in a local lab, not /
@@ -264,5 +282,151 @@ test('a test account outside the labs is refused before a sign-in or a request; 
       assert.match(authHint, REFUSED)
       assert.equal(sent, 0, authKind)
     }
+  }
+})
+
+const PRIVATE = ['http://10.0.0.5:8080', 'http://192.168.1.10:3000']
+
+/** A lab project's persona; `origins` is what an older Kovo stored for it, which today's form refuses. */
+function storedPersona(store: Store, authKind: 'bearer' | 'login', origins: string[]) {
+  const projectId = projectOn(store, LAB)
+  const { id: personaId } = createProjectPersona(store, {
+    ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member', authKind },
+    ...{ secret: 'token-ada-11111111', originAllowlist: [LAB], canaryMarkers: [] },
+    ...(authKind === 'login'
+      ? { loginConfig: { adapter: 'browser_session', email: 'ada@app-a.test' } }
+      : {}),
+  })
+  store.boundaryRows.updateProjectPersona(projectId, personaId, { originAllowlist: origins })
+  return { projectId, personaId }
+}
+
+/** The account check over an app that accepts nobody and the given browser; `sent` lists what went out. */
+function accountCheck(t: TestContext, store: Store, launch: () => Promise<AuthBrowserDriver>) {
+  const sent: string[] = []
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    transport: async url => {
+      sent.push(url.origin)
+      return { status: 401, headers: {}, body: '' }
+    },
+  })
+  t.after(() => broker.closeTransport())
+  const manager = new PersonaAuthManager({
+    launchBrowser: async () => {
+      sent.push('browser')
+      return await launch()
+    },
+    // A public name that led to this computer would be refused for that alone.
+    resolveHost: async host => [host === new URL(LAB).hostname ? '127.0.0.1' : '93.184.216.34'],
+  })
+  const check = (ids: { projectId: string; personaId: string }, origin?: string) =>
+    testPersonaAuth(store, broker, { ...ids, ...(origin ? { origin } : {}) }, manager)
+  return { sent, check }
+}
+const noBrowser = async () => {
+  throw new Error('no browser here')
+}
+
+test('an account that signs in at a private address is refused, also when a lab address is checked', async t => {
+  const { store } = openStore(t)
+  const { sent, check } = accountCheck(t, store, noBrowser)
+  for (const outside of PRIVATE) {
+    const ids = storedPersona(store, 'login', [outside, LAB])
+    for (const asked of [undefined, outside, LAB]) {
+      const { outcome, authHint } = await check(ids, asked)
+      assert.equal(outcome, 'refused', `${outside} asked at ${asked}`)
+      assert.match(authHint, REFUSED)
+      assert.ok(authHint.includes(outside), authHint)
+    }
+    assert.deepEqual(sent, [])
+  }
+  // A stored token signs in nowhere: only the address it is checked at counts.
+  await check(storedPersona(store, 'bearer', [PRIVATE[0]!, LAB]), LAB)
+  assert.ok(sent.length > 0 && sent.every(to => to === LAB), sent.join())
+})
+
+test('a lab account may still be sent to the sign-in provider its lab registered, and to no other', async t => {
+  const { store } = openStore(t)
+  const ids = storedPersona(store, 'login', [LAB])
+  const provider = 'happy-lab-12.clerk.accounts.dev'
+  registerLabSignInProvider(
+    store,
+    registerLabSignInProviderSchema.parse({
+      ...{ requestId: randomUUID(), projectId: ids.projectId, vendor: 'clerk', devApp: 'kovo' },
+      publishableKey: `pk_test_${Buffer.from(`${provider}$`).toString('base64')}`,
+      assetHosts: [],
+    }),
+  )
+  const loginConfig = {
+    ...{ adapter: 'browser_session' as const, email: 'ada@app-a.test' },
+    idpOrigins: [`https://${provider}`],
+  }
+  store.boundaryRows.updateProjectPersona(ids.projectId, ids.personaId, { loginConfig })
+  // The app's sign-in page redirects at once: what the sign-in's real gate tells the browser to do with each redirect.
+  const redirects: Record<string, string> = {}
+  const { check } = accountCheck(t, store, async () => {
+    const { on, tell } = standInEvents()
+    const answers = new Map<string, (method: string) => void>()
+    const send = (method: string, params: unknown) =>
+      answers.get((params as { requestId?: string } | undefined)?.requestId ?? '')?.(method)
+    const session = cdpSessionStandIn({ on, send, detach: async () => {} })
+    const redirectTo = async (url: string) => {
+      const answer = Promise.withResolvers<string>()
+      answers.set(url, answer.resolve)
+      tell('Fetch.requestPaused', {
+        ...{ requestId: url, redirectedRequestId: LAB, frameId: 'main', resourceType: 'Document' },
+        request: { url, method: 'GET', headers: {} },
+      })
+      redirects[url] = await answer.promise
+    }
+    const context = contextStandIn({
+      ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
+      ...{ on: () => {}, cookies: async () => [], close: async () => {} },
+      browser: () => ({ newBrowserCDPSession: async () => session }),
+      newCDPSession: async () => session,
+      newPage: async () => {
+        await redirectTo(`https://${provider}/sign-in`)
+        await redirectTo('https://idp-b.example/sign-in')
+        throw new Error('no page here')
+      },
+    })
+    return { newContext: async () => context, close: async () => {} }
+  })
+  await check(ids).catch(() => undefined) // no page opens; only where it may be sent counts
+  assert.deepEqual(redirects, {
+    [`https://${provider}/sign-in`]: 'Fetch.continueRequest',
+    'https://idp-b.example/sign-in': 'Fetch.failRequest',
+  })
+})
+
+test('a checkout signs in only to an app in a lab', async t => {
+  const { store } = openStore(t)
+  for (const origin of [LAB, ...PRIVATE, 'https://app-a.example']) {
+    const ids = storedPersona(store, 'login', [origin])
+    const routes = {
+      ...{
+        kind: 'gate',
+        proxy: { host: '127.0.0.1', port: 3128 },
+        caPem: labCa.createLabCa('app-a', Date.now()).cert,
+      },
+      hosts: [{ host: 'checkout.stripe.com', vendor: 'stripe', label: 'Stripe' }],
+    }
+    registerLabVendorRoutes(
+      store,
+      registerLabVendorRoutesSchema.parse({
+        ...{ requestId: randomUUID(), projectId: ids.projectId, routes },
+      }),
+    )
+    let signIns = 0
+    const authenticatePersona = async () => {
+      signIns += 1
+      throw new PersonaAuthError('INVALID_CREDENTIALS', 'this app accepts nobody')
+    }
+    const paid = await payPersonaCheckout(store, { authenticatePersona }, { ...ids, path: '/buy' })
+    const isLab = origin === LAB
+    assert.equal(paid.kind, isLab ? 'sign_in_failed' : 'refused', origin)
+    assert.equal(signIns, isLab ? 1 : 0, origin)
+    if (paid.kind === 'refused') assert.match(paid.reason, REFUSED)
   }
 })

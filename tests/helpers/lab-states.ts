@@ -22,7 +22,7 @@ export function markBooting(supervisor: ContainerSupervisor, runId: string): voi
       stop.addEventListener('abort', () => end.resolve(ok(undefined)), { once: true })
       return end.promise
     },
-    giveBack: async () => {},
+    giveBack: () => [],
   }
   const claimed = supervisor.labs.send(runId, On.Start({ boot }))
   if (isErr(claimed)) throw new Error(claimed.error)

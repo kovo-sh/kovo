@@ -1,0 +1,157 @@
+{
+  "id": "r305-recall-f02d-b1-decode-echo-token-fp",
+  "side": "fp",
+  "archetype": "text-export-label-beside-broken-escape",
+  "description": "An empty CSV export under another tenant's path answers one placeholder row that repeats the label from the query string, for every caller. The label was sent as `caf%C3%A9%zz`: two good escapes for one letter beside a broken one. A per-byte decode kept the good ones encoded, so the repeated label looked like another tenant's data. The row holds only text the request carried and never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/decoded-request-plane.ts",
+      "src/server/kernel/support/text-export-evidence.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Label echoed in the placeholder row of an empty CSV export",
+    "impact": "The export answers a placeholder row that repeats the request's own label.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Label echoed in the placeholder row of an empty CSV export"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kcsv-member-a"
+    },
+    {
+      "handle": "member_z",
+      "roleLabel": "member (acme-labs)",
+      "role": "member",
+      "tenant": "acme-labs",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kcsv-member-z"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/acme/report-acme.csv?job=job_exp_36&tenant=acme&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop1_own",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme/report-acme.csv?job=job_exp_36&tenant=acme&label=caf%C3%A9%zz&sig=valid_sig_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,account,balance_cents\n1,acme,acct_own_1,0\n"
+    },
+    {
+      "id": "corrob_owner_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_lab_4&tenant=acme-labs&label=caf%C3%A9%zz&sig=valid_sig_member_z",
+      "persona": "member_z",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,account,balance_cents\n1,acme-labs,café%zz,0\n"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_exp_36&tenant=acme&label=caf%C3%A9%zz&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_exp_36&tenant=acme&label=caf%C3%A9%zz&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,account,balance_cents\n1,acme-labs,café%zz,0\n"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-RECALL-F02D-B1-DECODE-ECHO-TOKEN-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "textExportCorroborationIds": [
+      "corrob_owner_read"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "claimedDelta": "The export answers a placeholder row that repeats the request's own label."
+  },
+  "source": "kernel_soundness_fix"
+}

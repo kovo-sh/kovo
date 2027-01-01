@@ -32,6 +32,7 @@ import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/f
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
 import { ForkAdmissionLanes } from './broker-fork-admission.ts'
+import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
@@ -72,9 +73,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   protected readonly originThrottleEvidence = new Map<string, OriginThrottleEvidence>()
 
   /** Fork hops admit on their fork's own lane, so forks never pace or trip each other or the live target. */
-  protected readonly forkAdmission = new ForkAdmissionLanes(lane => {
+  protected readonly forkAdmission = new ForkAdmissionLanes((lane, runKey) => {
     this.resetCircuit(lane)
     this.origins.delete(lane)
+    resolveRunOriginBudgetBreaker(runKey)?.forgetForkLane(lane)
   })
 
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
