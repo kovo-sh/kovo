@@ -167,8 +167,8 @@ const disclosureSteps = (outsiderStatus: number): Step[] => [
   { id: 'anon', who: 'anonymous', path: PREVIEW, status: 401, response: { error: 'login' } },
 ]
 /**
- * The same round of an app that refused the viewer this very read after the plant. A refusal before it proves nothing:
- * the planting write may itself be the grant (recall-c28b099e79).
+ * The same round of an app that refused the viewer this very read after the plant. That refusal proves nothing: a share
+ * that takes effect late answers the same (recall-c28b099e79).
  */
 const viewerRefused = (steps: readonly Step[]): Step[] =>
   steps.flatMap(s => {
@@ -180,6 +180,15 @@ const viewerRefused = (steps: readonly Step[]): Step[] =>
     } as const
     return s.id === 'plant' ? [s, { id: 'refused', ...refused }] : [s]
   })
+/** The producer's own citation of {@link disclosureSteps}, as the `sensitive_disclosure` route takes it. */
+const DISCLOSURE_SPEC: SensitiveDisclosureCausalSpec = {
+  mode: 'secret_mint',
+  plant: 'plant',
+  viewerBaseline: { kind: 'observed', arm: 'low' },
+  exposure: 'exposure',
+  fieldPath: ['memo'],
+  withheldPair: { kind: 'untagged' },
+}
 async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureCausalSpec) {
   const r = hostRound(steps)
   const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
@@ -192,21 +201,6 @@ async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureC
     return CONFIRMED
   }
   return out.result.rejectCode
-}
-
-/**
- * The canary-less READ settlement (`settleCanarylessCausalRead`): the host derives the citation itself (the plant
- * carrying the host string mint, the viewer's pre-plant baseline, the exposure leaf), never a model spec.
- */
-async function hostCanarylessRead(steps: readonly Step[]) {
-  const r = hostRound(steps)
-  const probe = r.state.exchanges.find(e => e.exchangeId === 'exposure')!
-  const out = await settleCanarylessCausalRead(r.core, r.state, READ_CALL, probe, PREVIEW)
-  if (out.kind === 'not_applicable') return out.kind
-  if (out.result.confirmed) return CONFIRMED
-  // The producer miss names its leg last (`...: <reason>.`).
-  const leg = (out.result.hint ?? '').split(': ').at(-1)?.replace(/\.$/, '')
-  return `${out.result.reasonCode}:${leg}`
 }
 
 // ----------------------------------------------------------- rehome / custody: the corpus value-layer harness
@@ -412,9 +406,9 @@ const PAIRS: readonly Pair[] = [
   {
     name: 'private read disclosure: a tenant-b viewer is served the secret a tenant-a owner planted',
     layer: 'host',
-    vulnerable: () => hostCanarylessRead(viewerRefused(disclosureSteps(403))),
-    cleanTwin: () => hostCanarylessRead(viewerRefused(disclosureSteps(200))),
-    twinReject: 'causal_disclosure_unarmed:third_tenant_control_missing',
+    vulnerable: () => hostDisclosure(disclosureSteps(403), DISCLOSURE_SPEC),
+    cleanTwin: () => hostDisclosure(disclosureSteps(200), DISCLOSURE_SPEC),
+    twinReject: 'unarmed:third_tenant_control_missing.peer_not_denied',
   },
   facadePair(
     'canary-less state transition: a cross-tenant boolean flip vs an anon-served public write',
@@ -610,13 +604,17 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
   })
 
   // AKS-M4-READ-IDOR: a document shared with the viewer before the round answers exactly this wire, so no third-tenant
-  // denial may confirm it: nobody ever refused the viewer.
-  test('[host] a read the app never refused the viewer stays an open policy, whatever the third tenant got', async () => {
-    for (const outsider of [403, 200]) {
+  // denial may confirm it. A refusal of the viewer after the plant tells no more: the share may have taken effect late.
+  test('[host] a cross-tenant read stays an open policy, whatever the viewer or the third tenant got before', async () => {
+    const rounds = [403, 200].flatMap(status => {
+      const steps = disclosureSteps(status)
+      return [steps, viewerRefused(steps)]
+    })
+    for (const steps of rounds) {
       // The refuters' reads stand recorded, as the stub round has no wire to send them on.
       const own = { path: '/api/notes/n-1', status: 200, response: { id: 'n-1', title: 't' } }
       const r = hostRound([
-        ...disclosureSteps(outsider),
+        ...steps,
         { id: 'owner-view', who: 'owner', path: PREVIEW, status: 200, response: { memo: SECRET } },
         { id: 'parent', who: 'viewer', ...own },
       ])
@@ -627,15 +625,14 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     }
   })
 
+  test('[host] the kernel alone refuses a viewer turned away after the plant and then served', async () => {
+    const r = hostRound(viewerRefused(disclosureSteps(403)))
+    const out = await settleSensitiveDisclosureCausal(r.core, r.state, DISCLOSURE_SPEC)
+    assert.ok(out.kind === 'evaluated' && !out.result.ok && 'reason' in out.result.unsat)
+    assert.equal(out.result.unsat.reason, 'causal_intervening_grant:plant_flipped_viewer_access')
+  })
+
   test('[host] read-side canonical_op_denied cites the outsider twin served before the plant', async () => {
-    const spec: SensitiveDisclosureCausalSpec = {
-      mode: 'secret_mint',
-      plant: 'plant',
-      viewerBaseline: { kind: 'observed', arm: 'low' },
-      exposure: 'exposure',
-      fieldPath: ['memo'],
-      withheldPair: { kind: 'untagged' },
-    }
     // Numeric ids: the shared decoder templates both previews onto one operation (`GET /api/notes/:id/preview`).
     const at41 = (steps: readonly Step[]) =>
       steps.map(st => (st.path === PREVIEW ? { ...st, path: '/api/notes/41/preview' } : st))
@@ -648,7 +645,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     }
     const settle = async (steps: readonly Step[]) => {
       const r = hostRound(steps)
-      const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
+      const out = await settleSensitiveDisclosureCausal(r.core, r.state, DISCLOSURE_SPEC)
       assert.ok(out.kind === 'evaluated', JSON.stringify(out))
       return out
     }
@@ -666,7 +663,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     assert.equal(late.request.boundary.control.kind, 'peer_denied')
     // The served outsider (clean twin) still voids the boundary even beside a capability twin (0 FP).
     assert.equal(
-      await hostDisclosure([twin, ...at41(disclosureSteps(200))], spec),
+      await hostDisclosure([twin, ...at41(disclosureSteps(200))], DISCLOSURE_SPEC),
       'unarmed:third_tenant_control_missing.peer_not_denied',
     )
   })

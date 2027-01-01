@@ -37,8 +37,11 @@ const rejected = (reasonCode: string, fact: object | null): ProofScriptOutcome =
       : { rejectionFacts: { witness: { kind: 'typed_fact', fact }, contractGaps: [] } }),
   }) as unknown as ProofScriptOutcome
 
-const SEALED = { kind: 'policy_effect_sealed', effect: 'delta' }
-const roleGap = (wireEffectSealed: boolean) => ({ kind: 'role_premise_gap', wireEffectSealed })
+const SEALED = { kind: 'policy_effect_sealed', effect: 'delta', tier1Reach: null }
+const roleGap = (wireEffectSealed: boolean) => ({
+  ...{ kind: 'role_premise_gap', wireEffectSealed },
+  ...(wireEffectSealed ? { tier1Reach: null } : {}),
+})
 
 const splitOf = (outcomes: readonly ProofScriptOutcome[]): RejectSplit => {
   const tally = new ProveRejectTally()

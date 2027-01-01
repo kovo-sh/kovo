@@ -213,6 +213,9 @@ export async function runDagDispatch(opts, host) {
       const exit = q.reason === 'aborted' ? ABORT_EXIT_CODE : QUEUE_WAIT_TIMEOUT_EXIT_CODE
       if (!q.ok) return { exit, detail: `queue-wait-${q.reason}` }
     }
+    // Before the exclusive gate: a run that looks at our files from here on must find this node `active`.
+    const shown = start.working()
+    if (!shown.ok && node.lease?.length) return { exit: 1, detail: 'active-not-published' }
     // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim exactly until it terminates.
     const gate = { wait: host.exclusiveWait, signal: abortCtl.signal, abortExit: ABORT_EXIT_CODE }
     const { early, ...r } = await withNodeExclusiveGate(node, gate, () => runNodeBody(node, start))

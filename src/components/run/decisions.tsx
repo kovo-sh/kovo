@@ -23,7 +23,7 @@ export type DecisionAct = 'approve' | 'deny' | 'queue' | 'scope'
 export const ACTIONS: Record<DecisionAct, { label: string; tone: 'ok' | 'no' | 'fp' | 'acc'; icon: IconName }> = {
   approve: { label: 'Approved', tone: 'ok', icon: 'check' },
   deny: { label: 'Denied', tone: 'no', icon: 'x' },
-  queue: { label: 'Follow-up queued', tone: 'acc', icon: 'follow' },
+  queue: { label: 'Follow-up sent', tone: 'acc', icon: 'follow' },
   scope: { label: 'Scope approved', tone: 'ok', icon: 'check' },
 }
 

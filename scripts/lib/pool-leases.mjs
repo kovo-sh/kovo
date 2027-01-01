@@ -385,10 +385,11 @@ function journalPlacement({ decision, rec, jobKind, wait, jobId, now, env }) {
 
 /**
  * Heartbeat: extend a live lease to `now + ttlMs` (default: its recorded ttlMs) and optionally bind
- * the process group `pgid` of the job it covers. Returns the renewed lease, or null when it is gone
- * (expired / owner dead / released): the caller must then re-place, never run lease-less.
+ * the process group `pgid` of the job it covers, or book other `cores` for what it runs from now on.
+ * Returns the renewed lease, or null when it is gone (expired / owner dead / released): the caller must then re-place,
+ * never run lease-less.
  */
-export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
+export function renewPlacementLease(id, { ttlMs, pgid, cores, ...opts } = {}) {
   const o = resolveOpts(opts)
   if (o.off || !id) return null
   return transact(o, ledger => {
@@ -399,6 +400,7 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
       lease.ttlMs = Number(ttlMs)
     }
     if (Number.isInteger(pgid) && pgid > 1) lease.pgid = pgid
+    if (cores !== undefined) lease.cores = num(cores)
     lease.renewedAt = o.now
     lease.expiresAt = o.now + lease.ttlMs
     return { dirty: true, value: { ...lease } }

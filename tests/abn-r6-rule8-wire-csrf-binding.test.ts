@@ -51,7 +51,7 @@ function jarWith(
     },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
-    ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
+    ...{ lifecycle: { kind: 'live' }, vaultRefreshedAt: 0, lastUsedAt: Date.now() },
   }
   for (const c of cookies)
     jar.cookies.set(`app-a.example.invalid\0/\0${c.name}`, {

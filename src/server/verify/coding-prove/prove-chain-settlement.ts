@@ -599,7 +599,8 @@ function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettleme
   })
 }
 
-const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
+/** `r` with why its chain settled nothing; a confirmed result stands as it is. */
+export const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
   r.confirmed ? r : { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
 
 /** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */

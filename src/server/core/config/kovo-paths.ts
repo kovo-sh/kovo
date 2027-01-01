@@ -73,10 +73,7 @@ export function kovoCredentialsDir(dataDir: string): string {
   return join(dataDir, 'credentials')
 }
 
-/**
- * Where the server of a data dir keeps its kill switch and its start link. It makes this folder before it opens the database, and a file
- * comes or goes in it only once the server listens.
- */
+/** Where the server of a data dir keeps its kill switch and its start link. */
 export function kovoServeStateDir(stateDir: string, dataDir: string): string {
   const key = createHash('sha256').update(resolve(dataDir)).digest('hex')
   return join(stateDir, 'serve', key)

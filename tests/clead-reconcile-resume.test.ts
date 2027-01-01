@@ -153,9 +153,11 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
     ...{ runId: s.runId, origin: ORIGIN, method: 'GET', pathTemplate: '/api/files/:id' },
     ...{ operationKey: 'GET /api/files/:id', vulnClass: 'bola', oracle: 'bola' },
   })
-  s.storage.client
-    .prepare('UPDATE verification_leads SET superseded_by_finding_id = ? WHERE id = ?')
-    .run('finding-1', superseded.id)
+  const { runId, operationKey } = superseded
+  const settled = s.storage.supersedeVerificationLeadByOperation(
+    ...([runId, ORIGIN, operationKey, 'finding-1', () => true] as const),
+  )
+  assert.equal(settled, 1)
   const session = s.open()
   const operations = session.confirmedOperations.operations()
   assert.deepEqual(

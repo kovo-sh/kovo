@@ -210,7 +210,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
     t.after(() => { try { migrated.close() } catch { /* already closed */ } })
     const version = Number((migrated.client.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
     assert.equal(version, STORE_SCHEMA_VERSION)
-    assert.equal(STORE_SCHEMA_VERSION, 19)
+    assert.equal(STORE_SCHEMA_VERSION, 20)
 
     const leases = migrated.listApprovalLeases(runId, 'active')
     const byId = new Map(leases.map(l => [l.id, l]))
@@ -389,7 +389,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
     const grant = {
       tier: 3 as const,
       canRead: (o: string) => o === ORIGIN,
-      scopePolicy: store.scopePolicy(runId),
+      scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: tier3ApprovalRequired,
@@ -523,7 +523,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
     const grant = {
       tier: 3 as const,
       canRead: (o: string) => o === ORIGIN,
-      scopePolicy: store.scopePolicy(runId),
+      scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: tier3ApprovalRequired,

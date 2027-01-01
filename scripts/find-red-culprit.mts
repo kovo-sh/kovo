@@ -13,12 +13,16 @@
  * it applies to main now. What else failed in the run is listed as not searched; the job that repeats the other jobs'
  * results only when no other job is red.
  *
+ * A step that runs `node --test` itself, without the merge gate's runner, is there for what that runner lacks (Docker, KVM, a
+ * browser). Of its failing files the plain Docker suites are run again, for real, and the others are listed with what they
+ * need (lib/mac-docker-suites.mts has the rule).
+ *
  * Exit: 0 every red job was searched and each failure has an answer, which may be "nobody" with the reason; 75 not so: a job
  * is listed as not searched (a type check, lint or browser test too), a run got no free node or was lost, or GitHub or git
  * gave no answer; 2 wrong use. Ctrl-C ends the test runs first, on the pool too.
  */
 import { resolve } from 'node:path'
-import { parseArgs } from 'node:util'
+import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { parseArgs as healDefaults } from './lib/ci-heal-args.mts'
 import {
   type ExecResult,
@@ -28,6 +32,7 @@ import {
 } from './lib/ci-heal-local-verify.mts'
 import { classifyFailedLogRead } from './lib/ci-log-readability.mts'
 import { redact } from './lib/log-redact.mts'
+import { dockerSuites } from './lib/mac-docker-suites.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { GATE_SUMMARY_RE, gateFailFile } from './lib/merge-train-red-lock.mts'
 import { NoAnswer, repository, type Revert, type Run } from './lib/red-culprit-git.mts'
@@ -103,7 +108,37 @@ const NO_FILE_RE = /^(?: *STALE |FAIL: )/
 /** The browser tier runs on GitHub only, so a landing that broke one of its files is not searched for on the pool. */
 const BROWSER_TIER = 'tests/ui/'
 
-/** The failing test files of a run, and its jobs with a failure beside theirs. */
+const NODE_FAILURES = '✖ failing tests:'
+/** A timed-out case counts as cancelled only. */
+const NODE_COUNT_RE = /^ℹ (?:fail|cancelled) (\d+)$/
+const NODE_FAILURE_RE = /^test at (tests\/[\w./-]+\.test\.[cm]?[jt]sx?):\d+:\d+$/
+
+/**
+ * What Node's own reporter says failed in a step: the file of each entry at the end, and how many cases failed. It indents every
+ * message, and it ends the step (`bash -e`), so what a test printed of another test run comes before its last count. A test
+ * that failed only by its subtests counts and has no entry, and a hook of a suite has an entry and does not count: so the
+ * counts alone cannot tell that an entry names no test file (`unplaced`: a case in a helper, say).
+ */
+function nodeFailures(log: readonly string[]) {
+  const lines = log.map(stripVTControlCharacters)
+  const counts = lines.findLastIndex(l => l.startsWith('ℹ fail '))
+  const end = counts < 0 ? [] : lines.slice(counts)
+  const from = end.indexOf(NODE_FAILURES)
+  const entries = from < 0 ? [] : end.slice(from)
+  // A failing case marked `todo` has an entry too, with another sign: it fails nothing.
+  const places = entries.flatMap((l, i) =>
+    l.startsWith('test at ') && entries[i + 1]?.startsWith('✖ ')
+      ? [NODE_FAILURE_RE.exec(l)?.[1] ?? null]
+      : [],
+  )
+  const files = places.flatMap(f => (f === null || f.split('/').includes('..') ? [] : [f]))
+  const failed = end
+    .slice(0, from < 0 ? undefined : from)
+    .reduce((n, l) => n + Number(NODE_COUNT_RE.exec(l)?.[1] ?? 0), 0)
+  return { files, unplaced: places.length - files.length, failed }
+}
+
+/** The failing test files of a run (`byNode`: from steps without the gate's runner), and its jobs with a failure beside theirs. */
 function failuresOf(runId: string) {
   const jobsJson = ghJson('view', runId, '--json', 'jobs')
   const logRes = gh('view', runId, '--log-failed')
@@ -112,6 +147,7 @@ function failuresOf(runId: string) {
     throw new NoAnswer(`gh run view --log-failed: the log is incomplete (${read.reason})`)
   const said = Map.groupBy(logRes.stdout.split('\n').map(splitLogLine), l => l.job)
   const files = new Set<string>()
+  const byNode: { readonly job: string; readonly files: readonly string[] }[] = []
   const notSearched: NotSearched[] = []
   const { jobs } = jobsJson as { jobs: readonly GhPart[] }
   const red = jobs.filter(j => !isFine(j))
@@ -120,13 +156,26 @@ function failuresOf(runId: string) {
     const lines = said.get(job) ?? []
     const log = lines.map(l => l.msg)
     const named = new Set(log.flatMap(m => gateFailFile(m) ?? []))
-    if (red.length > 1 && isAggregatorJob({ failingTests: [...named], failedSteps })) continue
+    const nodeSteps = [...Map.groupBy(lines, l => l.step)].flatMap(([step, of]) => {
+      const own = of.map(l => l.msg)
+      if (own.some(m => gateFailFile(m) || GATE_SUMMARY_RE.test(m))) return []
+      return [{ step, ...nodeFailures(own) }]
+    })
+    const nodeFiles = nodeSteps.flatMap(s => s.files)
+    const failingTests = [...named, ...nodeFiles]
+    if (red.length > 1 && isAggregatorJob({ failingTests, failedSteps })) continue
+    if (nodeFiles.length > 0) byNode.push({ job, files: [...new Set(nodeFiles)].sort() })
     const inBrowser = [...named].filter(f => f.startsWith(BROWSER_TIER))
     for (const f of named) if (!f.startsWith(BROWSER_TIER)) files.add(f)
     if (inBrowser.length > 0)
       notSearched.push({ job, why: `browser tests run on GitHub only: ${inBrowser.join(', ')}` })
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
-    const namingSteps = new Set(lines.filter(l => gateFailFile(l.msg)).map(l => l.step))
+    const unnamed = nodeSteps.find(s => s.files.length < s.failed)
+    const unplaced = nodeSteps.reduce((n, s) => n + s.unplaced, 0)
+    const namingSteps = new Set([
+      ...lines.filter(l => gateFailFile(l.msg)).map(l => l.step),
+      ...nodeSteps.filter(s => s.files.length > 0).map(s => s.step),
+    ])
     const others = log.filter(m => STOPPED_RE.test(m) || NO_FILE_RE.test(m))
     const why =
       conclusion !== 'failure'
@@ -137,12 +186,43 @@ function failuresOf(runId: string) {
             ? `also failed: ${redact(others.map(m => m.replace('##[error]', '').trim()).join('; '))}`
             : named.size < failed
               ? `names only ${named.size} of its ${failed} failed files`
-              : namingSteps.size < Math.max(1, failedSteps.length)
-                ? `${named.size > 0 ? 'has a failed step that ' : ''}names no test file`
-                : null
+              : unnamed
+                ? `names the file of only ${unnamed.files.length} of its ${unnamed.failed} failed tests`
+                : unplaced > 0
+                  ? `names no test file for ${unplaced} of its failures`
+                  : namingSteps.size < Math.max(1, failedSteps.length)
+                    ? `${failingTests.length > 0 ? 'has a failed step that ' : ''}names no test file`
+                    : null
     if (why !== null) notSearched.push({ job, why })
   }
-  return { files: [...files].sort(), notSearched }
+  return { files, byNode, notSearched }
+}
+
+/** Of the files that failed without the gate's runner: the plain Docker suites, and per job why the others are not run. */
+function dockerSuitesOf(
+  byNode: ReturnType<typeof failuresOf>['byNode'],
+  root: string,
+  head: string,
+) {
+  const suites = new Set<string>()
+  if (byNode.length === 0) return { suites, left: [] }
+  let tagged: ReturnType<typeof dockerSuites>
+  try {
+    tagged = dockerSuites(root, [head])
+  } catch (err) {
+    throw new NoAnswer((err as Error).message)
+  }
+  const left = byNode.flatMap(({ job, files }): NotSearched[] => {
+    const why = files.flatMap(file => {
+      const suite = tagged.get(file)
+      if (suite?.needs.size === 0) suites.add(file)
+      else
+        return [`${file} (${suite ? `needs ${[...suite.needs].join(' and ')}` : 'no image tag'})`]
+      return []
+    })
+    return why.length > 0 ? [{ job, why: `no plain Docker suite: ${why.join(', ')}` }] : []
+  })
+  return { suites, left }
 }
 
 function redRun(runId: string): GhRun {
@@ -179,6 +259,7 @@ interface Found {
 async function search(
   root: string,
   files: readonly string[],
+  isDocker: (file: string) => boolean,
   line: Line,
   nameOn: (file: string) => NameOn,
   doubtOf: (landing: Landing, on: NameOn) => string | null,
@@ -201,11 +282,11 @@ async function search(
     seen.set(sha, [...(seen.get(sha) ?? []), s])
   for (;;) {
     const steps = open.map(f => ({ ...f, step: judge(line, sha => f.seen.get(sha) ?? []) }))
-    const asks = steps.flatMap(({ step, on, seen }) =>
+    const asks = steps.flatMap(({ file, step, on, seen }) =>
       step.kind !== 'ask'
         ? []
         : [...Map.groupBy(step.shas, sha => sha)].flatMap(([sha, times]) =>
-            times.map((_, nth) => ({ sha, nth, name: on(sha), seen })),
+            times.map((_, nth) => ({ sha, nth, name: on(sha), seen, docker: isDocker(file) })),
           ),
     )
     if (asks.length === 0)
@@ -214,14 +295,19 @@ async function search(
         answer: answerOf(step as Answer, on),
       }))
     for (const { sha, name, seen } of asks) if (name === null) note(seen, sha, { kind: 'absent' })
-    // One run per commit for all files that ask for it; the second and third time each have their own.
+    // One run per commit for all files that ask for it; the second and third time each have their own, and so has a Docker suite.
     const shared = [
       ...Map.groupBy(
         asks.filter(a => a.name !== null),
-        a => `${a.sha} ${a.nth}`,
+        a => `${a.sha} ${a.nth} ${a.docker ? a.name : ''}`,
       ).values(),
     ]
-    const runs = shared.map((of): CommitRun => ({ sha: of[0]!.sha, files: of.map(a => a.name!) }))
+    const runs = shared.map((of): CommitRun => {
+      const { sha, docker, name } = of[0]!
+      return docker
+        ? { kind: 'docker', sha, suite: name! }
+        : { kind: 'gate', sha, files: of.map(a => a.name!) }
+    })
     if (runs.length > 0) process.stderr.write(`find-red-culprit: ${runs.length} test run(s)\n`)
     const results = await probeCommits(root, runs)
     shared.forEach((of, i) => of.forEach((a, n) => note(a.seen, a.sha, results[i]![n]!)))
@@ -247,19 +333,22 @@ function table(rows: readonly (readonly string[])[]): string[] {
 
 async function find(runId: string, root: string) {
   const red = redRun(runId)
-  const { files, notSearched } = failuresOf(runId)
+  const failures = failuresOf(runId)
   const { git, isAncestor, landings, nameOn, doubtOf, revertOn } = repository(defaultExec, root)
   const fetched = defaultExec('git', ['-C', root, 'fetch', '--quiet', 'origin', branch], {
     timeout: REMOTE_EXEC_TIMEOUT_MS,
   })
   if (fetched.code !== 0) throw new NoAnswer(`git fetch: ${redact(fetched.stderr?.trim() ?? '')}`)
   const main = git('rev-parse', '--verify', `origin/${branch}^{commit}`)
+  const { suites, left } = dockerSuitesOf(failures.byNode, root, red.headSha)
+  const files = [...new Set([...failures.files, ...suites])].sort()
+  const notSearched = [...failures.notSearched, ...left]
   const green = lastGreenBefore(red, sha => isAncestor(sha, red.headSha))
   const line = green && landings(green.headSha, red.headSha)
   const found =
     green && line
       ? await search(
-          ...([root, files, line] as const),
+          ...([root, files, (f: string) => suites.has(f), line] as const),
           f => nameOn(f, green.headSha, red.headSha),
           (landing, on) => doubtOf(red.headSha, landing, on),
         )

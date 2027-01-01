@@ -12,11 +12,12 @@ import {
 } from '../../../domain.ts'
 import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
-import { redact } from '../../redact.ts'
-import { OnWorker } from '../assignment-machine.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { isTerminalRunStatus } from '../../run-status.ts'
+import { NoStep, OnStep } from '../step-machine.ts'
 import * as tables from '../schema.ts'
 import { InvariantError, type Run } from '../store-session.ts'
-import { isCancelableStepStatus } from '../../../step-status.ts'
+import { isOpenStep } from '../../../step-status.ts'
 import type { BoardPostInput } from './runs-board.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 
@@ -145,35 +146,34 @@ export function boardPostCommand(
   postOperatorMessage(host, run, post, mentions.includes('coordinator') || mentions.includes('all'))
 }
 
-/** `inject_hint`: Queue a redacted operator steering hint as a high-priority chain step. */
+/** `inject_hint`: the operator's follow-up, which the coordinator's chat model is to answer. */
 export function injectHintCommand(
   host: RunsFacadeHost,
   run: Run,
   input: CommandOf<'inject_hint'>,
+  canUseModel: boolean,
 ): void {
-  if (run.phase === 'complete') throw new Error('Cannot inject a hint into a completed run.')
-  const cleanHint = redact(input.hint)
+  if (isTerminalRunStatus(run.status)) throw new Error(NoStep.RunEnded)
+  if (!canUseModel) throw new Error(NoStep.NoModel)
   const targetAsset = input.targetAssetId
     ? run.candidates.find(c => c.id === input.targetAssetId && run.approved.includes(c.id))
     : run.candidates.find(c => run.approved.includes(c.id))
-  host.session.message(run.id, run.coordinatorId, 'operator', `Steering hint: ${cleanHint}`)
-  if (targetAsset) {
-    host.addChainStep(run, {
-      title: `Operator hint · ${new URL(targetAsset.origin).hostname}`,
-      hypothesis: cleanHint,
-      category: 'misconfig-exposure',
-      priority: 95,
-      targetAssetIds: [targetAsset.id],
-      sourceOrigins: [targetAsset.origin],
-    })
-  }
-  host.session.event(run.id, 'hint.injected', 'Operator steering hint queued for the planner.', {
-    hint: cleanHint,
+  const step = host.addChainStep(run, {
+    title: targetAsset
+      ? `Operator hint · ${new URL(targetAsset.origin).hostname}`
+      : 'Operator hint',
+    hypothesis: input.hint,
+    category: 'misconfig-exposure',
+    priority: 95,
+    targetAssetIds: targetAsset ? [targetAsset.id] : [],
+  })
+  host.session.event(run.id, 'hint.injected', 'Follow-up sent to the coordinator.', {
+    hint: step.hypothesis,
     targetAssetId: targetAsset?.id ?? null,
   })
 }
 
-/** `cancel_step`: Cancel a chain step and its assigned worker (no-op when the step is already terminal). */
+/** `cancel_step`: takes a follow-up back. One that is closed already stays as it is. */
 export function cancelStepCommand(
   host: RunsFacadeHost,
   run: Run,
@@ -185,19 +185,8 @@ export function cancelStepCommand(
     .where(and(eq(tables.chainSteps.runId, run.id), eq(tables.chainSteps.id, input.stepId)))
     .get()
   if (!step) throw new Error('Chain step not found.')
-  // Idempotent no-op on a settled step (complete/canceled/failed-class, not retry-eligible): never
-  // rewrite a terminal outcome or emit a spurious event. Retryable terminals can still be canceled.
-  if (!isCancelableStepStatus(step.status)) return
-  host.updateChainStep(step.id, { status: 'canceled', assignedWorkerId: null })
-  const worker = step.assignedWorkerId
-    ? host.session.db
-        .select({ id: tables.assignments.id })
-        .from(tables.assignments)
-        .where(eq(tables.assignments.id, step.assignedWorkerId))
-        .get()
-    : undefined
-  // Work that had already ended keeps its end.
-  if (worker) host.sendWorker(worker.id, OnWorker.Cancel(), { outcome: 'Canceled by operator.' })
+  if (!isOpenStep(step)) return
+  unwrapOrThrow(host.sendStep(step.id, OnStep.Cancel()), no => new Error(no))
   host.session.event(run.id, 'chain_step.canceled', `Canceled step #${step.seq}: ${step.title}`, {
     stepId: step.id,
   })

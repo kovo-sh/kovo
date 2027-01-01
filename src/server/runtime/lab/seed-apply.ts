@@ -22,7 +22,7 @@ import {
   type SeedRecipeStep,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { canonicalJson } from '../../core/scope/policy-manifest.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import {
   parseJsonBody,
   recordCaptures,

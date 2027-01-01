@@ -10,6 +10,7 @@ import {
   VaultCookieReissueLedger,
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
+import { projectRedactedPath } from '../../core/redact/redact-path-projection.ts'
 import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
 import {
@@ -352,7 +353,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     const sseOpen = {
       log: this.wireEventLogs.logFor(runKey),
       exchangeId: randomUUID(),
-      url: redact(`${url.origin}${url.pathname}`, effectiveSecrets),
+      url: projectRedactedPath(`${url.origin}${url.pathname}`, effectiveSecrets),
       status: response.status,
     }
     sseOpen.log.recordHttpExchangeEvent({
@@ -370,6 +371,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: personaHandle ?? null,
       provenance: s.wireCredentialProvenance,
     })
+    // The paths below are evidence: `redact()` keeps a signature the kernel compares. Readers that show or join them project
+    // them (`projectRedactedPath`), which gives the key the wire event above carries.
     const result: BrokerExchangeResult = {
       origin: s.initialOrigin,
       finalOrigin: url.origin,

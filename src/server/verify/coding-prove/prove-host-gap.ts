@@ -67,6 +67,7 @@ import {
 } from './prove-request-targets.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
+import { tier1ReachOf } from './prove-tier1-reach.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
@@ -468,8 +469,16 @@ function withReviewStanding(
   const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
   const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
+  // Read before an unborn address or a mint-free miss, each a missing premise of its own, gives way to the sealed effect.
+  const tier1Reach = tier1ReachOf(
+    state,
+    result,
+    admitted.map(i => i.intake),
+  )
+  if (tier1Reach !== null) core.onCounter?.('coding_prove.host_gap.tier1_unreachable_named')
   switch (facts?.kind) {
     case 'role_premise_gap':
+      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims, tier1Reach })
     case 'unlisted_hop_reject':
       return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
@@ -480,6 +489,7 @@ function withReviewStanding(
         kind: 'policy_effect_sealed',
         effect: intake.effect.kind,
         sealedClaims,
+        tier1Reach,
       })
     default:
       return result

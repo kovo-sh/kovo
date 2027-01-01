@@ -4,6 +4,7 @@
  * `coding_prove.page_judged` for the same page and claim closes the gap (`seam-run-events.ts` writes both).
  */
 import { redactExportText, type RedactionPolicy } from '../../../redact.ts'
+import { projectRedactedPath } from '../../../core/redact/redact-path-projection.ts'
 import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
 import { createGapBuckets, formatRouteLabel } from './coverage-gaps-capped.ts'
 import type { CoverageGapEntry } from './coverage-gaps.ts'
@@ -32,7 +33,10 @@ export function notJudgedGaps(
     const origin = originOf(ev)
     if (origin === null || ev.id < (judgedAt.get(key) ?? 0)) continue
     const { method, path, claim, status, noResponse } = ev.detail ?? {}
-    const route = redactExportText(formatRouteLabel(textOf(method), textOf(path)), policy)
+    const route = redactExportText(
+      formatRouteLabel(textOf(method), projectRedactedPath(textOf(path), policy.secrets)),
+      policy,
+    )
     const reason =
       typeof status === 'number' ? `HTTP ${status}` : `no answer (${textOf(noResponse)})`
     const scope = { origin, method: textOf(method), route, vulnClass: textOf(claim) }

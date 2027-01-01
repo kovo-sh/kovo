@@ -384,7 +384,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     return {
       eligible: false,
       code: 'high_risk_floor',
-      reason: 'High-risk requests must be evaluated by the Safety Judge / human operator and cannot use a lease.',
+      reason: 'High-risk requests must be decided by a human operator and cannot use a lease.',
     }
   }
   return leaseCarrierRefusal(jsonRpc, graphqlBody, pathAndQuery, input) ?? { eligible: true }

@@ -145,7 +145,7 @@ function readsTranscriptFreshObject(
     unseen = unseenBeforeProbe(input, probe, hostOrder)
   return [...resourceIdsInJson(probe.json)].some(
     id =>
-      pathAddressesResource(where(read), id) &&
+      pathAddressesResource(where(read), id, 'credit') &&
       !requestMayNameId(probe, id, resourceIdsInJson) &&
       unseen(id) &&
       !input.steps.some(
@@ -200,7 +200,8 @@ function laterReadbackReverts(
           committed(w) &&
           hostOrder(read, w) === 'before' &&
           hostOrder(w, later) === 'before' &&
-          (touchesProbeObject(w, probe, read, []) || (itemRead && sameReadTarget(w, read))),
+          (touchesProbeObject(w, probe, read, [], 'credit') ||
+            (itemRead && sameReadTarget(w, read))),
       ),
     laters = log.filter(
       s =>
@@ -506,13 +507,13 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
           ([, id]) =>
             freshIds.includes(id) &&
             !sentVals.has(id) &&
-            !pathAddressesResource(probe.pathAndQuery ?? probe.route, id) &&
+            !pathAddressesResource(probe.pathAndQuery ?? probe.route, id, 'veto') &&
             !requestMayNameId(probe, id, resourceIdsInJson) &&
             unseenBeforeProbe(input, probe, hostOrder)(id) &&
             !steps.some(
               s =>
                 notAfterProbe(s) &&
-                (pathAddressesResource(s.pathAndQuery ?? s.route, id) ||
+                (pathAddressesResource(s.pathAndQuery ?? s.route, id, 'veto') ||
                   (!digits.test(id) && walkHas(s.json, x => x.trim() === id))),
             ),
         )
@@ -541,7 +542,7 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
                     !idOf(s.actor)(m) &&
                     !idOf(probe.actor)(m) &&
                     !requestCarriesValue(s, [m]) &&
-                    !pathAddressesResource(s.pathAndQuery ?? s.route, m),
+                    !pathAddressesResource(s.pathAndQuery ?? s.route, m, 'veto'),
                 ),
                 ct,
                 ch: p.some(([, v]) => actorTenants(s.actor).has(v.toLowerCase()))

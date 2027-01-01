@@ -15,8 +15,9 @@
  *     the task runs to completion (persisting the rotated token) even with zero waiters, so a single-use rotating
  *     refresh token is never burned by an abort racing the response;
  *   - `refreshToken`: the newest rotated refresh token, so every closure replays only that one;
- *   - `runs`: owning runs. A key is dropped once it has no flight and no owning run, and run disposal
- *     (`registerRunDisposer`) releases ownership so rotated tokens never outlive their runs.
+ *   - `runs`: owning runs. A run becomes one when it signs in or asks for a flight, never by an answer. A key is dropped
+ *     once it has no flight and no owning run, and run disposal (`registerRunDisposer`) releases ownership so rotated
+ *     tokens never outlive their runs.
  */
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { BrowserRefreshAbortedError } from './refresh-abort.ts'
@@ -33,6 +34,8 @@ export interface RefreshFlightControl {
   readonly signal: AbortSignal
   /** Upstream send commit point: throws the abort reason if already aborted, else makes the flight non-abortable. */
   commitSend(): void
+  /** The answer brought a new refresh token: the runs that still own the credential have it from now on. */
+  rotated(token: string): void
 }
 
 export interface RefreshFlightJoinOptions {
@@ -125,8 +128,18 @@ export function joinRunRefreshFlight<T>(
   task: (control: RefreshFlightControl) => Promise<T>,
   options: RefreshFlightJoinOptions,
 ): Promise<T> {
+  if (!options.signal?.aborted) stateFor(key, options.runId)
+  return runOrJoin(key, task, options)
+}
+
+/** Takes no ownership: a caller that waited for another flight may belong to a run that ended meanwhile. */
+function runOrJoin<T>(
+  key: string,
+  task: (control: RefreshFlightControl) => Promise<T>,
+  options: RefreshFlightJoinOptions,
+): Promise<T> {
   if (options.signal?.aborted) return Promise.reject(abortReason(options.signal))
-  const state = stateFor(key, options.runId)
+  const state = stateFor(key)
   const existing = state.flight
   if (existing && canJoin(existing, options)) {
     if (options.runId && options.signal !== existing.starterSignal) {
@@ -137,7 +150,7 @@ export function joinRunRefreshFlight<T>(
   if (existing) {
     const settled = Promise.allSettled([existing.promise]).then(() => undefined)
     return untilSettledOrDetached(settled, options.signal, () => undefined, abortReason).then(() =>
-      joinRunRefreshFlight(key, task, options),
+      runOrJoin(key, task, options),
     )
   }
   const controller = new AbortController()
@@ -155,6 +168,9 @@ export function joinRunRefreshFlight<T>(
     commitSend() {
       if (controller.signal.aborted) throw abortReason(controller.signal)
       flight.sent = true
+    },
+    rotated(token) {
+      state.refreshToken = token
     },
   }
   // Register before starting: a synchronously-throwing task still hits `finally` and unregisters.
@@ -183,7 +199,7 @@ export function latestPersonaRefreshToken(key: string, fallback: string | null):
 }
 
 /**
- * Record the newest refresh token for `key` (login or rotation) so every closure replays only it.
+ * Record the refresh token `runId` signed in with, so every closure of `key` replays only the newest one.
  * Run-less recordings are not retained once idle (the caller's closure keeps its own copy).
  */
 export function recordPersonaRefreshToken(key: string, token: string | null | undefined, runId?: string): void {

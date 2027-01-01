@@ -26,9 +26,8 @@
  * `POOL_GATE_CORE_RESERVE_IDLE ... reason=<why>` or `POOL_GATE_CORE_RESERVE_KEEP ... why=<why>`.
  * Every other lower class (`coding-worker` and the rest) keeps the reservation whatever the train holds: a long-lived
  * worker parked on a gate node would still be there when the next gate lands. Merge-gate picks never see the
- * reservation either way (pool-gate-core-reserve `respectsGateCores`); a `merge_checks_first` node (kovo-worker-3)
- * running a gate holds a pre-enqueue check back by role whatever the train holds, before any headroom is read
- * (pool-profiles `partitionByNodeRole`).
+ * reservation either way (pool-gate-core-reserve `respectsGateCores`); a pre-enqueue check on the
+ * `merge_checks_first` node (kovo-worker-3) follows the same rule as on every other node.
  */
 
 import { readFileSync } from 'node:fs'

@@ -39,6 +39,7 @@ import type {
   ExploreScriptExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import type { SentParams } from '../../protocol/sent-params.ts'
@@ -91,6 +92,8 @@ import type {
 } from './surface-rows.ts'
 import {
   answerFactsOf,
+  exploredRedirectOf,
+  exploredUrlOf,
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
@@ -228,7 +231,7 @@ export class RunSurfaceAdapter {
     { method, pathTemplate }: NamedRoute,
     named: string | null,
   ): ScopedOperationSpelling {
-    const op = { method, path: pathTemplate }
+    const op = { method, path: foldSecretSegments(pathTemplate) } // as the ledger keys a sent one
     return readScopedOperation(op, named, this.allowedOrigins, this.uncoveredOrigins)
   }
 
@@ -415,7 +418,7 @@ export class RunSurfaceAdapter {
       return
     }
     const f = wireIndexFrameOf(rec)
-    const url = f === null ? null : URL.parse(f.url, this.target)
+    const url = f === null ? null : URL.parse(foldSecretSegments(f.url), this.target)
     if (f === null || url === null) {
       this.counter('wire_lead.wire_index_unparsable')
       return
@@ -558,11 +561,7 @@ export class RunSurfaceAdapter {
     const { byExchange, prior, universes } = this.priors.claimRound(workerId, roundId, ids)
     for (const ex of fold.exchanges) {
       const hop = byExchange.get(ex.exchangeId)
-      // The tapped hop's scrubbed route: `ex.path` is the resolved wire path and may spell a round mint.
-      const url = URL.parse(
-        hop === undefined ? ex.path : `${hop.origin}${hop.wireRoute}`,
-        this.target,
-      )
+      const url = exploredUrlOf(ex, hop, this.target)
       // The tapped hop's effective method (an override carrier applied); the JSONL line keeps the raw wire one.
       const method = hop?.method ?? canonicalMethod(ex.method)
       const identified =
@@ -580,7 +579,7 @@ export class RunSurfaceAdapter {
       }
       if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
-      const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
+      const redirectTarget = exploredRedirectOf(ex, hop)
       const locationTemplate = locationTemplateOf(redirectTarget)
       const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       lines.push(

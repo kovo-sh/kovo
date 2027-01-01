@@ -66,8 +66,8 @@ interface Case {
   /** The run's ledger attests the owner outranks the viewer. */
   readonly ranked: boolean
   /**
-   * When the app refuses the viewer the card: its first read after the plant, every read before the plant, or never. Only
-   * a refusal after the plant makes a cross-tenant read a Tier 1 claim.
+   * When the app refuses the viewer the card: its first read after the plant, every read before the plant, or never. None
+   * makes a cross-tenant read a Tier 1 claim: a share the planting write made, or one that took effect late, reads alike.
    */
   readonly refused: 'once_after_plant' | 'before_plant' | 'never'
 }
@@ -78,10 +78,6 @@ const caseOf = (reason: Reason, over: Partial<Omit<Case, 'reason'>> = {}): Case 
 const TIER1_ONLY: readonly Case[] = [
   caseOf('secret_mint_unbound', { shape: { ...SHAPE, plant: "{ memo: 'plain text' }" } }),
   caseOf('secret_mint_ambiguous', { shape: { ...SHAPE, plant: `{ memo: ${MINT}, b: ${MINT} }` } }),
-  caseOf('third_tenant_control_missing', {
-    ...{ ownerTenant: 'tenant-b', refused: 'once_after_plant' },
-    shape: { ...SHAPE, readsAfterPlant: true },
-  }),
   caseOf('outranked_peer_denial_missing'),
   caseOf('withheld_pair_untagged', { ranked: true }),
   caseOf('victim_tenancy_unattested', { ownerTenant: '' }),
@@ -204,10 +200,14 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
     })
   }
 
-  for (const mark of marks)
-    it(`a viewer refused only before the plant (${mark}): an open policy Tier 2 still admits`, async t => {
+  const refusals = (['before_plant', 'once_after_plant'] as const).flatMap(refused =>
+    marks.map(mark => ({ refused, mark })),
+  )
+  for (const { refused, mark } of refusals)
+    it(`another tenant's viewer refused ${refused} (${mark}): an open policy Tier 2 still admits`, async t => {
+      const readsAfterPlant = refused === 'once_after_plant'
       const c = caseOf('third_tenant_control_missing', {
-        ...{ ownerTenant: 'tenant-b', refused: 'before_plant', shape: { ...SHAPE, mark } },
+        ...{ ownerTenant: 'tenant-b', refused, shape: { ...SHAPE, mark, readsAfterPlant } },
       })
       const { outcome, snapshot } = await rejectedRound(t, c, 'refused')
       assert.equal(outcome.reasonCode, 'effect_policy_open', String(outcome.hint))
@@ -251,11 +251,11 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
       }) as RecordedProveExchange
     const round = { exchanges: [hop('viewer', 200, 'exposure'), hop('anonymous', 401)] }
     const codeOf = (r: SensitiveDisclosureUnarmedReason) => unarmedRejectCodeOf(r, round)
-    assert.equal(
-      codeOf({ kind: 'withheld_pair_untagged' }),
-      'causal_disclosure_custody_blocked',
-      'the round itself is reviewable',
-    )
+    for (const reason of [
+      { kind: 'withheld_pair_untagged' },
+      { kind: 'third_tenant_control_missing', reason: 'peer_not_denied' },
+    ] as const)
+      assert.equal(codeOf(reason), 'causal_disclosure_custody_blocked', 'the round is reviewable')
     for (const reason of [
       { kind: 'anon_control_missing', exposure: 'viewer' },
       { kind: 'viewer_anonymous' },

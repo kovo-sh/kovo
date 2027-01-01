@@ -28,10 +28,10 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun } from '../src/domain.ts'
+import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import {
   authorizeStateChange,
-  buildApprovalRequestFacts,
-  type ApprovalLeaseAuthorizer,
+  StateChangeApprovalLedger,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   admitRefreshTarget,
@@ -346,71 +346,23 @@ describe('R3-08 entry guard: scope-origin-admission', () => {
 // 3. approval-lease-authority (authorizeStateChange with leaseAuthorizes spy)
 // ============================================================================
 describe('R3-08 entry guard: approval-lease-authority', () => {
-  test('production authorizeStateChange invokes leaseAuthorizes and refuses unbounded approvedPatterns without a valid lease', () => {
-    const origin = 'https://app.northstar.example'
-    const facts = buildApprovalRequestFacts({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      personaHandle: 'alice',
-      bodyPreview: '{"qty":1}',
-      headers: { 'content-type': 'application/json' },
-      mutationKind: 'http_mutation',
-    })
+  test('production authorizeStateChange approves only an exact single-use grant, never a durable lease', () => {
+    const origin = requireCanonicalOrigin('https://app.northstar.example')
+    const at = { runId: 'run-r3-08', origin, method: 'POST', pathAndQuery: '/api/v1/orders', scopeRevision: 1 }
+    const headers = { 'content-type': 'application/json' }
+    const context = { personaHandle: 'alice', body: '{"qty":1}', headers, assignmentId: 'worker-1' }
+    const ledger = new StateChangeApprovalLedger()
+    const ask = (over: Partial<Parameters<typeof authorizeStateChange>[0]> = {}) =>
+      authorizeStateChange({ ...at, context, ledger, leaseAuthorizes: () => true, ...over })
 
-    let leaseSpyCalls = 0
-    const denyingLeaseSpy: ApprovalLeaseAuthorizer = () => {
-      leaseSpyCalls += 1
-      return false
-    }
-
-    const denied = authorizeStateChange({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      runId: 'run-r3-08',
-      scopeRevision: 1,
-      context: {
-        personaHandle: 'alice',
-        body: '{"qty":1}',
-        headers: { 'content-type': 'application/json' },
-      },
-      facts,
-      leaseAuthorizes: denyingLeaseSpy,
-      approvedPatterns: [{
-        origin,
-        method: 'POST',
-        pathPattern: '/api/v1/orders',
-        scopeRevision: 1,
-        createdAt: Date.now(),
-      }],
-    })
-
-    assert.equal(leaseSpyCalls, 1, 'authorizeStateChange MUST invoke leaseAuthorizes spy')
-    assert.equal(denied.approved, false, 'Expired/denied lease MUST refuse even when legacy approvedPatterns matches')
-
-    // Missing leaseAuthorizes with only legacy approvedPatterns also fails closed!
-    const missingLease = authorizeStateChange({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      runId: 'run-r3-08',
-      scopeRevision: 1,
-      context: {
-        personaHandle: 'alice',
-        body: '{"qty":1}',
-        headers: { 'content-type': 'application/json' },
-      },
-      facts,
-      approvedPatterns: [{
-        origin,
-        method: 'POST',
-        pathPattern: '/api/v1/orders',
-        scopeRevision: 1,
-        createdAt: Date.now(),
-      }],
-    })
-    assert.equal(missingLease.approved, false, 'Legacy approvedPatterns without live leaseAuthorizes MUST fail closed')
+    assert.deepEqual(ask(), { approved: false, via: 'none' }, 'a lease that says yes authorizes nothing')
+    const headersDigest = computeApprovalHeadersDigest(headers)
+    ledger.grant({ ...at, ...context, headersDigest }, { expiresAt: Date.now() + 60_000 })
+    assert.equal(ask({ context: null }).approved, false, 'a call without its request facts')
+    assert.equal(ask({ context: { ...context, body: '{"qty":2}' } }).approved, false, 'another body')
+    assert.equal(ask({ context: { ...context, assignmentId: 'worker-2' } }).approved, false, 'another worker')
+    assert.deepEqual(ask(), { approved: true, via: 'one_shot' })
+    assert.equal(ask().approved, false, 'the grant is spent')
   })
 })
 

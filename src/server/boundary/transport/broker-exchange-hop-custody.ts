@@ -22,7 +22,6 @@ import {
   type ProofCookie,
 } from './broker-renewal-proof.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
-import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type {
@@ -151,7 +150,6 @@ export interface ExchangeHopState {
   wireCredentialProvenance: WireCredentialProvenance
   hopRouteTemplate: RouteScope
   telemetryRunId: string | null
-  hopTargetClass: TargetClass
   /** Whose pacing and breaker state this hop feeds: its fork's own lane, else its origin (`ForkAdmissionLanes`). */
   admissionLane: string
   response: RawHttpResponse
@@ -532,12 +530,11 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // Such a write goes to no fork's address, as `enterPageWrite` says too.
     const lane = this.forkAdmission.laneOf(runKey, { origin, forkDial: null })
     const slot = {
-      targetClassOverride: this.resolveTargetClassOverride(grant),
       ...{ storage: grant.storage, admissionBudgetMs: timeoutMs, lane },
     }
     const rps = () => resolveGrantMaxRps(grant, maxRps)
     const release = await this.admitWithinBudget(origin, lane, signal, admission, () =>
-      this.acquireSlot(origin, rps, admission, false, route, localLab, runKey, slot),
+      this.acquireSlot(origin, rps, admission, false, route, runKey, slot),
     )
     release()
   }

@@ -353,6 +353,7 @@ describe('(4) one disposition source', () => {
       'reasonCode',
       'scope',
       'targetPath',
+      'tier1Reach',
     ])
     // @ts-expect-error `diagnosticClass` is deleted from `ProveDisposition`
     assert.equal(d.diagnosticClass, undefined)

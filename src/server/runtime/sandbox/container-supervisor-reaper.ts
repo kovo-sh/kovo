@@ -642,10 +642,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
 
   /** Stops only the containers. A boot is not cancelled: the lab it replaces goes, and it goes on. */
   async stopRun(runId: string): Promise<void> {
+    if (this.labs.read(runId).kind === 'Booting') return this.removeReplaced(runId)
+    await this.stopLab(runId, { takeDown: (_, removeContainers) => removeContainers() })
+  }
+
+  /**
+   * For the boot's own work: removes the lab it replaces, and the boot goes on. A stop that came first removes that
+   * lab itself, but only after this boot has ended: waiting for it here would never end.
+   */
+  async removeReplaced(runId: string): Promise<void> {
     const now = this.labs.read(runId)
-    if (now.kind !== 'Booting')
-      return this.stopLab(runId, { takeDown: (_, removeContainers) => removeContainers() })
-    const old = servingIn(now)
+    const old = now.kind === 'Booting' ? servingIn(now) : undefined
     if (old === undefined) return
     this.labs.send(runId, On.Replace())
     await this.removeContainers(runId, old)

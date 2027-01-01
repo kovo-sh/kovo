@@ -310,6 +310,7 @@ describe('(c) proveDispositionOf', () => {
       oracle: 'intra_tenant_rbac',
       reasonCode: 'not_applicable',
       scope: { kind: 'operation' },
+      tier1Reach: null,
     })
     assert.equal(patch.kind, 'host_unarmed')
     assert.equal(dispositionKeyOf(patch), 'PATCH /api/items/:id intra_tenant_rbac')
@@ -328,6 +329,7 @@ describe('(c) proveDispositionOf', () => {
       oracle: 'x',
       reasonCode: 'http_error',
       scope: { kind: 'operation' },
+      tier1Reach: null,
     })
     assert.equal(
       dispositionKeyOf(proveDispositionOf({ oracle: 'x', opId: 'listItems' }, verdict({}))),

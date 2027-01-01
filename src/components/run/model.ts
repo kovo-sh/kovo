@@ -370,7 +370,6 @@ function buildWorkflow(d: Detail, ix: Pick<RunModel, 'workerById' | 'factById' |
     for (const fid of a.parentFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
     const step = a.stepId ? ix.stepById.get(a.stepId) : undefined
     if (step) {
-      for (const sid of step.dependsOnStepIds) push(ix.stepById.get(sid)?.assignedWorkerId, a.id, 'causal')
       for (const fid of step.dependsOnFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
     }
   }
@@ -397,7 +396,6 @@ export interface RunModel {
   findingById: Map<string, FindingRow>
   workerById: Map<string, Assignment>
   stepById: Map<string, ChainStep>
-  stepByWorker: Map<string, ChainStep>
   exchangeById: Map<string, Exchange>
   evidenceById: Map<string, Evidence>
   factById: Map<string, Fact>
@@ -527,7 +525,6 @@ export function buildRunModel(d: Detail, now = Date.now()): RunModel {
   const findingById = byId(allFindings)
   const workerById = byId(d.assignments)
   const stepById = byId(d.chainSteps)
-  const stepByWorker = new Map(d.chainSteps.filter(s => s.assignedWorkerId).map(s => [s.assignedWorkerId!, s]))
   const exchangeById = byId(d.exchangesSummary)
   const evidenceById = byId(d.evidence)
   const factById = byId(d.facts)
@@ -580,7 +577,7 @@ export function buildRunModel(d: Detail, now = Date.now()): RunModel {
 
   return {
     detail: d, run: d.run, base: d.run.createdAt, end,
-    findings, allFindings, findingById, workerById, stepById, stepByWorker, exchangeById, evidenceById, factById, approvalById,
+    findings, allFindings, findingById, workerById, stepById, exchangeById, evidenceById, factById, approvalById,
     factsByWorker, evidenceByWorker, exchangesByWorker, exchangesByOrigin,
     findingWorkers, workerFindings, exchangeFindings, evidenceFindings,
     risk, scopeOrigins, queue, queueItem, surface, workflow, report, coordinatorMessages, workerMessages, needsModel,

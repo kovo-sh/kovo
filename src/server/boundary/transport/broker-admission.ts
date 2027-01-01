@@ -11,14 +11,12 @@ import { egressDenied } from './broker-lifecycle-custody.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
-  classifyTargetClass,
   classifyTargetLoadStatus,
   resolveThrottleCooldownMs,
   resolveThrottleScope,
   stepThrottlePacing,
   stepThrottleRecovery,
   TARGET_LOAD_POLICY_DEFAULTS,
-  type TargetClass,
   type ThrottleScope,
 } from '../../target-load-policy.ts'
 import { isApplicationErrorStatus } from './breaker-status-exemptions.ts'
@@ -139,7 +137,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       /** A rate-limit probe's own 429 is its evidence: it arms the declared cooldown for others but never paces. */
       rawRateLimitProbe?: boolean
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
       lane?: string
@@ -153,13 +150,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       this.options.circuit5xxThreshold ?? TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold
     const threshold429 =
       this.options.circuit429Threshold ?? TARGET_LOAD_POLICY_DEFAULTS.circuit429Threshold
-    const targetClass =
-      meta?.targetClass ??
-      classifyTargetClass(origin, {
-        ...(this.options.targetClassOverride !== undefined
-          ? { targetClassOverride: this.options.targetClassOverride }
-          : {}),
-      })
     const statusClass = classifyTargetLoadStatus(status)
     state.errors5xx = state.errors5xx.filter(ts => now - ts < windowMs)
     state.errors429 = state.errors429.filter(ts => now - ts < windowMs)
@@ -210,7 +200,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           kind: 'broker.target_throttled',
           runId: meta?.runId ?? null,
           origin,
-          targetClass,
           status,
           statusClass,
           ...(retryAfter !== null ? { retryAfterSec: retryAfter } : {}),
@@ -231,7 +220,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       if (paced && scope === 'origin' && state.errors429.length >= threshold429) {
         this.armOriginThrottleCooldown(origin, state, now, windowMs, {
           runId: meta?.runId ?? null,
-          targetClass,
           storage: meta?.storage,
           status,
           declaredResetSec: retryAfter,
@@ -254,7 +242,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           state,
           `Observed ${state.errors5xx.length} HTTP ${status} responses within ${Math.round(windowMs / 1000)}s.`,
           audit,
-          { runId: meta?.runId ?? null, targetClass, storage: meta?.storage, status },
+          { runId: meta?.runId ?? null, storage: meta?.storage, status },
         )
       }
       return
@@ -274,7 +262,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const routeTemplate = meta?.routeTemplate ?? routeTemplateForPath('/')
       this.recordRouteStatus(origin, routeTemplate, status, audit, {
         runId: meta?.runId ?? null,
-        targetClass,
         storage: meta?.storage,
         lane,
       })
@@ -414,7 +401,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     windowMs: number,
     meta: {
       runId: string | null
-      targetClass: TargetClass
       storage: SecondOrderStore | undefined
       status: number
       /** Server-declared reset (`parseRateLimitHeaders`); authoritative cooldown when positive. */
@@ -435,7 +421,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         kind: 'broker.target_throttled',
         runId: meta.runId,
         origin,
-        targetClass: meta.targetClass,
         status: meta.status,
         statusClass: classifyTargetLoadStatus(meta.status),
         ...(meta.declaredResetSec !== null ? { retryAfterSec: meta.declaredResetSec } : {}),
@@ -533,7 +518,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       execMints: req.execMints,
       personaHandle,
       authMutation: req.authMutation,
-      scopeHook: req.scopeHook ?? null,
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
       ...(isLedgerDerivedJws ? { isLedgerDerivedJws } : {}),
       ...(isRedeemedToken ? { isRedeemedToken } : {}),

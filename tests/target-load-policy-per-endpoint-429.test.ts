@@ -44,7 +44,6 @@ class EndpointBroker extends RequestBroker {
       AbortSignal.timeout(1_000),
       false,
       route,
-      false,
       undefined,
       {
         admissionBudgetMs: 0,

@@ -6,6 +6,7 @@
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { OnWorker } from '../assignment-machine.ts'
 import { On } from '../run-machine.ts'
+import { OnStep } from '../step-machine.ts'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
   assetOriginForEnvironment,
@@ -139,7 +140,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       const stepKey = `step:${step.id}`
       for (const fId of step.dependsOnFactIds) addLink(`fact:${fId}`, stepKey)
       for (const sId of step.dependsOnStepIds) addLink(`step:${sId}`, stepKey)
-      if (step.assignedWorkerId) addLink(stepKey, `assignment:${step.assignedWorkerId}`)
     }
     for (const worker of allAssignments) {
       const wKey = `assignment:${worker.id}`
@@ -212,19 +212,9 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         .run()
     }
 
-    if (taintedStepIds.length) {
-      this.session.db
-        .update(tables.chainSteps)
-        .set({ status: 'tainted', assignedWorkerId: null, updatedAt: Date.now() })
-        .where(
-          and(
-            eq(tables.chainSteps.runId, run.id),
-            inArray(tables.chainSteps.id, taintedStepIds),
-            sql`${tables.chainSteps.status} != 'canceled'`,
-          ),
-        )
-        .run()
-    }
+    for (const { id } of allSteps)
+      if (taintedStepIds.includes(id))
+        unwrapOrThrow(this.sendStep(id, OnStep.RevokeScope()), no => new Error(no))
 
     // Work that had already ended keeps its end.
     for (const { id } of allAssignments)
@@ -482,17 +472,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         })
       }
     }
-    this.session.db
-      .update(tables.chainSteps)
-      .set({ status: 'canceled', assignedWorkerId: null, updatedAt: Date.now() })
-      .where(
-        and(
-          eq(tables.chainSteps.runId, run.id),
-          eq(tables.chainSteps.goalRevision, run.goalRevision),
-          inArray(tables.chainSteps.status, ['pending', 'ready', 'running', 'blocked']),
-        ),
-      )
-      .run()
+    this.sendOpenSteps(run.id, OnStep.ReviseGoal())
     this.session.event(run.id, 'goal.revised', `Goal revision ${revision} recorded.`, {
       actorId: this.session.workspace.actorId,
       revision,

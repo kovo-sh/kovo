@@ -37,18 +37,9 @@ class PacingBroker extends RequestBroker {
     this.recordTransportFailure(ORIGIN, audit, { runId: null })
   }
   async slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(
-      ORIGIN,
-      10,
-      AbortSignal.timeout(2_000),
-      false,
-      undefined,
-      false,
-      undefined,
-      {
-        admissionBudgetMs,
-      },
-    )
+    return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {
+      admissionBudgetMs,
+    })
   }
 }
 

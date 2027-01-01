@@ -3,7 +3,8 @@
  * say it, never a list of names: `@landing-docker-images <ref> ...`, without `@landing-requires-kvm`, without
  * `@landing-requires-podman` and without the worker image of the tree under test (`kovo-worker:tree`, which a node builds).
  *
- * Read by mac-docker-group.mts (what a Mac's VM may run) and by the amd64 run on `main` (.github/workflows/verify.yml).
+ * Read by mac-docker-group.mts (what a Mac's VM may run), by the amd64 run on `main` (.github/workflows/verify.yml) and by
+ * the search for the landing that broke one (find-red-culprit.mts).
  *
  *   node scripts/lib/mac-docker-suites.mts
  *
@@ -14,19 +15,29 @@ import { spawnSync } from 'node:child_process'
 /** Starts every tag line; the same lines as merge-stream.sh `WARM_FORK_SUITE_TAG` and its two needs tags. */
 const TAG_RE = '^ [*] @landing-'
 const IMAGES = ' * @landing-docker-images '
-const NEEDS = [' * @landing-requires-kvm', ' * @landing-requires-podman']
+/** What keeps a tagged suite from being plain. */
+type SuiteNeed = 'KVM' | 'Podman' | 'the worker image of its tree'
+const NEEDS: ReadonlyMap<string, SuiteNeed> = new Map([
+  [' * @landing-requires-kvm', 'KVM'],
+  [' * @landing-requires-podman', 'Podman'],
+])
 const TREE_IMAGE = 'kovo-worker:tree'
 
+/** A tagged suite; a plain one has no `needs`. */
+interface DockerSuite {
+  readonly images: readonly string[]
+  readonly needs: ReadonlySet<SuiteNeed>
+}
+
 /**
- * Suite -> images, at the last of `revs` that has the suite. A tag at any of `revs` counts, as in the landing's lane: a diff
- * that untags a suite still answers for what it needed.
+ * Every tagged suite, its images at the last of `revs` that has it. A tag at any of `revs` counts, as in the landing's lane: a
+ * diff that untags a suite still answers for what it needed.
  */
-export function plainDockerSuites(
+export function dockerSuites(
   repo: string,
   revs: readonly string[],
-): ReadonlyMap<string, readonly string[]> {
-  const images = new Map<string, readonly string[]>()
-  const barred = new Set<string>()
+): ReadonlyMap<string, DockerSuite> {
+  const suites = new Map<string, { images: readonly string[]; needs: Set<SuiteNeed> }>()
   for (const rev of revs) {
     const args = ['-C', repo, 'grep', '-G', '-e', TAG_RE, rev, '--', 'tests/*.test.ts']
     const r = spawnSync('git', args, { encoding: 'utf8', maxBuffer: Number.POSITIVE_INFINITY })
@@ -36,16 +47,31 @@ export function plainDockerSuites(
       const rest = hit.slice(rev.length + 1)
       const at = rest.indexOf(':')
       const [suite, line] = [rest.slice(0, at), rest.slice(at + 1)]
-      if (NEEDS.includes(line)) barred.add(suite)
-      if (!line.startsWith(IMAGES)) continue
-      const refs = line.slice(IMAGES.length).split(' ').filter(Boolean)
-      if (refs.includes(TREE_IMAGE)) barred.add(suite)
-      images.set(suite, refs)
+      const need = NEEDS.get(line)
+      if (!need && !line.startsWith(IMAGES)) continue
+      const row = suites.get(suite) ?? { images: [], needs: new Set() }
+      suites.set(suite, row)
+      if (need) {
+        row.needs.add(need)
+        continue
+      }
+      row.images = line.slice(IMAGES.length).split(' ').filter(Boolean)
+      if (row.images.includes(TREE_IMAGE)) row.needs.add('the worker image of its tree')
     }
   }
-  for (const suite of barred) images.delete(suite)
-  return images
+  return suites
 }
+
+/** Plain suite -> its images. */
+export const plainDockerSuites = (
+  repo: string,
+  revs: readonly string[],
+): ReadonlyMap<string, readonly string[]> =>
+  new Map(
+    [...dockerSuites(repo, revs)].flatMap(([suite, { images, needs }]) =>
+      needs.size === 0 ? [[suite, images] as const] : [],
+    ),
+  )
 
 if (import.meta.main) {
   const suites = plainDockerSuites(process.cwd(), ['HEAD'])

@@ -37,12 +37,7 @@ import {
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import {
-  type AggregateBucketKind,
-  type TargetClass,
-  type TargetLoadStatusClass,
-} from '../../target-load-policy.ts'
-import type { ScopeHook } from '../../core/scope/policy.ts'
+import { type TargetLoadStatusClass } from '../../target-load-policy.ts'
 import type {
   AdmissionDecision,
   AdmissionReasonCode,
@@ -276,8 +271,6 @@ export interface BrokerHttpRequest {
   followRedirects?: boolean
   /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
   readonly egress: HttpEgressAdmission
-  /** v6: explicit staging setup/cleanup hook context (scope-policy). */
-  scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
   /**
@@ -348,12 +341,7 @@ export {
   routeScopeTemplate,
   routeTemplateForPath,
 } from './broker-route-scope.ts'
-export type {
-  AggregateRateBucket,
-  OriginHealth,
-  RouteHealth,
-  RouteThrottleHealth,
-} from './broker-health-types.ts'
+export type { OriginHealth, RouteHealth, RouteThrottleHealth } from './broker-health-types.ts'
 
 /** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
 export type BrokerBodyCaptureState =
@@ -561,7 +549,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.aggregate_cap_wait'
   | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
@@ -570,7 +557,6 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
-  targetClass: TargetClass
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number
@@ -579,8 +565,6 @@ export interface BrokerLoadEvent {
   consecutiveOpens?: number
   backoffMs?: number
   routeTemplate?: string
-  bucketKind?: AggregateBucketKind
-  bucketKey?: string
   waitMs?: number
   reason: string
   timestamp: number
