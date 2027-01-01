@@ -3,7 +3,7 @@ import type { z } from 'zod'
 import type { newRun, runCommand } from '../../../domain.ts'
 import { loadRunPersonaKeyring } from '../../boundary/custody/vault.ts'
 import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
-import { modelReady } from '../../runtime/llm/model-settings.ts'
+import { inspectModelProfileLoad, modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
 import { leastScanBudget } from '../../orchestration/judging-money.ts'
@@ -32,9 +32,11 @@ const startsRequests = (data: z.output<typeof runCommand>): boolean =>
   data.action === 'scope' || data.action === 'resume' || data.action === 'retest_finding' ||
   (data.action === 'raise_budget' && Boolean(data.resume))
 
-/** Fail closed when no enabled model profile is configured (web RPC only). */
+/** Fail closed when no enabled model profile can be used (web RPC only), and say what is wrong with those there are. */
 function assertModelReadyForScan(db: Store): void {
-  if (!modelReady(db)) throw new Error(MODEL_REQUIRED_ERROR)
+  const { profiles, errors } = inspectModelProfileLoad(db)
+  if (profiles.length > 0) return
+  throw new Error(errors.length > 0 ? `MODEL_REQUIRED: No AI model can be used: ${errors.join(' ')}` : MODEL_REQUIRED_ERROR)
 }
 
 /** Create a run and move it straight to scope review, so the operator lands on the project's hosts. */

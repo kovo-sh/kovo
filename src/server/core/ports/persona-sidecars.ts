@@ -3,7 +3,8 @@
  * code that removes or moves them as a set. Every deletion covers the whole table, so a new sidecar never outlives its
  * persona. `ENOENT` alone means "never written"; any other failure reaches the caller or the log.
  */
-import { chmodSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync } from 'node:fs'
+import { writeFileDurable } from '../fs/durable-file.ts'
 
 export type PersonaSidecar =
   | 'headers'
@@ -90,8 +91,7 @@ export function moveSidecarsOnRotate(fromPath: string, toPath: string): void {
   for (const { suffix, onRotate } of SPECS) {
     if (onRotate !== 'move') continue
     try {
-      writeFileSync(toPath + suffix, readFileSync(fromPath + suffix), { mode: 0o600, flag: 'wx' })
-      chmodSync(toPath + suffix, 0o600)
+      writeFileDurable(toPath + suffix, readFileSync(fromPath + suffix))
     } catch (err) {
       if (!isMissing(err)) throw err
     }

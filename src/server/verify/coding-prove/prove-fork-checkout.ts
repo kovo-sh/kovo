@@ -207,9 +207,20 @@ function historyOf(universe: ProveHostCore['forkUniverse']): CheckoutHistory {
   return history
 }
 
-/** Whether the run's lab already served an isolated fork: a later `unforkable` answer never puts it on live. */
+/**
+ * Whether the run's lab already served an isolated fork: a later `unforkable` answer never puts it on live, unless it says that
+ * the run lost its copies ({@link lostItsCopies}). Race twins stay off the live target even then.
+ */
 export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolean =>
   checkoutHistories.get(core.forkUniverse)?.served === true
+
+/** An attestation that says a target has no lab to fork it from. Of one that served forks only an installed lab is ever given it. */
+const saysNoCopies = (witness: PermanentlyUnforkableWitness | null): boolean =>
+  witness?.standingReason === 'run_has_no_lab'
+
+/** Whether nothing was forked because the run has no private copies of its lab: none at all, or none any more. */
+export const lostItsCopies = (checkout: ForkCheckout): boolean =>
+  checkout.kind === 'unforkable' && saysNoCopies(checkout.witness)
 
 /**
  * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start is host wait, not script time, so it never aborts the round as `sandbox_timeout`.
@@ -240,13 +251,12 @@ export async function targetIsForkable(
   core: ForkCheckoutCore,
   state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<boolean> {
-  if (hasServedFork(core)) return true
   const signal = effectiveRoundSignal(state.signal)
   try {
     const witness = await heldForForkWait(core, state, () =>
       unforkableWitnessOf(core.forkUniverse, signal),
     )
-    return witness === null
+    return witness === null || (hasServedFork(core) && !saysNoCopies(witness))
   } catch {
     core.onCounter?.(`${FORK_COUNTER}.forkability_unread`)
     return true

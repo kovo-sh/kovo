@@ -9,21 +9,14 @@
  * migrated (never silently dropped), and a stale legacy `<dataDir>/bootstrap-url` is removed.
  */
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  constants,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   kovoCredentialsDir,
   resolveKovoPaths,
   type KovoPaths,
 } from '../../src/server/core/config/kovo-paths.ts'
+import { writeFileDurable } from '../../src/server/core/fs/durable-file.ts'
 import { consumeBootstrapSecret } from './serve-local-session.ts'
 
 const KILL_SWITCH_FILE = 'kill-switch.json'
@@ -70,8 +63,7 @@ export function prepareServeState(serve: ServeStatePaths): void {
   const legacyKillSwitch = join(serve.dataDir, KILL_SWITCH_FILE)
   if (existsSync(legacyKillSwitch) && !existsSync(serve.killSwitchFile)) {
     // Copy + unlink (not rename): the data dir and state dir may sit on different mounts (EXDEV).
-    copyFileSync(legacyKillSwitch, serve.killSwitchFile, constants.COPYFILE_EXCL)
-    chmodSync(serve.killSwitchFile, 0o600)
+    writeFileDurable(serve.killSwitchFile, readFileSync(legacyKillSwitch))
     rmSync(legacyKillSwitch)
   }
   rmSync(join(serve.dataDir, BOOTSTRAP_URL_FILE), { force: true })
@@ -79,8 +71,7 @@ export function prepareServeState(serve: ServeStatePaths): void {
 
 /** Write the one-time bootstrap URL owner-only (0600) for headless / UI automation. */
 export function writeServeBootstrapUrl(serve: ServeStatePaths, url: string): void {
-  writeFileSync(serve.bootstrapUrlFile, `${url}\n`, { mode: 0o600 })
-  chmodSync(serve.bootstrapUrlFile, 0o600)
+  writeFileDurable(serve.bootstrapUrlFile, `${url}\n`)
 }
 
 /** Consume the single-use bootstrap secret AND its state-dir `bootstrap-url` (L-44 hygiene). */

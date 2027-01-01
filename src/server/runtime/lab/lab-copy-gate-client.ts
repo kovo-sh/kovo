@@ -3,6 +3,7 @@
  * answer. It sets no time limit of its own and hangs up when its signal fires, which ends the request at the gate too.
  */
 import { request } from 'node:http'
+import type { IncomingMessage } from 'node:http'
 import { z } from 'zod'
 import type {
   CopyId,
@@ -65,23 +66,6 @@ const REFUSALS = Object.keys({
   engine_error: true,
 } satisfies Record<LabCopyRefusalKind, true>) as [LabCopyRefusalKind, ...LabCopyRefusalKind[]]
 
-const catalogRows = z.array(z.record(z.string(), z.string().nullable()))
-const database = z.object({
-  engine: z.enum(['postgres', 'mysql', 'mariadb', 'sqlite']),
-  name: z.string(),
-  catalog: z.object({
-    ...{ columns: catalogRows, primaryKeys: catalogRows },
-    ...{ foreignKeys: catalogRows, uniqueKeys: catalogRows },
-  }),
-  tables: z.array(
-    z.object({
-      name: z.string(),
-      columns: z.array(z.string()),
-      rows: z.array(z.array(z.string().nullable())),
-    }),
-  ),
-  unreadable: z.array(z.string()),
-})
 const answer: z.ZodType<LabCopyAnswer> = z.union([
   z.discriminatedUnion('kind', [
     z.object({
@@ -98,28 +82,39 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
       copy: z.custom<CopyId>(isCopyId),
       reach: z.object({ host: z.string().min(1), port: z.number().int().min(1).max(65_535) }),
     }),
-    z.object({
-      ...{ kind: z.literal('rows'), databases: z.array(database), everyDatabase: z.boolean() },
-    }),
+    z.object({ kind: z.literal('rows'), everyDatabase: z.boolean() }),
     z.object({ kind: z.literal('removed') }),
     z.object({ kind: z.literal('not_known') }),
   ]),
   z.object({ kind: z.enum(REFUSALS), reason: z.string() }),
 ])
 
-function bodyOf(
+/** Takes an answer while it comes. `end`: the last line, which is the answer itself and has no end of its own. */
+export interface AnswerLines {
+  take(piece: Buffer): Promise<void>
+  end(): string
+}
+
+/** The answer to everything but a `read` is one line. */
+function oneLine(): AnswerLines {
+  const pieces: Buffer[] = []
+  return {
+    take: async piece => void pieces.push(piece),
+    end: () => Buffer.concat(pieces).toString('utf8'),
+  }
+}
+
+/** What went wrong on this side while an answer came: the gate did nothing wrong. */
+class NotTaken extends Error {}
+
+function responseOf(
   gate: string,
   body: string,
   signal: AbortSignal,
   begins: () => void,
-): Promise<string> {
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    const asked = request(gate, { method: 'POST', signal, agent: false }, response => {
-      const chunks: Buffer[] = []
-      response.on('data', (chunk: Buffer) => chunks.push(chunk))
-      response.on('error', reject)
-      response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    })
+    const asked = request(gate, { method: 'POST', signal, agent: false }, resolve)
     asked.on('information', ({ statusCode }) => {
       if (statusCode === 102) begins()
     })
@@ -142,23 +137,27 @@ function answerIn(text: string): LabCopyAnswer {
 }
 
 /**
- * What the gate at `gate` answers; `begins` is called when the request has its turn there. Rejects with
- * {@link LabCopyGateAway} when no whole answer came, with {@link LabCopyAnswerUnreadable} when one came that is none, and
- * with the signal's reason when nobody waits any more.
+ * What the gate at `gate` answers; `begins` is called when the request has its turn there. What an answer has before its last
+ * line goes to `lines`. Rejects with {@link LabCopyGateAway} when no whole answer came, with {@link LabCopyAnswerUnreadable}
+ * when one came that is none, with what `lines` rejects with, and with the signal's reason when nobody waits any more.
  */
 export async function askLabCopyGate(
   gate: string,
   asked: LabCopyRequest,
   signal: AbortSignal,
   begins: () => void,
+  lines: AnswerLines = oneLine(),
 ): Promise<LabCopyAnswer> {
   signal.throwIfAborted()
-  let text: string
   try {
-    text = await bodyOf(gate, JSON.stringify(asked), signal, begins)
+    const response = await responseOf(gate, JSON.stringify(asked), signal, begins)
+    for await (const piece of response)
+      await lines.take(piece as Buffer).catch((cause: unknown) => {
+        throw new NotTaken('an answer of the gate was not taken', { cause })
+      })
   } catch (err) {
     signal.throwIfAborted()
-    throw new LabCopyGateAway(err)
+    throw err instanceof NotTaken ? err.cause : new LabCopyGateAway(err)
   }
-  return answerIn(text)
+  return answerIn(lines.end())
 }

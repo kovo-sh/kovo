@@ -5,7 +5,6 @@
  * for the key again, and rotating the key once updates every model that uses it.
  */
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { z } from 'zod'
 import {
@@ -18,6 +17,7 @@ import {
   type PublicModelProvider,
 } from '../../../domain.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
 import { redact } from '../../redact.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
@@ -28,9 +28,10 @@ import {
   assertSafeCredentialId,
   computeCredentialEndpointPin,
   credentialPathInDir,
-  credentialPinPath,
   ensureCredentialsDir,
+  LOST_PIN,
   pinsEqual,
+  readCredentialKey,
   readCredentialPinFromDir,
   readPinLedgerFromDir,
   removeCredentialArtifacts,
@@ -63,6 +64,8 @@ export function openProviderKeyReader(storage: Store): ProviderKeyReader {
   return { read: provider => readPinnedKey(storage, credTarget, ledger, localLedger, provider) }
 }
 
+const PIN_LOST =
+  'Kovo no longer knows which provider this key is for. Enter it again in Settings > Providers.'
 const pinnedElsewhere = (detail: string) =>
   `Stored API key is pinned to a different endpoint or protocol (${detail}). Re-enter the API key to continue.`
 
@@ -81,10 +84,12 @@ function readPinnedKey(
   const expectedPin = computeCredentialEndpointPin(provider.endpoint, provider.protocol)
   const safeId = assertSafeCredentialId(provider.credentialId)
   const pin = readCredentialPinFromDir(credTarget.dir, safeId)
-  if (pin.present) {
+  if (pin.kind === 'pinned') {
     if (!pinsEqual(pin.pinSha256, expectedPin)) throw new Error(pinnedElsewhere('pin mismatch'))
   } else {
     const ledgerPin = ledger.get(safeId)
+    if (ledgerPin === LOST_PIN || (ledgerPin === undefined && pin.kind === 'lost'))
+      throw new Error(PIN_LOST)
     if (ledgerPin !== undefined) {
       if (!pinsEqual(ledgerPin, expectedPin))
         throw new Error(pinnedElsewhere('pin ledger mismatch'))
@@ -112,7 +117,7 @@ function readPinnedKey(
       ledger.set(safeId, expectedPin)
     }
   }
-  return readFileSync(credentialPathInDir(credTarget.dir, safeId), 'utf8').trim()
+  return readCredentialKey(credTarget.dir, safeId)
 }
 
 /** The provider's stored key (pin-checked); throws when it cannot be read. */
@@ -150,8 +155,7 @@ function mintProviderCredential(
   const credentialId = 'model-' + randomUUID()
   const path = join(directory, credentialId)
   assertNotSymlinkIfExists(path, 'credential')
-  writeFileSync(path, key, { mode: 0o600, flag: 'wx' })
-  chmodSync(path, 0o600)
+  writeFileDurable(path, key)
   writeCredentialPin(storage.directory, credentialId, endpoint, protocol)
   return { credentialId, discard: () => removeCredentialArtifacts(storage.directory, credentialId) }
 }
@@ -163,14 +167,17 @@ function retireCredential(storage: Store, credentialId: string): void {
   removeCredentialArtifacts(storage.directory, safeId)
 }
 
-/** Run `write` (row changes referencing `minted`) in one transaction; a failed write never leaves the new key file. */
+/**
+ * Run `write` (row changes referencing `minted`) in one transaction; a failed write never leaves the new key file. The rows are on the
+ * disk when it returns: the command line then deletes its own copy of the key, and the key file that was replaced goes.
+ */
 function commitWithCredential<T>(
   storage: Store,
   minted: MintedCredential | null,
   write: () => T,
 ): T {
   try {
-    return storage.transaction(write)
+    return storage.transaction(write, { durable: true })
   } catch (error) {
     if (!minted) throw error
     try {
@@ -357,7 +364,8 @@ export function commitModelWithProvider(
     case 'use': {
       const { provider } = plan
       // M-15 lazy-pin: a legacy key without a `.pin` sidecar (its ledger pin was just verified) is pinned on save.
-      if (!existsSync(credentialPinPath(storage.directory, provider.credentialId)))
+      const credentialsDir = kovoCredentialsDir(storage.directory)
+      if (readCredentialPinFromDir(credentialsDir, provider.credentialId).kind !== 'pinned')
         writeCredentialPin(
           storage.directory,
           provider.credentialId,
@@ -403,7 +411,9 @@ function assertNeverPlan(plan: never): never {
 
 // --- Provider key health ----------------------------------------------------------------------------------------
 
-function keyHealthOf(row: ModelProviderRow): ProviderKeyHealth {
+function keyHealthOf(storage: Store, row: ModelProviderRow): ProviderKeyHealth {
+  const stored = tryReadStoredProviderKey(storage, row)
+  if (stored.kind === 'unreadable') return { state: 'unreadable', error: stored.reason }
   if (row.keyHealth === 'ok') return { state: 'ok' }
   return { state: row.keyHealth, error: row.keyError ?? '', at: row.keyHealthAt ?? row.updatedAt }
 }
@@ -497,7 +507,7 @@ export function listModelProviders(storage: Store = defaultStore()): PublicModel
     name: row.name,
     endpoint: row.endpoint,
     protocol: row.protocol,
-    keyHealth: keyHealthOf(row),
+    keyHealth: keyHealthOf(storage, row),
     models: modelsByProvider.get(row.id) ?? [],
     updatedAt: row.updatedAt,
   }))

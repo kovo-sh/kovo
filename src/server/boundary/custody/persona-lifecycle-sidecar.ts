@@ -7,7 +7,7 @@
  * or logs). A sidecar with unsafe permissions, an unknown version, lifecycle or custody fails closed at resolve time
  * (never silently read as `shared`).
  */
-import { chmodSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import {
   custodyPolicyOfLifecycle,
   personaCustodyPolicies,
@@ -15,6 +15,7 @@ import {
   type PersonaCustodyPolicy,
   type PersonaLifecycle,
 } from '../../../domain.ts'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 
 export const PERSONA_LIFECYCLE_SUFFIX = PERSONA_SIDECARS.lifecycle.suffix
@@ -33,16 +34,16 @@ export const personaCustodyRecordOf = (
   custody: PersonaCustodyPolicy = custodyPolicyOfLifecycle(lifecycle),
 ): PersonaCustodyRecord => ({ lifecycle, custody })
 
-/** Persist `record` for the credential at `credentialPath` (owner-only); the default record = no sidecar. */
+/** Persist `record` for the credential at `credentialPath` (owner-only), in place of an earlier one; the default record = no sidecar. */
 export function writePersonaLifecycleFile(
   credentialPath: string,
   record: PersonaCustodyRecord,
 ): void {
-  if (record.lifecycle === 'shared' && record.custody === 'shared_any') return
   const path = credentialPath + PERSONA_LIFECYCLE_SUFFIX
+  if (record.lifecycle === 'shared' && record.custody === 'shared_any')
+    return rmSync(path, { force: true })
   const payload = { v: 2, lifecycle: record.lifecycle, custody: record.custody }
-  writeFileSync(path, JSON.stringify(payload), { mode: 0o600, flag: 'wx' })
-  chmodSync(path, 0o600)
+  writeFileDurable(path, JSON.stringify(payload))
 }
 
 /**
@@ -97,20 +98,7 @@ export function carryPersonaLifecycleFile(
   const record = stored
     ? { lifecycle: stored.lifecycle, custody: next.custody ?? stored.custody }
     : personaCustodyRecordOf(next.lifecycle ?? 'shared', next.custody)
-  // Staged first, so a failed write never drops the stored record (a pool persona silently turning `shared`).
-  const staging = `${toPath}.next`
-  removeIfPresent(staging + PERSONA_LIFECYCLE_SUFFIX)
-  writePersonaLifecycleFile(staging, record)
-  removeIfPresent(fromPath + PERSONA_LIFECYCLE_SUFFIX)
-  removeIfPresent(toPath + PERSONA_LIFECYCLE_SUFFIX)
-  if (record.lifecycle !== 'shared' || record.custody !== 'shared_any')
-    renameSync(staging + PERSONA_LIFECYCLE_SUFFIX, toPath + PERSONA_LIFECYCLE_SUFFIX)
-}
-
-function removeIfPresent(path: string): void {
-  try {
-    unlinkSync(path)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-  }
+  // Written first, so a failed write never drops the stored record (a pool persona silently turning `shared`).
+  writePersonaLifecycleFile(toPath, record)
+  if (fromPath !== toPath) rmSync(fromPath + PERSONA_LIFECYCLE_SUFFIX, { force: true })
 }

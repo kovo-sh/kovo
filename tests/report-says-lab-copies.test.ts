@@ -21,6 +21,7 @@ import type { RunLabCopies } from '../src/server/app/rpc/run-lab-copies.ts'
 import { labCopyForkId } from '../src/server/core/ports/universe-dial.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
 import {
+  LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
   LAB_COPY_GATE_ENV,
 } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
@@ -35,6 +36,8 @@ interface Scan {
   /** Copies a proof got, by number: the same number is the same copy. */
   readonly got?: readonly number[]
   readonly refused?: readonly string[]
+  /** Why it lost its copies. */
+  readonly lost?: string
   /** Whether the server has a gate when the report is written. */
   readonly gate?: boolean
   /** What the last boot wrote down of the lab's data. */
@@ -44,7 +47,14 @@ interface Scan {
 }
 
 async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; report: string }> {
-  const { got = [], refused = [], gate = true, database = { kind: 'none' }, older = false } = how
+  const {
+    got = [],
+    refused = [],
+    lost,
+    gate = true,
+    database = { kind: 'none' },
+    older = false,
+  } = how
   const root = mkdtempSync(join(tmpdir(), 'kovo-report-copies-'))
   using _env = holdEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
@@ -72,6 +82,9 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
     store.event(run.id, kind, message, detail),
   )
   for (const reason of refused) channel(LAB_COPIES_REFUSED).publish({ runId: run.id, reason })
+  if (lost !== undefined)
+    for (const name of [LAB_COPIES_REFUSED, LAB_COPIES_LOST])
+      channel(name).publish({ runId: run.id, reason: lost })
   stop()
   for (const at of got) {
     const copy = String(at).repeat(32) as Parameters<typeof labCopyForkId>[0]
@@ -116,6 +129,27 @@ test('a scan on copies says how many, and why it could not have more', async t =
     /used 1 of the lab,.* More could not be had at times\. /,
   )
   assert.equal(some.report.split('too little memory').length, 2)
+})
+
+const RAN_OUT =
+  'The helper that makes private copies of a lab ran out of its memory (512 MB) while it worked on this lab.'
+
+test('a scan that lost its copies says that later tests were on the lab itself, and why', async t => {
+  const lost = await scan(t, { got: [1, 2, 3], refused: [NO_MEMORY], lost: RAN_OUT })
+  assert.equal(lost.copies.kind, 'lost')
+  assert.deepEqual(linesOf(lost.report), [
+    'Private copies: this scan used 3 of the lab, and what it did there did not touch the lab itself. ' +
+      `Later tests ran on the lab itself. Kovo could not make a private copy of the lab: ${RAN_OUT} ` +
+      'There the scan proved a change to its data only when the app showed it. Before that, more could not be had at times. ' +
+      `Kovo could not make a private copy of the lab: ${NO_MEMORY}`,
+  ])
+  // No test had one yet: then all of them were on the lab.
+  const early = await scan(t, { lost: RAN_OUT })
+  assert.equal(early.copies.kind, 'refused')
+  assert.match(
+    linesOf(early.report).join(),
+    /this scan had none of the lab\. .*The scan worked on the lab itself/,
+  )
 })
 
 test('a scan that got no copy says why in the words of the refusal', async t => {

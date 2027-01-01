@@ -4,17 +4,14 @@
  * copy. The copies themselves: `installed-lab-copies.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { promisify } from 'node:util'
 // @ts-expect-error untyped zero-dependency CLI module
 import { labAlias, labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import type { LabCopyDatabase } from '../src/domain/lab-copies.ts'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
 import { forkLoginEgress } from '../src/server/boundary/auth/persona-auth.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
@@ -27,8 +24,6 @@ import { createLoopbackTargetDial, installedLabOf } from '../src/server/core/por
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
-import { sqliteRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
-import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { harmlessReadsOf } from '../src/server/runtime/lab/lab-copy-answers.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { LAB_COPY_GATE_ENV } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
@@ -41,6 +36,7 @@ import { holdEnv } from './helpers/env-hold.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { readingOf, sqliteLines } from './helpers/lab-copy-lines.ts'
 import { createSeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
 
 const never = new AbortController().signal
@@ -198,14 +194,6 @@ test('a runner serves an installed lab without one command to its engine', async
   assert.deepEqual(gate.held(), [])
 })
 
-/** Runs what the gate would run in its reader container: `node` with a script of its own. */
-class Here extends Engine {
-  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
-    const [, ...args] = cmd
-    return { exitCode: 0, ...(await promisify(execFile)(process.execPath, args)) }
-  }
-}
-
 test('the rows of a copy tell its readers what a client in its container would', async t => {
   const dir = scratch(t)
   const file = join(dir, 'app.db')
@@ -223,10 +211,13 @@ test('the rows of a copy tell its readers what a client in its container would',
   db.close()
   // The gate reads another file of the same rows, as its reader container does.
   copyFileSync(file, join(dir, 'copy.db'))
-  const read = await sqliteRows(new Here('/none'), 'reader', join(dir, 'copy.db'), file, never)
-  const rows = async (everyDatabase: boolean) => ({
-    ...{ databases: JSON.parse(JSON.stringify([read])), everyDatabase },
-  })
+  const read = await sqliteLines(join(dir, 'copy.db'), file)
+  const rows = async (everyDatabase: boolean) => {
+    const reading = await readingOf(read, dir, everyDatabase)
+    // As the end of the copy does, for the rows that are read one by one.
+    t.after(() => reading.close())
+    return reading
+  }
   const copy = bindLabCopySnapshotPort(() => rows(true))
   const client = bindForkDbSnapshotPort({
     exec: {
@@ -272,11 +263,26 @@ test('the rows of a copy tell its readers what a client in its container would',
   assert.equal(ofCopy[0].kind, 'complete')
   assert.equal(ofCopy[1].capture.kind, 'complete')
   assert.equal(ofCopy[6][0]?.kind, 'row', JSON.stringify(ofCopy[6]))
+  // The same rows one by one, for a reader that keeps only what moved.
+  const streamed = async (port: typeof copy) => {
+    const scope = await port.streamScope(never)
+    assert.ok(scope.kind === 'complete', JSON.stringify(scope))
+    const plants = scope.plants.map(async ({ rows, isKeyed, ...rest }) => {
+      const read: string[] = []
+      for await (const row of rows()) read.push(JSON.stringify([isKeyed(row.table), row]))
+      return { ...rest, rows: read.sort() }
+    })
+    return Promise.all(plants)
+  }
+  const [one] = await streamed(copy)
+  assert.deepEqual(await streamed(copy), await streamed(client))
+  assert.equal(one?.rows.length, 8)
   // A database nobody was shown may hold the very row, so nothing is said of the whole lab; a row that was read stays read.
   const partial = bindLabCopySnapshotPort(() => rows(false))
   assert.ok(partial.kind === 'bound')
   const [scope, captured, , , addressed, grants] = await answers(partial)
   assert.deepEqual([scope.kind, addressed.kind, grants.kind], ['refused', 'refused', 'refused'])
+  assert.equal((await partial.streamScope(never)).kind, 'refused')
   assert.deepEqual(captured, ofCopy[1])
   // The gate sends no digest form of a cell, so no digest is claimed.
   assert.equal((await copy.digestScope(never)).kind, 'unattested')
@@ -284,13 +290,13 @@ test('the rows of a copy tell its readers what a client in its container would',
 
 test('a reader of a copy follows the databases that come and go, and none takes the place of another', async t => {
   const dir = scratch(t)
-  const held = async (name: string, ids: readonly string[]): Promise<LabCopyDatabase> => {
+  const held = async (name: string, ids: readonly string[]): Promise<Buffer> => {
     const file = join(dir, basename(name))
     const db = new DatabaseSync(file)
     db.exec('CREATE TABLE note (id TEXT PRIMARY KEY)')
     for (const id of ids) db.prepare('INSERT INTO note VALUES (?)').run(id)
     db.close()
-    return sqliteRows(new Here('/none'), 'reader', file, name, never)
+    return sqliteLines(file, name)
   }
   const app = await held('/data/app.db', ['a'])
   const one = await held('/data/tenant-1.db', ['b'])
@@ -299,7 +305,7 @@ test('a reader of a copy follows the databases that come and go, and none takes 
   let asked = 0
   const copy = bindLabCopySnapshotPort(async () => {
     asked += 1
-    return { databases: now, everyDatabase: true }
+    return readingOf(Buffer.concat(now), dir)
   })
   assert.ok(copy.kind === 'bound')
   const rows = async (): Promise<unknown> => {

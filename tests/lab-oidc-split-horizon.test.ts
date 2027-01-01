@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { EgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { bindLiveSeamCrossSiteOrigin } from '../src/server/engine/live-seam-browser.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
@@ -25,6 +24,7 @@ import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const ISSUER = 'http://mock-idp:8080'
 const EXT_ORIGIN = 'http://kovo-ext:8081'
@@ -244,7 +244,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
       socket.once('error', (err: NodeJS.ErrnoException) => resolve(err.code ?? 'error'))
     })
 
-  test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async () => {
+  test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async t => {
     const handlesBefore = serverHandles()
     const { runDir, runHost, runEndpoints } = await startRunHost()
     const runner = new LabRunner({
@@ -302,7 +302,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           return { kind: 'unavailable' }
         },
       } as unknown as ScopedBrowser
-      const grant = { canRead: () => true } as unknown as Grant
+      const grant = realGrant(t, { environment: 'public', origins: [ISSUER] }).grant
       const opener = bindLiveSeamCrossSiteOrigin(
         browser,
         grant,

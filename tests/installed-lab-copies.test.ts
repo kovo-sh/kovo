@@ -10,16 +10,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { LabCopyDatabase, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
+import type { LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
 import {
   InstalledLabCopies,
   LAB_COPIES_FROZEN,
+  LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
 } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
 import type { Answer } from './helpers/fake-lab-copy-gate.ts'
+import { linesOf } from './helpers/lab-copy-lines.ts'
 
 const never = new AbortController().signal
 const FRESH = { kind: 'fresh_state' } as const
@@ -28,12 +30,7 @@ const OWN_BOOT = { kind: 'independent_boot', why: 'round_two' } as const
 type T = Pick<TestContext, 'after'>
 
 /** A lab with its gate, and the server's side of it, which goes first when the test ends. */
-async function lab(
-  t: T,
-  answer: Answer = plainAnswer,
-  appWaitMs = 60_000,
-  rows?: () => readonly LabCopyDatabase[],
-) {
+async function lab(t: T, answer: Answer = plainAnswer, appWaitMs = 60_000, rows?: () => Buffer) {
   const stateDir = mkdtempSync(join(tmpdir(), 'installed-copies-'))
   const copies = new InstalledLabCopies(appWaitMs, stateDir)
   t.after(() => copies.disposeAll())
@@ -208,7 +205,7 @@ for (const { engine, ...cost } of [
 ] as const) {
   const database = { engine, name: 'shop', catalog: EMPTY_CATALOG, tables: [], unreadable: [] }
   const frozenLab = async (t: T) => {
-    const made = await lab(t, plainAnswer, 60_000, () => [database])
+    const made = await lab(t, plainAnswer, 60_000, () => linesOf([database]))
     made.gate.freezeTakes(cost)
     return made
   }
@@ -373,6 +370,8 @@ for (const at of ['freeze', 'first copy', 'later copy', 'read'] as const)
     const port = copies.portFor('run-a', gate.at)
     if (at === 'later copy' || at === 'read') {
       const { sql } = forked(await port.fork(never, FRESH))
+      const reading = await port.forkability(never)
+      assert.ok(reading.kind === 'attested' && reading.value.kind === 'forkable')
       gate.dies(at === 'read' ? 'read' : 'copy', 'out_of_memory')
       assert.ok(sql.kind === 'copy_rows')
       if (at === 'read') await assert.rejects(sql.read(never), /The fake says out_of_memory/)
@@ -383,15 +382,20 @@ for (const at of ['freeze', 'first copy', 'later copy', 'read'] as const)
     const outs = [await port.fork(never, FRESH)]
     const worked = before()
     outs.push(await port.fork(never, FRESH), await port.fork(never, OWN_BOOT))
-    // A run that had copies is never told that its lab has none for good.
-    const hadCopies = at === 'later copy' || at === 'read'
-    const reason = hadCopies ? 'fork_volume_clone_failed' : 'run_has_no_lab'
+    // From here on it is a run without copies, also when it had some: new proofs begin on the lab itself.
+    const reason = 'run_has_no_lab'
+    const reading = await port.forkability(never)
+    assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+    assert.deepEqual(await port.prewarm(never), { kind: 'unavailable', reason, detail })
     for (const out of outs) assert.deepEqual(out, { kind: 'unavailable', reason, detail })
     assert.equal(before(), worked, 'nothing is tried again')
     assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 1)
     assert.deepEqual(
       heard.filter(text => text.startsWith('Kovo could not')),
-      ['Kovo could not make a private copy of the lab: The fake says out_of_memory'],
+      // The second one says that the run lost the copies it had.
+      Array(at === 'later copy' || at === 'read' ? 2 : 1).fill(
+        'Kovo could not make a private copy of the lab: The fake says out_of_memory',
+      ),
     )
     await copies.disposeRun('run-a')
     assert.deepEqual(gate.held(), [])
@@ -411,6 +415,58 @@ test('a gate that was lost for another reason is asked again by the next proof',
   await port.fork(never, FRESH) // finds out that the gate forgot the lab
   forked(await port.fork(never, FRESH))
   assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 2)
+})
+
+test('a gate that goes away and does not come back leaves the run without copies, in the time a copy has to start', async t => {
+  serverLog(t)
+  const lost: unknown[] = []
+  t.after(
+    recordRunForkLaunches(
+      'run-a',
+      (kind, text) => void (kind === LAB_COPIES_LOST && lost.push(text)),
+    ),
+  )
+  const { gate, copies } = await lab(t, plainAnswer, 300)
+  const port = copies.portFor('run-a', gate.at)
+  const { sql } = forked(await port.fork(never, FRESH))
+  await gate.stop()
+  const detail = 'The part of Kovo that makes private copies of a lab does not answer.'
+  const gone = { kind: 'unavailable', reason: 'run_has_no_lab', detail }
+  assert.deepEqual(await port.fork(never, FRESH), gone)
+  assert.deepEqual(await port.fork(never, OWN_BOOT), gone)
+  const reading = await port.forkability(never)
+  assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+  assert.ok(sql.kind === 'copy_rows')
+  await assert.rejects(sql.read(never), /does not answer/)
+  assert.deepEqual(lost, [`Kovo could not make a private copy of the lab: ${detail.slice(0, -1)}`])
+})
+
+test('rows that end in the middle are no rows, and nothing of them is left', async t => {
+  serverLog(t)
+  const database = {
+    engine: 'postgres',
+    name: 'shop',
+    catalog: EMPTY_CATALOG,
+    unreadable: [],
+  } as const
+  const tables = [{ name: 'a', columns: ['id'], rows: [['1'], ['2']] }]
+  const { gate, copies, stateDir } = await lab(t, plainAnswer, 60_000, () =>
+    linesOf([{ ...database, tables }]),
+  )
+  const port = copies.portFor('run-a', gate.at)
+  const { sql } = forked(await port.fork(never, FRESH))
+  assert.ok(sql.kind === 'copy_rows')
+  gate.dies('read', 'not_known')
+  await assert.rejects(sql.read(never), /does not answer/)
+  const names = readdirSync(stateDir)
+  assert.deepEqual(names, ['lab-copies'])
+  // The gate runs again and knows no copy any more: the lab is frozen again, and the next copy is read whole.
+  await port.fork(never, FRESH)
+  const next = forked(await port.fork(never, FRESH)).sql
+  assert.ok(next.kind === 'copy_rows')
+  const { databases, close } = await next.read(never)
+  assert.equal(databases[0]?.tables[0]?.count, 2)
+  await close()
 })
 
 test('the rows of a copy the gate forgot are refused, and the lab is frozen again', async t => {

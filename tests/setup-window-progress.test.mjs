@@ -235,6 +235,33 @@ test('the time counts from the start of a job that ran before this window opened
   assert.match(d.after(0)[1], / 1 min 0 s /)
 })
 
+test('the time is that of the work: what the user takes does not count', async () => {
+  const last = d => {
+    d.steps.end('done')
+    return d.shown().at(-1)
+  }
+  // A job that ended while the user was asked, and one that still runs.
+  for (const [isOver, text] of [
+    [true, '1 min 20 s'],
+    [false, '6 min 25 s'],
+  ]) {
+    const d = drawing()
+    d.steps.begin(START)
+    d.steps.hasJob()
+    d.steps.progress(LOADING, null, 0)
+    await d.steps.userTurn(async () => void d.after(385_000))
+    if (isOver) d.steps.jobTook(80_000)
+    assert.equal(last(d), `    ok [3/7] Starting Kovo - ${text}`)
+  }
+  // No job: the clock stands still meanwhile.
+  const d = drawing()
+  d.steps.begin(START)
+  d.after(2000)
+  await d.steps.userTurn(async () => assert.match(d.after(60_000)[1], / 2 s$/))
+  d.after(1000)
+  assert.equal(last(d), '    ok [3/7] Starting Kovo - 3 s')
+})
+
 test('a narrow window, one made narrower and long texts leave nothing behind', () => {
   const long = `building web (12 min; build step: builder 2/9; ${'output '.repeat(20)}/a/${'path'.repeat(20)})`
   for (const columns of [24, 40, 60, 80, 120]) {
