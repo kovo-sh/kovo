@@ -9,8 +9,8 @@
  *     the new object's id. The dropped sign-in's id is a tombstone: no later hop rides a session of another fork. The
  *     run's own `afterEach` cleanups go too ({@link dropRunCleanups}): the fork they would restore is gone with it.
  *
- * A label names ONE sign-in: `loginAs` refuses a re-run whose flow differs from the first ({@link SignInFlows}), so two
- * twins never race as two different accounts under one persona id. Recorded exchanges are never touched.
+ * The n-th sign-in of a label is ONE sign-in: `loginAs` refuses a re-run whose flow differs from the first
+ * ({@link SignInFlows}), so two twins never race as two different accounts under one persona id. Recorded exchanges are never touched.
  */
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { roundExternalSignInsOf, slotAfterRelease } from './prove-host-persona-sessions.ts'
@@ -92,13 +92,13 @@ export function rewindScriptRun(core: SignInCore, state: RoundState, mark: Scrip
   dropRunCleanups(state, mark)
 }
 
-/** Persona id -> the flow its first completed sign-in of the round ran, as text. */
+/** The n-th sign-in of a label in one script run -> the flow its first completed sign-in of the round ran, as text. */
 export type SignInFlows = Map<string, string>
 
-/** Whether `flow` is the one sign-in `id` names in this round (the first completed one defines it). */
-export function sameSignInFlow(flows: SignInFlows, id: string, flow: unknown): boolean {
+/** Whether `flow` is the one sign-in `key` names in this round (the first completed one defines it). */
+export function sameSignInFlow(flows: SignInFlows, key: string, flow: unknown): boolean {
   const text = JSON.stringify(flow)
-  const first = flows.get(id)
-  if (first === undefined) flows.set(id, text)
+  const first = flows.get(key)
+  if (first === undefined) flows.set(key, text)
   return first === undefined || first === text
 }

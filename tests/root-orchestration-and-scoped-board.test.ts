@@ -64,7 +64,7 @@ const call = (name: string, args: unknown): SwarmLlmToolCall => ({
   function: { name, arguments: JSON.stringify(args) },
 })
 
-function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
+function harness(topology: KovoConcurrencyTopology, provesRun = 0, confirmed = 0) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
@@ -75,7 +75,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
     provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),
-    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+    confirmed: () => ({ authz: confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
@@ -231,6 +231,21 @@ describe('RootOrchestrator control tools', () => {
       after.kind === 'output' ? after.text : '',
       /already accepted \(disposition=inconclusive\)/,
     )
+  })
+
+  it('reports a verified claim as verified only on a host confirmation, and never holds it', async () => {
+    for (const [confirmed, status] of [
+      [0, 'inconclusive'],
+      [1, 'verified'],
+    ] as const) {
+      const { root, counters } = harness({ explicitOverride: 2 }, 3, confirmed)
+      const fin = await root.dispatch(
+        call('finish_scan', { disposition: 'verified', summary: 's' }),
+      )
+      assert.deepEqual(fin, { kind: 'finished', disposition: status, summary: 's' })
+      assert.equal(root.disposition, status)
+      assert.ok(counters.includes(`root.finish.${status}`), counters.join(','))
+    }
   })
 
   it('accepts call #1 after proves ran, and narration-only turns never terminate', async () => {
