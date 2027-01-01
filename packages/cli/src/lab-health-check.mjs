@@ -28,6 +28,16 @@ export async function lastHealthAnswer(engine, id, scrub) {
   return { exitCode: last.ExitCode, output: boundedLogTail(text).map(line => line.replace(MAIL, '[mail address]')) }
 }
 
+/** How Docker's own answer begins when it cannot run the program of a `CMD` check; its exit code is then -1, as after a timeout. */
+const CANNOT_EXEC = 'OCI runtime exec failed'
+
+/**
+ * Whether the check itself cannot run, so that waiting does not help: the shell did not find its program (127) or may not run it (126),
+ * or Docker could not. @param {HealthAnswer} answer
+ */
+export const cannotRun = ({ exitCode, output }) =>
+  exitCode === 126 || exitCode === 127 || (exitCode === -1 && output.some(line => line.startsWith(CANNOT_EXEC)))
+
 /** The sentence for each service whose check failed. @param {import('./lab-boot-result.mjs').FailedLabService[]} services */
 export const healthAnswersText = services =>
   services.flatMap(({ name, check }) => {
