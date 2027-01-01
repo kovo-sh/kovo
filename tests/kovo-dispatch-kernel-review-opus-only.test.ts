@@ -6,22 +6,15 @@ const { REVIEW_MODEL_CHOICES, selectKernelReviewer } = (await import(
   new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href
 )) as {
   REVIEW_MODEL_CHOICES: readonly string[]
-  selectKernelReviewer: (
-    o: string | undefined,
-    nodes: () => readonly unknown[],
-  ) => { kind: string; model: string; node: unknown }
+  selectKernelReviewer: (o: string | undefined) => { model: string }
 }
 
-test('without a Neon node the reviewer is Opus, and a job can pin Opus but never Neon', () => {
+test('the reviewer is Opus, and a job can pin Opus but never Neon', () => {
   assert.deepEqual([...REVIEW_MODEL_CHOICES], ['opus'])
-  for (const override of [undefined, 'opus']) {
-    const r = selectKernelReviewer(override, () => [])
-    assert.equal(r.kind, 'opus')
-    assert.equal(r.model, 'claude-opus-5-6')
-    assert.equal(r.node, null)
-  }
+  for (const override of [undefined, 'opus'])
+    assert.equal(selectKernelReviewer(override).model, 'claude-opus-5-6')
   for (const other of ['neon', 'auto'])
-    assert.throws(() => selectKernelReviewer(other, () => []), /may only pin opus/)
+    assert.throws(() => selectKernelReviewer(other), /may only pin opus/)
 })
 
 for (const model of ['neon', 'auto']) {

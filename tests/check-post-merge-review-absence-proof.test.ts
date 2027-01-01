@@ -221,10 +221,11 @@ test('the reviewer gets the finding, the fix, the release and every result', t =
   let asked: Parameters<AskReviewer>[0] | null = null
   const askReviewer: AskReviewer = q => passing((asked = q))
   assert.equal(f.prove({ runTests: scripted(), askReviewer }).code, 0)
-  const { prompt, commits } = asked!
+  const { prompt } = asked!
   for (const text of [
     ...['lib.mjs forgets org', '-export const same = (a, b) => a.id === b.id\n', GOOD],
-    ...['lib.mjs in the release', f.fix, f.release, ...commits],
+    ...['lib.mjs in the release', f.fix, f.release],
+    ...['absence-review/release/', 'absence-review/fault/', 'absence-review/fix/'],
     `[proves] ${CATCHES}: fault failed, fix passed, release passed`,
     `[control] ${CONTROL}: fault passed, fix passed, release passed`,
   ])
