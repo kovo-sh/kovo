@@ -6,7 +6,7 @@
  *     before both legs are destroyed (never a silent close);
  *   - `LoopbackProxyContextBinding.severAll()` / `unregister()` close only that binding's sockets.
  */
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
@@ -108,6 +108,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,
@@ -154,6 +155,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       resolveHost: async () => ['127.0.0.1'],
@@ -194,6 +196,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,
@@ -233,12 +236,14 @@ describe('loopback proxy per-binding socket isolation', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: false,
     })
     t.after(() => proxy.close())
     const ctxPolicy = {
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,
