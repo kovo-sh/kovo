@@ -6,6 +6,8 @@
  * one kept the file red, and every run in between looks the same. So a landing is named only when the red head, with just
  * this landing's change taken out, passes (`Landing.without`). A commit without the test file proves nothing: a break may have
  * landed while the file was away. And a landing without which there is no test file cannot be proven to have broken it.
+ *
+ * It asks for few runs at a time: the range is halved, and landings are taken out of the red head one after the other.
  */
 import { CI_ONLY_RERUNS } from './ci-heal-local-verify.mts'
 
@@ -89,15 +91,30 @@ export function judge(line: Line, seenAt: (sha: string) => readonly Seen[]): Ans
     return sha && stateOf(sha, runs, `the red head without ${short(l.sha)}`)
   }
 
+  /**
+   * Halves the line to a commit that passes while the next one with the file does not; -1 when it meets none that passes.
+   * Of several such commits it may find an early one: `search` then goes on with every landing after it.
+   */
+  function passBefore(points: readonly string[]): number {
+    const there = points.flatMap((p, i) => (seenAt(p)[0]?.kind === 'absent' ? [] : [i]))
+    let [pass, rest] = [stateOf(points[0]!, 1) === 'pass' ? 0 : -1, there.length]
+    while (rest - pass > 1) {
+      const mid = (pass + rest + 1) >> 1
+      if (stateOf(points[there[mid]!]!, 1) === 'pass') pass = mid
+      else rest = mid
+    }
+    return there[pass] ?? -1
+  }
+
   function search(on: Line): Answer {
     const { base, landings } = on
     const points = [base, ...landings.map(l => l.sha)]
-    need(points.map(p => [p, 1]))
     const head = points.at(-1)!
+    need([base, head].map(p => [p, 1]))
     const now = stateOf(head, 1)
     if (on === line && now !== 'fail')
       return nobody(`it ${now === 'pass' ? 'passes' : 'does not exist'} on ${short(head)}`)
-    const passed = points.findLastIndex(p => stateOf(p, 1) === 'pass')
+    const passed = passBefore(points)
     if (passed < 0 && stateOf(base, 1) === 'fail')
       return nobody(`it fails on ${short(base)} already, before the first of these landings`)
 
@@ -108,7 +125,6 @@ export function judge(line: Line, seenAt: (sha: string) => readonly Seen[]): Ans
     if (stateWithout(at, CI_ONLY_RERUNS) === 'pass') return within(at)
 
     // Its break is over, or not the only one: look for the later landing without which the red head passes.
-    need(later.map(l => [l.without(), 1]))
     const open = later.findLast(l => stateWithout(l, 1) === 'pass')
     if (open && stateWithout(open, CI_ONLY_RERUNS) === 'pass') return within(open)
     const brought = suspects.find(l => stateWithout(l, 1) === 'absent')

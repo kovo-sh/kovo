@@ -6,14 +6,16 @@
  *
  *   node scripts/find-red-culprit.mts --run <GitHub run id> [--json] [--root <checkout>]
  *
- * It takes the failing test files of the run and runs them on every landing since the last green run, on the pool (where
- * ci-auto-heal runs its own re-runs), then on the red head with the suspect taken out (lib/red-culprit-judge.mts says why).
- * For a named landing it also says whether `git revert` of it applies to main now. Failing jobs that name no test file
- * (typecheck, lint) or have no result (cancelled, out of time) are listed as not searched; the job that only repeats the other
- * jobs' results is left out.
+ * It takes the failing test files of the run and runs them on landings since the last green run, on the pool (where it waits
+ * for a free node), then on the red head with the suspect taken out (lib/red-culprit-judge.mts says why). A landing is named
+ * when the red commit passes without it; that is all it proves. When the same can come from a test case or a deleted file
+ * that goes or comes back with it, the landing is only a candidate. For a named landing it also says whether `git revert` of
+ * it applies to main now. What else failed in the run is listed as not searched; only the job that repeats the other jobs'
+ * results is left out.
  *
- * Exit: 0 every file has an answer, which may be "nobody" with the reason; 75 not every file has one: a run got no free
- * node or was lost, a job has no result or no log, or GitHub or git gave no answer: ask again; 2 wrong use.
+ * Exit: 0 every failure has an answer, which may be "nobody" with the reason, or is that of a check that runs no tests
+ * (typecheck, lint: listed, and no landing is searched for it); 75 a failure has none: a run got no free node or was lost, a
+ * job or a step has no result or no log, tests failed in a way that names no file, or GitHub or git gave no answer; 2 wrong use.
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -23,13 +25,14 @@ import {
   FAILED_CONCLUSIONS,
   isAggregatorJob,
   splitLogLine,
+  TEST_STEP_RE,
 } from './lib/ci-heal-local-verify.mts'
 import { classifyFailedLogRead } from './lib/ci-log-readability.mts'
 import { redact } from './lib/log-redact.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { GATE_SUMMARY_RE, gateFailFile } from './lib/merge-train-red-lock.mts'
 import { NoAnswer, repository, type Revert, type Run } from './lib/red-culprit-git.mts'
-import { type Answer, judge, type Line, type Seen, short } from './lib/red-culprit-judge.mts'
+import { type Answer, judge, type Landing, type Line, type Seen, short } from './lib/red-culprit-judge.mts'
 import { type CommitRun, probeCommits } from './lib/red-culprit-probe.mts'
 
 const { defaultExec, MAX_LOG_BYTES, REMOTE_EXEC_TIMEOUT_MS } = (await import(
@@ -86,7 +89,12 @@ interface GhPart {
 /** Of the others only `failure` is a result; any other conclusion, also one that GitHub adds later, is none. */
 const isFine = ({ conclusion }: GhPart) => conclusion === 'success' || conclusion === 'skipped'
 
-/** The failing test files of a run, and its jobs that do not name all of theirs. */
+/** GitHub's own words for what it stopped: out of time, cancelled, the runner gone. */
+const STOPPED_RE = /^##\[error\]The /
+/** What the test runner fails on beside test files: a stale quarantine entry, drift, a failed set-up. */
+const NO_FILE_RE = /^(?: *STALE |FAIL: )/
+
+/** The failing test files of a run, and its jobs with a failure beside theirs; `isPartial`: one of those has no answer. */
 function failuresOf(runId: string) {
   const jobsJson = ghJson('view', runId, '--json', 'jobs')
   const logRes = gh('view', runId, '--log-failed')
@@ -100,18 +108,30 @@ function failuresOf(runId: string) {
   let isPartial = false
   for (const { name: job, conclusion, steps = [] } of jobs.filter(j => !isFine(j))) {
     const failedSteps = steps.filter(s => !isFine(s)).map(s => s.name)
-    const log = said.get(job)?.map(l => l.msg) ?? []
+    const lines = said.get(job) ?? []
+    const log = lines.map(l => l.msg)
     const named = new Set(log.flatMap(m => gateFailFile(m) ?? []))
     if (isAggregatorJob({ failingTests: [...named], failedSteps })) continue
     for (const f of named) files.add(f)
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
-    const hasResult = conclusion === 'failure'
-    isPartial ||= !hasResult || log.length === 0
-    if (!hasResult) notSearched.push({ job, why: `has no result (${conclusion})` })
-    else if (log.length === 0) notSearched.push({ job, why: 'GitHub has no log of it' })
-    else if (named.size === 0) notSearched.push({ job, why: 'names no test file' })
-    else if (named.size < failed)
-      notSearched.push({ job, why: `names only ${named.size} of its ${failed} failed files` })
+    const namingSteps = new Set(lines.filter(l => gateFailFile(l.msg)).map(l => l.step))
+    const ranTests = failed + named.size > 0 || failedSteps.some(s => TEST_STEP_RE.test(s))
+    const others = log.filter(m => STOPPED_RE.test(m) || (ranTests && NO_FILE_RE.test(m)))
+    const why =
+      conclusion !== 'failure'
+        ? `has no result (${conclusion})`
+        : log.length === 0
+          ? 'GitHub has no log of it'
+          : others.length > 0
+            ? `also failed: ${redact(others.map(m => m.replace('##[error]', '').trim()).join('; '))}`
+            : named.size < failed
+              ? `names only ${named.size} of its ${failed} failed files`
+              : namingSteps.size < Math.max(1, failedSteps.length)
+                ? `${named.size > 0 ? 'has a failed step that ' : ''}names no test file`
+                : null
+    if (why === null) continue
+    notSearched.push({ job, why })
+    isPartial ||= ranTests || conclusion !== 'failure' || log.length === 0 || others.length > 0
   }
   return { files: [...files].sort(), notSearched, isPartial }
 }
@@ -136,6 +156,9 @@ function lastGreenBefore(red: GhRun, isBelowRed: (sha: string) => boolean): GhRu
   )
 }
 
+/** What a named landing is named for. */
+const PROVEN = 'the red commit passes without it'
+type NameOn = (sha: string) => string | null
 type SeenOn = ReadonlyMap<string, readonly Seen[]>
 interface Found {
   readonly file: string
@@ -148,9 +171,23 @@ async function search(
   root: string,
   files: readonly string[],
   line: Line,
-  nameOn: (file: string) => (sha: string) => string | null,
+  nameOn: (file: string) => NameOn,
+  doubtOf: (landing: Landing, on: NameOn) => string | null,
 ): Promise<readonly Found[]> {
-  const open = files.map(file => ({ file, on: nameOn(file), seen: new Map<string, Seen[]>() }))
+  // The line's own commits first, in order: so the runs are shown.
+  const points = [line.base, ...line.landings.map(l => l.sha)]
+  const open = files.map(file => ({
+    file,
+    on: nameOn(file),
+    seen: new Map<string, Seen[]>(points.map(sha => [sha, []])),
+  }))
+  const answerOf = (answer: Answer, on: NameOn): Answer => {
+    const doubt = answer.kind === 'named' && doubtOf(answer.landing, on)
+    if (!doubt) return answer
+    const { sha, subject } = answer.landing
+    const reason = `cannot be told: one candidate is ${short(sha)} (${subject}): ${PROVEN}, but ${doubt}`
+    return { kind: 'nobody', reason }
+  }
   const note = (seen: Map<string, Seen[]>, sha: string, s: Seen) =>
     seen.set(sha, [...(seen.get(sha) ?? []), s])
   for (;;) {
@@ -163,7 +200,10 @@ async function search(
           ),
     )
     if (asks.length === 0)
-      return steps.map(({ file, seen, step }) => ({ file, seen, answer: step as Answer }))
+      return steps.map(({ file, on, seen, step }) => ({
+        ...{ file, seen },
+        answer: answerOf(step as Answer, on),
+      }))
     for (const { sha, name, seen } of asks) if (name === null) note(seen, sha, { kind: 'absent' })
     // One run per commit for all files that ask for it; the second and third time each have their own.
     const shared = [
@@ -199,7 +239,7 @@ function table(rows: readonly (readonly string[])[]): string[] {
 async function find(runId: string, root: string) {
   const red = redRun(runId)
   const { files, notSearched, isPartial } = failuresOf(runId)
-  const { git, isAncestor, landings, nameOn, revertOn } = repository(defaultExec, root)
+  const { git, isAncestor, landings, nameOn, doubtOf, revertOn } = repository(defaultExec, root)
   const fetched = defaultExec('git', ['-C', root, 'fetch', '--quiet', 'origin', branch], {
     timeout: REMOTE_EXEC_TIMEOUT_MS,
   })
@@ -209,7 +249,11 @@ async function find(runId: string, root: string) {
   const line = green && landings(green.headSha, red.headSha)
   const found =
     green && line
-      ? await search(root, files, line, f => nameOn(f, green.headSha, red.headSha))
+      ? await search(
+          ...([root, files, line] as const),
+          f => nameOn(f, green.headSha, red.headSha),
+          (landing, on) => doubtOf(red.headSha, landing, on),
+        )
       : files.map((file): Found => {
           const reason = 'cannot be told: no green run before this one is known'
           return { file, seen: new Map(), answer: { kind: 'nobody', reason } }
@@ -217,13 +261,16 @@ async function find(runId: string, root: string) {
 
   const reverts = new Map<string, Revert>()
   const answers = found.map(({ file, answer, seen }) => {
-    const runs = [...seen].map(([commit, all]) => ({ commit, seen: all }))
+    const runs = [...seen].flatMap(([commit, all]) =>
+      all.length > 0 ? [{ commit, seen: all }] : [],
+    )
     if (answer.kind !== 'named') return { file, ...answer, runs }
     const { landing, branches } = answer
     const { sha: commit, parent, subject } = landing
     if (!reverts.has(commit)) reverts.set(commit, revertOn(main, landing))
     const revert = reverts.get(commit)!
-    return { file, kind: answer.kind, commit, parent, subject, branches, revert, runs }
+    const who = { commit, parent, subject, branches }
+    return { file, kind: answer.kind, proven: PROVEN, ...who, revert, runs }
   })
   const isOpen = isPartial || answers.some(a => a.kind === 'open')
   const report = {
@@ -250,7 +297,7 @@ function text({ run, lastGreen, landings, main, files, notSearched }: Report): s
     return [f.file, `${who}, commit ${short(f.commit)}`, REVERT(f.revert)]
   })
   const jobs = notSearched.map(({ job, why }) => [`job ${job}`, `not searched: ${why}`, ''])
-  const header = ['FAILED', 'BROKEN BY', `REVERT ON MAIN NOW (${short(main)})`]
+  const header = ['FAILED', 'THE RED COMMIT PASSES WITHOUT', `REVERT ON MAIN NOW (${short(main)})`]
   const unfinished = files
     .filter(f => f.kind === 'open')
     .flatMap(f =>

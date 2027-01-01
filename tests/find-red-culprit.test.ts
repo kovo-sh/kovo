@@ -4,19 +4,23 @@
  * `broken` there), with a stand-in for `gh`. Which landing is right in general: tests/red-culprit-judge.test.ts.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { git as poolGit, NODE, OTHER_NODE, sandbox } from './helpers/docker-suite-rig.ts'
 import { fakeGh } from './helpers/fake-gh.ts'
 import { fakeTool } from './helpers/fake-tool.ts'
 import { gitScript } from './helpers/git-script.ts'
-import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { IDLE_PROBE, probeFixture, SATURATED_PROBE } from './helpers/pool-probe-fixture.ts'
+import { serveFromPool } from './helpers/pool-served-repo.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../scripts/find-red-culprit.mts', import.meta.url))
+const SCHEDULER = fileURLToPath(new URL('../scripts/pool-scheduler.mjs', import.meta.url))
 const RUN_FIELDS = 'databaseId,headSha,headBranch,conclusion,createdAt,url'
 const A = 'tests/a.test.ts'
 const B = 'tests/b.test.ts'
@@ -29,16 +33,20 @@ const K = (name: string, line: string): Files => ({
 const BROKEN = (name: string) => K(name, 'broken')
 const DOCS = (name: string): Files => ({ [`docs/${name}.md`]: 'text\n' })
 
-/** `$RIG_RUNS` gets a line per run; on a commit in `$RIG_SILENT` the runner is killed; `skip` in a test skips all of it. */
+/**
+ * `$RIG_RUNS` gets a line per run; on a commit in `$RIG_SILENT` the runner is killed, or ends with `$RIG_EXIT`. In a test
+ * `skip` skips all of it, `// also <dir>` is a case over one more directory, and `// needs <file>` fails without that file.
+ */
 const RUNNER = `files=()
 while [ $# -gt 0 ]; do case "$1" in --file) files+=("$2"); shift 2;; *) shift;; esac; done
 echo "$(git rev-parse HEAD) \${files[*]}" >> "$RIG_RUNS"
-case " $RIG_SILENT " in *" $(git rev-parse HEAD) "*) kill -9 $$;; esac
+case " $RIG_SILENT " in *" $(git rev-parse HEAD) "*) [ -z "$RIG_EXIT" ] || exit "$RIG_EXIT"; kill -9 $$;; esac
 ok=true rows='' failed=''
 for f in "\${files[@]}"; do
   name="$(basename "$f" .test.ts)" pass=1 good=true
   if grep -q skip "$f"; then pass=0
-  elif grep -rqs broken "src/$name"; then good=false ok=false pass=0 failed+="{\\"file\\":\\"$f\\"},"; fi
+  elif grep -rqs broken "src/$name" $(sed -n 's|^// also ||p' "$f") ||
+    ! ls $(sed -n 's|^// needs ||p' "$f") > /dev/null; then good=false ok=false pass=0 failed+="{\\"file\\":\\"$f\\"},"; fi
   rows+="{\\"file\\":\\"$f\\",\\"tests\\":1,\\"pass\\":$pass,\\"ok\\":$good},"
 done
 echo "{\\"ok\\":$ok,\\"failedFiles\\":[\${failed%,}],\\"files\\":[\${rows%,}]}"
@@ -136,14 +144,14 @@ function rig(t: TestContext) {
     return merge(name)
   }
   /** The command on the red run of main as it is now; it leaves no trace in the repository. */
-  const find = async (jobs: Jobs, silent = '', since = green) => {
+  const find = async (jobs: Jobs, silent = '', since = green, exit = '') => {
     const gh = github(dir, since, git('rev-parse', 'main'), jobs)
     const state = () => git('for-each-ref') + git('status', '--porcelain') + git('worktree', 'list')
     git('fetch', '-q', 'origin', 'main')
     const before = state()
     const at = {
       cwd: root,
-      env: { ...env, KOVO_GH_BIN: gh.bin, RIG_SILENT: silent },
+      env: { ...env, KOVO_GH_BIN: gh.bin, RIG_SILENT: silent, RIG_EXIT: exit },
       signal: t.signal,
     }
     const r = await spawnAsync(
@@ -325,17 +333,87 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     )
   })
 
-  it('a lost run leaves its file open, with the results there are; ask again', async t => {
+  for (const [how, exit] of [
+    ['is killed', ''],
+    ['refuses its host (Node version)', '78'],
+    ['refuses its host (set-up)', '2'],
+    ['ends without a report', '1'],
+  ] as const)
+    it(`a lost run leaves its file open, with the results there are; ask again: the runner ${how}`, async t => {
+      const sb = rig(t)
+      const before = sb.land('agents/before', DOCS('1'))
+      sb.land('agents/breaks-a', BROKEN('a'))
+      const r = await sb.find(fast(A), before, sb.green, exit)
+      assert.equal(r.code, 75, r.why)
+      const [file] = r.json.files
+      assert.equal(file.kind, 'open')
+      const seen = file.runs.map((x: Json) => x.seen.map((s: Json) => s.kind).join())
+      assert.deepEqual(seen, ['pass', 'lost', 'fail'])
+    })
+
+  it('the landing that added a case is only a candidate: without it the case is gone too', async t => {
     const sb = rig(t)
-    const before = sb.land('agents/before', DOCS('1'))
-    sb.land('agents/breaks-a', BROKEN('a'))
-    const r = await sb.find(fast(A), before)
-    assert.equal(r.code, 75, r.why)
-    const [file] = r.json.files
-    assert.equal(file.kind, 'open')
-    const seen = file.runs.map((x: Json) => x.seen.map((s: Json) => s.kind).join())
-    assert.deepEqual(seen, ['pass', 'lost', 'fail'])
+    const added = sb.land('agents/adds-case', {
+      [A]: `${testText('a')}// also src/more\n`,
+      ...BROKEN('more'),
+    })
+    sb.branch('agents/repairs-it', K('more', 'fine'))
+    sb.land('agents/open-break', { 'src/more/two.txt': 'broken\n' })
+    sb.merge('agents/repairs-it')
+    const r = await sb.find(fast(A))
+    assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
+    const candidate = `cannot be told: one candidate is ${added.slice(0, 12)} (Merge agents/adds-case (merge batch)): `
+    assert.ok(r.json.files[0].reason.startsWith(candidate), r.why)
+    assert.match(r.json.files[0].reason, /changed the test file/)
   })
+
+  it('a landing whose file was deleted later is only a candidate: without it the file is back', async t => {
+    const sb = rig(t)
+    const needs = { [A]: `${testText('a')}// needs src/a/k.txt\n` }
+    const green = sb.land('agents/needs-k', needs)
+    const first = sb.land('agents/breaks-a', BROKEN('a'))
+    sb.git('checkout', '-q', '-b', 'agents/drops-k')
+    sb.git('rm', '-q', 'src/a/k.txt')
+    sb.commit({}, 'drop k')
+    sb.git('checkout', '-q', 'main')
+    sb.merge('agents/drops-k')
+    const r = await sb.find(fast(A), '', green)
+    assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
+    assert.ok(r.json.files[0].reason.includes(`one candidate is ${first.slice(0, 12)} `), r.why)
+    assert.match(r.json.files[0].reason, /brings back src\/a\/k\.txt, which a later landing deleted$/)
+  })
+
+  const STOPPED = "The action 'Run ui' has timed out after 20 minutes."
+  const STALE = 'stale quarantine entry — remove: tests/b.test.ts :: b'
+  for (const [what, jobs, left] of [
+    [
+      'a step out of time',
+      { ...fast(A), ui: [`##[error]${STOPPED}`] },
+      { job: 'ui', why: `also failed: ${STOPPED}` },
+    ],
+    [
+      'a stale quarantine entry beside a failed file',
+      { fast: [...fast(A).fast, `  STALE ${STALE}`] },
+      { job: 'fast', why: `also failed: STALE ${STALE}` },
+    ],
+    [
+      'tests that failed and name no file',
+      { ...fast(A), 'docker suites': ['not ok 1 - a case', '##[error]Process completed with exit code 1.'] },
+      { job: 'docker suites', why: 'names no test file' },
+    ],
+    [
+      'fewer names than failed files',
+      { fast: [fast(A).fast[0]!, fast(A, B).fast[2]!] },
+      { job: 'fast', why: 'names only 1 of its 2 failed files' },
+    ],
+  ] as const)
+    it(`a named landing does not hide what else failed: ${what}`, async t => {
+      const sb = rig(t)
+      const broke = sb.land('agents/breaks-a', BROKEN('a'))
+      const r = await sb.find(jobs)
+      assert.deepEqual([r.code, r.json.files[0].commit], [75, broke], r.why)
+      assert.deepEqual(r.json.notSearched, [left])
+    })
 
   it('wrong use is exit 2, and a GitHub that does not answer is exit 75; nothing runs', async t => {
     const sb = rig(t)
@@ -354,8 +432,9 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
 })
 
 /** The same command where this host may run no test: two pool nodes, over an `ssh` that runs the remote side here. */
-function poolRig(t: TestContext) {
+function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) {
   const { local, env, dir } = sandbox(t, 1)
+  serveFromPool(local)
   poolGit(local, 'checkout', '-q', '--', '.')
   poolGit(local, 'remote', 'add', 'origin', '.')
   poolGit(local, 'checkout', '-q', 'main')
@@ -378,29 +457,33 @@ function poolRig(t: TestContext) {
     `case "$*" in *"$RIG_UNREACHED"*) exit 255;; esac\nexec '${env.KOVO_SSH_BIN}' "$@"\n`,
   )
   const remote = join(dir, 'remote-repo')
-  const nodes = [NODE, OTHER_NODE]
   const pool = [
     { name: 'local', disabled: true },
     ...nodes.map(name => ({ name, repoDir: remote })),
   ]
   const probes = Object.fromEntries(nodes.map(n => [n, IDLE_PROBE]))
-  const find = async (unreached: string) => {
+  const at = (unreached: string) => {
     const own = {
       ...{ TMPDIR: scratch, KOVO_GH_BIN: gh.bin, KOVO_SSH_BIN: ssh, RIG_UNREACHED: unreached },
       ...{ RIG_RUNS: join(dir, 'runs.log'), RIG_SILENT: '' },
       KOVO_COMPUTE_POOL: JSON.stringify({ nodes: pool }),
       KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: null, ...probes }),
     }
-    const at = { cwd: local, env: { ...env, ...own }, signal: t.signal }
-    const r = await spawnAsync(
-      t,
-      process.execPath,
-      [CLI, '--root', local, '--run', '2', '--json'],
-      at,
-    )
+    return { cwd: local, env: { ...env, ...own }, signal: t.signal }
+  }
+  const argv = [CLI, '--root', local, '--run', '2', '--json']
+  const find = async (unreached: string) => {
+    const r = await spawnAsync(t, process.execPath, argv, at(unreached))
     return { code: r.status, file: JSON.parse(r.stdout).files[0] as Json, why: r.stderr }
   }
-  return { green, before, bad, head, find }
+  /** The pool's own command, as the merge train calls it. */
+  const scheduler = async (...args: string[]) => {
+    const r = await spawnAsync(t, process.execPath, [SCHEDULER, ...args, '--json'], at('no such commit'))
+    return JSON.parse(r.stdout) as Json
+  }
+  const start = () => startForTest(t, process.execPath, argv, at('no such commit'))
+  const ran = () => existsSync(join(dir, 'runs.log'))
+  return { green, before, bad, head, find, start, scheduler, ran }
 }
 
 describe('on the pool', { concurrency: 2 }, () => {
@@ -431,5 +514,23 @@ describe('on the pool', { concurrency: 2 }, () => {
       ],
       why,
     )
+  })
+
+  it('while a landing holds the only node it waits in line, says so, and then gets its answer', async t => {
+    const { bad, start, scheduler, ran } = poolRig(t, [NODE])
+    const gate = ['--job', 'merge-gate', '--exclude-node', 'local']
+    const landing = await scheduler('pick', ...gate, '--lease-pid', `${process.pid}`)
+    assert.equal(landing.node, NODE)
+    const { child, output } = start()
+    while (!output().includes('POST_JOB_PLACEMENT_WAIT')) {
+      assert.equal(child.exitCode, null, output())
+      await delay(25, undefined, { signal: t.signal })
+    }
+    assert.equal(ran(), false, 'nothing runs beside the landing')
+    await scheduler('release', '--lease-id', landing.leaseId)
+    const [code] = await once(child, 'close')
+    assert.equal(code, 0, output())
+    const report = JSON.parse(output().split('\n').find(l => l.startsWith('{"run"'))!) as Json
+    assert.equal(report.files[0].commit, bad, output())
   })
 })

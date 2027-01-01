@@ -90,6 +90,18 @@ export function repository(exec: Run, root: string) {
       }
     },
 
+    /** Why `head` may pass without `landing` although another break is the open one; null when nothing says so. */
+    doubtOf(head: string, landing: Landing, nameOn: (sha: string) => string | null): string | null {
+      const without = landing.without()!
+      const [test, before] = [head, without].map(sha => git('rev-parse', `${sha}:${nameOn(sha)}`))
+      if (test !== before) return 'it also changed the test file, so the failing case may be gone'
+      const diff = (how: string, from: string, to: string) =>
+        lines('diff', '--no-renames', '--name-only', `--diff-filter=${how}`, from, to)
+      const deletedSince = diff('D', landing.sha, head)
+      const back = diff('A', head, without).find(f => deletedSince.includes(f))
+      return back ? `that also brings back ${back}, which a later landing deleted` : null
+    },
+
     revertOn(main: string, landing: Landing): Revert {
       const { files, isSame } = takeOut(landing, main)
       if (files.length > 0) return { kind: 'conflict', files }

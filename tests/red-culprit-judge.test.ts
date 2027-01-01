@@ -161,6 +161,8 @@ const leftOut = (h: History, sha: string, parent: string): Tree =>
 interface Asked {
   readonly answer: Answer
   readonly runs: number
+  /** The most runs it asked for at once. */
+  readonly widest: number
 }
 /** Ask until there is an answer. `lost`: the runs that never come back. */
 function ask(h: History, lost: (sha: string) => boolean = () => false): Asked {
@@ -179,9 +181,10 @@ function ask(h: History, lost: (sha: string) => boolean = () => false): Asked {
   )
   const line = lineOf(range, h.green, h.main, without)
   const seen = new Map<string, Seen[]>()
-  for (let runs = 0; ;) {
+  for (let [runs, widest] = [0, 0]; ;) {
     const step = judge(line, sha => seen.get(sha) ?? [])
-    if (step.kind !== 'ask') return { answer: step, runs }
+    if (step.kind !== 'ask') return { answer: step, runs, widest }
+    widest = Math.max(widest, step.shas.length)
     for (const sha of step.shas) {
       runs += 1
       const got: Seen = lost(sha) ? { kind: 'lost', why: 'no free node' } : h.state(h.tree(sha))
@@ -306,5 +309,22 @@ describe('drawn histories', () => {
       named += 1
     }
     assert.ok(named > 200, `${named}`)
+  })
+
+  it('a longer range adds no run beside the others, and halving it adds one for each doubling', () => {
+    const range = (landings: number, hidden: boolean) => {
+      const h = new History({ k0: 'fine', k1: 'fine', test: 'tests/a.test.ts' })
+      const land = (files: Record<string, string>) => h.land('x', h.change(h.main, files))
+      const broke = land({ k0: 'broken {sha}' })
+      const second = hidden ? land({ k1: 'broken {sha}' }) : broke
+      if (hidden) land({ k0: 'fixed {sha}' })
+      while (h.ancestors(h.main).size < 2 * landings) land({ [`docs/${h.all.size}`]: 'text' })
+      const { answer, runs, widest } = ask(h)
+      assert.equal(answer.kind === 'named' && answer.landing.sha, second)
+      return { runs, widest }
+    }
+    const [short, long] = [range(16, false), range(64, false)]
+    assert.deepEqual(long, { runs: short.runs + 2, widest: short.widest })
+    assert.equal(range(64, true).widest, range(16, true).widest)
   })
 })
