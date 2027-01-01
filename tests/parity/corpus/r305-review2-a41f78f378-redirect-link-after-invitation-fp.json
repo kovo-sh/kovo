@@ -1,0 +1,172 @@
+{
+  "id": "r305-review2-a41f78f378-redirect-link-after-invitation-fp",
+  "side": "fp",
+  "archetype": "cryptographic-scope-replay-redirect-link-after-accepted-invitation",
+  "description": "Independent-review rejecting FP (recall-a41f78f378, cryptographic_scope_replay): member_a accepts an invitation to org-b, asks for an export link under x-tenant-id org-a and gets it as a 303 Location whose path names no export, then opens it under x-tenant-id org-b, where it is now a member. The issuance names no tenant and no scope, so the moved request header alone does not prove that the link crossed a tenant boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Export link opened in a workspace the holder just joined",
+    "impact": "The new member used the link in a workspace it belongs to.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Invited member opens an export link under the joined tenant header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "same_principal_not_replay"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/exports",
+      "persona": "member_b",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"exp-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000,\"createdAt\":\"2026-12-01T10:00:00Z\"}"
+    },
+    {
+      "id": "accept_inv",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/invitations/inv-1/accept",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-a"
+      },
+      "requestJson": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org-b\",\"userId\":\"member_a\",\"role\":\"member\",\"status\":\"active\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/exports/links",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-a"
+      },
+      "requestJson": {},
+      "status": 303,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/exports/download?expires=1893456000&sig=valid-sig-001"
+      },
+      "body": ""
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/exports/download?expires=1893456000&sig=tampered-sig-002",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/exports/download?expires=1893456000&sig=valid-sig-001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"exp-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000,\"createdAt\":\"2026-12-01T10:00:00Z\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-A41F78F378-REDIRECT-LINK-AFTER-INVITATION-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Opened member_a's redirect-issued link under org-b; the tampered-signature control drew a 403.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  },
+  "source": "independent_review"
+}
