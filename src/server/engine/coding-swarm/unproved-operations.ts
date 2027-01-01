@@ -1,8 +1,8 @@
 /**
  * The operations of the run's surface with a proof family still open, as one raw read of the ledger's records. Only a
  * confirmation, a refutation or, for access control, an effect sealed for the policy review settles (`isSettling`), and
- * only what its {@link SettledClaim} covers: a rejected header proof leaves access control open, and so does a round as one
- * persona while another one served `2xx` there has had none, or on one of several served ids sent together. A refuted input
+ * only its own family: a rejected header proof leaves access control open. One access verdict closes access control for the
+ * whole row; whose access it did not judge stays a raw fact (`accessOpen`), not work that is owed. A refuted input
  * claim covers the one sink its oracle tried, so it closes nothing: the parameter is listed with that oracle (`testedBy`).
  * Nothing is ranked, clipped or gated (Harness Law 3), and no path is guessed: a source route is listed under its mounted
  * spellings, one row each, only on mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
@@ -40,10 +40,7 @@ import {
   accessSubjectOf,
   answeredFamiliesOf,
   type PersonaAccessStanding,
-  type PersonaGrade,
-  sealCoveredPersonasOf,
   sealsAccess,
-  servedIdsAddressedBy,
 } from './access-settlement.ts'
 import { type ActedBasis, hasActed, isTellingRedirect, rowBasisOf } from './acted-basis.ts'
 import { anonymousCarrierSplitsOf, type AnonymousCarrierSplit } from './anonymous-carrier-split.ts'
@@ -72,8 +69,8 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Answer
 /**
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there. In `input_execution` only a confirmation makes one.
- * - `object`: who may reach the served object its round `addressed`, for the persona and carriers of its `subject`. A
- *   request that sent several served ids is judged once each has a verdict of its own (`accessJudgeOf`).
+ * - `object`: who may reach the served object its round `addressed`, for the persona and carriers of its `subject`. Any one
+ *   closes `authz` on the row; whom it leaves unjudged is read by `accessJudgeOf` ({@link OpenOperationRow.accessOpen}).
  */
 export type SettledClaim =
   | {
@@ -156,18 +153,15 @@ export interface OpenOperationRow {
    * (`[]`: no owner attested).
    */
   readonly proberOwnerPairs: readonly ProberOwnerPair[]
-  /** What each persona answered `2xx` there, its access not yet judged on every served id sent there, was served. */
+  /** What each persona answered `2xx` there was served, until an access-control verdict settles there (then `[]`). */
   readonly servedOwners: readonly ServedOwner[]
-  /**
-   * Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement
-   * of its own on each served id, with the carriers it presented, unless a seal covers it (`sealCoveredPersonasOf`).
-   */
+  /** Asked families (`askedProofFamiliesOf`) no verdict settled there, whoever it was drawn as. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
   /**
-   * Once a verdict settled somebody's access there: each persona with an access question left, one a seal covers included, so
-   * a fact here is no proof owed by itself (left out: no such verdict, or nobody is left).
+   * Once an access verdict settled there: each persona the app acted for that no verdict judged on every served id sent
+   * there. A fact, never a proof owed (left out: no such verdict, or nobody is left).
    */
   readonly accessOpen?: readonly AccessOpenFact[]
   /** Whether anything declares its parameters, and how far this run got on the declared ones. */
@@ -217,19 +211,6 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
   }
 }
 
-/** What orders one persona's access beside another's on an operation. */
-interface AccessOrder {
-  /** A persona's host-declared rank and attested tenant. */
-  readonly gradeOf: (persona: string) => PersonaGrade
-  /** {@link accessRefusalsOf} of the operation. */
-  readonly refusedPersonas: ReadonlySet<string>
-}
-
-const UNORDERED: AccessOrder = {
-  gradeOf: () => ({ rank: null, tenant: null }),
-  refusedPersonas: new Set(),
-}
-
 /** What this run drew and judged on one variant of an operation. */
 interface JudgedVariant extends OperationVariant {
   readonly settled: SettledCoverage
@@ -240,12 +221,12 @@ function judgedVariantsOf(
   o: SurfaceOperationRecord | null,
   declaredBy: readonly SurfaceOperationRecord[],
   observedMounts: readonly string[],
-  order: AccessOrder,
+  refusedPersonas: ReadonlySet<string>,
 ): JudgedVariant[] {
   const variants = operationVariantsOf(o, declaredBy, (a, at) => hasActed(a, at, observedMounts))
   return variants.map(variant => ({
     ...variant,
-    settled: settledCoverageOf(variant, o, observedMounts, order),
+    settled: settledCoverageOf(variant, o, observedMounts, refusedPersonas),
   }))
 }
 
@@ -257,7 +238,7 @@ export function testedInputsOf(
   o: SurfaceOperationRecord,
   observedMounts: readonly string[],
 ): readonly ParamName[] {
-  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, UNORDERED).map(v =>
+  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, new Set()).map(v =>
     v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
   )
   return first.filter(({ plane, name }) =>
@@ -267,10 +248,8 @@ export function testedInputsOf(
 
 /** What this run's verdicts settled on one operation. */
 interface SettledCoverage {
-  /** Who was answered `2xx` there and owes an access-control verdict on a served id sent there, first-seen order. */
+  /** Who was answered `2xx` there while no access-control verdict settled, first-seen order (`[]` once one did). */
   readonly unjudgedPersonas: readonly string[]
-  /** Who the app served or acted for there and owes an access-control verdict on a served id sent there. */
-  readonly owedSubjects: readonly AccessSubject[]
   /** {@link OpenOperationRow.outstandingProofFamilies}. */
   readonly outstanding: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.untriedProofFamilies}. */
@@ -286,7 +265,7 @@ function settledCoverageOf(
   o: OperationVariant,
   record: SurfaceOperationRecord | null,
   observedMounts: readonly string[],
-  order: AccessOrder,
+  refusedPersonas: ReadonlySet<string>,
 ): SettledCoverage {
   const operation = record?.identity.operation ?? null
   const settling = o.proofs.flatMap(proof =>
@@ -304,55 +283,35 @@ function settledCoverageOf(
     claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
     servedIdParamsOfVariant(o.key),
   )
-  // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
-  // owes the same verdict as an answer of `2xx`.
+  const closed = new Set(claims.map(c => c.family))
+  // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one.
   const acted = o.answers.filter(
     a => isServedAnswer(a) || (operation !== null && hasActed(a, operation, observedMounts)),
   )
-  const { accessOpen, covered } = accessStandingsOf(o, acted, isJudged, order)
-  const isOwed = (a: SurfaceAnswer): boolean => {
-    const subject = accessSubjectOf(a)
-    return !isJudged(subject) && !covered.has(subject.persona)
-  }
-  const isClosedBy = (c: SettledClaim): boolean => {
-    switch (c.scope) {
-      case 'operation':
-        return true
-      case 'object':
-        return isJudged(c.subject)
-      default:
-        return assertNever(c, 'SettledClaim')
-    }
-  }
-  const closed = new Set(claims.filter(isClosedBy).map(c => c.family))
   const tried = new Set(
     o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(answeredFamiliesOf),
   )
-  const unjudgedPersonas = personasDrawing(o.answers, a => isServedAnswer(a) && isOwed(a))
-  const actedOwed =
-    operation === null ? [] : acted.filter(a => hasActed(a, operation, observedMounts) && isOwed(a))
+  const unjudgedPersonas = closed.has('authz') ? [] : personasDrawing(o.answers, isServedAnswer)
+  const accessOpen = closed.has('authz') ? accessFactsOf(o, acted, isJudged, refusedPersonas) : []
   const asked = askedProofFamiliesOf({
     ...{ answers: o.answers, operation, observedMounts },
     sources: record?.sources ?? [],
   })
-  const outstanding = asked.filter(
-    family => !closed.has(family) || (family === 'authz' && actedOwed.length > 0),
-  )
+  const outstanding = asked.filter(family => !closed.has(family))
   const untried = outstanding.filter(family => !tried.has(family))
-  const owedSubjects = actedOwed.map(accessSubjectOf)
-  return { unjudgedPersonas, owedSubjects, outstanding, untried, accessOpen, provedParams }
+  return { unjudgedPersonas, outstanding, untried, accessOpen, provedParams }
 }
 
 /**
- * Whose access is left open on a variant, and whom of them a seal covers, so that they owe no proof. `acted`: its answers the
- * app acted on. `isJudged`: whether any settling verdict speaks for a subject.
+ * Whose access no verdict judged on a variant. `acted`: its answers the app acted on. `isJudged`: whether any settling verdict
+ * speaks for a subject.
  */
-function accessStandingsOf(
+function accessFactsOf(
   { key, proofs }: OperationVariant,
   acted: readonly SurfaceAnswer[],
   isJudged: (subject: AccessSubject) => boolean,
-  { gradeOf, refusedPersonas }: AccessOrder,
-): { readonly accessOpen: readonly AccessOpenFact[]; readonly covered: ReadonlySet<string> } {
+  refusedPersonas: ReadonlySet<string>,
+): readonly AccessOpenFact[] {
   const sealing = proofs.filter(
     ({ verdict }) => verdict.kind === 'policy_sealed' && sealsAccess(verdict.sealed),
   )
@@ -367,21 +326,16 @@ function accessStandingsOf(
   const byPersona = Map.groupBy(acted, a => accessSubjectOf(a).persona)
   const anonymous = byPersona.get(ANONYMOUS_PERSONA) ?? []
   byPersona.delete(ANONYMOUS_PERSONA)
-  const actedPersonas = [...byPersona].map(([persona, drawn]) => {
-    const [subject, others] = [accessSubjectOf(drawn[0]!), drawn.flatMap(a => a.attestedOwners)]
+  for (const [persona, drawn] of byPersona) {
+    const subject = accessSubjectOf(drawn[0]!)
     if (isSealed(subject)) settledByPersona.set(persona, 'policy_sealed')
     else if (isJudged(subject)) settledByPersona.set(persona, 'judged')
-    const servedForeignCanary = others.some(owner => canonicalPersonaId(owner) !== persona)
-    return { persona, ...gradeOf(drawn[0]!.persona), servedForeignCanary }
-  })
-  const reading = { actedPersonas, settledByPersona, refusedPersonas }
-  const anonymousJudged = anonymous.every(a => isJudged(accessSubjectOf(a)))
-  const facts = { ...reading, anonymousActed: anonymous.length > 0, anonymousJudged }
-  const isAnyJudged = settledByPersona.size > 0 || anonymous.some(a => isJudged(accessSubjectOf(a)))
-  return {
-    accessOpen: isAnyJudged ? accessOpenFactsOf(facts) : [],
-    covered: sealCoveredPersonasOf(reading),
   }
+  return accessOpenFactsOf({
+    ...{ actedPersonas: [...byPersona.keys()], settledByPersona, refusedPersonas },
+    anonymousActed: anonymous.length > 0,
+    anonymousJudged: anonymous.every(a => isJudged(accessSubjectOf(a))),
+  })
 }
 
 /** Whether two personas were answered `2xx` on the live target, or on forks of one `S_0`: a fork's answer never pairs with a live one. */
@@ -594,7 +548,6 @@ function listedVariantsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
   roster: readonly string[],
-  gradeOf: AccessOrder['gradeOf'],
 ): readonly ListedVariant[] {
   const refusedOn = accessRefusalsOf(operations)
   const spellingsOf = mountedSpellingsOf(operations, mounts)
@@ -622,8 +575,8 @@ function listedVariantsOf(
     return named.flatMap(({ operation: at, record }) => {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const order = { gradeOf, refusedPersonas: refusedOn({ origin, operation: at }) }
-      return judgedVariantsOf(record, spelledBy, observedMounts, order).map(variant => ({
+      const refused = refusedOn({ origin, operation: at })
+      return judgedVariantsOf(record, spelledBy, observedMounts, refused).map(variant => ({
         ...{ origin, at, variant, declaredBy, observedMounts },
       }))
     })
@@ -632,19 +585,17 @@ function listedVariantsOf(
 
 /**
  * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
- * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run. `gradeOf`: {@link AccessOrder.gradeOf}; without
- * one no seal covers anybody but the persona it was witnessed as.
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
  */
 export function openOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
   params: ParamFrontier,
   roster: readonly string[],
-  gradeOf: AccessOrder['gradeOf'] = UNORDERED.gradeOf,
 ): readonly OpenOperationRow[] {
   // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
   const open = new Map<string, OpenOperationRow>()
-  for (const listed of listedVariantsOf(operations, mounts, roster, gradeOf)) {
+  for (const listed of listedVariantsOf(operations, mounts, roster)) {
     const { origin, at, variant, declaredBy, observedMounts } = listed
     const { provedParams } = variant.settled
     const knowledge = params.coverageOn(declaredBy, origin, at.key, provedParams)
@@ -658,39 +609,26 @@ const subjectKeyOf = ({ persona, carrierFootprint: f }: AccessSubject): string =
   JSON.stringify([persona, f.kind, f.kind === 'presented' ? carrierNamesOf(f) : []])
 
 /**
- * The subjects whose access-control effect the host sealed on every served id of the variant, and that its row still lists
- * `authz` for. What was sealed is read off the raw verdicts, never off {@link isSettling} or `accessJudgeOf`: a rule that no
- * real seal can meet must show here, not hide itself.
+ * The subjects whose access-control effect the host sealed on the variant while its row still lists `authz`. What was sealed is
+ * read off the raw verdicts, never off {@link isSettling}: a rule that no real seal can meet must show here, not hide itself.
  */
-function sealedStillOwedOf({ key, proofs, settled }: JudgedVariant): readonly string[] {
+function sealedStillOwedOf({ proofs, settled }: JudgedVariant): readonly string[] {
   if (!settled.outstanding.includes('authz')) return []
-  const ids = servedIdParamsOfVariant(key)
   const seals = proofs.filter(
     p => p.verdict.kind === 'policy_sealed' && sealsAccess(p.verdict.sealed),
   )
-  const bySubject = Map.groupBy(seals, p => subjectKeyOf(accessSubjectOf(p)))
-  const owed = new Set(settled.owedSubjects.map(subjectKeyOf))
-  return [...bySubject].flatMap(([subject, sealed]) => {
-    // Each of several ids is an object of its own, sealed by a round that varied it alone.
-    const alone = sealed
-      .map(p => servedIdsAddressedBy(p.probedInput ?? { kind: 'unattributed' }, ids))
-      .filter(varied => varied.size === 1)
-    const isSealedWhole = ids.length <= 1 || new Set(alone.flatMap(v => [...v])).size === ids.length
-    // A row that names nobody it is owed for is open for the sealed subject too.
-    return isSealedWhole && (owed.size === 0 || owed.has(subject)) ? [subject] : []
-  })
+  return [...new Set(seals.map(p => subjectKeyOf(accessSubjectOf(p))))]
 }
 
 /**
  * `frontier.sealed_still_open`: the `(operation, subject)` pairs with a `policy_sealed` access-control verdict that the open
- * list still names `authz` for, read with the list's own `gradeOf`. Anything but `0` is open work no prove round can close.
+ * list still names `authz` for. Anything but `0` is open work no prove round can close.
  */
 export function sealedStillOpenOf(
   { operations, mounts }: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>,
   roster: readonly string[],
-  gradeOf: AccessOrder['gradeOf'],
 ): number {
-  const listed = listedVariantsOf(operations, mounts, roster, gradeOf)
+  const listed = listedVariantsOf(operations, mounts, roster)
   const pairs = listed.flatMap(({ origin, at, variant }) => {
     const { method, path } = splitLeadOperationKey(at.key)
     const row = rowKeyOf({

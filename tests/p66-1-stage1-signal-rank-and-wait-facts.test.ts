@@ -274,11 +274,10 @@ describe('the open_work segment', () => {
     prove('POST /items')
     assert.equal(
       openWork(),
-      `unsettled_2xx_writes=1 unproved_2xx_reads=1 ${others}`,
-      'max was served and never judged there',
+      `unproved_2xx_reads=1 ${others}`,
+      'one verdict settles it, though max was served there too',
     )
-    prove('POST /items', 'max')
-    for (const p of ['mia', 'max']) prove('GET /items', p)
+    prove('GET /items')
     assert.equal(openWork(), others)
     const ops = ['GET /items', 'POST /items', 'DELETE /items/7']
     declareClosedSchema(ledger, A, ...ops)
