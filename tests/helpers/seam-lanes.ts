@@ -6,14 +6,14 @@
  *   - `prove`: a proof round, stamped as the prove host stamps a hop of the script.
  * The container that holds a fork is outside: the test names a second copy of its app instead.
  */
-import { once } from 'node:events'
-import { createServer, type RequestListener, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { RequestListener } from 'node:http'
 import type { after, before, TestContext } from 'node:test'
+import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import type {
   RuntimeForkDial,
   RuntimeHttpRequest,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { createSeamSend } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { getRunWireCatalog } from '../../src/server/engine/wire-template-catalog.ts'
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -38,24 +38,22 @@ export function appAndForkCopy(
   hooks: { readonly before: typeof before; readonly after: typeof after },
   handler: (at: 'target' | 'fork') => RequestListener,
 ): Required<LaneApp> {
-  const servers = { target: createServer(handler('target')), fork: createServer(handler('fork')) }
-  const all = Object.values(servers)
+  const origins = { target: '', fork: '' }
+  const closers: (() => unknown)[] = []
+  const host: TeardownHost = { defer: close => void closers.push(close) }
   hooks.before(async () => {
-    for (const server of all) await once(server.listen(0, '127.0.0.1'), 'listening')
+    for (const at of ['target', 'fork'] as const)
+      origins[at] = (await listenDisposable(host, handler(at))).origin
   })
   hooks.after(async () => {
-    for (const server of all) {
-      server.closeAllConnections()
-      await once(server.close(), 'close')
-    }
+    for (const close of closers) await close()
   })
-  const originOf = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     get origin() {
-      return originOf(servers.target)
+      return origins.target
     },
     get forkOrigin() {
-      return originOf(servers.fork)
+      return origins.fork
     },
   }
 }
