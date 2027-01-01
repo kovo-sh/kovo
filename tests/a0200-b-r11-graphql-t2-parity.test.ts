@@ -140,14 +140,16 @@ describe('a typed refusal inside a 200', () => {
     assert.equal(probeObjectSiblingDenied(facts, snapshot, LEAD), true)
   })
 
-  test('TP: a lone one of a read naming no object is kept, and shown beside a probe of that collection', () => {
+  test('TP: a lone one of a read naming no object is kept, and shown beside a probe of any collection', () => {
     const hits = [records(ACTOR, REFUSED)]
     assert.deepEqual(
       denialsIn(hits, ROUTES).map(d => d.kind),
       ['unpaired_denial'],
     )
     assert.deepEqual(scopesOf(hits), ['collection_or_role refused self'])
-    assert.deepEqual(scopesOf([ask(ACTOR, '{ invoices { id } }', REFUSED)]), [])
+    assert.deepEqual(scopesOf([ask(ACTOR, '{ invoices { id } }', REFUSED)]), [
+      'collection_or_role refused self',
+    ])
   })
 
   test('CLEAN: a served, untyped or partial answer is no denial', () => {
