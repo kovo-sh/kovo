@@ -157,7 +157,7 @@ describe("the lab's public keys", () => {
     const live = store().createProject({
       ...{ requestId: randomUUID(), name: 'live', seeds, environment: 'public' },
     })
-    await assert.rejects(register(live.id, seeds[0]!), /Only a local-lab project/)
+    await assert.rejects(register(live.id, GATEWAY), /Only a local-lab project/)
   })
 
   test("are never kept as the account's session, and never replace its own token", async t => {
