@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
 import { buffer } from 'node:stream/consumers'
-import { storedLeadOf } from '../../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
