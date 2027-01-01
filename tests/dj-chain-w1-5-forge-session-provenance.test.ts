@@ -173,8 +173,7 @@ before(async () => {
   const query = (name: string): string => `'/files?name=' + encodeURIComponent(${name})`
   const leaf = (name: string): string => `'/api/files/' + encodeURIComponent(${name})`
   byQuery = await receiptOf(prove('file_boundary', fileRead(query)))
-  const page = (name: string): string =>
-    `'/index?page=file&name=' + encodeURIComponent(${name})`
+  const page = (name: string): string => `'/index?page=file&name=' + encodeURIComponent(${name})`
   byPage = await receiptOf(prove('file_boundary', fileRead(page)))
   byLeaf = await receiptOf(prove('file_boundary', fileRead(leaf)))
   byWrite = await receiptOf(prove('file_boundary', FILE_WRITE, { mode: 'out_of_root_write' }))
@@ -247,7 +246,7 @@ describe('TP twin: a parent receipt proves the route the key was read on', () =>
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('so does one read on the same page of a dispatcher, whatever order its query is in', async () => {
+  it('so does one read on the same page of a dispatcher, wherever its query names the file', async () => {
     const out = await forge([byPage], '/index?name=../../proc/self/environ&page=file')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })

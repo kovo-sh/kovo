@@ -33,7 +33,7 @@ export interface AttestedOutOfRootReadback {
   readonly method: string
   /** Its path template; the last segment is `{file}` where the request named the file in its path. */
   readonly path: string
-  /** Every other query parameter it was asked with, sorted by name: on a dispatcher these pick the page. */
+  /** Every other query parameter it was asked with, in order: on a dispatcher these pick the page. */
   readonly query: string
   /** `null`: no single query parameter named the file. */
   readonly pathParam: ReadbackPathParam | null
@@ -49,11 +49,10 @@ const segmentsOf = (path: string): readonly string[] =>
 const queryOf = (pathAndQuery: string): URLSearchParams =>
   new URLSearchParams(pathAndQuery.split('#')[0]!.split('?').slice(1).join('?'))
 
-/** `query` without `name`, sorted by name: a parameter sent twice keeps its order. */
+/** `query` without `name`, in the order it was sent. */
 function otherParamsOf(query: URLSearchParams, name: string | null): string {
   const rest = new URLSearchParams(query)
   if (name !== null) rest.delete(name)
-  rest.sort()
   return rest.toString()
 }
 
@@ -116,9 +115,7 @@ function pathParamOf(
 function asksSameQuery({ path, query, pathParam }: AttestedOutOfRootReadback, asked: string) {
   const sent = queryOf(asked)
   if (pathParam !== null)
-    return (
-      sent.getAll(pathParam.name).length === 1 && otherParamsOf(sent, pathParam.name) === query
-    )
+    return sent.getAll(pathParam.name).length === 1 && otherParamsOf(sent, pathParam.name) === query
   return otherParamsOf(sent, null) === query || (query === '' && segmentsOf(path).includes(':id'))
 }
 
