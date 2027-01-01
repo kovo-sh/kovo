@@ -20,6 +20,11 @@ interface KernelFlags {
   readonly allowKernel?: boolean
   readonly kernelReview?: boolean
 }
+/** A run's own `--allow-kernel` / `--kernel-review`, both stated: the default of every job that names neither. */
+export interface RunKernelFlags {
+  readonly allowKernel: boolean
+  readonly kernelReview: boolean
+}
 interface LaunchNode {
   readonly job: KernelFlags & { readonly stream: string; readonly mode: string }
   readonly lease?: readonly string[]
@@ -48,7 +53,7 @@ export function assertKernelLeaseFlags(
   nodes: readonly LaunchNode[],
   o: {
     /** Run-wide `--allow-kernel` / `--kernel-review`. */
-    readonly runFlags: KernelFlags
+    readonly runFlags: RunKernelFlags
     readonly repoDir: string
     /** An external `--repo` has no kernel lane: its job-done guard is off too (EXTERNAL_JOB_GATES). */
     readonly externalRepo: boolean

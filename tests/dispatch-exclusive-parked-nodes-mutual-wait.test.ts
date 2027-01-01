@@ -38,7 +38,7 @@ say('READY')
 await fileAt('go-' + name)
 const node = { id: name, kind: 'job', job: { stream: name }, lease: ['src/shared.ts'], dependsOn: [] }
 if (exclusive === '1') node.exclusive = true
-const live = openDagRun({ env, repo: dir, baseRef: 'main', waveTitle: 'w', appendWindowSec: 0, say() {} })
+const live = openDagRun({ env, repo: dir, baseRef: 'main', waveTitle: 'w', kernelFlags: { allowKernel: false, kernelReview: false }, appendWindowSec: 0, say() {} })
 const wait = nodeExclusiveWaiter(
   { queuePollMs: 50 },
   { repoDir: dir, stateDir: dagRunsDir(env), say },
