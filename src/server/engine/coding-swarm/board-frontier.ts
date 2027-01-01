@@ -10,6 +10,7 @@
  * cannot be built.
  */
 import { namesDispatch } from '../../core/coverage/operation-identity.ts'
+import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
@@ -20,6 +21,7 @@ import {
   type CanonicalOperationKey,
   type SurfaceOperation,
 } from '../../core/url/lead-operation-key.ts'
+import { is2xx, showsRoute } from './catch-all-projection.ts'
 import {
   claimNameOf,
   operationNameOf,
@@ -43,7 +45,6 @@ import {
   unplacedGraphqlNameOf,
   type UnplacedGraphqlRow,
 } from './unplaced-graphql-frontier.ts'
-import { is2xx } from './catch-all-projection.ts'
 import type { OpenOperationRow, ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exchange as the ledger sighted it: the operation it reached and the persona that sent it. */
@@ -131,12 +132,41 @@ export function isTracedRow(row: OpenOperationRow, tracedSinks: readonly TracedS
 }
 
 /**
+ * The get-only paths that are still work. An operation that source or a spec names, or whose answer shows a route, is on the
+ * open list while it owes a verdict, so off that list its `GET` is settled: a path without an id then holds nothing more to
+ * ask. An object path stays, for its object may take a write nobody sent.
+ */
+export function getOnlyWorkOf(
+  rows: readonly GetOnlyPathRow[],
+  open: readonly OpenOperationRow[],
+  operations: readonly SurfaceOperationRecord[],
+): readonly GetOnlyPathRow[] {
+  const owed = new Set(
+    open.flatMap(row => {
+      const named = openOperationOf(row)
+      return named?.at.method === 'GET' ? [placeOf(named.op)] : []
+    }),
+  )
+  const settled = new Set(
+    operations.flatMap(({ identity: { origin, operation }, sources, answers }) => {
+      const place = `${origin} ${operation.template}`
+      const isListable = sources.length > 0 || answers.some(showsRoute)
+      return operation.method === 'GET' && isListable && !owed.has(place) ? [place] : []
+    }),
+  )
+  return rows.filter(
+    ({ origin, path }) => path.split('/').includes(':id') || !settled.has(`${origin} ${path}`),
+  )
+}
+
+/**
  * The run's one work list over one read of the surface: the open operations, the ones an `Allow` header or a `<form>`
  * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the paths only
  * `GET` was sent to while no other row names the path's `GET` or a write there.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
+  /** `getOnlyWorkOf`. */
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
