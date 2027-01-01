@@ -46,6 +46,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'preProbeObserve',
     'probeAdjudication',
     'proveCalls',
+    'scriptPhase',
     'secretCustody',
     'settleSeries',
     'standingSettlement',
