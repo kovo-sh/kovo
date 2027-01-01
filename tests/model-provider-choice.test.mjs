@@ -15,7 +15,11 @@ import {
 import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir, signInStatePath } from '../packages/cli/src/openrouter-signin.mjs'
-import { initialSetupState, reopenLostSandbox, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import {
+  initialSetupState,
+  reopenLostSandbox,
+  resetKeepingAnswers,
+} from '../packages/cli/src/setup-state.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import {
