@@ -24,7 +24,7 @@ import { resolveDispatchMemCapConfig } from '../scripts/lib/dispatch-worker-opti
 import { reproScriptLines } from '../scripts/lib/kernel-review-prompts.mts'
 import { gateSessionFindings } from '../scripts/lib/kernel-review-repro-gate-cli.mts'
 import { buildKernelReviewPrompt } from '../scripts/lib/kovo-dispatch-kernel-review-brief.mts'
-import { runReviewerSession } from '../scripts/lib/kovo-dispatch-kernel-review-session.mts'
+import { runPlacedSession } from '../scripts/lib/kovo-dispatch-kernel-review-session.mts'
 import { runRemoteSession } from '../scripts/lib/post-job-remote-session.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
@@ -266,7 +266,7 @@ test('the repro gate and its scripts are capped; a gate the cap killed is a faul
   assert.match(invalid.kind === 'fault' ? invalid.detail : '', /invalid KOVO_WORKER_MEM_MAX/)
 })
 
-const OLD_LAUNCHER = 'scripts/lib/dispatch-agy.mts'
+const OLD_LAUNCHER = 'scripts/dispatch-worker.mjs'
 const SAYS_ENV = `console.log(JSON.stringify({
   argv: process.argv.slice(2),
   options: process.env.NODE_OPTIONS,
@@ -275,7 +275,7 @@ const SAYS_ENV = `console.log(JSON.stringify({
 console.error('launcher stderr')
 process.exitCode = 7`
 
-/** A reviewed checkout from before the cap: an agy launcher that caps nothing, and no `child-mem-cap.mts`. */
+/** A reviewed checkout from before the cap: a launcher that caps nothing, and no `child-mem-cap.mts`. */
 function oldCheckout(h: ReturnType<typeof host>, launcher = SAYS_ENV): string {
   const wt = join(h.dir, 'old-wt')
   mkdirSync(join(wt, 'scripts/lib'), { recursive: true })
@@ -323,7 +323,7 @@ test('a remote session is capped by its own command when the checkout has no cap
   assert.equal(r.status, 7, r.stderr)
   assert.match(r.stderr, /launcher stderr/)
   assertCapped(h.scopes()[0])
-  assert.match(h.scopes()[0]!, /dispatch-agy\.mts/)
+  assert.match(h.scopes()[0]!, /dispatch-worker\.mjs/)
   const said = JSON.parse(r.stdout)
   assert.deepEqual(said.argv.slice(0, 2), ['keep ${HOME}', wt])
   assert.equal(said.bus, 'disabled:')
@@ -375,14 +375,9 @@ test('a remote session on a node without scopes keeps the heap cap and warns', L
 
 /** The same session on this host, through the review chain. */
 function localSession(h: ReturnType<typeof host>, wt: string, env: NodeJS.ProcessEnv = h.env) {
-  const reviewer = { kind: 'neon', model: 'm', reason: 't', sumPct: null, node: 'local' } as const
   const pool = JSON.stringify({ nodes: ['local', 'n1'] })
   const at = { ...env, KOVO_POOL_OFF: '1', KOVO_COMPUTE_POOL: pool }
-  const up = { online: true, agyVersion: '1', signedIn: true, geminiRemainingPct: 50 }
-  const record = { ...up, node: 'local', updatedAt: '2026-01-01T00:00:00Z' }
-  const records = join(h.env.KOVO_STATE_DIR!, 'agy-nodes.json')
-  writeFileSync(records, JSON.stringify({ nodes: [record] }))
-  const got = runReviewerSession(
+  return runPlacedSession(
     { stream: 's', branch: 'agents/s', localWorktree: wt },
     'p',
     'kovo-x-',
@@ -393,10 +388,7 @@ function localSession(h: ReturnType<typeof host>, wt: string, env: NodeJS.Proces
       spawnSync,
       opts: { cwd: wt, env: at, encoding: 'utf8', maxBuffer: 64 << 20 },
     },
-    { reviewer },
   )
-  assert.ok(got.kind === 'ran', JSON.stringify(got))
-  return got.result
 }
 
 test('a session on this host is capped when the launcher it starts caps nothing', LINUX, t => {
@@ -405,7 +397,7 @@ test('a session on this host is capped when the launcher it starts caps nothing'
   const r = localSession(h, wt)
   assert.equal(r.status, 7, String(r.stderr))
   assertCapped(h.scopes()[0])
-  assert.match(h.scopes()[0]!, /dispatch-agy\.mts/)
+  assert.match(h.scopes()[0]!, /dispatch-worker\.mjs/)
   assert.ok(heapMb(JSON.parse(String(r.stdout)).options) > 0)
   const invalid = localSession(h, wt, { ...h.env, KOVO_WORKER_MEM_MAX: 'lots' })
   assert.equal(invalid.status, 1)

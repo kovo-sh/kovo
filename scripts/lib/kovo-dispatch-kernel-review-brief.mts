@@ -16,12 +16,8 @@ import {
 import {
   KERNEL_REVIEW_MODEL,
   KERNEL_REVIEW_NEON_MODEL,
-  KERNEL_REVIEWER_SETTING,
   type KernelReviewer,
-  type KernelReviewerSetting,
-  settingReviewer,
 } from './kernel-review-spillover-fallback.mts'
-import type { AgyNodeRecord } from './agy-node-registry.mts'
 import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { type DeltaReviewEligibility, deltaReviewScopeLines } from './kernel-reviewer-sessions.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
@@ -34,28 +30,21 @@ import {
 import { tpScenariosReviewLines } from './pre-enqueue-guard-suites.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 
-/** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
+/** Every reviewer ID a landed R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
 export const KERNEL_REVIEWER_MODELS: readonly string[] = Object.freeze([
   KERNEL_REVIEW_MODEL,
   KERNEL_REVIEW_NEON_MODEL,
 ])
 export const REVIEW_MODEL_CHOICES: readonly string[] = Object.freeze(['opus'])
-export const DEFAULT_REVIEW_MODEL: KernelReviewerSetting = KERNEL_REVIEWER_SETTING
 
-/**
- * The one reviewer of a pre-landing kernel review: `setting` (KERNEL_REVIEWER_SETTING), unless a job pins Opus. Any other
- * override fails closed (the CLI rejects it earlier with exit 2).
- */
-export function selectKernelReviewer(
-  override: string | null | undefined,
-  nodes: () => readonly AgyNodeRecord[],
-  setting: KernelReviewerSetting = KERNEL_REVIEWER_SETTING,
-): KernelReviewer {
+/** The one reviewer of a pre-landing kernel review. A job may pin it, and nothing else (the CLI rejects that with exit 2). */
+export function selectKernelReviewer(override: string | null | undefined): KernelReviewer {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
     throw new Error(`invalid review model ${JSON.stringify(override)}: a job may only pin opus`)
-  if (override == null) return settingReviewer(setting, nodes)
-  const pinned = { sumPct: null, node: null }
-  return { kind: 'opus', model: KERNEL_REVIEW_MODEL, reason: 'explicit_opus', ...pinned }
+  return {
+    model: KERNEL_REVIEW_MODEL,
+    reason: override == null ? 'default_opus' : 'explicit_opus',
+  }
 }
 
 /** The follow-up section after a rejection this host reproduced none of ([] = no such rejection). */
@@ -76,7 +65,7 @@ function unreproducedRejectionSection(notes: readonly string[]): string[] {
 /**
  * The ONE reviewer ID a commit's `Author-model:` values attest: >= 1 value, all equal, a KERNEL_REVIEWER_MODELS entry,
  * and `expected` (the chain's active reviewer) when given; else null. Shared by the chain's head-move attestation and
- * the landing gate's reviewer-only partition (kovo-dispatch-dag-lease.mjs), so Opus and Neon attest identically.
+ * the landing gate's reviewer-only partition (kovo-dispatch-dag-lease.mjs), so both accept the same commits.
  */
 export function attestedReviewerModel(
   values: readonly string[],
@@ -90,10 +79,9 @@ export function attestedReviewerModel(
 /** The `KERNEL_REVIEW_MODEL_SELECTED` telemetry line of one chain's reviewer. */
 export function kernelReviewerLine(
   stream: string,
-  r: Pick<KernelReviewer, 'model' | 'reason' | 'sumPct' | 'node'>,
+  r: KernelReviewer,
 ): string {
-  const at = `sum_pct=${r.sumPct ?? '-'} node=${r.node ?? '-'}`
-  return `[kovo-dispatch] KERNEL_REVIEW_MODEL_SELECTED model=${r.model} reason=${r.reason} ${at} job=${stream}`
+  return `[kovo-dispatch] KERNEL_REVIEW_MODEL_SELECTED model=${r.model} reason=${r.reason} job=${stream}`
 }
 
 /** What the host runs a repro against, named alike wherever the brief compares HEAD with the tree before the change. */
@@ -201,34 +189,29 @@ export function buildKernelReviewPrompt({
 }
 
 /**
- * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. The author
+ * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. A session that
+ * only reads and answers (the absence proof) takes `mode: 'review'`, which has no write, commit or shell tool. The author
  * revision and the preflight self-repair reuse it as separate sessions on `AUTHOR_SESSION_PIN` (authoring stays on
  * the coding default, never the reviewer model). `model: opus-cyber` (the one exit-42 hop) runs on the cyber tier of
  * the reviewer model and keeps `--expected-model`: dispatch-worker pins that tier's model from its custody env file and
  * refuses `proxy-model-mismatch` (a typed Cyber outage, never a verdict) when that pin names another model.
  * `effort` (DAG "reviewEffort" / `--review-effort`) only sets `--effort`; the model pin above never changes.
- * `reviewer.kind === 'neon'`: the AgY review CLI (dispatch-agy.mts, agy `--mode auto`) pinned to the neon reviewer ID.
  */
 export function buildReviewerArgv({
   worktree,
   promptFile,
   model = null,
   effort = null,
-  reviewer = null,
+  mode = 'implement',
   expectedModel = KERNEL_REVIEW_MODEL,
 }: {
   worktree: string
   promptFile: string
   model?: string | null
   effort?: string | null
-  reviewer?: Pick<KernelReviewer, 'kind'> | null
+  mode?: 'implement' | 'review'
   expectedModel?: string
 }): string[] {
-  if (reviewer?.kind === 'neon') {
-    const pinNeon = ['--model', 'neon', '--expected-model', KERNEL_REVIEW_NEON_MODEL]
-    const at = ['--worktree', worktree, '--prompt-file', promptFile]
-    return ['scripts/lib/dispatch-agy.mts', 'review', ...pinNeon, ...at]
-  }
   const pin = workerModelPinArgv(expectedModel, model === OPUS_CYBER_MODEL ? model : null)
   return [
     'scripts/dispatch-worker.mjs',
@@ -239,7 +222,7 @@ export function buildReviewerArgv({
     '--auto-fallback',
     'none',
     '--mode',
-    'implement',
+    mode,
     ...pin,
     ...(effort ? ['--effort', effort] : []),
     '--prompt-cache-ttl',

@@ -5,7 +5,7 @@
  *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane logs `KERNEL_REVIEW_SKIP`,
  *      as does a lane whose every file is format- or emit-equivalent (`onlyEquivalentKernelEdits`: landed code
  *      decides, never the branch's copy of it).
- *   2. A fresh independent reviewer session (KERNEL_REVIEWER_SETTING, kernel-review-spillover-fallback.mts) reviews
+ *   2. A fresh independent reviewer session (KERNEL_REVIEW_MODEL, kernel-review-spillover-fallback.mts) reviews
  *      the raw diff and oracle spec, commits a rejecting FP pin, and emits
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
  *      handles the `Reviewed-by:` trailers. A rejection blocks only on a finding whose script this host saw answer
@@ -50,7 +50,6 @@ import {
 } from './kernel-reviewer-sessions.mts'
 import { changeRejectNotes, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
-import { agyRecords, opusStandIn } from './kernel-review-spillover-fallback.mts'
 import { serialReviewChecks } from './kovo-dispatch-kernel-steps.mts'
 import {
   buildKernelReviewPrompt,
@@ -86,13 +85,11 @@ export {
 export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched }
 export {
   KERNEL_REVIEW_MODEL,
-  KERNEL_REVIEW_NEON_MODEL,
 } from './kernel-review-spillover-fallback.mts'
 export {
   attestedReviewerModel,
   buildKernelReviewPrompt,
   buildReviewerArgv,
-  DEFAULT_REVIEW_MODEL,
   KERNEL_REVIEWER_MODELS,
   kernelReviewerLine,
   REVIEW_MODEL_CHOICES,
@@ -194,7 +191,7 @@ function reviewChain(job, deps) {
     attestedHead: null, // the head `headMoved` last accepted: the only head a pass may record
   }
   const reviewerOf = () => {
-    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel, () => agyRecords(env))
+    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel)
     return passDeps.reviewer
   }
   // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
@@ -228,11 +225,7 @@ function reviewChain(job, deps) {
     const receipt = checks.receipt(checked).join('\n')
     const fresh = passDeps.reviewer === null
     const { model } = reviewerOf()
-    if (fresh) {
-      const { reason } = passDeps.reviewer
-      if (reason === 'no_qualified_node') say(opusStandIn(stream, reason, 'at selection').line)
-      say(kernelReviewerLine(stream, passDeps.reviewer))
-    }
+    if (fresh) say(kernelReviewerLine(stream, passDeps.reviewer))
     const worktree = job.localWorktree
     const files = delta ? delta.deltaFiles : kernelFiles
     // Advisory host context map, appended after the unchanged brief (reviewer/model/effort untouched).

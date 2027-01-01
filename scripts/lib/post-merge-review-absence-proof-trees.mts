@@ -66,6 +66,51 @@ function adaptedTree(git: Git, fix: string, tests: readonly string[], adaptation
   return tree
 }
 
+/** Where the checkout of the review has the trees it judges. */
+export const REVIEW_DIR = 'absence-review'
+
+/** `run` with git on an index of its own. */
+function withScratchIndex<T>(root: string, env: NodeJS.ProcessEnv, run: (git: Git) => T): T {
+  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
+  try {
+    return run(
+      gitIn(root, {
+        ...{ ...env, ...OFFLOAD_IDENTITY },
+        ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
+      }),
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The commit the review session starts from: this checkout's own, which has the launcher, and below `REVIEW_DIR` the
+ * whole release and, of the fault and the fix, the files in which they differ.
+ */
+export const reviewCommit = (root: string, trees: ProofTrees, env: NodeJS.ProcessEnv): string =>
+  withScratchIndex(root, env, git => {
+    git(['read-tree', 'HEAD'])
+    git(['read-tree', `--prefix=${REVIEW_DIR}/release/`, trees.release])
+    const raw = entries(git(['diff-tree', '-r', '-z', '--no-renames', trees.fault, trees.fix]))
+    const added: string[] = []
+    for (let i = 0; i < raw.length; i += 2) {
+      const [faultMode, fixMode, faultBlob, fixBlob] = raw[i]!.slice(1).split(' ') as string[]
+      const path = raw[i + 1]!
+      const sides = [
+        ['fault', faultMode, faultBlob],
+        ['fix', fixMode, fixBlob],
+      ] as const
+      for (const [side, mode, blob] of sides)
+        if (mode !== '000000') added.push(`${mode} ${blob}\t${REVIEW_DIR}/${side}/${path}\0`)
+    }
+    git(['update-index', '-z', '--index-info'], added.join(''))
+    const tree = git(['write-tree']).toString('utf8').trim()
+    return git(['commit-tree', tree, '-p', 'HEAD', '-m', 'absence proof review'])
+      .toString('utf8')
+      .trim()
+  })
+
 /** Builds the trees for `closing` and `release`, with the patch `adaptation` on the test files (null: none). */
 export function proofTrees(
   root: string,
@@ -73,12 +118,7 @@ export function proofTrees(
   adaptation: Buffer | null,
   env: NodeJS.ProcessEnv = process.env,
 ): ProofTrees {
-  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
-  try {
-    const git = gitIn(root, {
-      ...{ ...env, ...OFFLOAD_IDENTITY },
-      ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
-    })
+  return withScratchIndex(root, env, git => {
     const fault = git(['rev-parse', '--verify', `${closing}^1`])
       .toString('utf8')
       .trim()
@@ -105,7 +145,5 @@ export function proofTrees(
       ...{ fault: withTests(fault), fix: withTests(closing), release: withTests(release) },
       files: files.map(({ path, sha256: hash }) => ({ path, sha256: hash })),
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  })
 }

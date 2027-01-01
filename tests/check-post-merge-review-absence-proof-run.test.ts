@@ -4,9 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { type AskReviewer, opusReviewer } from '../scripts/lib/post-merge-review-absence-proof-review.mts'
 import { sha256 } from '../scripts/lib/post-merge-review-absence-proof-trees.mts'
 import { readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 import {
@@ -14,6 +15,7 @@ import {
   CONTROL,
   FAULTY,
   GOOD,
+  passing,
   scenario,
   TEST_FILE,
   TESTS,
@@ -21,6 +23,7 @@ import {
 import { IDLE_PROBE } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
+const OPUS = 'claude-opus-5-6'
 type Scenario = ReturnType<typeof scenario>
 
 const stateOf = (f: Scenario) => ({
@@ -28,7 +31,7 @@ const stateOf = (f: Scenario) => ({
   head: f.git('symbolic-ref', 'HEAD'),
   refs: f.git('for-each-ref'),
   status: f.git('status', '--porcelain'),
-  worktrees: f.git('worktree', 'list'),
+  worktrees: f.git('worktree', 'list', '--porcelain'),
 })
 
 /** A patch file that turns the test file of the fix into `body` (and writes `other`). */
@@ -119,28 +122,47 @@ test('adapted tests: only the test files, and they must still catch the fault', 
   assert.deepEqual(stateOf(f), before)
 })
 
-test('real process: the script runs the tests over ssh, asks the reviewer program and records the proof', t => {
+test('real process: the script runs the tests over ssh, asks a fresh Opus session and records the proof', t => {
   const f = scenario(t)
-  const script = (name: string, body: string) => {
+  const script = (name: string, body: string, shell = '/bin/bash') => {
     const path = join(f.dir, name)
-    writeFileSync(path, `#!/bin/bash\n${body}\n`)
+    writeFileSync(path, `#!${shell}\n${body}\n`)
     chmodSync(path, 0o755)
     return path
   }
   const node = join(f.dir, 'node')
   f.git('clone', '-q', f.repo, node)
   mkdirSync(join(node, 'node_modules'))
-  // The reviewer is started from the checkout the script runs in.
-  symlinkSync(join(ROOT, 'scripts'), join(f.repo, 'scripts'))
+  // The session's launcher comes from the commit the script runs in, here and on a node.
+  const launcher = JSON.stringify(join(ROOT, 'scripts/dispatch-worker.mjs'))
+  f.land('main', 'launcher', {
+    'scripts/dispatch-worker.mjs': `process.argv[1] = ${launcher}\nawait import(${launcher})\n`,
+  })
   const state = f.env.KOVO_STATE_DIR!
-  const asked = join(f.dir, 'asked')
-  const agy = (verdict: string) =>
-    script(
-      'agy',
-      `printf '%s' "\${!#}" > '${asked}'
-id=$(grep -o 'absence-review-[0-9a-f]*' '${asked}' | head -1)
-printf '{"result":"ABSENCE_REVIEW %s {\\\\"verdict\\\\":\\\\"${verdict}\\\\",\\\\"testsCoverFinding\\\\":true,\\\\"releaseMayHoldFault\\\\":false}"}\\n' "$id"`,
-    )
+  const [asked, says] = [join(f.dir, 'asked.json'), join(f.dir, 'says.json')]
+  // Reads its checkout as the real one does, and answers after more prose than a session summary keeps.
+  const claude = script(
+    'claude',
+    `const fs = require('node:fs')
+const args = process.argv.slice(2)
+const prompt = fs.readFileSync(0, 'utf8')
+const { model, answers } = JSON.parse(fs.readFileSync(${JSON.stringify(says)}, 'utf8'))
+const read = tree => fs.readFileSync('absence-review/' + tree + '/lib.mjs', 'utf8')
+const trees = ['release', 'fault', 'fix'].map(read)
+const tests = fs.readFileSync('absence-review/release/${TEST_FILE}', 'utf8')
+fs.writeFileSync(${JSON.stringify(asked)}, JSON.stringify({ args, prompt, trees, tests, cwd: process.cwd() }))
+const id = /absence-review-[0-9a-f]+/.exec(prompt)[0]
+const line = verdict => 'ABSENCE_REVIEW ' + id + ' ' +
+  JSON.stringify({ verdict, testsCoverFinding: true, releaseMayHoldFault: false, reason: 'r' })
+const prose = Array.from({ length: 60 }, (_, i) => 'looked at ' + i + ' ' + 'x'.repeat(80))
+const result = [...prose, ...answers.map(line)].join('\\n')
+const say = frame => console.log(JSON.stringify(frame))
+say({ type: 'system', subtype: 'init', model })
+say({ type: 'result', subtype: 'success', is_error: false, result })`,
+    '/usr/bin/env node',
+  )
+  const answer = (answers: readonly string[], model = OPUS) =>
+    writeFileSync(says, JSON.stringify({ model, answers }))
   const skip = 'while [ "$1" != -- ]; do shift; done'
   const env = {
     ...f.env,
@@ -155,7 +177,8 @@ printf '{"result":"ABSENCE_REVIEW %s {\\\\"verdict\\\\":\\\\"${verdict}\\\\",\\\
     KOVO_POOL_PROBE_FIXTURE: JSON.stringify({ local: IDLE_PROBE, w1: IDLE_PROBE }),
     KOVO_SSH_BIN: script('ssh', `${skip}\nshift 2\nexec sh -c "$*"`),
     KOVO_SCP_BIN: script('scp', `${skip}\nshift\nexec cp "\${1#w1:}" "\${2#w1:}"`),
-    KOVO_DISPATCH_AGY_BIN: agy('FAIL'),
+    KOVO_DISPATCH_CLAUDE_BIN: claude,
+    KOVO_DISPATCH_TRANSIENT_RETRY_MS: '0',
   }
   const at = ['--root', f.repo, '--state-dir', state, '--commit', f.release]
   const cli = (...args: string[]) => {
@@ -164,35 +187,72 @@ printf '{"result":"ABSENCE_REVIEW %s {\\\\"verdict\\\\":\\\\"${verdict}\\\\",\\\
     return { code: r.status, stdout: r.stdout, stderr: r.stderr }
   }
   const prove = ['--prove-absent', 'p0', '--control', CONTROL]
-  const refs = f.git('for-each-ref')
+  const before = stateOf(f)
+  const refused = (r: { code: number | null }, stderr: string, why: RegExp) => {
+    assert.equal(r.code, 1, stderr)
+    assert.match(stderr, why)
+    assert.deepEqual(stateOf(f), before, 'no proof, no branch and no worktree is left')
+  }
+  const asksHere = (why: RegExp) => {
+    const r = f.prove({ askReviewer: opusReviewer(f.repo, env, () => {}) })
+    refused(r, r.err, why)
+  }
+  const fails = (why: RegExp) => {
+    const r = cli(...prove)
+    refused(r, r.stderr, why)
+  }
 
-  const outage = cli(...prove)
-  assert.equal(outage.code, 1, outage.stderr)
-  assert.match(
-    outage.stderr,
-    /no proof, nothing is recorded: no review: Gemini Neon High cannot run/,
-  )
-  const signedIn = { online: true, agyVersion: '1.0.0', signedIn: true, geminiRemainingPct: 90 }
-  const record = { node: 'local', ...signedIn, updatedAt: new Date().toISOString() }
-  writeFileSync(join(state, 'agy-nodes.json'), JSON.stringify({ nodes: [record] }))
-  const rejected = cli(...prove)
-  assert.equal(rejected.code, 1, rejected.stderr)
-  assert.match(rejected.stderr, /the review did not pass it/)
-  assert.deepEqual(readLedger(f.ledger).absenceProofs, [])
+  answer(['PASS'], 'claude-haiku-5-5')
+  asksHere(/no proof, nothing is recorded: no review: the session ended with 42/)
+  answer([])
+  asksHere(/the review gave no answer line/)
+  answer(['FAIL'])
+  fails(/kind=kernel-review host=local [^]*the review did not pass it/)
 
-  agy('PASS')
+  // The pool serves clones of this repository: with its objects, the session goes to the node.
+  const objects = spawnSync('git', ['rev-parse', '--git-path', 'objects'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  const lent = resolve(ROOT, objects.stdout.trim())
+  writeFileSync(join(f.repo, '.git/objects/info/alternates'), `${lent}\n`)
+  answer(['PASS', 'FAIL'])
+  fails(/kind=kernel-review host=w1 [^]*the review gave more than one answer line/)
+
+  answer(['PASS'])
   const done = cli(...prove)
   assert.equal(done.code, 0, done.stderr)
+  assert.match(done.stderr, /kind=kernel-review host=w1 /)
   assert.match(done.stdout, new RegExp(`^PROVEN_ABSENT p0 from ${f.release} by 1 test`))
-  assert.match(readFileSync(asked, 'utf8'), /lib\.mjs forgets org/)
+  const { args, prompt, trees, tests, cwd } = JSON.parse(readFileSync(asked, 'utf8'))
+  assert.match(prompt, /lib\.mjs forgets org/)
+  assert.deepEqual([trees, tests], [[GOOD, FAULTY, GOOD], TESTS])
+  assert.ok(!cwd.startsWith(f.repo), cwd)
+  // A new session that can only read, on the pinned model.
+  const valueOf = (flag: string) => args[args.indexOf(flag) + 1]
+  assert.deepEqual([valueOf('--model'), valueOf('--tools')], [OPUS, 'Read,Grep,Glob'])
+  assert.ok(args.includes('--no-session-persistence'))
+  for (const flag of ['--resume', '--continue', '--permission-mode', '--dangerously-skip-permissions'])
+    assert.ok(!args.includes(flag), flag)
+
   const [proof] = readLedger(f.ledger).absenceProofs
-  assert.deepEqual([proof?.tests, proof?.review.model], [[CATCHES], 'gemini-4-neon-high'])
-  assert.equal(f.git('for-each-ref'), refs, 'no branch is left')
-  assert.equal(f.git('worktree', 'list').split('\n').length, 1, 'and no worktree')
+  assert.deepEqual([proof?.tests, proof?.review.model], [[CATCHES], OPUS])
+  assert.deepEqual({ ...stateOf(f), ledger: '' }, { ...before, ledger: '' })
 
   const gate = cli('--fail-on-open')
   assert.equal(gate.code, 0, gate.stdout)
   assert.match(gate.stdout, /^EXCLUDED p0 proven absent from release commit .* not by git/m)
+})
+
+test('a recorded proof that Gemini Neon High reviewed stays valid', t => {
+  const f = scenario(t)
+  const neon: AskReviewer = q => {
+    const answer = passing(q)
+    return answer.kind === 'answered' ? { ...answer, model: 'gemini-4-neon-high' } : answer
+  }
+  assert.equal(f.prove({ askReviewer: neon }).code, 0)
+  assert.equal(readLedger(f.ledger).absenceProofs[0]?.review.model, 'gemini-4-neon-high')
+  assert.equal(f.check('--commit', f.release).code, 0)
 })
 
 test('real process: the flags are checked before anything runs', t => {

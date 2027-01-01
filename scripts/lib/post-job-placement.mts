@@ -8,8 +8,7 @@
  *   - Sessions (`runPostJobSession`): `pool-scheduler.mjs remote-exec` ships the branch head (git bundle), runs
  *     the SAME dispatch-worker argv + prompt in the isolated remote worktree, and REMOTE_PULLs any commit into a
  *     scratch branch that is fast-forwarded onto agents/<stream> in the local worktree, so every later
- *     dispatcher check (check-kernel-review, resolveRange, the note) runs on the pulled head. One that only some nodes
- *     can run (`runSessionOnNodes`: a Neon review) waits for those nodes only, in the same line and as long.
+ *     dispatcher check (check-kernel-review, resolveRange, the note) runs on the pulled head.
  *   - Gates (`postJobGateSpec`): `pool-scheduler.mjs remote-gate` (head + merge-base shipped, the merge-base bound
  *     to KOVO_GATE_BASE_REF remotely) as a spawn spec the caller may run beside other children.
  * Local is used only when no remote is eligible: `--post-job-pool local` (never `--pool local` alone: a local-only
@@ -167,8 +166,6 @@ export const POST_JOB_WAIT_PROBE_MS = 20_000
 const REMOTE_WAIT_BUDGET_MS = 600_000
 const REMOTE_WAIT_MAX_ENV = 'KOVO_POST_JOB_REMOTE_WAIT_MAX_MS'
 const LOCAL_PROTECTED_WAIT = 'local_protected_wait'
-/** A session that only some nodes can run (`runSessionOnNodes`), waiting for one of them. */
-const QUALIFIED_NODE_WAIT = 'qualified_node_wait'
 /**
  * FIX-LOCAL-CPU-SATURATION b: a heavy gate (LOCAL_GATE_KINDS) never spills onto an unprotected dispatcher host the
  * moment every remote is momentarily full: it re-runs the remote-only pick every LOCAL_SPILL_PROBE_MS for up to
@@ -351,15 +348,11 @@ function localHeadroom(c: Ctx): number | null {
 
 const ratio2 = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(2))
 
-/**
- * A scheduler pick run, its `--json` decision, the release journal position taken before it ran, and the nodes it chose
- * from ([] = every remote).
- */
+/** A scheduler pick run, its `--json` decision and the release journal position taken before it ran. */
 interface PickResult {
   readonly r: SpawnResult
   readonly d: Record<string, unknown> | null
   readonly mark: ReleaseMark
-  readonly nodes: readonly string[]
 }
 /** One `pick` of the placement `wait` belongs to: its process, and what it answered. */
 function pickRun(c: Ctx, wait: JobWait, args: readonly string[]) {
@@ -378,7 +371,7 @@ function remoteOnlyPick(wait: JobWait, kind: PostJobKind, c: Ctx): PickResult {
   const args = ['pick', '--job', kind, '--exclude-node', 'local', '--lease-pid', leasePid, '--json']
   if (isLocalGateKind(kind)) args.push('--min-headroom', String(GATE_PRIORITY_ADMISSION_RATIO))
   const mark = c.clock.mark(c.env)
-  return { ...pickRun(c, wait, args), mark, nodes: [] }
+  return { ...pickRun(c, wait, args), mark }
 }
 
 /** The `pool_saturated` decision's least-loaded remote (`bestNode` + finite `bestHeadroom`), else null. */
@@ -467,10 +460,9 @@ const pickLine = (job: PostJobRef, kind: PostJobKind, c: Ctx): PickLine | null =
 
 /**
  * Wait out one refused pick, then pick again. In a line (post-job-pick-turn) only the head runs the pick; the others
- * get its refusal as their answer. `ms`: the safety re-probe; `stopAt`: the caller's deadline; `again`: the pick to run,
- * null when it had no node to ask about: that refuses nothing, so nobody else is told anything.
+ * get its refusal as their answer. `ms`: the safety re-probe; `stopAt`: the caller's deadline; `again`: the pick to run.
  */
-function nextPick<P extends PickResult | null>(
+function nextPick(
   job: PostJobRef,
   kind: PostJobKind,
   c: Ctx,
@@ -478,8 +470,8 @@ function nextPick<P extends PickResult | null>(
   since: ReleaseMark,
   ms: number,
   stopAt: number,
-  again: () => P,
-): PickResult | P {
+  again: () => PickResult,
+): PickResult {
   if (line === null) {
     pause(c, job, since, Math.min(ms, stopAt - c.clock.now()))
     return again()
@@ -487,14 +479,14 @@ function nextPick<P extends PickResult | null>(
   const t0 = c.clock.now()
   const turn = line.next(since, ms, stopAt, c.settled)
   // The caller reads `c.settled` before it looks at this pick, which never ran.
-  if (turn.kind === 'settled') return { r: { status: null }, d: null, mark: since, nodes: [] }
+  if (turn.kind === 'settled') return { r: { status: null }, d: null, mark: since }
   const at = c.clock.now()
   const reason = turn.kind === 'answered' ? 'shared_probe' : turn.reason
   c.say(placeWakeLine(job.stream, reason, at - t0))
   if (turn.kind === 'answered')
-    return { r: { status: null }, d: turn.decision, mark: turn.mark, nodes: [] }
+    return { r: { status: null }, d: turn.decision, mark: turn.mark }
   const pick = again()
-  if (pick !== null && pick.d?.action !== 'place') line.refused(pick.mark, at, pick.d, pick.nodes)
+  if (pick.d?.action !== 'place') line.refused(pick.mark, at, pick.d)
   return pick
 }
 
@@ -654,7 +646,7 @@ function placePostJob(
   if (p !== null) return remote(p, 'placed')
   const line = pickLine(job, kind, c)
   try {
-    line?.refused(first.mark, at, first.d, first.nodes)
+    line?.refused(first.mark, at, first.d)
     return placeOrWait(wait, job, kind, c, line, first)
   } finally {
     line?.leave()
@@ -874,136 +866,6 @@ const sessionPort = (c: Ctx, jobKind: SessionKind): RemoteSessionPort => ({
   git: (cwd, args) => git(c, cwd, args),
   say: c.say,
 })
-
-/**
- * Why none of a session's nodes ran it: none is left that could (`no_qualified_node`), or none had room within the wait
- * bound (`wait_spent`).
- */
-export type NodesUnavailable = {
-  readonly kind: 'unavailable'
-  readonly cause: 'no_qualified_node' | 'wait_spent'
-  readonly detail: string
-}
-export type NodeSession = { readonly kind: 'ran'; readonly result: SpawnResult } | NodesUnavailable
-type QualifiedPlacement = {
-  readonly kind: 'placed'
-  readonly placed: Placed
-  /** The lease of a placement on the dispatcher host (a remote one carries its own). */
-  readonly localLease: string | null
-}
-
-/** One lease-recording pick among `nodes`, best first: the first that admits the job takes it. No nodes, no pick (null). */
-function qualifiedPick(
-  wait: JobWait,
-  kind: PostJobKind,
-  c: Ctx,
-  nodes: readonly string[],
-): PickResult | null {
-  if (nodes.length === 0) return null
-  const mark = c.clock.mark(c.env)
-  const args = ['pick', '--job', kind, '--lease-pid', String(process.pid), '--json']
-  const pinned = nodes.flatMap(n => ['--node-name', n])
-  return { ...pickRun(c, wait, [...args, ...pinned]), mark, nodes }
-}
-
-/**
- * Wait for any of `nodes()` to admit the session, in the line, at the pace and until the deadline of an unpinned one
- * (`awaitRemote`). `nodes()` is read again before each pick; it holds no lease while it waits.
- */
-function awaitQualifiedNode(
-  job: PostJobRef,
-  kind: PostJobKind,
-  c: Ctx,
-  nodes: () => readonly string[],
-  deadline: number,
-): QualifiedPlacement | NodesUnavailable {
-  const start = c.clock.now()
-  const wait = newJobWait(kind, true)
-  const pick = () => qualifiedPick(wait, kind, c, nodes())
-  let line: PickLine | null = null
-  try {
-    let got = pick()
-    for (let refusals = 0; ; refusals++) {
-      if (got === null) {
-        const detail = `${QUALIFIED_NODE_WAIT} (pick: ${NO_ELIGIBLE_NODE})`
-        return { kind: 'unavailable', cause: 'no_qualified_node', detail }
-      }
-      const waited = c.clock.now() - start
-      const waitedMs = refusals === 0 ? null : waited
-      const why = `${QUALIFIED_NODE_WAIT} (pick: ${pickReason(got.r, got.d)})`
-      const reason = refusals === 0 ? 'placed' : why
-      const p = remoteOf(got.d)
-      if (p !== null)
-        return { kind: 'placed', placed: remote(p, reason, waitedMs), localLease: null }
-      if (got.d?.action === 'place') {
-        const localLease = typeof got.d.leaseId === 'string' ? got.d.leaseId : null
-        return { kind: 'placed', placed: { ...local(reason, waitedMs), reason }, localLease }
-      }
-      const never = got.d?.action === 'refuse' || got.d?.reason === NO_ELIGIBLE_NODE
-      if (never || nodes().length === 0)
-        return { kind: 'unavailable', cause: 'no_qualified_node', detail: why }
-      if (c.clock.now() >= deadline)
-        return { kind: 'unavailable', cause: 'wait_spent', detail: `${why}; waited_ms=${waited}` }
-      if (refusals === 0) {
-        line = pickLine(job, kind, c)
-        line?.refused(got.mark, start, got.d, got.nodes)
-      }
-      c.say(waitLine(job, kind, waited, why))
-      got = nextPick(job, kind, c, line, got.mark, POST_JOB_WAIT_PROBE_MS, deadline, pick)
-    }
-  } finally {
-    line?.leave()
-    endJobWait(wait, { env: c.env })
-  }
-}
-
-/**
- * Run a session that only `nodes()` can run (best first; pool node names, LOCAL_NODE = the dispatcher host, never while
- * `local` is disabled). A full pool is a wait for whichever of them has room first, bounded like an unpinned session's
- * (KOVO_POST_JOB_REMOTE_WAIT_MAX_MS). A node found unreachable before the session ran is not asked again.
- */
-export function runSessionOnNodes(
-  job: PostJobRef,
-  spec: PostJobSessionSpec,
-  deps: PostJobDeps,
-  nodes: () => readonly string[],
-): NodeSession {
-  const c = ctxOf(deps)
-  const kind = POST_JOB_KIND.session
-  const lost = new Set<string>()
-  const able = () => nodes().filter(n => !lost.has(n) && !(n === LOCAL_NODE && c.localDisabled()))
-  const bypass = poolBypass(job, c)
-  if (bypass) {
-    if (!able().includes(LOCAL_NODE))
-      return { kind: 'unavailable', cause: 'no_qualified_node', detail: bypass.reason }
-    logPlacement(job, kind, bypass, c.say)
-    c.onPlaced()
-    return { kind: 'ran', result: spec.runLocal() }
-  }
-  const deadline = c.clock.now() + remoteWaitMaxMs(c.env)
-  for (;;) {
-    const got = awaitQualifiedNode(job, kind, c, able, deadline)
-    if (got.kind === 'unavailable') return got
-    const { p } = got.placed
-    logPlacement(job, kind, got.placed, c.say)
-    c.onPlaced()
-    const ran = holdLeaseForWork(placementHold(job, p, got.localLease, kind, c), {
-      kind: 'blocking_steps',
-      run: step =>
-        step('unbounded', () =>
-          p.where === 'remote'
-            ? runRemoteSession(job, spec, p, sessionPort(c, kind))
-            : { result: spec.runLocal() },
-        ),
-    })
-    if ('result' in ran) return { kind: 'ran', result: ran.result }
-    const node = p.where === 'remote' ? p.node : LOCAL_NODE
-    lost.add(node)
-    c.say(
-      `[kovo-dispatch] POST_JOB_NODE_UNREACHABLE job=${job.stream} kind=${kind} node=${node} reason=${ran.fellBack}`,
-    )
-  }
-}
 
 /**
  * Run one pinned dispatch-worker session for `job` on a placed pool node (remote-exec + pull-back), else
