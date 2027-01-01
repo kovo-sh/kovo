@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
+import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { runSignInTurns } from '../../src/server/boundary/browser/lab-data-turns.ts'
 import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import {
@@ -14,22 +15,23 @@ import {
 import type { BrowserRequestGuard } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { BrowserQuiesceOf } from '../../src/server/boundary/browser/wire-tap.ts'
 import { personaSecrets, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../../src/server/boundary/transport/run-disposable-objects.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
-import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
-import type { LiveRunGraph } from '../../src/server/engine/live-bootstrap.ts'
 import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser-visit-recorder.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../../src/server/engine/live-egress.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
-import { buildV9Grant } from '../../src/server/engine/live-seam-helpers.ts'
+import {
+  buildV9Grant,
+  reconIsolatedAlternativeOf,
+} from '../../src/server/engine/live-seam-helpers.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { evaluateAnonymousPrivateRead } from '../../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import { permitted } from '../../src/server/orchestration/execution-grants.ts'
+import { openRunDisposableObjects } from '../../src/server/orchestration/run-disposable-objects-seed.ts'
+import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
+import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import type { Store } from '../../src/server/store.ts'
 import { originDispatchLedgerOf } from '../../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
@@ -39,8 +41,8 @@ import {
 } from '../../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { App, kovoProject } from './firebase-sign-in-lab.ts'
+import { remoteForkUniverse } from './forkable-at-s0.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
-import { SealedRunBroker } from './sealed-run-broker.ts'
 import { tenancyInput } from './tenancy-kis-fixture.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 
@@ -76,15 +78,34 @@ export async function startScanRun(
   const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'Scan', 'Check')
   const ended = new AbortController()
   t.after(() => ended.abort())
-  const graph = { storage: store, signal: ended.signal, permitted } as unknown as LiveRunGraph
+  const canaryBroker = new CanaryBroker({ storage: store })
+  t.after(() => canaryBroker.closeOob())
+  const broker = new RequestBroker({ storage: store, canaryBroker })
+  t.after(async () => {
+    await broker.closeTransport()
+    await disposeRunScope(runId)
+  })
+  const graph = composeRun(
+    {
+      ...{ storage: store, broker, canaryBroker, personaAuth: manager, profiles: [] },
+      ...{ signal: ended.signal, maxDurationMs: 60_000, permitted },
+    },
+    run,
+  )
   const personas = resolveRunPersonas(store, projectId, personaIds)
   const secrets = personaSecrets(personas)
+  const approvedOrigins = [app.origin, data] as const
+  sealRunEgress(broker, runId, {
+    ...{ authority: 'run_session', approvedOrigins, personas, forkUniverse: remoteForkUniverse },
+  })
+  const disposableObjects = openRunDisposableObjects({
+    ...{ environment: 'local-lab', approvedOrigins, personas },
+    phase0Frames: graph.capturedWireVault.listReplayable(),
+  })
   const grant = buildV9Grant(
     ...([graph, run, worker.id, personas, secrets] as const),
-    ...(['prove_only', UNTRACKED_DISPOSABLE_OBJECTS] as const),
+    ...([reconIsolatedAlternativeOf(remoteForkUniverse()), disposableObjects] as const),
   )
-  const broker = new SealedRunBroker()
-  t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const ledger = originDispatchLedgerOf(factLog)
   let recorded = 0
@@ -102,19 +123,16 @@ export async function startScanRun(
   assert.ok(runtime !== null)
   t.after(manager.bindRunChangeTurns(runId, runSignInTurns({ broker, grant, runId })))
 
-  let sent = 0
+  const startedAt = graph.runtime.wallNow()
   const transport = createV9BrokerTransport({
-    host: {
-      ...{ runtime: liveHostRuntime, signal: ended.signal, broker, trace: { count: () => {} } },
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `proof-${++sent}` }) },
+    ...{ host: graph, run, assignmentId: worker.id, grant, secrets, disposableObjects, factLog },
+    metrics: {
+      ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt },
+      terminationReason: 'completed',
     },
-    ...{ run, assignmentId: 'proof', grant, secrets: [], factLog, recordedExchanges: [] },
-    ...{ metrics: { terminationReason: 'completed', probesSent: 0 }, exchangeMeta: new Map() },
-    ...{ disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS, principalTiers: new Map() },
-    ...{ deadlineMs: Date.now() + 60_000 },
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-  } as unknown as V9EgressCtx)
+    ...{ recordedExchanges: [], exchangeMeta: new Map(), principalTiers: new Map() },
+    ...{ deadlineMs: startedAt + graph.config.maxDurationMs, breaker: graph.originBudgetBreaker },
+  })
   /** One request of the proof at the data address, by nobody. */
   const asks = async (method: 'GET' | 'PATCH', path: string): Promise<RecordedProveExchange> => {
     const body = method === 'GET' ? {} : { body: '{"fields":{"t":{"stringValue":"proof"}}}' }

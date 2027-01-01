@@ -32,15 +32,8 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import type {
   HostWireAuthCustody,
   WireBindingHmac,
@@ -48,7 +41,6 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   createV9BrokerTransport,
-  type V9EgressCtx,
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
@@ -107,20 +99,8 @@ import {
   type MetaRound,
   type MetaRoundSpec,
 } from './helpers/wire-codec-fuzz-cases.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
-const { id: brokerProjectId } = brokerStore.createProject({
-  ...{ requestId: randomUUID(), name: 'Wire shapes', seeds: ['https://app-a.example'] },
-  environment: 'public',
-})
-/** Real run row: the broker's fork session events key on the run id (`events.run_id` foreign key). */
-const { id: BROKER_RUN } = brokerStore.createRun({
-  ...{ requestId: randomUUID(), projectId: brokerProjectId, goal: 'wire shapes' },
-  ...{ sourceMode: 'public', capabilityTier: 3, approvedPersonaIds: [], budgetUsd: 1 },
-  ...{ budgetRequests: 0, maxRpsPerOrigin: 300, workerConcurrency: 1, workerMaxTurns: 1 },
-})
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant, type RealPersona } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -257,46 +237,16 @@ interface Egress {
 }
 
 function liveEgress(
-  personas: Grant['personas'] = new Map(),
+  personas: readonly RealPersona[] = [],
   dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
 ): Egress {
-  const factLog = new HostFactLog()
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas,
-  }
-  let n = 0
-  const ctx = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: BROKER_RUN, scopeRevision: 1 },
-    assignmentId: 'asg-wire-shape-parity',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+  const ctx = realEgressContext(
+    realGrant(
+      { after: after as TestContext['after'] },
+      { origins: [origin], maxRpsPerOrigin: 300, personas },
+    ),
+  )
+  const { factLog } = ctx
   const transport = createV9BrokerTransport(ctx)
   let lastEndedAt = 0
   return {
@@ -867,7 +817,7 @@ async function metaRound(
   spec: MetaRoundSpec,
   dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
 ): Promise<MetaRound> {
-  const e = liveEgress(metaPersonas(origin, spec.carrier), dial)
+  const e = liveEgress(metaPersonas(spec.carrier), dial)
   const background = Promise.all(spec.noise.map(n => e.send(n)))
   const twin = await e.send(spec.twin)
   const write = await e.send(spec.write)

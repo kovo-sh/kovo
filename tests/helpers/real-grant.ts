@@ -57,6 +57,10 @@ export interface SignedIn {
 export type RealPersona = {
   readonly handle: string
   readonly tenantRef?: string
+  /** The role the operator names for it; its handle when absent. */
+  readonly roleLabel?: string
+  /** What the operator says it may do; `member` when absent. */
+  readonly privilege?: ReturnType<typeof createPersona.parse>['privilege']
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
@@ -96,9 +100,10 @@ function register(
   persona: RealPersona,
 ) {
   const { handle, tenantRef, routingHeaders } = persona
+  const { roleLabel = handle, privilege = 'member' } = persona
   const login = { adapter: 'browser_session', email: `${handle}@app-a.example` }
   const input = createPersona.parse({
-    ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, privilege: 'member' },
+    ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'
