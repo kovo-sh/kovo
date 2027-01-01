@@ -93,6 +93,20 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
       assert.equal(codeOf(traceOf(lane, grant)), 'control_state_stale')
   })
 
+  test('a share that takes effect late: the actor refused its own request after the plant, then served, rejects', () => {
+    const guard = 'causal_intervening_grant:plant_flipped_viewer_access'
+    for (const low of ['created', 'served']) {
+      const late = traceOf('cross_read', { low, retry: 'refused' })
+      assert.ok(late.exchanges.some(ex => ex.exchangeId === 'refused' && ex.status === 403))
+      const expected = family.isCleanTwin(late)
+      assert.ok(expected.mustReject && expected.guard === guard, low)
+      assert.equal(codeOf(late), guard, low)
+      // The same round without the refusal, and with it only after the probe, is the leak.
+      for (const retry of ['none', 'refused_after_probe'])
+        assert.equal(codeOf(traceOf('cross_read', { low, retry })), 'confirmed', `${low} ${retry}`)
+    }
+  })
+
   test('a transcript order that contradicts the host stamps orders nothing', () => {
     const seqs = (t: Trace): readonly number[] =>
       t.exchanges.toSorted((a, b) => a.sentOrder! - b.sentOrder!).map(ex => ex.seq)
