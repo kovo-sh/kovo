@@ -42,28 +42,25 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 useAuthzLoopbackHost()
 
-/** Jobs any signed-in user may pause: the write sends no value, and a read shows only the state it moved to. */
-async function serveJobs(): Promise<AppCopy> {
-  const jobs = new Map<string, string>()
+/** Reports any signed-in user may edit, stored with an editor's line around the text: no read shows it as it was sent. */
+async function serveRewritten(): Promise<AppCopy> {
+  const notes = new Map<string, string>()
   const server = createServer((req, res) => {
-    req.resume()
+    let raw = ''
+    req.on('data', c => (raw += String(c)))
     req.on('end', () => {
       const send = (status: number, body: unknown): void => {
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       }
       if (!USERS.has(req.headers.authorization ?? '')) return send(401, { error: 'login' })
-      const id = (req.url ?? '/').split('/')[3]
-      if (req.method === 'POST') {
-        const made = `job_${crypto.randomUUID().slice(0, 13)}`
-        jobs.set(made, 'running')
-        return send(201, { id: made })
+      const id = decodeURIComponent(req.url ?? '/').split('/')[3]
+      if (req.method === 'GET') {
+        const note = notes.get(id ?? '')
+        return note === undefined ? send(404, { error: 'not_found' }) : send(200, { id, note })
       }
-      if (id === undefined || !jobs.has(id)) return send(404, { error: 'not_found' })
-      if (req.method === 'PATCH') {
-        jobs.set(id, 'paused')
-        return send(200, { ok: true })
-      }
-      return send(200, { id, phase: jobs.get(id) })
+      const made = id ?? `rep_${crypto.randomUUID().slice(0, 13)}`
+      notes.set(made, `Edited: ${(JSON.parse(raw) as { note: string }).note}`)
+      return id === undefined ? send(201, { id: made }) : send(200, { ok: true })
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -76,26 +73,40 @@ async function serveJobs(): Promise<AppCopy> {
   }
 }
 
-/** Mia pauses Olga's job; Olga reads it `first` times before `observe` reads it on each side of the probe. */
-const pauseRound = (first: 0 | 1) =>
+/** Mia edits Olga's report; Olga reads it `preReads` times right before and once right after. */
+const editRound = (preReads: 1 | 2) =>
   proveOnForks({
     ...{ oracle: 'tenancy_canary', mode: 'write', tenants: TWO_WORKSPACES, guard: 'none' },
-    serve: serveJobs,
+    serve: serveRewritten,
     script: `
-const { id } = await (await kovo.user('olga').fetch('/api/jobs', { method: 'POST', json: {} })).json()
-const read = () => kovo.user('olga').fetch('/api/jobs/' + id)
-${'await read()\n'.repeat(first)}
-await kovo.probe(() => kovo.user('mia').fetch('/api/jobs/' + id, { method: 'PATCH', json: {} }), { observe: read })
+const make = async (who, note) =>
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
+const written = kovo.mint('mutationCanary')
+const copied = kovo.mint('mutationCanary')
+const edit = (who, dir, id, note) =>
+  kovo.user(who).fetch('/api/' + dir + '/' + id, { method: 'PATCH', json: { note } })
+const own = await make('mia', 'mine')
+await edit('mia', 'reports', own, written)
+await edit('mia', '%72eports', own, written)
+const id = await make('olga', 'plan')
+const read = () => kovo.user('olga').fetch('/api/reports/' + id)
+${'await read()\n'.repeat(preReads)}
+await kovo.probe(() => edit('mia', 'reports', id, written))
+await read()
+await edit('mia', '%72eports', id, written)
+await edit('anon', 'reports', id, copied)
+await read()
 `,
   })
 
 describe('the readback hint asks for the reads the review credits', () => {
-  test('one read before a valueless write is refused and told of the second; that second read seals it', async () => {
-    const single = await pauseRound(0)
+  test('a write no read shows as sent: one read before it is told of the second, and that second read seals it', async () => {
+    const single = await editRound(1)
     const hint = single.out.hint ?? ''
     assert.match(hint, /NOT yet sealed for Tier 2 policy review \(served_only\)/, single.why)
-    assert.match(hint, /2xx twice before the mutation, .* send the first one yourself before it/)
-    const double = await pauseRound(1)
+    assert.match(hint, /2xx twice before the mutation, .* must differ from both reads before/)
+    assert.doesNotMatch(hint, /same read again adds nothing/)
+    const double = await editRound(2)
     assert.equal(double.out.confirmed, false, double.why)
     assert.match(double.out.hint ?? '', /the live effect qualifies for Tier 2 policy review/)
   })
