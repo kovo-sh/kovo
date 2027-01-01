@@ -280,7 +280,9 @@ export class RootOrchestrator {
         const frontier = rootFrontierOf(host.surfaceTally())
         return { ...batch, workers, frontier, routeCoverageFile: this.coverage?.file ?? null }
       },
-      ackEvents: batchId => events.ackEvents(batchId),
+      eventsShown: () => events.eventsShown(),
+      eventsRead: () => events.eventsRead(),
+      conversationOpened: () => events.conversationOpened(),
       parkUntilEvent: signal => events.parkUntilEvent(signal, () => this.liveSlots()),
       hasActiveChildren: () => events.hasActiveChildren(),
       hasUncollectedEvents: () => events.hasUncollectedEvents(),

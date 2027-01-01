@@ -68,8 +68,6 @@ export interface TurnBoundaryState {
   seenResets: number
   /** The role facts the current conversation was shown. */
   roleProgress: role.RoleProgressState
-  /** The worker-event batch the current conversation holds and no turn has acted on. */
-  pushedBatch: string | null
   /** Frontier as of the last worker-event push in this conversation. */
   pushedFrontier: RootFrontier | null
   readonly wire: WireFeedbackState
@@ -78,7 +76,6 @@ export interface TurnBoundaryState {
 export const freshTurnBoundary = (): TurnBoundaryState => ({
   seenResets: 0,
   roleProgress: role.FRESH_ROLE_PROGRESS,
-  pushedBatch: null,
   pushedFrontier: null,
   wire: { cursor: 0, head: 0, leadRevision: 0, pending: new Map(), shown: new Map() },
 })
@@ -210,22 +207,20 @@ export function formatHostWireFeedbackTuples(
  */
 export function acknowledgeWorkerEvents(
   session: role.SwarmSessionRole,
-  state: TurnBoundaryState,
   res: Pick<SwarmLlmResponse, 'text' | 'toolCalls'>,
 ): void {
-  if (state.pushedBatch === null || (res.toolCalls.length === 0 && res.text.trim() === '')) return
-  role.workerEventsOf(session)?.ackEvents(state.pushedBatch)
-  state.pushedBatch = null
+  if (res.toolCalls.length === 0 && res.text.trim() === '') return
+  role.workerEventsOf(session)?.eventsRead()
 }
 
 /** A fresh `<worker>.r<N>` conversation's resume facts; it was shown no role facts and no worker events yet. */
 async function appendResumeFacts(
-  { session, latestRound }: TurnBoundaryDeps,
+  { o, session, latestRound }: TurnBoundaryDeps,
   state: TurnBoundaryState,
 ): Promise<void> {
   state.seenResets = session.checkpointResets
   state.roleProgress = role.FRESH_ROLE_PROGRESS
-  state.pushedBatch = null
+  role.workerEventsOf(o.role)?.conversationOpened()
   state.pushedFrontier = null
   const { pending, shown } = state.wire
   for (const [key, row] of shown) pending.set(key, row)
@@ -238,17 +233,18 @@ async function appendResumeFacts(
   await session.append({ role: 'user', content }, { metadata: { checkpointResumeFacts: true } })
 }
 
-/** Append the unacknowledged worker events, once per conversation. */
+/** Append the worker events the conversation does not hold yet. */
 async function pushWorkerEvents(
   { o, session, swarmCounter }: TurnBoundaryDeps,
   state: TurnBoundaryState,
 ): Promise<void> {
-  const batch = role.workerEventsOf(o.role)?.peekEvents() ?? null
-  if (batch === null || batch.batchId === state.pushedBatch) return
+  const events = role.workerEventsOf(o.role)
+  const batch = events?.peekEvents() ?? null
+  if (batch === null) return
   swarmCounter('root.events.pushed')
   const content = role.renderWorkerEvents(batch, state.pushedFrontier)
   await session.append({ role: 'user', content }, { metadata: { workerEvents: batch.batchId } })
-  state.pushedBatch = batch.batchId
+  events?.eventsShown()
   state.pushedFrontier = batch.frontier
 }
 

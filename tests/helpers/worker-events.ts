@@ -12,7 +12,8 @@ export async function nextReports(
 ): Promise<readonly SettledWorkerReport[]> {
   for (;;) {
     const batch = pool.events.peekEvents()
-    if (batch !== null) pool.events.ackEvents(batch.batchId)
+    pool.events.eventsShown()
+    pool.events.eventsRead()
     if (batch !== null && batch.reports.length > 0) return batch.reports
     if (pool.busy === 0 || signal.aborted) return []
     await pool.events.next(signal, null)
@@ -30,7 +31,9 @@ export function pushedFrontier(root: RootOrchestrator): RootFrontier {
       heldLeads: [],
       quietWorkers: [],
     }),
-    ackEvents: () => {},
+    eventsShown: () => {},
+    eventsRead: () => {},
+    conversationOpened: () => {},
     parkUntilEvent: async () => {},
     hasActiveChildren: () => false,
     hasUncollectedEvents: () => true,

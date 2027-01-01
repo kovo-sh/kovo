@@ -347,7 +347,7 @@ class MinimalCodingWorker {
       // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
       const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
       if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
-      acknowledgeWorkerEvents(this.o.role, this.shown, res)
+      acknowledgeWorkerEvents(this.o.role, res)
       this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
