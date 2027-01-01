@@ -152,7 +152,7 @@ describe('DJ-RCP S2 incarnation registry', () => {
       persona: 'p',
       scopeRevision: 0,
       roundBaseKey: null,
-      vaultRefreshedAt: undefined,
+      vaultRefreshedAt: 0,
     }
     const first = newSessionJar(registry, resolved, fields)
     const recreated = newSessionJar(registry, resolved, fields)
@@ -183,7 +183,7 @@ describe('DJ-RCP S2 incarnation registry', () => {
         persona: 'p',
         scopeRevision: 0,
         roundBaseKey: null,
-        vaultRefreshedAt: undefined,
+        vaultRefreshedAt: 0,
       },
     )
     const w1 = workerCsrfHandle(base, 'w1')
@@ -533,7 +533,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
           persona: 'p',
           scopeRevision: 0,
           roundBaseKey: null,
-          vaultRefreshedAt: undefined,
+          vaultRefreshedAt: 0,
         },
       )
       const key = `host:${new URL(origin).hostname}\0/\0tok`
