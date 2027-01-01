@@ -6,7 +6,8 @@ import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-register.mjs').LabGateway} LabGateway
- * @typedef {{ code: 'accounts_without_gateway' | 'old_gateway_removed' | 'gateway_needs_newer_server', message: string }} GatewayWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'accounts_without_gateway' | 'gateway_needs_newer_server'>
+ *   | import('./lab-news.mjs').Happened<'old_gateway_removed'>} GatewayWarning
  */
 
 /**
@@ -34,6 +35,7 @@ export async function gatewayWarnings(ctx, rpc, { repo, projectId, origin, gatew
       message: `Kovo took ${origins.join(', ')} out of the project: an earlier boot had put ${it} there, and this lab does not answer ` +
         `there any more.${naming.length === 0 ? '' : ` The accounts ${naming.join(', ')} still name ${it}, which does no harm: they sign ` +
           `in and are tested at their other addresses, and no scan asks ${there}.`}`,
+      past: `Kovo took ${origins.join(', ')} out of the project, where an earlier boot had put ${it}.`,
     })
   }
   if (taken === 'server_too_old')

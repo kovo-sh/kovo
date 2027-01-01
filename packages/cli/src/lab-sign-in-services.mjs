@@ -48,7 +48,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   start"; `endsWith`: the container it waits for and ends with, which is blamed first; `mistake`: what to say when its log shows that
  *   a file of the app is why it did not start, null when it does not
  * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
- * @typedef {{ code: 'neon_needs_secure_address', message: string }} ServiceWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'neon_needs_secure_address'>} ServiceWarning
  * @typedef {{ name: string, what: string }} OwnVolume `what`: "which Kovo gives ..."
  * @typedef {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] }
  *   | { kind: 'invalid', reason: string }} ServiceAccounts

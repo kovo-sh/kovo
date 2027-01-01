@@ -40,7 +40,8 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
  * @typedef {{ kind: 'container', address: LabAddress } | { kind: 'app' } | { kind: 'same_app' } | { kind: 'fake', service: string }
  *   | { kind: 'outside' }} Owner whose address it is; `same_app`: the app's own under another name
  * @typedef {{ kind: 'answers' } | { kind: 'silent', reason: string }} Reach
- * @typedef {{ code: 'lab_address_added' | 'lab_address_not_added', message: string }} AddressWarning
+ * @typedef {import('./lab-news.mjs').Happened<'lab_address_added'>
+ *   | import('./lab-news.mjs').FoundAgain<'lab_address_not_added'>} AddressWarning
  */
 
 const portOf = (/** @type {URL} */ url) => url.port || (url.protocol === 'https:' ? '443' : '80')
@@ -207,7 +208,10 @@ export async function addNamedAddresses(ctx, engine, rpc, { home, kovoId, projec
         `If a page of the app calls it from the browser, write ${origin} in the lab file instead, or that call fails in a scan.`
       const message = `Kovo also added ${origin} (service ${service}) to the project, because the lab file names it and the ` +
         `app's own code runs there: scans test it too.${renamed}`
-      warnings.push({ code: 'lab_address_added', message })
+      const byName = named === origin ? '' :
+        ` The lab file named it ${named} then. A page of the app that calls it by that name from the browser fails in a scan.`
+      const past = `Kovo added ${origin} (service ${service}) to the project, because the lab file named it.${byName}`
+      warnings.push({ code: 'lab_address_added', message, past })
     } catch (error) {
       notAdded(String(error?.message ?? error))
     }

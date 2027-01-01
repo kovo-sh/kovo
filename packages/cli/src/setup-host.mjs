@@ -38,12 +38,20 @@ export async function confirm(askPerson, question, byDefault) {
   return /^y(es)?$/i.test(word) ? 'yes' : 'no'
 }
 
+/** macOS gives each start of the computer an id of its own. */
+const MAC_BOOT_ID = 'kern.bootsessionuuid'
+
 /**
- * Windows' boot counter (incremented once per boot, readable without admin). Unlike `LastBootUpTime`, which is
+ * Which start of the computer this is, on Windows and macOS. On Windows its boot counter (incremented once per boot, readable without admin). Unlike `LastBootUpTime`, which is
  * derived from the wall clock and moves when the clock is changed, it changes only when Windows actually restarts.
  */
 const BOOT_ID_KEY = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters'
 export async function bootId(ctx) {
+  if (ctx.platform === 'darwin') {
+    const { code, stdout } = await ctx.runner('sysctl', ['-n', MAC_BOOT_ID], {})
+    if (code !== 0 || stdout.trim() === '') throw new CliError('Could not read the id of this start of the Mac.')
+    return stdout.trim()
+  }
   const res = await runWindowsPowerShell(ctx, `(Get-ItemProperty -LiteralPath '${BOOT_ID_KEY}' -Name BootId).BootId`)
   if (res.code !== 0 || !/^\d+$/.test(res.stdout.trim()))
     throw new CliError('Could not read the Windows boot id.')

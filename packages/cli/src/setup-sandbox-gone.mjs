@@ -12,7 +12,7 @@ import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft, usersDockerGone } from '.
 import { dropRuntimeReady } from './setup-jobs.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { localConnection, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
-import { isPassed, reopenLostSandbox, saveSetupState } from './setup-state.mjs'
+import { isPassed, reopenLostSandbox, saveSetupState, withNewId } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
 import { CliError, lookAtState } from './util.mjs'
 
@@ -102,9 +102,9 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
       const damaged = await keptData(ctx)
       const note = `${goneNote(left.what, state)}${damaged.length === 0 ? '' : ' The damaged one is kept: `kovo status` says where.'}`
       say(note)
-      const next = reopenLostSandbox(state, ctx.platform)
+      // With a new id: what jobs have reported is about the lost server, and the key that a finished sign-in saved is in it.
+      const next = withNewId(reopenLostSandbox(state, ctx.platform))
       saveSetupState(home, next)
-      // They belong to the lost server.
       rmSync(sessionPath(home), { force: true })
       recordStartedStack(home, null)
       dropRuntimeReady(ctx, home)
