@@ -114,7 +114,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }
   const custody = (core: typeof bound | typeof unbound) =>
-    exploreRoundCustodyOf({ explore: autoForkPlanOf(core) })
+    exploreRoundCustodyOf(autoForkPlanOf(core))
 
   it('explore: every persona on a fork, the recon lane without one', () => {
     assert.equal(custody(bound).exploreSendableAll, true)
@@ -131,7 +131,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   })
 
   it('prove: a proof round opens on its own fork on a forkable lab, on the live target without one', () => {
-    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop', checkout: null })
+    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop' })
     const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')

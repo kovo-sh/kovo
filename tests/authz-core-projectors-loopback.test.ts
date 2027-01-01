@@ -14,7 +14,8 @@ import {
   canonicalLiveUniverseOf,
   type LiveWindowCore,
 } from '../src/server/verify/coding-prove/projector/live-universe.ts'
-import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { CANONICAL_FORK_PLAN, On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -286,10 +287,9 @@ describe("the live window is the round's alone", () => {
     }))
     const reading = await remoteForkUniverse().forkability(new AbortController().signal)
     assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
-    const fork = newSharedRoundForkLedger()
-    fork.universe = { kind: 'live' }
-    if (o.attested !== false)
-      fork.explore = { kind: 'shared_recon_readonly', unforkable: reading.value }
+    const unforkable = o.attested === false ? null : reading.value
+    const fork = newRoundForkLedger({ ...CANONICAL_FORK_PLAN, unforkable })
+    fork.send(On.DialedLive())
     const core: LiveWindowCore = {
       evidence: { kind: 'recorded', factLog, recordedIds: new Set() },
       ...{ originQuiesce: { kind: 'unavailable', reason: 'no_barrier' }, roundLeases: new Map() },

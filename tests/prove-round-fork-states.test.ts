@@ -112,8 +112,8 @@ async function roundOf(t: TestContext, kind: 'proof' | 'explore' = 'proof') {
   })
   const io = { args: {} }
   const round = kind === 'proof' ? 1 : 0
-  const open = [new Set<string>(), new Map(), [], PROOF_ROUND_IO, null] as const
-  const { state } = openRoundSandbox(core, 1, round, io, ...open)
+  const used = new Set<string>()
+  const { state } = openRoundSandbox(core, 1, round, io, used, new Map(), [], PROOF_ROUND_IO, null)
   const hop = (path: string, origin = lab.live.origin) =>
     dispatchExchange(core, state, 'alice', { url: `${origin}${path}` })
   const fork = (body: () => unknown) =>
@@ -172,9 +172,17 @@ describe('a proof whose copy of the lab does not come', () => {
       assert.deepEqual(outcome.trace, [])
       const came = late === 'comes late'
       assert.deepEqual(lab.events, came ? ['boot 1', 'up 1', 'gone 1'] : ['boot 1'])
-      const taken = { s0_epoch_unread: 1, checked_out: 1, prove_auto_checked_out: 1, retired_async: 1 }
+      const taken = {
+        s0_epoch_unread: 1,
+        checked_out: 1,
+        prove_auto_checked_out: 1,
+        retired_async: 1,
+      }
       assert.deepEqual(forkSteps(), came ? taken : { unavailable: 1 })
-      assert.deepEqual([lab.live, ...lab.forks].flatMap(u => u.hops), [])
+      assert.deepEqual(
+        [lab.live, ...lab.forks].flatMap(u => u.hops),
+        [],
+      )
     })
 
   it('refused by the lab: the hop names why, and no replay follows', async t => {
@@ -229,12 +237,24 @@ const race = (between = '') => `
 
 describe('a race replay with one twin that fails ends there, and every copy is given back', () => {
   for (const [name, refusedBoot, between, reasonCode, hint] of [
-    ['the copy of the first twin', 2, '', 'fork_unavailable', /^fork_unavailable: kovo\.probe: fork_unavailable — engine/],
-    ['the copy of the second twin', 3, '', 'fork_unavailable', /^fork_unavailable: kovo\.probe: fork_unavailable — engine/],
     [
-      ...['the script of the second twin', 0] as const,
+      'the copy of the first twin',
+      2,
+      '',
+      'fork_unavailable',
+      /^fork_unavailable: kovo\.probe: fork_unavailable — engine/,
+    ],
+    [
+      'the copy of the second twin',
+      3,
+      '',
+      'fork_unavailable',
+      /^fork_unavailable: kovo\.probe: fork_unavailable — engine/,
+    ],
+    [
+      ...(['the script of the second twin', 0] as const),
       "if (globalThis.runs === 2) throw new Error('this twin fails')",
-      ...['script_error', /^Error: this twin fails \(at script line 5\)/] as const,
+      ...(['script_error', /^Error: this twin fails \(at script line 5\)/] as const),
     ],
   ] as const)
     it(name, async t => {
@@ -246,7 +266,8 @@ describe('a race replay with one twin that fails ends there, and every copy is g
       assert.deepEqual([out.confirmed, out.reasonCode], [false, reasonCode], JSON.stringify(out))
       assert.match(out.hint ?? '', hint)
       const all = [1, 2, 3].filter(n => refusedBoot === 0 || n <= refusedBoot)
-      const steps = (n: number) => (n === refusedBoot ? [`boot ${n}`] : [`boot ${n}`, `up ${n}`, `gone ${n}`])
+      const steps = (n: number) =>
+        n === refusedBoot ? [`boot ${n}`] : [`boot ${n}`, `up ${n}`, `gone ${n}`]
       assert.deepEqual(lab.events, all.flatMap(steps), 'one copy at a time')
       assert.equal(forkSteps()['race_twin_replay'], 1, 'a failed twin is not replayed again')
       assert.deepEqual(lab.live.hops, [])
@@ -272,7 +293,10 @@ describe('one proof round', () => {
     assert.deepEqual(r.dialed(), [`race_parallel:${F1}`])
     assert.deepEqual(r.events, ['boot 1', 'up 1', 'gone 1'])
     await assert.rejects(r.hop('/notes/1'), REFUSED)
-    await assert.rejects(r.fork(() => r.hop('/notes/1')), /fork_nested/)
+    await assert.rejects(
+      r.fork(() => r.hop('/notes/1')),
+      /fork_nested/,
+    )
     assert.deepEqual(r.live.hops, [])
   })
 
@@ -280,7 +304,10 @@ describe('one proof round', () => {
     const r = await roundOf(t)
     await r.release()
     await assert.rejects(r.hop('/notes/1'), RELEASED)
-    await assert.rejects(r.fork(() => r.hop('/notes/1')), RELEASED)
+    await assert.rejects(
+      r.fork(() => r.hop('/notes/1')),
+      RELEASED,
+    )
     assert.deepEqual([r.events, r.live.hops], [[], []])
   })
 
@@ -288,7 +315,10 @@ describe('one proof round', () => {
     const r = await roundOf(t)
     const boot = Promise.withResolvers<'serve'>()
     r.edge.boot = () => boot.promise
-    const refused = assert.rejects(r.fork(() => assert.fail('never runs')), RELEASED)
+    const refused = assert.rejects(
+      r.fork(() => assert.fail('never runs')),
+      RELEASED,
+    )
     while (r.events.length === 0) await new Promise(resolve => setImmediate(resolve))
     const released = r.release()
     boot.resolve('serve')
@@ -318,7 +348,10 @@ describe('one proof round', () => {
   it('a page on the live target refuses a later kovo.fork, and nothing is left to release', async t => {
     const r = await roundOf(t)
     assert.equal((await openPageDialOf(r.core, r.state)).kind, 'canonical')
-    await assert.rejects(r.fork(() => r.hop('/notes/1')), REFUSED)
+    await assert.rejects(
+      r.fork(() => r.hop('/notes/1')),
+      REFUSED,
+    )
     await r.release()
     await r.hop('/notes/1')
     assert.deepEqual([r.events, r.live.hops.length], [[], 1])

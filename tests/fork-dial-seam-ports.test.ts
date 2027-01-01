@@ -23,6 +23,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { ensureAnonControl } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { pinCanonicalRound } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -170,7 +171,7 @@ describe('kovo.ws dials the universe its round is on', () => {
 
   it('a round pinned live: the same conversation stays on the live target and its lane', async t => {
     const h = await harness(t)
-    h.state.fork.explore = { kind: 'shared_recon_readonly', unforkable: null }
+    pinCanonicalRound(h.state.fork)
     await h.ws()
     await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!)
     assert.deepEqual([h.live.upgrades.length, h.fork.upgrades.length], [2, 0])

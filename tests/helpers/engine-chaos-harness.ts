@@ -357,7 +357,7 @@ export async function exploreOnFork<T>(
         ? { ...out, s0Epoch: null }
         : { kind: 'failed', failure: { kind: 'refused', refusal: out.reason } },
     )
-  const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
+  const state = { fork: newRoundForkLedger({ kind: 'fork_checkout', checkout }) }
   try {
     const out = await checkout
     if (out.kind !== 'forked')
