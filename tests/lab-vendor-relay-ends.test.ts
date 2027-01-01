@@ -11,6 +11,8 @@ import { describe, test, type TestContext } from 'node:test'
 import tls from 'node:tls'
 import { openLabVendorRelay } from '../src/server/boundary/browser/lab-vendor-relay.ts'
 import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const CHECKOUT = 'checkout.stripe.com'
 const PROVIDER = 'mock-idp'
@@ -18,16 +20,16 @@ const PROVIDER = 'mock-idp'
 /** The relay of one browser, whose lab gate takes every connection and closes it at the first bytes. */
 async function openRelay(t: TestContext) {
   const lab = { asked: 0 }
-  const gate = net.createServer(socket => {
+  const onConnection = (socket: net.Socket) => {
     socket.on('error', () => socket.destroy())
     socket.once('data', () => {
       lab.asked += 1
       socket.end()
     })
-  })
-  await new Promise<void>(done => gate.listen(0, '127.0.0.1', done))
-  t.after(() => gate.close())
-  const { port } = gate.address() as net.AddressInfo
+  }
+  const gate = await listenDisposableStream(fromTest(t), onConnection, { port: 0 })
+  assert(gate.kind === 'tcp')
+  const { port } = gate
   const refusals: string[] = []
   const relay = await openLabVendorRelay(
     {
