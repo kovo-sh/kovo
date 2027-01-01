@@ -106,7 +106,9 @@ async function promptsOf(
             kind,
           ),
         )
-      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
+      seam.onComplete?.({
+        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+      } as never)
     },
   })
   disposeRunScope(runId)

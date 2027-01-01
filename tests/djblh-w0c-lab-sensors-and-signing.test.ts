@@ -66,7 +66,7 @@ const nothingFound = (runId: string): Option7RunResult => ({
   ...{ raceBurstsExecuted: 0, autoCompiledDrafts: 0, confirmedFindings: [], policyDenials: 0 },
   ...{ toolCounts: initialToolCounts(), authXRaySummary: null },
   ...{ circuitBreakerSnapshot: runProviderCircuitSnapshot(runId), turnsExecuted: 0 },
-  ...{ usdBudgetReached: false, notes: [] },
+  ...{ stopReason: 'finished', notes: [] },
   swarm: {
     ...{ runId, turnsUsed: 0, durableTranscriptTurns: 0, transcriptInvariantOk: true },
     ...{ originsVisited: [], originsQuarantined: [], originsUncovered: [], peakConcurrency: 0 },

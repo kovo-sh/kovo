@@ -17,6 +17,10 @@ import { redact } from '../../redact.ts'
  */
 type PairReading = 'sent' | 'declared'
 
+/** Whether `text` stands in a URL as written. Half an emoji does not: `encodeURIComponent` would throw on it. */
+const isUrlLiteral = (text: string): boolean =>
+  text.isWellFormed() && encodeURIComponent(text) === text
+
 /** Whether `word` is letters-first text ending in its own number (`step_2`), which the route normalizer reads as an id. */
 function isNumberedStep(word: string): boolean {
   const cut = Math.max(word.lastIndexOf('_'), word.lastIndexOf('-'))
@@ -36,8 +40,8 @@ const isLiteral = (word: string): boolean =>
 function dispatchPairOf(name: string, value: string, reading: PairReading): string | null {
   const segments = (value.startsWith('/') ? value.slice(1) : value).split('/')
   const words = value.includes('/') ? segments.flatMap(s => s.split(' ')) : segments
-  if (!words.every(s => s !== '' && encodeURIComponent(s) === s)) return null
-  if (name === '' || (encodeURIComponent(name) !== name && !isBranchName(name))) return null
+  if (!words.every(s => s !== '' && isUrlLiteral(s))) return null
+  if (name === '' || (!isUrlLiteral(name) && !isBranchName(name))) return null
   // Read word by word: an id beside a word (`Plan 42/edit`) is still an id.
   const isWord = (w: string) => isLiteral(w) || (reading === 'declared' && isNumberedStep(w))
   const pair = `${name}=${value}`
@@ -134,7 +138,7 @@ export const declarableFormPairsOf = (fields: Iterable<readonly [string, string]
 
 /** URL-literal text the route normalizer reads no id or opaque token in. */
 const isLiteralWord = (word: string): boolean =>
-  encodeURIComponent(word) === word && normalizeRouteTemplate(`/${word}`) === `/${word}`
+  isUrlLiteral(word) && normalizeRouteTemplate(`/${word}`) === `/${word}`
 
 /**
  * Whether a parameter name may name a branch: literal text that reads as no id, opaque token or credential. A form key keeps

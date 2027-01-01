@@ -601,7 +601,10 @@ export function closeRunSession(
         terminationReason: input.sweep?.terminationReason ?? null,
       }
       if (runStatus) {
-        const coverage = summarizeRunCoverage(session)
+        const coverage = summarizeRunCoverage(
+          session,
+          input.sweep?.terminationReason ?? session.metrics.terminationReason,
+        )
         const coverageSummary = coverage.kind === 'built' ? coverage.summary : null
         const report = {
           partial: runStatus !== 'complete' || input.partialReport,
@@ -704,11 +707,12 @@ function countPersistedFrontier(graph: LiveRunGraph): number {
  */
 function summarizeRunCoverage(
   session: RunSession,
+  stopReason: string,
 ):
   | { readonly kind: 'built'; readonly summary: RunCoverageSummary }
   | { readonly kind: 'failed'; readonly error: unknown } {
   try {
-    return { kind: 'built', summary: collectRunCoverageSummary(session) }
+    return { kind: 'built', summary: collectRunCoverageSummary(session, stopReason) }
   } catch (err) {
     const errorName = err instanceof Error ? err.name : typeof err
     try {
