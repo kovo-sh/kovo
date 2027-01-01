@@ -402,21 +402,18 @@ test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, asy
   assert.equal(gate.reservedSlots, Math.min(gate.slots, 8))
 })
 
-test(
-  'dead slot claims (runners killed before release) hold no slot and never discount the host load',
-  () => {
-    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22) and macOS PID_MAX (99999): no live process can hold it
-    const dir = join(tempDir(), 'test-slots')
-    mkdirSync(dir)
-    const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
-    for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
-    const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
-    const r = pool.read() // inside the first CPU window: the load1 warmup reading
-    const load1 = loadavg()[0]
-    assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
-    assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
-  },
-)
+test('dead slot claims (runners killed before release) hold no slot and never discount the host load', () => {
+  const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22) and macOS PID_MAX (99999): no live process can hold it
+  const dir = join(tempDir(), 'test-slots')
+  mkdirSync(dir)
+  const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
+  for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
+  const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
+  const r = pool.read() // inside the first CPU window: the load1 warmup reading
+  const load1 = loadavg()[0]
+  assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
+  assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
+})
 
 // A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) leaves the host's shared resources to
 // the outer run, as in the gate, whose hermetic suites carry a sandboxed cache dir. It used to queue on the host pool,

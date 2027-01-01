@@ -121,29 +121,20 @@ function fixture(t: { after: (fn: () => void) => void }) {
   return join(dir, 'state.json')
 }
 
-test(
-  'a lock naming a live PID from another boot is reclaimed under an Infinity budget',
-  t => {
-    const state = fixture(t)
-    writeFileSync(
-      `${state}.lock`,
-      `${process.pid}:deadbeef0000:${hostname()}:${OTHER_BOOT}:${START}`,
-    )
-    assert.equal(acquire(state, FOREVER), 'held')
-  },
-)
+test('a lock naming a live PID from another boot is reclaimed under an Infinity budget', t => {
+  const state = fixture(t)
+  writeFileSync(`${state}.lock`, `${process.pid}:deadbeef0000:${hostname()}:${OTHER_BOOT}:${START}`)
+  assert.equal(acquire(state, FOREVER), 'held')
+})
 
-test(
-  'a lock naming a live PID with another start time (reused PID) is reclaimed',
-  t => {
-    const state = fixture(t)
-    writeFileSync(
-      `${state}.lock`,
-      `${process.pid}:deadbeef0000:${hostname()}:${BOOT}:${Number(START) + 1}`,
-    )
-    assert.equal(acquire(state, FOREVER), 'held')
-  },
-)
+test('a lock naming a live PID with another start time (reused PID) is reclaimed', t => {
+  const state = fixture(t)
+  writeFileSync(
+    `${state}.lock`,
+    `${process.pid}:deadbeef0000:${hostname()}:${BOOT}:${Number(START) + 1}`,
+  )
+  assert.equal(acquire(state, FOREVER), 'held')
+})
 
 test('a reclaim guard naming a live PID from another boot is reaped', t => {
   const state = fixture(t)
@@ -155,16 +146,13 @@ test('a reclaim guard naming a live PID from another boot is reaped', t => {
   assert.equal(acquire(state, FOREVER), 'held')
 })
 
-test(
-  'a lock matching its live holder identity stays held (fails closed with busyCode)',
-  t => {
-    const state = fixture(t)
-    const live = `${process.pid}:deadbeef0000:${hostname()}:${BOOT}:${START}`
-    writeFileSync(`${state}.lock`, live)
-    assert.equal(acquire(state, BOUNDED), 'BUSY')
-    assert.equal(readFileSync(`${state}.lock`, 'utf8'), live)
-  },
-)
+test('a lock matching its live holder identity stays held (fails closed with busyCode)', t => {
+  const state = fixture(t)
+  const live = `${process.pid}:deadbeef0000:${hostname()}:${BOOT}:${START}`
+  writeFileSync(`${state}.lock`, live)
+  assert.equal(acquire(state, BOUNDED), 'BUSY')
+  assert.equal(readFileSync(`${state}.lock`, 'utf8'), live)
+})
 
 test('a legacy pid:nonce lock of a live PID keeps the PID probe (never taken over)', t => {
   const state = fixture(t)
@@ -333,5 +321,9 @@ test('macOS: a waiter does not ask ps at every poll, yet sees a PID that changes
   const asked = mac.calls().filter(c => c === `ps -o lstart= -p ${process.pid}`).length
   // One question per 100 ms of waiting, the first one, and the one that confirms the removal.
   assert.ok(asked >= 2 && asked <= out.ms / 100 + 2, `${asked} ps in ${out.ms} ms`)
-  assert.equal(mac.calls().filter(c => c.startsWith('sysctl')).length, 1, 'the boot id is read once')
+  assert.equal(
+    mac.calls().filter(c => c.startsWith('sysctl')).length,
+    1,
+    'the boot id is read once',
+  )
 })

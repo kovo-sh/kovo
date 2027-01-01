@@ -462,19 +462,16 @@ describe('sync-remote-main host lock (real process)', () => {
     assertStolen(fx)
   })
 
-  it(
-    'a holder recorded on another boot is dead even when its PID is live',
-    t => {
-      const fx = fixture()
-      const pid = liveHolder(t)
-      const otherBoot = '00000000-0000-0000-0000-000000000000'
-      writeFileSync(
-        fx.lockPath,
-        `${pid} ${Date.now()} oldnonce ${otherBoot} ${bootIdentity(pid).pidStart}\n`,
-      )
-      assertStolen(fx)
-    },
-  )
+  it('a holder recorded on another boot is dead even when its PID is live', t => {
+    const fx = fixture()
+    const pid = liveHolder(t)
+    const otherBoot = '00000000-0000-0000-0000-000000000000'
+    writeFileSync(
+      fx.lockPath,
+      `${pid} ${Date.now()} oldnonce ${otherBoot} ${bootIdentity(pid).pidStart}\n`,
+    )
+    assertStolen(fx)
+  })
 
   it('a legacy 3-field lock is judged by the PID probe: live = busy, dead = stolen', t => {
     const fx = fixture()

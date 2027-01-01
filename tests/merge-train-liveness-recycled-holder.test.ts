@@ -83,67 +83,55 @@ function tick(s: Sandbox) {
   return out
 }
 
-test(
-  'real process: a recycled-PID merge-lock holder (other start time) is no holder',
-  t => {
-    const id = bootIdentity(process.pid)
-    assert.ok(id.pidStart !== null)
-    const recycled = { ...id, pidStart: String(Number(id.pidStart) + 1) }
-    const out = tick(sandbox(t, ownerJson(process.pid, recycled)))
-    assert.equal(out.state.kind, 'no_holder')
-    assert.equal(out.record.holderPid, null)
-  },
-)
+test('real process: a recycled-PID merge-lock holder (other start time) is no holder', t => {
+  const id = bootIdentity(process.pid)
+  assert.ok(id.pidStart !== null)
+  const recycled = { ...id, pidStart: String(Number(id.pidStart) + 1) }
+  const out = tick(sandbox(t, ownerJson(process.pid, recycled)))
+  assert.equal(out.state.kind, 'no_holder')
+  assert.equal(out.record.holderPid, null)
+})
 
-test(
-  'real process: a merge-lock holder from another boot of this host is no holder',
-  t => {
-    const id = bootIdentity(process.pid)
-    const otherBoot = { ...id, bootId: '00000000-0000-0000-0000-000000000000' }
-    const out = tick(sandbox(t, ownerJson(process.pid, otherBoot)))
-    assert.equal(out.state.kind, 'no_holder')
-    assert.equal(out.record.holderPid, null)
-  },
-)
+test('real process: a merge-lock holder from another boot of this host is no holder', t => {
+  const id = bootIdentity(process.pid)
+  const otherBoot = { ...id, bootId: '00000000-0000-0000-0000-000000000000' }
+  const out = tick(sandbox(t, ownerJson(process.pid, otherBoot)))
+  assert.equal(out.state.kind, 'no_holder')
+  assert.equal(out.record.holderPid, null)
+})
 
-test(
-  'real process: the same live PID with its true boot identity is a progressing holder',
-  t => {
-    const out = tick(sandbox(t, ownerJson(process.pid, bootIdentity(process.pid))))
-    assert.equal(out.state.kind, 'progressing')
-    assert.equal(out.record.holderPid, process.pid)
-  },
-)
+test('real process: the same live PID with its true boot identity is a progressing holder', t => {
+  const out = tick(sandbox(t, ownerJson(process.pid, bootIdentity(process.pid))))
+  assert.equal(out.state.kind, 'progressing')
+  assert.equal(out.record.holderPid, process.pid)
+})
 
-test(
-  'real process: live tickets whose merge-lock owner pid is dead escalate (ledger row, streak, backlog), never stay no_holder',
-  t => {
-    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
-      encoding: 'utf8',
-    })
-    const deadPid = Number(dead.stdout)
-    assert.ok(deadPid > 0, dead.stderr)
-    const s = sandbox(t, ownerJson(deadPid, bootIdentity(process.pid)))
-    const ticks = [tick(s), tick(s), tick(s), tick(s)]
-    assert.deepEqual(
-      ticks.map(o => [o.state.kind, o.record.streak]),
-      [
-        ['no_holder', 0], // one tick with no holder is a batch boundary
-        ['orphaned_queue', 1],
-        ['orphaned_queue', 2],
-        ['orphaned_queue', 3],
-      ],
-    )
-    const ledger = readFileSync(join(s.state, 'dispatch-rejections.jsonl'), 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map(l => JSON.parse(l) as { reason: string; ownerPid: number })
-    assert.deepEqual(
-      ledger.map(r => [r.reason, r.ownerPid]),
-      [['train_orphaned', deadPid]], // one row per episode
-    )
-    const backlog = ticks[3]!.record.backlog
-    assert.ok(backlog, 'the third consecutive unhealthy tick files the backlog row')
-    assert.match(readFileSync(join(s.state, 'coord-backlog.jsonl'), 'utf8'), /orphaned_queue/)
-  },
-)
+test('real process: live tickets whose merge-lock owner pid is dead escalate (ledger row, streak, backlog), never stay no_holder', t => {
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
+  const deadPid = Number(dead.stdout)
+  assert.ok(deadPid > 0, dead.stderr)
+  const s = sandbox(t, ownerJson(deadPid, bootIdentity(process.pid)))
+  const ticks = [tick(s), tick(s), tick(s), tick(s)]
+  assert.deepEqual(
+    ticks.map(o => [o.state.kind, o.record.streak]),
+    [
+      ['no_holder', 0], // one tick with no holder is a batch boundary
+      ['orphaned_queue', 1],
+      ['orphaned_queue', 2],
+      ['orphaned_queue', 3],
+    ],
+  )
+  const ledger = readFileSync(join(s.state, 'dispatch-rejections.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as { reason: string; ownerPid: number })
+  assert.deepEqual(
+    ledger.map(r => [r.reason, r.ownerPid]),
+    [['train_orphaned', deadPid]], // one row per episode
+  )
+  const backlog = ticks[3]!.record.backlog
+  assert.ok(backlog, 'the third consecutive unhealthy tick files the backlog row')
+  assert.match(readFileSync(join(s.state, 'coord-backlog.jsonl'), 'utf8'), /orphaned_queue/)
+})

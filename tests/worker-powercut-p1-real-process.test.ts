@@ -30,12 +30,17 @@ import { tmpdir, uptime } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { currentBootId } from '../scripts/lib/file-lock.mts'
-import { BOOT_ID_PATH } from '../scripts/lib/node-boot-identity.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NODE = 'kovo-test-a'
-const BOOT = currentBootId() ?? assert.fail('this host has no readable boot id')
+const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
+/** This boot's id as the scripts tell it. */
+const BOOT = spawnSync(
+  process.execPath,
+  ['-p', `require(${JSON.stringify(join(ROOT, 'scripts/lib/file-lock.mts'))}).currentBootId()`],
+  { encoding: 'utf8' },
+).stdout.trim()
+assert.match(BOOT, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, 'this host has a readable boot id')
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const HOURS = 3600 * 1000
 const BRANCH = 'agents/p1-job'

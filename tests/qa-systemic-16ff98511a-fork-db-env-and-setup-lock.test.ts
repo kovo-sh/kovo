@@ -9,14 +9,7 @@
  *   (`EPERM`) is stale and taken over.
  */
 import assert from 'node:assert/strict'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -277,46 +270,43 @@ const lstart = (sec: number): string => {
   return `${day} ${month} ${String(Number(date)).padStart(2)} ${time} ${year}`
 }
 
-test(
-  'setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it',
-  async t => {
-    const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
-    const owner = process.ppid // alive and owned by this user
-    const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
-    const marks = ownerMarks(owner)
-    const live = lockHome(t, { ...base, identity: marks.same })
-    assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
-    assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
+test('setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it', async t => {
+  const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
+  const owner = process.ppid // alive and owned by this user
+  const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
+  const marks = ownerMarks(owner)
+  const live = lockHome(t, { ...base, identity: marks.same })
+  assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
+  assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
 
-    const rebooted = lockHome(t, { ...base, identity: marks.rebooted })
-    assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
-    const recycled = lockHome(t, { ...base, identity: marks.recycled })
-    assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
-    const lock = acquireSetupLock(recycled, Date.now())
-    assert.equal(lock.kind, 'acquired')
-    const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
-      pid: number
-      startedAt: string
-      identity: unknown
-    }
-    assert.deepEqual(written, {
-      pid: process.pid,
-      step: null,
-      startedAt: written.startedAt,
-      // Where asking the system costs a program start, the writer names its start by its own clock instead.
-      ...(process.platform === 'linux'
-        ? { identity: ownerMarks(process.pid).same }
-        : { identity: null, processStart: performance.timeOrigin }),
-    })
-    lock.release?.()
+  const rebooted = lockHome(t, { ...base, identity: marks.rebooted })
+  assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
+  const recycled = lockHome(t, { ...base, identity: marks.recycled })
+  assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
+  const lock = acquireSetupLock(recycled, Date.now())
+  assert.equal(lock.kind, 'acquired')
+  const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
+    pid: number
+    startedAt: string
+    identity: unknown
+  }
+  assert.deepEqual(written, {
+    pid: process.pid,
+    step: null,
+    startedAt: written.startedAt,
+    // Where asking the system costs a program start, the writer names its start by its own clock instead.
+    ...(process.platform === 'linux'
+      ? { identity: ownerMarks(process.pid).same }
+      : { identity: null, processStart: performance.timeOrigin }),
+  })
+  lock.release?.()
 
-    if (process.getuid?.() !== 0) {
-      const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
-      assert.equal(
-        activeSetupRun(foreign),
-        null,
-        "an EPERM pid (another user's process) never blocks setup",
-      )
-    }
-  },
-)
+  if (process.getuid?.() !== 0) {
+    const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
+    assert.equal(
+      activeSetupRun(foreign),
+      null,
+      "an EPERM pid (another user's process) never blocks setup",
+    )
+  }
+})
