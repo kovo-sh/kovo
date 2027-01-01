@@ -511,11 +511,20 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   }
 }
 
-/** The names that have a file like a job record's. @param {string} home @returns {string[]} */
+/**
+ * The names that have a file like a job record's. On btrfs a listing can lack a file that is being replaced meanwhile, as the record of a
+ * job at work is: then the folder has changed since, and is listed again.
+ * @param {string} home @returns {string[]}
+ */
 function jobNames(home) {
+  const changedAt = () => statSync(runDir(home), { bigint: true }).mtimeNs
   let entries
   try {
-    entries = readdirSync(runDir(home))
+    let before
+    do {
+      before = changedAt()
+      entries = readdirSync(runDir(home))
+    } while (changedAt() !== before)
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return []
     throw error

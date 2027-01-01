@@ -7,7 +7,7 @@
  *   - build progress names the image, the build step and the last output line, and masks build arg and env values
  */
 import assert from 'node:assert/strict'
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -123,6 +124,26 @@ test('a job two hours old whose process runs stays running, keeps its record and
   assert.equal(crash.kind, 'crashed')
   assert.match(crash.reason, /stopped before it finished \(it was building image shop-app\)/)
   assert.equal(jobs.readJob(home, JOB), null)
+})
+
+test('a job at work is found while its record is being replaced, also where a listing of the folder lacks it then', t => {
+  const home = tempDir(t)
+  const record = running(process.pid, null, Date.now())
+  jobs.publishJob(home, JOB, record)
+  const { readdirSync: list } = fs
+  let looks = 0
+  // As btrfs does it: the file that is replaced during a listing is in it neither as the old one nor as the new one.
+  t.mock.method(fs, 'readdirSync', (...args) => {
+    const names = list(...args)
+    if (++looks > 1) return names
+    jobs.publishJob(home, JOB, record)
+    return names.filter(name => name !== `${JOB}.json`)
+  })
+  syncBuiltinESMExports()
+  const found = jobs.runningJobs(home, Date.now())
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  assert.deepEqual([found, looks], [[JOB], 2])
 })
 
 test('a recycled pid reads crashed: the pid answers but names a process with another start', async t => {

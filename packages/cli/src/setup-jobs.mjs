@@ -11,8 +11,7 @@
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  awaitJob, detachedSpawner, dropRead, isStillJob, JOB_POLL_MS, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, startJob,
-  takeJob,
+  awaitJob, detachedSpawner, dropRead, JOB_POLL_MS, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, startJob, takeJob,
 } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -36,7 +35,7 @@ import { liveProof } from './live-proof.mjs'
 import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
-import { labBefore, leaveOthersOff, settleRestarted, setupLabs, stopHalfLab } from './labs-after-restart.mjs'
+import { leaveOthersOff, settleRestarted, setupLabs, stopHalfLab, turnOf } from './labs-after-restart.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, loadOffAnswer, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
@@ -307,31 +306,6 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
 }
 
-/**
- * Wait until it is the turn of the lab that this job restores ({@link labBefore}). Each look asks who is before it now: one that is stopped
- * or killed holds up nobody.
- * @param {JobCtx} ctx @param {string} home @param {string} name
- * @param {import('./background-job.mjs').JobOwner & { task: Extract<JobTask, { kind: 'lab_restore' }> }} own
- * @param {(progress: JobProgress) => void} onProgress
- * @returns {Promise<'here' | 'taken'>} `taken`: this job is over, somebody else has written down how ({@link leaveOthersOff})
- */
-async function turnOf(ctx, home, name, { pid, startedAt, task: { repo } }, onProgress) {
-  /** @type {string | null} */
-  let told = null
-  for (;;) {
-    if (told !== null && !isStillJob(home, name, { pid, startedAt })) return 'taken'
-    const before = labBefore(ctx, home, { repo, startedAt })
-    if (before === null) {
-      // From here on the others wait for this one.
-      if (told !== null) onProgress({ label: 'starting the lab', step: 0, total: null })
-      return 'here'
-    }
-    if (before !== told) onProgress({ label: `waiting until the lab of ${before} has started`, step: 0, total: null, waitsFor: before })
-    told = before
-    await ctx.sleep(JOB_POLL_MS)
-  }
-}
-
 /** @param {JobResult} result */
 const isOutOfMemory = result => result.kind === 'failed' && result.fixBy === 'sandbox_memory'
 
@@ -487,7 +461,7 @@ export function dropEndedRestore(ctx, home, repo) {
 
 /**
  * Start the restore of every lab that has to come back, except the one of `skip` and those that stay off (`labsComingBack`, or a boot
- * that failed and nobody has read why). Each has its own background job from here on, which waits for its turn ({@link turnOf}), setup's
+ * that failed and nobody has read why). Each has its own background job from here on, which waits for its turn (`turnOf`), setup's
  * own app first. A boot for which Kovo keeps the user's yes goes on instead, at once. How it ends stays in the job's record for the next
  * command that asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
@@ -613,7 +587,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
     }
     case 'lab_restore': {
       // Before this job had a record, so that the stop did not find it.
-      if (isStoppedByUser(home, labProjectName(task.repo))) return { kind: 'cancelled', reason: 'The lab was stopped with `kovo lab stop`.' }
+      if (isStoppedByUser(home, labProjectName(task.repo)))
+        return { kind: 'cancelled', reason: 'The lab was stopped with `kovo lab stop`.' }
       // A Mac's lab may have been booted while the sandbox still read the app folder itself.
       if (ctx.platform === 'darwin') markCopyDue(home, labProjectName(task.repo))
       const restored = await deps.labRestore(ctx, {

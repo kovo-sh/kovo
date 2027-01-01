@@ -6,12 +6,12 @@
 //
 //   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) gives
 //                         each of those a job of its own. One that Kovo may not start stops ({@link settleRestarted})
-//   before each restore   the job of a lab waits until the labs before it have started, or failed to ({@link labBefore}): one at a time, so
+//   before each restore   the job of a lab waits until the labs before it have started, or failed to ({@link turnOf}): one at a time, so
 //                         that each finds the memory that those before it left. Nobody else has to start it, whatever becomes of them
 //   after each restore    a lab that did not come back whole stops ({@link stopHalfLab}), and when the memory was not enough for one, the
 //                         labs still waiting stay off ({@link leaveOthersOff})
 //   until then            `kovo status` and `kovo doctor` name a lab that runs by halves ({@link halfLabs})
-import { isWaiting, JOB_STARTING, publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
+import { isStillJob, isWaiting, JOB_POLL_MS, JOB_STARTING, publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
@@ -162,7 +162,7 @@ export async function stopHalfLab(ctx, engine, home, repo, { isChosen, isOutOfMe
  * @param {Ctx} ctx @param {string} home @param {{ repo: string, startedAt: number }} own
  * @returns {string | null} its app folder; null: it is the turn of this one
  */
-export function labBefore(ctx, home, own) {
+function labBefore(ctx, home, own) {
   const { app } = setupLabs(ctx, home)
   if (own.repo === app) return null
   const line = runningLabJobs(home, ctx.now()).flatMap(name => {
@@ -177,6 +177,31 @@ export function labBefore(ctx, home, own) {
   const [first] = [{ ...own, rank: 2 }, ...line.filter(({ repo }) => repo !== own.repo)].sort((a, b) =>
     a.rank - b.rank || a.startedAt - b.startedAt || (a.repo < b.repo ? -1 : 1))
   return first.repo === own.repo ? null : first.repo
+}
+
+/**
+ * Wait until it is the turn of the lab that this job restores ({@link labBefore}). Each look asks who is before it now: one that is stopped
+ * or killed holds up nobody.
+ * @param {Ctx} ctx @param {string} home @param {string} name
+ * @param {import('./background-job.mjs').JobOwner & { task: { repo: string } }} own
+ * @param {(progress: import('./background-job.mjs').JobProgress) => void} onProgress
+ * @returns {Promise<'here' | 'taken'>} `taken`: this job is over, somebody else has written down how ({@link leaveOthersOff})
+ */
+export async function turnOf(ctx, home, name, { pid, startedAt, task: { repo } }, onProgress) {
+  /** @type {string | null} */
+  let told = null
+  for (;;) {
+    if (told !== null && !isStillJob(home, name, { pid, startedAt })) return 'taken'
+    const before = labBefore(ctx, home, { repo, startedAt })
+    if (before === null) {
+      // From here on the others wait for this one.
+      if (told !== null) onProgress({ label: 'starting the lab', step: 0, total: null })
+      return 'here'
+    }
+    if (before !== told) onProgress({ label: `waiting until the lab of ${before} has started`, step: 0, total: null, waitsFor: before })
+    told = before
+    await ctx.sleep(JOB_POLL_MS)
+  }
 }
 
 /**
