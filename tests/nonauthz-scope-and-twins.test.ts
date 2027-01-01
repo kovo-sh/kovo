@@ -194,12 +194,13 @@ describe('reviewer contract', () => {
   // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
   // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
   // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check.
+  // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'f6ecf2869307951f530c43dd6fdab34c06285dd9c5346fba38bd7a20f3b42e9c',
+      '3398addaf35d6934d332e2b257a296f92800edd56514c73c847bdbbc6a472bb3',
       '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
-      '53ee0d528a3fa2b9917aa98e64e7b2cd46c4d28dd31242dff7b48631b20079c5',
+      'fdb4a8ba206223c519077238783a7860c2dcc35dafd55f54d0bf8bc26411d3dc',
     ])
   })
 })
