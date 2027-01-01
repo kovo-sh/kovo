@@ -21,6 +21,7 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
+import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
 import { actedBasisOf } from './unproved-operations.ts'
 
 export type WireAnomalyKind =
@@ -239,10 +240,11 @@ function multiPersonaWritesOf(
   { operation }: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
+  observedMounts: readonly string[],
 ): SurfaceAnswer[] | null {
   if (personaCount < 2 || !isStateChangingMethod(operation.method)) return null
   const writes = answers.filter(a => {
-    const { kind } = actedBasisOf(a, operation)
+    const { kind } = actedBasisOf(a, operation, observedMounts)
     return kind === 'served_2xx' || kind === 'prg_write_3xx'
   })
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
@@ -258,19 +260,21 @@ export interface OperationDifferential {
 /**
  * Every differential an operation's answers hold. A status split needs answers that met the same records, so it stays within
  * one attested universe (`answersByUniverse`): a record one fork created is a plain `404` in the next. A write two personas
- * carried out needs no shared record, so it also joins the forks of one `S_0` (`answersByBaseline`).
+ * carried out needs no shared record, so it also joins the forks of one `S_0` (`answersByBaseline`). `mountsOn`: the
+ * mounts seen on an origin.
  */
 export function differentialsOf(
   identity: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
+  mountsOn: SignInMountReader,
 ): OperationDifferential[] {
   const byUniverse = [...answersByUniverse(answers)]
   const splits = byUniverse.flatMap(([universe, drawn]) =>
     statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
   )
   const writes = [...answersByBaseline(answers)].flatMap(([universe, drawn]) => {
-    const sightings = multiPersonaWritesOf(identity, drawn, personaCount)
+    const sightings = multiPersonaWritesOf(identity, drawn, personaCount, mountsOn(identity.origin))
     return sightings === null ? [] : [{ kind: 'multi_persona_write' as const, universe, sightings }]
   })
   if (!isStateChangingMethod(identity.operation.method)) return [...splits, ...writes]

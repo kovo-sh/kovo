@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import { settleCanarylessCausalRead } from './helpers/judged-settlement.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app-a.example'
 const SECRET = '4b8e0c2f6a1d93e7c5b0a8f2d4e6c1a9'
@@ -64,7 +64,7 @@ describe('settleCanarylessCausalRead unarmed producer miss', () => {
     const probe = exchange(2, 'a', 'GET', '/api/notes/n-1', undefined, { memo: SECRET })
     const state = { exchanges: [plant, probe], ...newRoundExecLedgers() } as unknown as RoundState
     state.deltaMints.set(MINT.mintId, MINT)
-    const core = { onCounter: () => {} } as unknown as ProveHostCore
+    const core = testProveHostCore()
     const out = await settleCanarylessCausalRead(
       core,
       state,

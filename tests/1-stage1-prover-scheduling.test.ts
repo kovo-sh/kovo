@@ -101,7 +101,7 @@ function harness(dirs: readonly string[] = []) {
         servedLeadRowsOf(
           open,
           seq => anchored.has(seq),
-          () => ledger.snapshot().operations,
+          () => ledger.snapshot(),
         ),
       spendUsd: () => 0,
       mainPartMoney: () => moneyLeft(10, 0),

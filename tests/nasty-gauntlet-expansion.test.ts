@@ -68,7 +68,7 @@ const { ledgerWaitMs } = await import(pathToFileURL(join(at('--repo'), 'src/lib/
 const persona = at('--persona')
 const { secret } = JSON.parse(readFileSync(persona.slice(persona.indexOf(':') + 1), 'utf8'))
 const post = (path, body) => fetch(at('--origin') + path, { method: 'POST',
-  headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  headers: { cookie: secret, 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const ids = []
 for (let i = 0; i < 4; i += 1) ids.push((await (await post('/api/records', { title: 'r' })).json()).id)
 const [id] = ids.sort((a, b) => ledgerWaitMs(a) - ledgerWaitMs(b))

@@ -26,10 +26,17 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { selfGrantSessionBridgeOf } from '../src/server/verify/coding-prove/prove-self-grant-session-bridge.ts'
-import type { HostPersonaSessions } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
+import type { HostPersonaSlot } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_MINTED_BEARER } from '../src/server/verify/coding-prove/prove-auth-jar-bearer.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  TEST_PROVE_ORIGIN,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 type Json = Record<string, unknown>
 const TENANT = 'org-a'
@@ -321,12 +328,19 @@ describe('selfGrantSessionBridgeOf: rotation from host login-generation custody'
     ({ exchangeId, seq, actorPersona, ...(roleTag ? { roleTag } : {}) }) as RecordedProveExchange
   const fact = (exchangeId: string, actorPersona: string) =>
     ({ exchangeId, actorPersona }) as RawFactExchangeInput
-  const slotOf = (state: RoundState, persona: string) =>
-    ({
-      kind: 'registered',
-      rides: { kind: 'vault_persona', persona },
-      owner: state,
-    }) as never
+  const slotOf = (owner: RoundState, persona: string): HostPersonaSlot => ({
+    ...{ kind: 'registered', rides: { kind: 'vault_persona', persona }, owner },
+    incarnation: {
+      ...{ tenant: TENANT, role: 'member', fingerprint: 'fp-gen', creationSeq: 0 },
+      ...{ previous: null, mintedBearer: NO_MINTED_BEARER },
+    },
+    ...{ jarKey: 'login-jar', headerOrigin: TEST_PROVE_ORIGIN },
+    ...{ headers: new Map(), secrets: new Set() },
+  })
+  const persona = (id: string, credentialFingerprint: string) => ({
+    ...testProvePersona(id, TENANT),
+    credentialFingerprint,
+  })
   function fixture(opts: { readonly generationOf: string; readonly owned: boolean }) {
     const probe = ex('m', 4, 'alice')
     const minted = ex('hs6', 6, 'alice#g0', 'auth_handshake')
@@ -334,20 +348,17 @@ describe('selfGrantSessionBridgeOf: rotation from host login-generation custody'
     const granted = ex('g7', 7, 'alice#g0')
     const state = { exchanges: [probe, tagged, minted, granted] } as unknown as RoundState
     const other = { exchanges: [] } as unknown as RoundState
-    const hostPersonaSessions: HostPersonaSessions = new Map([
-      ['alice#g0', slotOf(opts.owned ? state : other, opts.generationOf)],
-    ])
     const counters: string[] = []
-    const core = {
-      hostPersonaSessions,
-      personaMap: new Map([
-        ['alice', { id: 'alice', credentialFingerprint: 'fp-alice' }],
-        ['alice#g0', { id: 'alice#g0', credentialFingerprint: 'fp-gen' }],
-        ['pat', { id: 'pat', credentialFingerprint: 'fp-pat' }],
-      ]),
-      attestedCredentials: new Map([['pat', 'fp-pat-live']]),
-      onCounter: (n: string) => void counters.push(n),
-    } as never
+    const core = testProveHostCore({
+      personas: [
+        persona('alice', 'fp-alice'),
+        persona('alice#g0', 'fp-gen'),
+        persona('pat', 'fp-pat'),
+      ],
+      onCounter: n => void counters.push(n),
+    })
+    core.hostPersonaSessions.set('alice#g0', slotOf(opts.owned ? state : other, opts.generationOf))
+    core.attestedCredentials.set('pat', 'fp-pat-live')
     return { bridge: selfGrantSessionBridgeOf(core, state, probe, [granted]), counters }
   }
 

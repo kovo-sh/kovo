@@ -56,11 +56,13 @@ function surface() {
     },
     row: (op: string) => tally().open.find(r => openOpOf(r) === op) ?? assert.fail(op),
     asked: () =>
-      ledger
-        .snapshot()
-        .operations.map(o =>
-          askedProofFamiliesOf({ answers: o.answers, operation: o.identity.operation }),
-        ),
+      ledger.snapshot().operations.map(o =>
+        askedProofFamiliesOf({
+          answers: o.answers,
+          operation: o.identity.operation,
+          observedMounts: [],
+        }),
+      ),
     issuanceCounts: () => {
       const { unprovedCrossSiteCount, unprovedProtocolStateCount } = tally().openWork
       return [unprovedCrossSiteCount, unprovedProtocolStateCount]
@@ -148,6 +150,9 @@ describe('clean twin: an answer that issued none', () => {
   })
 
   it('an operation nothing reached is asked the three alone', () => {
-    assert.deepEqual(askedProofFamiliesOf({ answers: [], operation: null }), EVERY)
+    assert.deepEqual(
+      askedProofFamiliesOf({ answers: [], operation: null, observedMounts: [] }),
+      EVERY,
+    )
   })
 })

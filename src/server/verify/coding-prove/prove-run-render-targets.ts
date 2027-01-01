@@ -284,6 +284,26 @@ export function silentCandidateOf<C extends { readonly probe: SweptRender }>(
   )
 }
 
+type RenderedCandidate = Extract<RenderSweepCandidate, { readonly probe: SweptRender }>
+
+/**
+ * The round's probe: an attested render (paired with its pre-write twin first), else the most telling paired silent one,
+ * else a page that refused its viewer, so the round names that answer.
+ */
+export function sweptProbeCandidate(
+  all: readonly RenderSweepCandidate[],
+): RenderedCandidate | null {
+  const paired = all.filter(c => c.kind === 'paired')
+  const attested = (c: RenderedCandidate) => c.probe.attestation.callbackCount > 0
+  return (
+    paired.find(attested) ??
+    all.filter(c => c.kind === 'probe_only').find(attested) ??
+    silentCandidateOf(paired) ??
+    all.find(c => c.kind === 'probe_unserved') ??
+    null
+  )
+}
+
 type PageReading = Pick<
   BrowserAttestationRecord,
   'documentLoad' | 'hydration' | 'renderedMarkupCarriesNonce' | 'renderedMarkupTruncated'
@@ -304,7 +324,8 @@ export function unreadSweptPagesOf(
   const unread = candidates.flatMap(c => {
     switch (c.kind) {
       case 'paired':
-      case 'probe_only': {
+      case 'probe_only':
+      case 'probe_unserved': {
         const { url, attestation, documentLoad } = c.probe
         if (guessed.has(url) && !isHttp2xx(documentLoad.status)) return []
         return readWithoutNonce(attestation, documentLoad.status) ? [] : [url]

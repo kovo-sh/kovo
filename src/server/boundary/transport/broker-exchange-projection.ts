@@ -57,6 +57,7 @@ import {
 } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
 import { VAULT_SECRET_CARRIED_EVENT, vaultSecretAbsentFrom } from './broker-redeemed-admission.ts'
+import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { forkHopSessionOf } from './broker-fork-session.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -340,6 +341,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       outboundHeaders,
       s.wireCredentialProvenance.vaultHeaderNames,
     )
+    // Not gated on `includePersona`: a load that lost its only credential no longer speaks for its persona.
+    const withheld = withheldPersonaHeaders(req, s.effectivePersona.personaHeaders)
     const sseOpen = {
       log: this.wireEventLogs.logFor(runKey),
       exchangeId: randomUUID(),
@@ -413,6 +416,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
       ...(s.sessionDoubt ? { sessionDoubt: true } : {}),
+      ...(withheld.length > 0 ? { withheldPersonaHeaders: withheld } : {}),
       ...(s.personaSession ? { personaSession: s.personaSession } : {}),
       jarLineage: this.mintExchangeJarLineage(speaker, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),

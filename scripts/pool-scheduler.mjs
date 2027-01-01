@@ -417,10 +417,12 @@ let memoryLeaseStore = null
  * process-local memory store; a ledger I/O error (a coded fs / lock-busy error) is a `lease_ledger_unavailable` wait,
  * never a lease-less placement. Any other throw (a TypeError, an unknown job kind) is a bug: it propagates, so a
  * polling caller fails instead of waiting forever. `cost`: what this job costs instead of its kind's profile, for the fit
- * check and the lease (pool-job-cost). `wait`: the job's wait across its picks (null: this is the only one).
+ * check and the lease (pool-job-cost). `alone`: only a node without any lease takes it, and none is placed beside it
+ * while its lease lives (pool-headroom `held_alone`). `wait`: the job's wait across its picks (null: this is the only one).
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap, wait = null, jobId, cost } = opts
+  const { alone = false } = opts
   const pins = opts.nodeNames ?? (nodeName ? [nodeName] : [])
   const env = leaseOpts.env ?? process.env
   const priority = pickLane(opts.priority, env) // fleet lane: --priority, else KOVO_JOB_PRIORITY, else normal
@@ -466,7 +468,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (yielded) return yielded
     const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
     reserveDemandLine = view.line
-    const among = (cands) => selectNode(withContainerReservations(cands, leases, now), job, view.inflight,
+    const unheld = (cands) => (alone ? cands.filter((n) => !leases.some((l) => l.node === n.name)) : cands)
+    const among = (cands) => selectNode(withContainerReservations(unheld(cands), leases, now), job, view.inflight,
       { lastPlacedAt, requiredCap, gateDemand, profile: prof, evenly: cost !== undefined, ...floor })
     for (const p of pins.length > 1 ? pins : []) {
       const d = among(open.filter((n) => is(n, p)))
@@ -482,7 +485,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     ? null
     : () => ({
       jobKind: job, pid: leasePid ?? process.ppid, ttlMs: leaseTtlMs(job),
-      cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers,
+      cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers, alone,
     })
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
   const store = leaseOpts.store ?? (fileOff ? (memoryLeaseStore ??= createMemoryLeaseStore()) : undefined)

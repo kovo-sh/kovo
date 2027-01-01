@@ -90,6 +90,7 @@ import {
   HEADLESS_FIRST_MIN_RATIO,
   HEALTHY_HEADROOM_RATIO,
   HEAVY_PROC_BURST_CORES,
+  HELD_ALONE_REASON,
   IO_BOUND_JOB_COST,
   MIN_HEADROOM,
   NEAR_TIE_RATIO,
@@ -425,6 +426,10 @@ function floorRows(nodes, inflightByNode, { lastPlacedAt, cleanHeldShards }) {
       continue
     }
     const inflight = inflightByNode?.[node.name]
+    if (inflight?.alone) {
+      rejected.push({ node: node.name, reason: HELD_ALONE_REASON })
+      continue
+    }
     const h = computeHeadroom(node, inflight)
     const priority = priorityRefusal(node, prof, h, null)
     if (priority) {
@@ -599,6 +604,10 @@ export function selectNodeForProfile(
       return
     }
     const inflight = inflightByNode?.[node.name]
+    if (inflight?.alone) {
+      rejected.push({ node: node.name, reason: HELD_ALONE_REASON })
+      return
+    }
     const gateBusy = gateBusyRefusal(prof, inflight)
     if (gateBusy) {
       rejected.push({ node: node.name, reason: GATE_CORES_RESERVED_REASON, ...gateBusy })

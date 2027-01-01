@@ -90,8 +90,8 @@ function surface(ledger = new RunSurfaceLedger()) {
         const names = { origin: null, route: key, oracle: 'intra_tenant_rbac' } as const
         board.postLead('w1', 'src', `no guard on ${route}`, { kind: 'model_authored' }, names)
       }
-      const operations = () => ledger.snapshot().operations
-      return servedLeadRowsOf(board.leads.openRows(), () => true, operations).map(r => r.op)
+      const surface = () => ledger.snapshot()
+      return servedLeadRowsOf(board.leads.openRows(), () => true, surface).map(r => r.op)
     },
   }
 }

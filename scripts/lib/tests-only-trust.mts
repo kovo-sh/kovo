@@ -2,13 +2,15 @@
  * How far the coordinator trusts a pool node: the one place that reads `testsOnly` (pool-registry) for a remote run.
  *
  * A tests-only machine may also run the CI jobs of a public repository, so code nobody here controls runs on it. Its
- * word counts for two things:
+ * word counts for three things:
  *   - test files, in the pre-queue check and in a merge gate: a file whose every case it says ran and passed,
  *     but for those the same file content skips on Linux too (tests-only-failures.mts `openFiles`), is not run again;
  *   - the checks step of a pre-queue check (type check and static checks, pre-enqueue-mac-checks.mts): its pass counts,
  *     and its red counts once a second machine finds the same. With that pass its plan stands too, as far as
- *     `planRefusal` can check it: no worker selects again. The merge gate trusts neither: it runs its own type check,
- *     static checks and selection on pool nodes.
+ *     `planRefusal` can check it: no worker selects again. The merge gate trusts neither its pass nor its plan: it runs
+ *     its own type check, static checks and selection on pool nodes;
+ *   - Docker suites in its Linux VM, in the pre-queue check and for a landing of any branch (mac-docker-group.mts): a pass
+ *     counts, and a failure once a Linux worker finds the same.
  * It counts for nothing else. Two rules:
  *   - it gives back an exit code and text, nothing else. `NodeTrust` picks the whole exchange of a run: a `pool` node gets
  *     warm caches and returns them, a `tests-only` one has no such exchange, and `closedExec` refuses every scp that
