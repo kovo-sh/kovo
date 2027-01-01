@@ -97,7 +97,9 @@ export const PHASE_LABEL: Record<string, string> = {
   investigation: 'Testing', verification: 'Review', retest: 'Fix verification', patch_trial: 'Patch trial', complete: 'Complete', report: 'Report',
 }
 /** Worker phase order (columns in the workflow graph). */
-export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4, patch_trial: 5 }
+export const PHASE_ORDER: Record<string, number> = {
+  discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4, patch_trial: 5,
+}
 
 /** Response headers each baseline check inspects (for highlighting in exchange headers); exhaustive over check ids. */
 export const CHECK_HEADERS: Readonly<Record<string, readonly string[]>> = {
