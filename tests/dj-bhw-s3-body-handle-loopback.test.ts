@@ -719,6 +719,7 @@ async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
     UNPLANTED_HOP,
     { kind: 'canonical' },
   )
+  assert.equal(core.roundLeases.size, 0, 'an origin outside the scope is never held for the bracket')
   return { pk: state.dbRowSnapshots.scope?.target.pk ?? null, armsSent, counters }
 }
 
