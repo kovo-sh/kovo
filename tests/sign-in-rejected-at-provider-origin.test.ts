@@ -6,11 +6,12 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { loginFieldSelector } from '../src/server/boundary/auth/sign-in-fields.ts'
 import { asksToSignInAgain } from '../src/server/boundary/auth/sign-in-page-steps.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
+import { pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp, type FlowAnswer } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -64,12 +65,12 @@ for (const [name, leadsTo] of [
 test('only the login origin and the origins Kovo typed into can ask again', async () => {
   const asks = async (at: string, rendered: boolean) =>
     await asksToSignInAgain(
-      { url: () => at } as unknown as AuthBrowserPage,
+      pageStandIn({ url: () => at }),
       { kind: 'password' },
       {
         loginUrl: new URL('http://app-a-web:3000/login'),
         typedAt: new Set(['http://login-a:4000']),
-        emailField: { selector: '#email' } as never,
+        emailField: loginFieldSelector(undefined, '#email'),
         forms: { rendered: async () => rendered },
       },
     )

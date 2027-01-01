@@ -26,11 +26,17 @@ function strictDeps(formEncoded: boolean, seenKeys: string[][]): PersonaAuthStra
   return {
     killSwitch: globalKillSwitch,
     timeoutMs: 4_000,
+    signInTimers: {
+      schedule: () => {
+        throw new Error('sign-in timers not used')
+      },
+    },
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => {
       throw new Error('browser not used')
     },
     launchBrowserSession: undefined,
+    beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
       ({
@@ -86,6 +92,7 @@ async function strictLogin(formEncoded: boolean): Promise<string[]> {
     'u@strict.example',
     'pw-strict',
     ORIGIN,
+    'https_only',
     undefined,
     null,
     false,
