@@ -9,10 +9,11 @@
 // before; after it, this version still does (it updates the database again), and `--back` once more does what is left.
 //
 // On every system the older Kovo does not know how this one holds a lab that rests (`lab-stop.mjs`), so the way back ends that before the
-// machine goes off. Only a lab whose folder may be another one by now stays held, and the answer names it. Until the server of this version
-// has worked once, the labs without a start record are still the older Kovo's: what this one took from them they have back as soon as a
-// start fails ({@link orLabsAsBefore}), and after a command that was cut off with `--back`. They are held before the server starts, and
-// not only once it works: on the way there Docker or its machine can restart, and a lab that runs behind a link has to stop at once.
+// machine goes off. Only a lab whose folder may be another one by now stays held. The question before the way back names it, with the
+// command that settles it while this version still runs ({@link labsToSettle}), and so does the answer after it. Until the server of this
+// version has worked once, the labs without a start record are still the older Kovo's: what this one took from them they have back as soon
+// as a start fails ({@link orLabsAsBefore}), and after a command that was cut off with `--back`. They are held before the server starts,
+// and not only once it works: on the way there Docker or its machine can restart, and a lab that runs behind a link has to stop at once.
 import { refuseWhileScanning } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { earlierKovo } from './install-behind.mjs'
@@ -22,8 +23,10 @@ import { machineHere } from './runtime/own-machine.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { keepHeldInUpdate, labsHeldInUpdate } from './lab-folders.mjs'
 import { giveLabsBack } from './lab-stop.mjs'
+import { whyOldOff } from './nested-labs.mjs'
 import { labsInTheWay, leaveSandbox, whyNotNow } from './sandbox-folders.mjs'
 import { databaseWork, refusalBefore, stopFailedServer } from './server-refusal.mjs'
+import { isUpdateOpen } from './server-worked.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
@@ -150,8 +153,9 @@ function endUpdate(home) {
 /** The server of this version is healthy, and the labs are this version's. @param {ReturnType<typeof resolveStackConfig>} config */
 export function newServerWorks({ home, pin }) {
   endUpdate(home)
-  if (JSON.stringify(readState(home).worked) !== JSON.stringify(pin)) writeState(home, { worked: pin })
+  if (JSON.stringify(readState(home).worked) === JSON.stringify(pin)) return
   keepHeldInUpdate(home)
+  writeState(home, { worked: pin })
 }
 
 /**
@@ -185,8 +189,8 @@ const needsFolders = async (ctx, config, form) =>
   !isThisOne(config, form) && olderNeedsFolders(ctx, (await stackRuntime(ctx, config)).engine)
 
 /** The labs that the Kovo to go back to cannot start; none when that is this one. @returns {ReturnType<typeof labsInTheWay>} */
-const labsOfThisOne = async (ctx, config, form) =>
-  (isThisOne(config, form) ? { kind: 'read', due: false, stay: [] } : labsInTheWay(ctx, config))
+const labsOfThisOne = async (ctx, config, form, opens) =>
+  (isThisOne(config, form) ? { kind: 'read', due: false, stay: [] } : labsInTheWay(ctx, config, opens))
 
 /** Is there an update to take back that left the database in this form: known, not healthy yet, or taken back but for the sandbox? */
 function isUpdated({ home }, form) {
@@ -261,7 +265,7 @@ export async function unhealthyError(ctx, config, flags, failure, inspect) {
       `To go back, run \`${back}\`.`
     return new CliError(`${stopped} ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
   }
-  const labs = await labsOfThisOne(ctx, config, look.form)
+  const labs = await labsOfThisOne(ctx, config, look.form, false)
   if (labs.kind === 'failed' || labs.due) {
     const but = labs.kind === 'failed'
       ? `Kovo could not check whether the version before can start the labs: ${labs.reason}`
@@ -302,13 +306,18 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   const opens = look.kind === 'database' && (await needsFolders(ctx, config, (copy ?? look).form))
   const again = backCommand(ctx, flags)
   const mayBeLeft = copy === null && look.kind === 'database' && isUpdated(config, look.form)
-  const labs = mayBeLeft && !opens ? await labsOfThisOne(ctx, config, look.form) : { kind: 'read', due: false, stay: [] }
+  const asks = !flags.yes && (copy !== null || mayBeLeft)
+  const labs = look.kind === 'database' && (asks || (mayBeLeft && !opens))
+    ? await labsOfThisOne(ctx, config, (copy ?? look).form, opens)
+    : { kind: 'read', due: false, stay: [] }
   if (labs.kind === 'failed') {
     throw new CliError(`Kovo changed nothing: it could not check whether the version before can start the labs: ${labs.reason}.`, {
       hint: `Go back once more before you install the version before: ${again}`,
       remediation: [{ code: 'next_step', message: 'Go back once more', command: flags.json ? withJsonFlag(again) : again }],
     })
   }
+  const settle = asks ? labsToSettle(ctx, home, labs.stay) : null
+  if (copy === null && settle !== null && !(await saidYes(ctx, flags, emit, overrides, settle))) return 0
   const stopping = { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', say }
   if (copy === null && !(mayBeLeft && (opens || labs.due))) {
     // A new server that is not healthy may still change the database: what is said here has to be true afterwards too.
@@ -346,20 +355,11 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
 
   const lost = `This puts Kovo's database back as it was on ${minute(copy.madeAt)}, before the update. What was done in Kovo since ` +
     `then is lost to the older version: scans, findings, accounts, settings and model keys.${files}`
-  if (!flags.yes) {
-    const same = [...(flags.force ? ['--force'] : []), ...(flags.dir ? ['--dir', flags.dir] : [])]
-    const yes = kovoCommand(['upgrade', '--back', '--yes', ...same], ctx)
-    if (emit !== null || !inTerminal(overrides)) {
-      throw new CliError(`${lost} Kovo has changed nothing yet: it goes back only after a yes.`, {
-        status: 'needs_human',
-        hint: `Only after a yes: ${yes}`,
-        remediation: [{ code: 'next_step', message: 'Only after the user said yes', command: yes }],
-      })
-    }
-    if ((await confirm(overrides.ask ?? ask, `${lost} Go back?`, 'no')) !== 'yes') {
-      ctx.out('Kovo changed nothing.')
-      return 0
-    }
+  if (asks) {
+    // A server that does not work, or is stopped for the way back already, starts no lab: then they are only named.
+    const named = settle ?? { text: labs.stay.map(lab => heldText(ctx, lab, again)).join(' '), fixes: [] }
+    const text = named.text === '' ? lost : `${lost} ${named.text}`
+    if (!(await saidYes(ctx, flags, emit, overrides, { text, fixes: named.fixes }))) return 0
   }
 
   say('[kovo] Stopping the Kovo server ...')
@@ -376,6 +376,55 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
 }
 
 /**
+ * The question before the way back. Without a terminal it is thrown.
+ * @param {object} ctx @param {{ dir?: string, force?: boolean }} flags @param {import('./stack.mjs').Emit | null} emit
+ * @param {{ interactive?: boolean, ask?: typeof ask }} overrides
+ * @param {{ text: string, fixes: { text: string, command: string }[] }} what `fixes`: what to do first instead
+ * @returns {Promise<boolean>}
+ */
+async function saidYes(ctx, flags, emit, overrides, { text, fixes }) {
+  const same = [...(flags.force ? ['--force'] : []), ...(flags.dir ? ['--dir', flags.dir] : [])]
+  const yes = kovoCommand(['upgrade', '--back', '--yes', ...same], ctx)
+  if (emit !== null || !inTerminal(overrides)) {
+    const only = fixes.length === 0 ? 'Only after the user said yes' : 'Go back all the same, only after the user said yes'
+    throw new CliError(`${text} Kovo has changed nothing yet: it goes back only after a yes.`, {
+      status: 'needs_human',
+      hint: `Only after a yes: ${yes}`,
+      remediation: [...fixes, { text: only, command: yes }].map(fix => ({ code: 'next_step', message: fix.text, command: fix.command })),
+    })
+  }
+  const question = fixes.length === 0 ? 'Go back?' : 'Go back all the same?'
+  if ((await confirm(overrides.ask ?? ask, `${text} ${question}`, 'no')) === 'yes') return true
+  ctx.out('Kovo changed nothing.')
+  return false
+}
+
+/**
+ * The labs that would stay off after the way back, each with what settles it while this version still runs; null when there is none, or
+ * when this version cannot start a lab now: its server has not worked yet, or the way back has begun.
+ * @param {object} ctx @param {string} home @param {import('./lab-stop.mjs').LabNotLetGo[]} stay
+ * @returns {{ text: string, fixes: { text: string, command: string }[] } | null}
+ */
+function labsToSettle(ctx, home, stay) {
+  if (stay.length === 0 || isUpdateOpen(home) || !readState(home).server) return null
+  const labs = stay.map(({ project, repo, why }) => {
+    const lab = `The lab of ${repo ?? project}`
+    if (why.kind === 'failed')
+      return { text: `${lab} may stay off too: Kovo could not look at it (${redactText(why.reason).replace(/\.$/, '')}).`, fixes: [] }
+    const off = `${lab} would stay off, because Kovo cannot tell that the folder at its path is still the lab's. Its data stays.`
+    if (repo === null) {
+      const command = kovoCommand(['lab', 'boot', '--json'], ctx)
+      return { text: `${off} To settle that, run \`${command}\` in the folder of its app.`, fixes: [] }
+    }
+    const { kind, reason, fixes } = whyOldOff(ctx, home, repo, false)
+    // That command starts another lab.
+    return { text: `${off} ${reason}`, fixes: kind === 'elsewhere' ? [] : fixes }
+  })
+  const first = 'Before you go back, settle what is open about the labs: that needs this version. Then go back again.'
+  return { text: [first, ...labs.map(({ text }) => text)].join(' '), fixes: labs.flatMap(({ fixes }) => fixes) }
+}
+
+/**
  * The server from before an update that held labs and was cut off before it changed anything of Kovo; null when there is none.
  * @returns {Promise<ServerPin | null>}
  */
@@ -384,7 +433,7 @@ async function serverUntouched(ctx, config) {
   const ranAs = server?.pinned ?? null
   if (ranAs === null || JSON.stringify(ranAs) === JSON.stringify(config.pin) || tag !== ranAs.tag) return null
   if (formerServers(config.home).from !== null || olderNeedsFolders(ctx, (await stackRuntime(ctx, config)).engine)) return null
-  const labs = await labsInTheWay(ctx, config)
+  const labs = await labsInTheWay(ctx, config, false)
   return labs.kind === 'read' && labs.due ? ranAs : null
 }
 
