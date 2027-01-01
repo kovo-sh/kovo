@@ -48,6 +48,7 @@ import {
   isTellingRedirect,
   rowBasisOf,
 } from './acted-basis.ts'
+import { anonymousCarrierSplitsOf, type AnonymousCarrierSplit } from './anonymous-carrier-split.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
@@ -141,6 +142,8 @@ export interface OpenOperationRow {
    * it presented). Only a `bare` one shows what the app answers somebody who holds nothing.
    */
   readonly anonymousCarriers: readonly AnonymousCarrierFootprint[]
+  /** Each distinct signed-out refusal that a further carrier turned into a serve ({@link anonymousCarrierSplitsOf}). */
+  readonly anonymousSplits: readonly AnonymousCarrierSplit[]
   /**
    * Read off the same answers, universes kept apart: `answeringPersonas` alone does not tell them apart, so two personas
    * served there never count as one state's coverage.
@@ -485,6 +488,13 @@ const anonymousCarriersIn = (answers: readonly SurfaceAnswer[]): AnonymousCarrie
   ).values(),
 ]
 
+/** {@link OpenOperationRow.anonymousSplits}, first-seen order. */
+const anonymousSplitsIn = (answers: readonly SurfaceAnswer[]): AnonymousCarrierSplit[] => [
+  ...new Map(
+    anonymousCarrierSplitsOf(answers).map(({ split }) => [JSON.stringify(split), split] as const),
+  ).values(),
+]
+
 /** `null` once every asked family is settled. */
 function openRowOf(
   origin: CanonicalOrigin,
@@ -511,6 +521,7 @@ function openRowOf(
     wireObservedServedIdParams: servedIdParamsOfVariant(variant),
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     anonymousCarriers: anonymousCarriersIn(answers),
+    anonymousSplits: anonymousSplitsIn(answers),
     personaCoverage: personaCoverageOf(answers, { method, template }, observedMounts),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
     actedBasis: rowBasisOf(answers, { method, template }, observedMounts),

@@ -138,7 +138,8 @@ const origin = toCanonicalOrigin('http://app-a.test')!
 /** Every footer segment present (none elided). */
 const refusedRow: OpenWorkRow = {
   ...{ method: 'GET', pathTemplate: '/f', origin, wireObservedServedIdParams: [] },
-  ...{ answeringPersonas: { alice: [403] }, anonymousCarriers: [], personaCoverage: 'unserved' },
+  ...{ answeringPersonas: { alice: [403] }, personaCoverage: 'unserved' },
+  ...{ anonymousCarriers: [], anonymousSplits: [] },
   ...{ actedBasis: { kind: 'not_acted' }, redirectLocations: [], proveAttempts: 0 },
   ...{ proberOwnerPairs: [], servedOwners: [], params: { kind: 'undeclared' } },
   ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },

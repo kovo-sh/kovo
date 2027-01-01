@@ -173,7 +173,7 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
   assert.deepEqual([...new Set(rows.map(r => r.outcome))].sort(), ['confirmed', 'rejected'])
   assert.equal(rt.counters()['kis.projector.query_differential_captured'], rows.length)
 
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of rows) {
     const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
     assert.ok(read.ok, 'unreadable === 0')
@@ -248,7 +248,7 @@ test('an actorless arm never makes a public object of the route an authenticated
   const arm = read.snapshot.facts.find(f => f.exchangeId === round.baselines[0].trigger.exchangeId)
   assert.ok(arm)
   const selectWith = (facts: (typeof arm)[]) => {
-    const leads = createWireLeadAccumulator()
+    const leads = createWireLeadAccumulator([])
     const probe = {
       ...arm,
       exchangeId: 'authed',

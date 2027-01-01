@@ -256,7 +256,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     })
 
     // Tier 1.5: the production lead selector over the decoded capsules.
-    const accumulator = createWireLeadAccumulator()
+    const accumulator = createWireLeadAccumulator([])
     const snapshots = new Map<string, KernelInputSnapshotV1>()
     for (const row of kis.rows) {
       const snapshot = kis.read(row)
