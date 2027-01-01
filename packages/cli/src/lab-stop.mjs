@@ -8,9 +8,9 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, forgetHeldInUpdate, hasNoStartRecord, hasStartRecord, heldInUpdate,
-  heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsToBringBack, markComesBack, markKeptByUninstall,
-  markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, forgetHeldInUpdate, forgetTakenSinceUpdate, hasNoStartRecord,
+  hasStartRecord, heldInUpdate, heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsToBringBack, markComesBack,
+  markKeptByUninstall, markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders, takenInSameFolder,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -20,7 +20,7 @@ import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { labBootedAt, loadSetupState } from './setup-state.mjs'
 import { inspected } from './stack-owner.mjs'
-import { CliError, isQuestion } from './util.mjs'
+import { assertNever, CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -357,15 +357,33 @@ async function putBack(engine, refused, locked, swaps, restarts) {
 }
 
 /**
- * The containers of a lab of the version before have all back that this one took in an update whose server never worked, and only that:
- * what that version itself had taken stays taken. Cut off or refused by Docker, the next call does the rest.
- * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project
- * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
+ * The containers of a lab of the version before have all back that this one took in an update whose server never worked.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @returns {ReturnType<typeof giveBackTaken>}
  */
 async function giveBackFromUpdate(engine, home, project) {
   const taken = heldInUpdate(home, project)
   if (taken === null || taken.isBack) return { kind: 'begun' }
-  const { restarts, swaps, locks } = taken
+  return giveBackTaken(engine, home, project, taken, () => noteBackFromUpdate(home, project, taken))
+}
+
+/**
+ * The same after an update that worked, while the folder of the lab has stayed the same one.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string | null} repo
+ * @returns {ReturnType<typeof giveBackTaken>}
+ */
+async function giveBackSinceUpdate(engine, home, project, repo) {
+  const taken = takenInSameFolder(home, project, repo)
+  if (taken === null) return { kind: 'failed', reason: 'the folder at its path has just changed' }
+  return giveBackTaken(engine, home, project, taken, () => forgetTakenSinceUpdate(home, project))
+}
+
+/**
+ * Only what this version took: what the version before itself had taken stays taken. Cut off or refused by Docker, the next call does the
+ * rest. @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project
+ * @param {import('./lab-folders.mjs').TakenById} taken @param {() => void} onBack they have it all
+ * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
+ */
+async function giveBackTaken(engine, home, project, { restarts, swaps, locks }, onBack) {
   try {
     const there = (await labContainers(engine, project)).filter(one => !isDead(one))
     const from = (/** @type {object} */ some) => there.filter(({ id }) => Object.hasOwn(some, id))
@@ -373,7 +391,7 @@ async function giveBackFromUpdate(engine, home, project) {
     await putBack(engine, from(swaps), from(locks), swaps, Object.fromEntries(without))
     // Of one that is not there, in a Docker that Kovo has left for example, what is held stays on record.
     dropHeld(home, project, from(restarts).map(({ id }) => id), from(swaps).map(({ id }) => id))
-    noteBackFromUpdate(home, project, taken)
+    onBack()
     return { kind: 'begun' }
   } catch (error) {
     if (isQuestion(error)) throw error
@@ -419,14 +437,29 @@ export async function letStart(engine, home, project) {
  */
 
 /**
+ * Of a lab of the version before, with what this version took from it since the update: `as_before`, nothing of it is missing; `taken`,
+ * and giving it back makes the lab what it was; `more`, something else holds it too, which nobody wrote down.
+ * @param {import('./lab-folders.mjs').TakenById} taken @param {LabContainer[]} containers
+ */
+function standsSinceUpdate({ restarts, swaps, locks }, containers) {
+  const isIn = (/** @type {object} */ some, /** @type {LabContainer} */ { id }) => Object.hasOwn(some, id)
+  const there = containers.filter(one => !isDead(one))
+  const [locked, refused] = [there.filter(startsOnlyThroughKovo), there.filter(({ swap }) => swap === REFUSED_SWAP)]
+  if (!locked.every(one => isIn(locks, one)) || !refused.every(one => isIn(swaps, one))) return 'more'
+  const isTaken = locked.length > 0 || refused.length > 0 || there.some(one => isIn(restarts, one) && !hasPolicy(one))
+  return isTaken ? 'taken' : 'as_before'
+}
+
+/**
  * The labs of this Kovo that Docker does not start as their lab file says, because Kovo holds them.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {boolean} ownEngine as for {@link stopRunningLabs}
- * @returns {Promise<{ kind: 'read', mine: { project: string, repo: string | null }[], others: LabNotLetGo[] }
- *   | { kind: 'failed', reason: string }>}
- *   `mine`: each has a start record, and the folder of that start is at its path now, or it is a lab of the version before, which this
- *   one held in an update whose server never worked
+ * @param {boolean} [stops] also those that Kovo will hold once it has stopped every lab
+ * @returns {Promise<{ kind: 'read', mine: { project: string, repo: string | null, whose: 'own' | 'in_update' | 'since_update' }[],
+ *   others: LabNotLetGo[] } | { kind: 'failed', reason: string }>}
+ *   `mine`: `own`: it has a start record, and the folder of that start is at its path now. Else it is a lab of the version before, which
+ *   this one held: `in_update`, whose server never worked, or `since_update`, and the folder at its path has been the same one since
  */
-export async function heldLabs(ctx, engine, home, ownEngine) {
+export async function heldLabs(ctx, engine, home, ownEngine, stops = false) {
   const found = await findLabs(ctx, engine, home, 'all')
   if (found.kind === 'failed') return found
   /** @type {Extract<Awaited<ReturnType<typeof heldLabs>>, { kind: 'read' }>} */
@@ -437,7 +470,7 @@ export async function heldLabs(ctx, engine, home, ownEngine) {
     const taken = heldInUpdate(home, project)
     if (taken !== null) {
       // Once that is back, the lab is as the version before left it.
-      if (!taken.isBack) held.mine.push({ project, repo })
+      if (!taken.isBack) held.mine.push({ project, repo, whose: 'in_update' })
       continue
     }
     try {
@@ -445,8 +478,14 @@ export async function heldLabs(ctx, engine, home, ownEngine) {
       const isLocked = containers.some(one => startsOnlyThroughKovo(one) || one.swap === REFUSED_SWAP)
       const policies = heldRestarts(home, project)
       if (repo !== null && hasStartRecord(home, project) && isOwnFolder(home, project, repo)) {
-        if (isLocked || containers.some(({ id }) => Object.hasOwn(policies, id))) held.mine.push({ project, repo })
-      } else if (isLocked) held.others.push({ project, repo, why: { kind: 'unknown_folder' } })
+        if (isLocked || containers.some(({ id }) => Object.hasOwn(policies, id))) held.mine.push({ project, repo, whose: 'own' })
+        continue
+      }
+      const since = takenInSameFolder(home, project, repo)
+      const stands = since === null ? 'more' : standsSinceUpdate(since, containers)
+      if (stands === 'taken') held.mine.push({ project, repo, whose: 'since_update' })
+      const willBeLocked = isLocked || (stops && containers.some(isOn))
+      if (stands === 'more' && willBeLocked) held.others.push({ project, repo, why: { kind: 'unknown_folder' } })
     } catch (error) {
       if (isQuestion(error)) throw error
       held.others.push({ project, repo, why: { kind: 'failed', reason: String(error?.message ?? error) } })
@@ -466,10 +505,22 @@ export async function letLabsGo(ctx, engine, home, ownEngine) {
   const held = await heldLabs(ctx, engine, home, ownEngine)
   if (held.kind === 'failed') return held
   const left = [...held.others]
-  for (const { project, repo } of held.mine) {
-    const isOlders = heldInUpdate(home, project) !== null
-    if (!isOlders) markLetGo(home, project)
-    const begun = await (isOlders ? giveBackFromUpdate : letStart)(engine, home, project)
+  const giveBack = (/** @type {typeof held.mine[number]} */ { project, repo, whose }) => {
+    switch (whose) {
+      case 'own':
+        markLetGo(home, project)
+        return letStart(engine, home, project)
+      case 'in_update':
+        return giveBackFromUpdate(engine, home, project)
+      case 'since_update':
+        return giveBackSinceUpdate(engine, home, project, repo)
+      default:
+        return assertNever(whose, 'held lab')
+    }
+  }
+  for (const lab of held.mine) {
+    const { project, repo } = lab
+    const begun = await giveBack(lab)
     if (begun.kind === 'failed') left.push({ project, repo, why: begun })
   }
   return { kind: 'done', left }
