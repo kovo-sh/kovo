@@ -65,6 +65,7 @@ import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 // Consolidated from tests/fix-m16-runid-vault.test.ts.
 describe('run-id vault threading and batched flush', () => {
@@ -149,7 +150,7 @@ describe('run-id vault threading and batched flush', () => {
     const created = store.makeWorker(run, 'investigation', asset, label, 'Verify runId isolation', {
       sourceOrigins: [origin],
     })
-    const assignment = store.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+    const assignment = placeWorker(store, created.id, { status: 'running', lease: randomUUID() })!
     const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
     const priv = execution as unknown as {
       buildGrant: (

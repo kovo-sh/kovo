@@ -15,6 +15,8 @@ import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { placeRun } from '../helpers/place-run.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { placeWorker } from '../helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_TIMEOUT_MULT = process.env.CI ? 2 : 1
@@ -200,20 +202,20 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const runningCodeAudit = store.makeWorker(run, 'threat_model', asset, 'Source-First Code Audit', 'Audit routes')
-        store.updateWorker(runningCodeAudit.id, {
+        placeWorker(store, runningCodeAudit.id, {
           status: 'running',
           lease: randomUUID(),
           leaseExpiresAt: Date.now() + 60_000,
         })
         const queuedRound0 = store.makeWorker(run, 'threat_model', asset, 'Round-0 Threat Model', 'Rank hosts')
         const pausedWorker = store.makeWorker(run, 'investigation', asset, 'Paused check', 'Check auth')
-        store.updateWorker(pausedWorker.id, { status: 'paused', outcome: 'Paused mid-check' })
+        placeWorker(store, pausedWorker.id, { status: 'paused', outcome: 'Paused mid-check' })
         const waitingApproval = store.makeWorker(run, 'investigation', asset, 'Approval waiter', 'Tier 3 probe')
-        store.updateWorker(waitingApproval.id, { status: 'waiting_approval', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, waitingApproval.id, { status: 'waiting_approval', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const doneWorker = store.makeWorker(run, 'investigation', asset, 'Completed probe', 'Done')
-        store.updateWorker(doneWorker.id, { status: 'complete', outcome: 'Confirmed clean.' })
+        placeWorker(store, doneWorker.id, { status: 'complete', outcome: 'Confirmed clean.' })
         const failedWorker = store.makeWorker(run, 'verification', asset, 'Failed probe', 'Err')
-        store.updateWorker(failedWorker.id, { status: 'failed', outcome: 'Timed out.' })
+        placeWorker(store, failedWorker.id, { status: 'failed', outcome: 'Timed out.' })
 
         assert.equal(store.isRunActive(run.id), true)
         placeRun(store, run.id, { phase: 'complete', status: 'complete' })
@@ -239,10 +241,13 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         )
         assert.equal(store.isRunActive(run.id), false)
 
-        // Legacy DB safety net in runDetail: even if an older DB already had a stuck running assignment on a completed run,
+        // Even if an older DB already had a stuck running assignment on a completed run, the recovery at start ends it, so
         // runDetail never surfaces it as running/queued (while preserving an explicit Verify Fix retest worker).
-        store.updateWorker(runningCodeAudit.id, { status: 'running', lease: 'stale-lease', outcome: null })
+        const older = new DatabaseSync(join(store.directory, 'kovo.sqlite'))
+        older.prepare("UPDATE assignments SET status = 'running', lease = 'stale-lease', outcome = NULL WHERE id = ?").run(runningCodeAudit.id)
+        older.close()
         const retest = store.makeWorker(store.run(run.id), 'retest', asset, 'Verify Fix · SQLi', 'Retest fix')
+        store.recover()
         const detail = store.runDetail(run.id)
         const detailById = new Map(detail.assignments.map(w => [w.id, w]))
         assert.equal(detailById.get(runningCodeAudit.id)!.status, 'canceled')
@@ -260,7 +265,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const active = store.makeWorker(run, 'investigation', asset, 'Active probe', 'Run probe')
-        store.updateWorker(active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const queued = store.makeWorker(run, 'investigation', asset, 'Queued probe', 'Queued')
 
         store.command(runCommand.parse({ requestId: randomUUID(), runId: run.id, action: 'stop' }))
@@ -280,9 +285,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const active = store.makeWorker(run, 'investigation', asset, 'Running before failure', 'Run probe')
-        store.updateWorker(active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const paused = store.makeWorker(run, 'investigation', asset, 'Paused before failure', 'Paused')
-        store.updateWorker(paused.id, { status: 'paused' })
+        placeWorker(store, paused.id, { status: 'paused' })
 
         store.setStatus(store.run(run.id), 'failed')
 
@@ -343,11 +348,13 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 * CI_TIMEOUT_MULT })
       await waitForHydrated(page, 'button', 15_000 * CI_TIMEOUT_MULT)
       await page.getByLabel('Project name').fill('Acme Cloud Workflow QA')
-      await page.getByLabel('Sites').fill('https://app.acme-cloud.example\nhttps://api.acme-cloud.example\nhttps://admin.acme-cloud.example')
+      await page.getByLabel('Sites').fill('https://app.acme-cloud.localhost\nhttps://api.acme-cloud.localhost\nhttps://admin.acme-cloud.localhost')
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 * CI_TIMEOUT_MULT })
 
       await waitForHydrated(page, 'button', 15_000 * CI_TIMEOUT_MULT)
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 * CI_TIMEOUT_MULT })
@@ -359,9 +366,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
 
       const now = Date.now()
       const origins = [
-        'https://app.acme-cloud.example',
-        'https://api.acme-cloud.example',
-        'https://admin.acme-cloud.example',
+        'https://app.acme-cloud.localhost',
+        'https://api.acme-cloud.localhost',
+        'https://admin.acme-cloud.localhost',
       ]
       const candidates = origins.map((origin, i) => ({
         id: `cand-${i + 1}`,
@@ -410,7 +417,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         insertWorker.run(
           'w-tm-done', runId, 'cand-1', 'threat_model', 'complete', goalRev, 's-tm-done',
           20, 6, 44, JSON.stringify(origins),
-          'Baseline capture · app.acme-cloud.example', 'Capture baseline headers and cookies', 'Captured baseline.', now - 150_000,
+          'Baseline capture · app.acme-cloud.localhost', 'Capture baseline headers and cookies', 'Captured baseline.', now - 150_000,
         )
         insertWorker.run(
           'w-inv-done-1', runId, 'cand-2', 'investigation', 'complete', goalRev, 's-inv-done-1',
@@ -446,7 +453,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
           meta.workspace_id,
           runId,
           'phase0.stage',
-          'Probed origin liveness for https://api.acme-cloud.example.',
+          'Probed origin liveness for https://api.acme-cloud.localhost.',
           JSON.stringify({
             stage: 'host_fingerprint',
             origin: origins[1],

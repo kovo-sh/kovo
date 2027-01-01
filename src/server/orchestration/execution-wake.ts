@@ -3,13 +3,16 @@
  * reconciles tracked runs, dispatches pending retests and drives every runnable run into its current phase.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { WAKE_STEP_FAILED_EVENT_KIND } from '../../shared/run-events.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
 import type { RunAbortError } from '../run-context.ts'
 import { settleOrReport } from '../run-disposers.ts'
-import type { Run } from '../store.ts'
+import type { Assignment, Run } from '../store.ts'
+import { sendAsHolder } from '../assignment-claim.ts'
 import { RunNotFoundError } from '../core/ports/oob-drain.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import {
@@ -17,14 +20,16 @@ import {
   disposeWorkerSessionClones,
   emitRunLiveness,
   evictCapabilityVault,
-  hasActiveRetest,
+  hasActiveFixTrial,
   runTenantId,
   trackMaintenance,
 } from './execution-run-lifecycle.ts'
 import {
+  approvedOriginsSet,
   authorize,
   currentCoordinator,
   requireRunIntake,
+  requireRunTargets,
   RunIntakeRefusedError,
 } from './execution-grants.ts'
 import {
@@ -52,9 +57,11 @@ type WakeStep =
   | 'runtime_profiles'
   | 'retest_dispatch'
   | 'runnable_drive'
+  | 'stored_answers_look'
+  | 'end_settle'
 
 /** Run-agnostic wake phases: a throw is surfaced as a process warning and the remaining pass still runs. */
-type WakePassStep = 'retest_scan' | 'runnable_scan'
+type WakePassStep = 'retest_scan' | 'runnable_scan' | 'unsettled_end_scan'
 
 type WakeProfileLoad =
   | { ok: true; resolution: ReturnType<typeof resolveRuntimeModelProfiles> }
@@ -138,9 +145,9 @@ export function wakeExecution(ctx: ExecutionContext): void {
       current.phase === 'complete'
     ) {
       const settled = wakeStep(ctx, runId, 'terminal_disposal', () => {
-        // Stopping or failing a run cancels its retests, and step 1 above dropped those jobs: one that is still
+        // Stopping or failing a run cancels its fix trials, and step 1 above dropped those jobs: one that is still
         // listed was started on the ended run and owns the run's lab until it settles.
-        if (hasActiveRetest(ctx, runId)) return 'retest_active'
+        if (hasActiveFixTrial(ctx, runId)) return 'fix_trial_active'
         const terminalState: TerminalRunActorState =
           current.status === 'failed'
             ? 'failed'
@@ -151,7 +158,7 @@ export function wakeExecution(ctx: ExecutionContext): void {
         ctx.scheduleRunDisposal(runId, terminalState, `run ${current.status}`)
         return 'disposing'
       })
-      if (settled === 'retest_active') continue
+      if (settled === 'fix_trial_active') continue
     } else {
       const actor = ctx.actors.get(runId)
       if (actor && !actor.isTerminal && actor.state !== 'stopping') {
@@ -179,6 +186,18 @@ export function wakeExecution(ctx: ExecutionContext): void {
   for (const run of runnableRuns ?? []) {
     wakeStep(ctx, run.id, 'runnable_drive', () => driveRunnableRun(ctx, run, loadProfiles))
   }
+
+  // 4. A run that is over sends nothing more: now its stored answers are forced, and what a power cut took of them is said.
+  const unsettled = wakePassStep('unsettled_end_scan', () =>
+    ctx.storage.lostAnswers.unsettledEnds(),
+  )
+  for (const runId of unsettled ?? [])
+    trackMaintenance(
+      ctx,
+      ctx.storage.lostAnswers.settleEnd(runId).catch((error: unknown) => {
+        reportWakeStepFailure(ctx, runId, 'end_settle', error)
+      }),
+    )
 }
 
 /**
@@ -202,26 +221,18 @@ function revokeIfUnauthorized(ctx: ExecutionContext, id: string, job: ExecActive
     job.assignment.runId,
     'worker.cancel_unauthorized',
     () => {
-      const current = ctx.storage.worker(id)
-      if (
-        (current.status === 'running' || current.status === 'waiting_approval') &&
-        current.lease === job.assignment.lease
-      ) {
-        ctx.storage.transaction(() => {
-          ctx.storage.updateWorker(id, {
-            status: 'canceled',
-            lease: null,
-            leaseExpiresAt: null,
-            outcome: 'Assignment authorization changed.',
-          })
-          ctx.storage.event(
-            current.runId,
-            'worker.canceled',
-            'Assignment canceled after scope or status change.',
-            { assignmentId: id },
-          )
+      ctx.storage.transaction(() => {
+        const canceled = sendAsHolder(ctx.storage, job.assignment, OnWorker.Cancel(), {
+          outcome: 'Assignment authorization changed.',
         })
-      }
+        if (!canceled.ok) return
+        ctx.storage.event(
+          canceled.value.runId,
+          'worker.canceled',
+          'Assignment canceled after scope or status change.',
+          { assignmentId: id },
+        )
+      })
     },
     (rid, k, m, d) => ctx.safeEvent(rid, k, m, d),
     { assignmentId: id },
@@ -282,10 +293,24 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   const retests = ctx.storage
     .workerList(run.id)
     .filter(w => w.phase === 'retest' && w.status === 'queued')
+  // A retest asks only approved origins, and needs no source. Its run has ended: a refusal fails the retest alone.
+  const refusal = scanTargetRefusal(approvedOriginsSet(run))
   for (const worker of retests) {
     if (ctx.active.has(worker.id)) continue
-    startRetestWorker(ctx, run, worker)
+    if (refusal === null) startRetestWorker(ctx, run, worker)
+    else refuseRetest(ctx, run, worker, refusal)
   }
+}
+
+function refuseRetest(ctx: ExecutionContext, run: Run, worker: Assignment, refusal: string): void {
+  ctx.storage.transaction(() => {
+    const failed = ctx.storage.sendWorker(worker.id, OnWorker.Fail(), { outcome: refusal })
+    if (!failed.ok) return
+    ctx.storage.event(run.id, 'retest.failed', `Verify Fix retest failed: ${refusal}`, {
+      assignmentId: worker.id,
+      code: 'target_not_local_lab',
+    })
+  })
 }
 
 /**
@@ -368,9 +393,8 @@ function driveRunnableRun(
     }
   }
 
-  // Before the sign-in below sends a request. A live session keeps the source it opened with.
-  if (phaseRequiresLlmProfiles(run) && !ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run))
-    return
+  // Before the sign-in below or a verification sends a request. A live session keeps the source it opened with.
+  if (!ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run)) return
 
   const actor = ctx.ensureRunActor(run)
   const desiredState = deriveRunActorState(run)
@@ -420,6 +444,16 @@ function driveRunnableRun(
   }
 
   if (run.phase === 'verification') {
+    // As `startThreatModel` does: what a power cut took is known before anything is judged by the record.
+    const looking = ctx.storage.lostAnswers.lookBeforeGoingOn(run.id)
+    if (looking) {
+      const goOn = looking.then(
+        () => ctx.scheduleWake(),
+        (error: unknown) => reportWakeStepFailure(ctx, run.id, 'stored_answers_look', error),
+      )
+      trackMaintenance(ctx, goOn)
+      return
+    }
     ctx.driveVerification(run)
     return
   }
@@ -433,19 +467,21 @@ function loadWakeProfiles(ctx: ExecutionContext): WakeProfileLoad {
   }
 }
 
-/** Whether the run may start; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
+/** Whether the run may start or go on; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
 function admitRunIntake(ctx: ExecutionContext, run: Run): boolean {
   try {
-    requireRunIntake(ctx.storage, run)
+    if (phaseRequiresLlmProfiles(run)) requireRunIntake(ctx.storage, run)
+    else requireRunTargets(run) // a verification replays requests and reads no source
     return true
   } catch (error) {
     if (!(error instanceof RunIntakeRefusedError)) throw error
     const { code, message } = error
-    ctx.storage.transaction(() => {
+    const fail = () => {
       ctx.storage.setStatus(run, 'failed')
       ctx.storage.event(run.id, 'threat_model.failed', message, { code })
       ctx.storage.writeReport(ctx.storage.run(run.id), true)
-    })
+    }
+    ctx.storage.lostAnswers.endBeforeForcing(run.id, () => ctx.storage.transaction(fail))
     return false
   }
 }
@@ -457,7 +493,7 @@ function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown)
   }
   wakeStep(ctx, run.id, 'runtime_profiles', () => {
     const message = redact(error.message)
-    ctx.storage.transaction(() => {
+    const fail = () => {
       ctx.storage.setStatus(run, 'failed')
       ctx.storage.event(run.id, 'v9.option7.unconfigured', message, {
         code: error.code,
@@ -466,7 +502,8 @@ function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown)
       })
       ctx.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${message}`)
       ctx.storage.writeReport(ctx.storage.run(run.id), true)
-    })
+    }
+    ctx.storage.lostAnswers.endBeforeForcing(run.id, () => ctx.storage.transaction(fail))
   })
 }
 

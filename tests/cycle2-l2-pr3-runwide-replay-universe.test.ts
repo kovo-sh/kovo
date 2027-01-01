@@ -203,6 +203,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       exchanges: [
         {
           ...{ exchangeId: 'x1', persona: 'alice', method: 'GET', path: '/api/a', status: 302 },
+          universe: { kind: 'canonical' as const },
           ...{ bytes: 0, preview: '', bodyDigest: 'sha256:0', foreignCanaryHits: [] },
           redirectCanaryOrigin: 'http://canary.invalid',
         },

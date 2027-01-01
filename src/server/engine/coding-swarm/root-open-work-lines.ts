@@ -6,16 +6,19 @@
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The one that
  * grows with an app's whole schema is stated by count and by the `route-coverage.json` field that holds every row.
  */
-import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
+import { is2xx } from './catch-all-projection.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
+  answeredOf,
   isAskedBare,
+  isGraphqlRefusal,
   ownerCellsOf,
   siblingReadOwnerCells,
   type OpenWorkRow,
@@ -27,7 +30,6 @@ import {
   opNamesOf,
   openActedOf,
   openActedWritesOf,
-  type OpenOperationRow,
 } from './unproved-operations.ts'
 
 /** One proof whose live effect is sealed for policy review: a base a second step may build on, never a confirmation. */
@@ -93,6 +95,7 @@ export const FRESH_OPEN_WORK: RootOpenWork = {
   traced_sinks: new Map(),
   route_files: new Map(),
   unsent_mutating_ops: new Map(),
+  probed_unserved_ops: new Map(),
   unvisited_source_dirs: new Map(),
   unsent_source_reads: new Map(),
   unplaced_graphql_ops: new Map(),
@@ -110,6 +113,7 @@ const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = 
   traced_sinks: { kind: 'named' },
   route_files: { kind: 'named' },
   unsent_mutating_ops: { kind: 'named' },
+  probed_unserved_ops: { kind: 'named' },
   unvisited_source_dirs: { kind: 'named' },
   unsent_source_reads: { kind: 'named' },
   unplaced_graphql_ops: { kind: 'counted', field: 'unplaced_graphql_operations' },
@@ -123,21 +127,47 @@ export const unsentNamesOf = (
 
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
-/** ` untested=anonymous` while no bare signed-out request was answered on the row (`''`: one was, whatever it drew). */
-const untestedAnonymousOf = (row: OpenOperationRow): string =>
-  isAskedBare(row) ? '' : ` untested=${ANONYMOUS_PERSONA}`
+const listOf = (personas: readonly string[]): string => personas.join(',') || 'none'
+
+/**
+ * `untested=anonymous,bob`: who has drawn no answer on the row (`none`: everyone has). The signed-out persona comes first,
+ * on a roster that leaves it out too, until a bare request was answered, whatever it drew.
+ */
+const untestedOf = (row: OpenWorkRow): string => {
+  const signedIn = row.untestedPersonas.filter(p => canonicalPersonaId(p) !== ANONYMOUS_PERSONA)
+  return `untested=${listOf([...(isAskedBare(row) ? [] : [ANONYMOUS_PERSONA]), ...signedIn])}`
+}
+
+/** `coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0`: the row's raw coverage, zeros included. */
+function coverageFactsOf(row: OpenWorkRow): string {
+  const served = Object.entries(row.answeringPersonas).flatMap(([persona, statuses]) =>
+    statuses.some(s => is2xx(s) && !isGraphqlRefusal(row, persona, s)) ? [persona] : [],
+  )
+  return [
+    `coverage=${row.personaCoverage}`,
+    `served=${listOf(served)}`,
+    untestedOf(row),
+    `proves=${row.proveAttempts}`,
+  ].join(' ')
+}
+
+/** `answered=ada:403/404 untested=anonymous,bob`, by the name of each operation sent to and never served. */
+export function probedUnservedOf(rows: RouteLedgerTally['probedUnserved']): NamedRows {
+  const factsOf = (r: OpenWorkRow): string =>
+    `answered=${answeredOf(r, Object.keys(r.answeringPersonas))} ${untestedOf(r)}`
+  return new Map(opNamesOf(namedOpenRowsOf(rows)).map((name, i) => [name, factsOf(rows[i]!)]))
+}
 
 /**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
  * was sent with, and shows all its claim classes still open (a verdict on one hides no other), whose objects the host saw
- * served on its path (the cells `kovo-board open` prints) and whether anyone signed out has asked for it.
+ * served on its path (the cells `kovo-board open` prints) and its raw coverage ({@link coverageFactsOf}).
  */
 function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
   const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
   const factsOf = (r: OpenWorkRow): string =>
-    [`(${r.outstandingProofFamilies.join(',')})`, ...ownerCellsOf(r)].join(' ') +
-    untestedAnonymousOf(r)
+    [`(${r.outstandingProofFamilies.join(',')})`, ...ownerCellsOf(r), coverageFactsOf(r)].join(' ')
   return new Map(opNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
@@ -170,11 +200,15 @@ function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): N
 export const rootOpenWorkOf = (
   {
     open,
+    probedUnserved,
     routeFiles,
     siblings,
     tracedSinks,
     unplacedGraphql,
-  }: Pick<RouteLedgerTally, 'open' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'>,
+  }: Pick<
+    RouteLedgerTally,
+    'open' | 'probedUnserved' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'
+  >,
   unvisitedDirs: readonly string[] | null,
 ): RootOpenWork => ({
   unproved_served_claims: unprovedServedClaimsOf(open),
@@ -183,6 +217,7 @@ export const rootOpenWorkOf = (
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),
   ),
   unsent_mutating_ops: unsentWritesOf(siblings.unsentMutating),
+  probed_unserved_ops: probedUnservedOf(probedUnserved),
   unvisited_source_dirs: bareRows(unvisitedDirs ?? []),
   unsent_source_reads: bareRows(unsentNamesOf(siblings.unsentSourceReads)),
   unplaced_graphql_ops: bareRows(

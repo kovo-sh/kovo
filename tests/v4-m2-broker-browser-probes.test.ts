@@ -30,6 +30,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 const appOrigin = 'https://app.m2test.example'
 
@@ -104,10 +105,11 @@ function setupApprovedRun(storage: Store, origin: string, environment: 'public' 
     workerMaxTurns: 20,
   })
   const assignmentId = randomUUID()
-  storage.client.prepare(
-    `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
-     VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', ?, 'M2 Assignment', 'Verify M2 flows', ?)`,
-  ).run(assignmentId, run.id, randomUUID(), JSON.stringify([origin]), Date.now())
+  insertWorker(storage, {
+    ...{ id: assignmentId, runId: run.id, phase: 'investigation', status: 'running' },
+    ...{ scopeRevision: 1, goalRevision: 0, sessionId: randomUUID(), parentFactIds: [], sourceOrigins: [origin] },
+    ...{ title: 'M2 Assignment', objective: 'Verify M2 flows', createdAt: Date.now() },
+  })
   return { projectId, runId: run.id, assignmentId }
 }
 

@@ -24,6 +24,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const KOVO = 'f00df00df00d'
 const PLAIN = 'http://api:3001'
@@ -114,7 +115,7 @@ async function server(
   }
   const done = ({ id }: Assignment, what: string) => {
     sent.push(what)
-    store.updateWorker(id, { status: 'complete' })
+    placeWorker(store, id, { status: 'complete' })
   }
   execution.verifier.runRetestJob = async job => done(job.assignment, 'retest')
   execution.verifier.verifyBaselineJob = async job => done(job.assignment, 'verification')

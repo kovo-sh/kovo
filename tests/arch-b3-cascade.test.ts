@@ -14,6 +14,7 @@ import * as schema from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -61,7 +62,7 @@ function seedFullRunGraph(
   const sessionId = `sess-${randomUUID()}`
   const assignmentId = randomUUID()
 
-  store.db.insert(schema.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -74,7 +75,7 @@ function seedFullRunGraph(
     title: 'Investigate target',
     objective: 'Check endpoints',
     createdAt: now,
-  }).run()
+  })
 
   const factId = randomUUID()
   store.db.insert(schema.facts).values({
@@ -1228,7 +1229,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
   // 3. artifact-ttl protects messages.evidence_ids
   const oldTs = Date.now() - 10 * 24 * 60 * 60_000
   const assignmentId = randomUUID()
-  store.db.insert(schema.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -1241,7 +1242,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     title: 'TTL check',
     objective: 'Seed evidence',
     createdAt: oldTs,
-  }).run()
+  })
 
   const msgEvId = `ev-msg-${randomUUID()}`
   const orphanEvId = `ev-orphan-${randomUUID()}`

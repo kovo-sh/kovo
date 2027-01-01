@@ -11,7 +11,7 @@
  *   labConfig runtime image, no lab `startCommand`), starts from the declared image with no repo at all.
  * - Boot launches name each container in the supervisor's run ledger BEFORE `docker run` (`writeAheadLabContainer`,
  *   under the run's boot claim); a failed boot un-names a container only once its removal is confirmed, so a
- *   clean failure leaves an empty record (dropped by `clearBooting`) while a retained container stays named for
+ *   clean failure leaves an empty record (dropped when that boot ends) while a retained container stays named for
  *   `recoverAll()`.
  */
 import { randomBytes } from 'node:crypto'

@@ -299,6 +299,14 @@ Docker can start the apps in the labs of other apps again, without their network
 it. A lab of another app of which nothing runs stays off until `kovo lab boot --json` in its app folder, unless `kovo down` or an
 update stopped it, or its start was cut off: those come back too. A lab that Kovo may not start, or that could not be restored, is stopped, and its data stays. When there is not enough memory
 for all of them, the rest stay off. A warning with the code `lab_stays_off` names each lab and its command.
+The warning also says when Kovo may not read a file about the lab: `sudo kovo` leaves such files, so never run `kovo` with `sudo`.
+That keeps only this lab off. Relay which file it is and whose, and run `kovo setup --json` once the user has given it back. For the app
+that setup tests, `data.live.kind` is `lab_unreadable` then.
+One that still waits for its turn has a warning with the code `lab_waits`. Kovo has not started it yet. If Docker has started its app
+already, the app runs without what Kovo runs beside it until that turn, and the warning says so. It also says when Kovo cannot use a lab
+although its containers run, for example because its last start was cut off. You need not wait for the turn:
+`kovo lab boot` starts it at once, and after `kovo lab stop` or `kovo lab down` it stays off. If you boot another lab in its folder
+or around it meanwhile, it stays off, and Kovo says so once.
 
 A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
 `lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.

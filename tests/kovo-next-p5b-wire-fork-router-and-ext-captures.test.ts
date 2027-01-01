@@ -32,7 +32,10 @@ import type { TestContext } from 'node:test'
 import { LAB_PROXY_SCRIPT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import {
+  buildLabForkRunArgs,
+  labForkTemplateOf,
+} from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -57,10 +60,7 @@ import {
 } from './helpers/fork-ingress-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
-import {
-  labForkTemplateOf,
-  newLabLaunchProfile,
-} from '../src/server/runtime/lab/lab-launch-profile.ts'
+import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'

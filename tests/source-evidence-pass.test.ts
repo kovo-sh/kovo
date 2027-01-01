@@ -405,6 +405,8 @@ async function closeScan(
   })
   board.dispose()
   await bridge.close()
+  // What the scan stored is on the disk, so a close that still waits does so for something else.
+  await storage.forceBlobs(runId)
   const closing = closeRunSession(
     session,
     {

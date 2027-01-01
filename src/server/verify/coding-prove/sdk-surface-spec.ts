@@ -163,11 +163,13 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns:
       '{ readonly control: KovoMintHandle; readonly exprA: KovoMintHandle; readonly exprB: KovoMintHandle }',
     doc:
-      'Two host-drawn 96-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
-      'value into a NEW file under the fsSentinel `dir`) plus a host-minted inert `control` literal; send `control`, ' +
-      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. Mountless ' +
-      '(no fsSentinel, lab exec observer): `{a1}`..`{b3}` slots, three 31-bit pairs whose concatenated products the ' +
-      'code runs as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
+      'Two expressions rendered from `template` with host-drawn operands, plus a host-minted inert `control` literal; ' +
+      'send `control`, `exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. ' +
+      'The code writes its value into a NEW file under the fsSentinel `dir`: the three products of the 64-bit-safe ' +
+      'slots joined, e.g. `; echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
+      '`{a}*{b}` where the math is arbitrary-precision (python3, bc, node BigInt; never `$((...))`). Mountless ' +
+      '(no fsSentinel, lab exec observer): the `{a1}`..`{b3}` slots only, their joined products run ' +
+      'as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
       '`; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
   },
   corsCanaryOrigin: {

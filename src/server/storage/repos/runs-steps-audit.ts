@@ -354,13 +354,14 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     columns: ['status', 'phase'],
     save: saveRun,
     load: loadRun,
-    born: RunState.Waiting({ phase: Phase.consent }),
+    born: [RunState.Waiting({ phase: Phase.consent })],
     deletable: ['Waiting', 'Paused', 'OverBudget', 'Stopped', 'Failed', 'Complete'],
     together: (id, from, to) => {
       if (from.kind === to.kind) return
       applyRunStatusCoTransitions(
         {
           client: this.session.client,
+          sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
           event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
           refreshReadyChainSteps: (runId, goalRevision) =>
             this.refreshReadyChainSteps(runId, goalRevision),
@@ -368,8 +369,9 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         { id, status: statusOf(from), goalRevision: this.run(id).goalRevision },
         statusOf(to),
       )
-      // Once anybody can read that the run is over, a power cut must not take back the end, its report or what was found before.
-      if (isTerminalRunStatus(statusOf(to))) this.session.dbContext.forceAtCommit()
+      // Once anybody can read that the run is over, a power cut must not take back the end, its report, what was found before or
+      // the stored answers that it rests on.
+      if (isTerminalRunStatus(statusOf(to))) this.session.forceBlobsAtCommit(id)
     },
   })
 

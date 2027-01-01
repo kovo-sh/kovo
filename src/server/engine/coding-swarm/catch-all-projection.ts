@@ -65,7 +65,7 @@ const isBare = ({ identity: { operation } }: SurfaceOperationRecord): boolean =>
   operation.dispatch === '' && operation.opId === ''
 
 /** Source or a spec wrote the route; a browser frame or the host's own sign-in only names a path that was requested. */
-const isDeclared = ({ sources }: SurfaceOperationRecord): boolean =>
+export const isDeclared = ({ sources }: SurfaceOperationRecord): boolean =>
   sources.some(s => s === 'source_attested' || s === 'declared_spec' || s === 'served_spec')
 
 const isUnsentCatchAll = (o: SurfaceOperationRecord): boolean =>

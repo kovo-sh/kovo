@@ -295,7 +295,9 @@ export class RunSurfaceAdapter {
     if (read.kind === 'unparsable') return this.counter('route_ledger.introspection_unparsable')
     if (read.path === null) return this.counter('route_ledger.introspection_unplaced')
     const origin = toCanonicalOrigin(served)
-    if (origin !== null) this.probe.markIntrospected(origin, read.path)
+    // What the worker did not ask for, the host still does.
+    const isWhole = read.fields.every(f => f.paramRead === 'whole')
+    if (origin !== null && isWhole) this.probe.markIntrospected(origin, read.path)
     const named =
       route === undefined
         ? null
@@ -529,7 +531,6 @@ export class RunSurfaceAdapter {
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),
-      personas: this.personas,
       rankOf: persona => this.ranks.get(persona) ?? null,
     })
   }

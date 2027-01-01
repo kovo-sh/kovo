@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
-import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import {
   closeForwarderBounded,
   trackForwarderSockets,
@@ -19,6 +18,7 @@ import {
   MAX_WORKER_LINE_BYTES,
   WorkerOutputStreamError,
 } from '../src/server/runtime/sandbox/worker-backend-types.ts'
+import { putUp, type PlainStack } from './helpers/lab-states.ts'
 
 /** Loopback server whose `/events` handler holds an SSE stream open forever. */
 async function startHeldOpenServer() {
@@ -71,8 +71,8 @@ describe('lab teardown closes a forwarder held open by a streaming client', () =
       forwarder: server,
       proxyContainerName: 'kovo-lab-proxy-held',
       proxyDir: '',
-    } as unknown as SupervisedTargetState
-    supervisor.registerActiveRun('run-held', state)
+    } as unknown as PlainStack
+    putUp(supervisor, 'run-held', state)
 
     const agent = new Agent({ keepAlive: true })
     t.after(() => agent.destroy())

@@ -82,7 +82,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'source directories a verified file:line names (kovo-board route, lead --at) / all with live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
-  probed_unserved_ops: 'operations sent to that the app never acted on',
+  probed_unserved_ops: 'open operations sent to that the app never acted on',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
@@ -108,6 +108,7 @@ export type RootOpenWorkKey =
   | 'traced_sinks'
   | 'route_files'
   | 'unsent_mutating_ops'
+  | 'probed_unserved_ops'
   | 'unvisited_source_dirs'
   | 'unsent_source_reads'
   | 'unplaced_graphql_ops'
@@ -116,7 +117,8 @@ export type RootOpenWorkKey =
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
-    'served-id parameters sent (its open claim classes); untested=anonymous: no keyless request yet; ' +
+    'served-id parameters sent (its open claim classes); coverage: 2xx reach; served: who drew 2xx; ' +
+    'untested: who drew no answer (anonymous: no keyless request yet); proves: prove rounds run; ' +
     'servedOwners=(<served>,<owner>): whose canary the answer showed; siblingWrites: open writes there',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
@@ -124,6 +126,8 @@ const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
     'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
   unsent_mutating_ops:
     "the footer count, named; siblingReadOwners: servedOwners of a read on a write's path",
+  probed_unserved_ops:
+    'the footer count, named: answered=<persona>:<statuses>, untested as above; a verdict closes a row, a refusal does not',
   unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
   unsent_source_reads: 'other unsent operations, named',
   unplaced_graphql_ops: 'schema fields with no known path, counted (+new -closed)',
@@ -135,7 +139,8 @@ export function renderRootProgressLegend(): string {
   const openWork = Object.entries(ROOT_OPEN_WORK_LEGEND).map(([key, says]) => `${key}: ${says}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'worker and open lead counts, route_coverage and changed facts (one that drops out reads ' +
+    'worker and open lead counts, open_work, unsent_mutating_ops, probed_unserved_ops, ' +
+    'route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}. ` +
@@ -149,6 +154,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
+  unsentMutating: 'state-changing operations no request has reached',
+  probedUnservedOps:
+    'open operations the app acted on no request of, with the statuses each persona drew and who is untested',
   unsentForms: 'operations a served page submits a <form> to that no request has reached',
   unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',

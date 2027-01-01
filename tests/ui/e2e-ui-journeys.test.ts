@@ -16,6 +16,7 @@ import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { removeModelProfileRow, seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -998,6 +999,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     }
     assert.ok(projectId, 'Journey 1 must have created a project')
 
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible', timeout: 10_000 })

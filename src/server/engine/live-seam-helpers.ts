@@ -5,6 +5,7 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
+import { OnWorker } from '../storage/assignment-machine.ts'
 import { On } from '../storage/run-machine.ts'
 import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
@@ -251,7 +252,7 @@ export function recordV9OriginCoverage(
     const st = stats.get(normalizeBreakerOrigin(asset.origin)), outcome = st ? hostCoverageOutcome(st) : ''
     if (!st || (st.responses === 0 && !st.quarantined)) continue
     const worker = asset.id === primary.assetId ? primary : host.storage.makeWorker(run, 'investigation', asset, v9OriginSweepTitle(asset.origin), `v9 Option 7 sweep coverage for ${asset.origin}.`)
-    if (worker !== primary) host.storage.updateWorker(worker.id, { status: st.quarantined ? 'failed' : 'complete', lease: null, leaseExpiresAt: null, outcome })
+    if (worker !== primary) host.storage.sendWorker(worker.id, st.quarantined ? OnWorker.Fail() : OnWorker.Finish(), { outcome })
     host.storage.addFact(run, worker, { kind: 'note', origin: asset.origin, summary: `v9 origin coverage: ${outcome}`,
       data: { v9OriginStatus: st.quarantined ? 'quarantined' : 'probed', responses: st.responses, timeouts: st.timeouts,
       throttled: st.throttled, tarpitExempt: st.tarpitExempt, recoveries: st.recoveries }, secrets })

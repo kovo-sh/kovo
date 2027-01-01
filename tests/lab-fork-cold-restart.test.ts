@@ -8,6 +8,7 @@ import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-i
 import { bindForkColdRestart } from '../src/server/runtime/lab/lab-fork-cold-restart.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { writeLabForkTarget } from '../src/server/runtime/lab/lab-proxy-relay.ts'
+import type { SiblingNetnsOwner } from '../src/server/runtime/lab/lab-fork-netns-peers.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
@@ -20,6 +21,18 @@ const BEFORE = '2026-01-01T00:00:00.123456781Z'
 const AFTER = '2026-01-01T00:00:00.123456782Z'
 const SIGNAL = new AbortController().signal
 const COLD_RESTART = { kind: 'cold_restart_container' } as const
+
+const sibling = (name: string, netnsOwner: SiblingNetnsOwner) => ({
+  ...{ live: { id: `id-${name}`, name }, netnsOwner },
+})
+/** Siblings on networks of their own, or in that of one which has its own: a restart of the app reaches none of them. */
+const ELSEWHERE = [
+  sibling('store', {
+    ...{ kind: 'own', endpoints: [] },
+    hostIdentity: { hostname: 'store', domainname: '' },
+  }),
+  sibling('store-helper', { kind: 'sibling', name: 'store' }),
+]
 
 const makeDir = (t: TestContext): string => {
   const dir = mkdtempSync(join(tmpdir(), 'fork-restart-'))
@@ -38,6 +51,7 @@ async function fixture(
     | 'timeout'
     | 'exit'
     | 'cancel' = 'none',
+  siblings = ELSEWHERE,
 ) {
   const dir = makeDir(t)
   const targetPath = join(dir, `fork-${FORK}.target`)
@@ -114,6 +128,7 @@ async function fixture(
       containerId: APP_ID,
       forkId: FORK,
       isolation: { network: NETWORK, appBridges: APP_BRIDGES },
+      siblings,
       proxyDir: dir,
       port: 8080,
       health: {
@@ -194,6 +209,19 @@ for (const [fault, stage] of [
     assert.equal(existsSync(targetPath), false)
   })
 }
+
+test('an app whose network other containers joined is not restarted: each is named and nothing is stopped', async t => {
+  const joined = ['auth-proxy', 'cache'].map(name => sibling(name, { kind: 'primary' }))
+  const f = await fixture(t, 'none', [...ELSEWHERE, ...joined])
+  assert.deepEqual(await f.coldRestart(SIGNAL), {
+    ...{ kind: 'unsupported', reason: 'shared_network' },
+    containers: ['auth-proxy', 'cache'],
+  })
+  assert.deepEqual(f.calls, [])
+  assert.equal(readFileSync(f.targetPath, 'utf8'), '172.18.0.2:8080\n', 'the fork still serves')
+  await f.lifetime.close()
+  assert.deepEqual(f.events, ['unwatch old PID', 'reap'])
+})
 
 test('closing the fork cancels and drains the restart before reaping, with no overlapping lifecycle commands', async t => {
   const active = await fixture(t, 'cancel')

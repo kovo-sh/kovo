@@ -1,3 +1,5 @@
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../../storage/assignment-machine.ts'
 import { randomUUID } from 'node:crypto'
 import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
@@ -292,11 +294,8 @@ export function claimThreatModelWorker(
   const worker = host.storage.makeWorker(run, 'threat_model', approvedAssets[0], title, summary, {
     sourceOrigins: origins,
   })
-  const claimed = host.storage.updateWorker(worker.id, {
-    status: 'running',
-    lease: randomUUID(),
-    leaseExpiresAt: Date.now() + 10 * 60_000,
-  })!
+  const start = OnWorker.Start({ lease: randomUUID(), until: Date.now() + 10 * 60_000 })
+  const claimed = unwrapOrThrow(host.storage.sendWorker(worker.id, start), no => new Error(no))
   const job = host.active.admit(scope, { assignment: claimed }, origins, {
     controller: task.controller,
     holdsWorkerSlot: true,

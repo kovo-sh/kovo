@@ -215,6 +215,7 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
     bytes: 2,
     preview: '{}',
     bodyDigest: 'sha256:0',
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   ledger.foldExplore({

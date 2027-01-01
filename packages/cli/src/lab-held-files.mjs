@@ -25,6 +25,8 @@ import { isQuestion } from './util.mjs'
  */
 
 export const LAB_JOB_PREFIX = 'lab-'
+/** The background job that starts the labs whose turn it is (`labs-after-restart.mjs`). It is the job of no lab. */
+export const LABS_JOB = 'labs'
 /** The background job that boots or restores this lab (`labJobName` in `setup-job-poll.mjs`). @param {string} project */
 export const labJobOf = project => `${LAB_JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length)}`
 

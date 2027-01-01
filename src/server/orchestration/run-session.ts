@@ -393,13 +393,7 @@ export function openRunSession(
     source.worker.title,
     source.worker.objective,
   )
-  let releaseLiveClaim: (() => void) | null = null
-  try {
-    releaseLiveClaim = graph.claimLiveAssignment(assignment)
-    if (releaseLiveClaim) storage.updateWorker(assignment.id, { status: 'running' })
-  } catch {
-    /* ignore if closed */
-  }
+  const releaseLiveClaim = graph.claimLiveAssignment(assignment)
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
   const { principals } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)

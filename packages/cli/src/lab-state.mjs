@@ -5,12 +5,13 @@
 // Also where the answer of the last start is kept (`lab-standing.mjs`), and in `<project>.lab-file` which lab file the last
 // `kovo lab boot` was asked to start, unless a boot refuses its place: a command that Kovo prints about this lab names it when it is not
 // the usual one.
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, rmSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { labEntryCandidates } from './lab-compose-policy.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, startedLabFile } from './lab-folders.mjs'
+import { labPath, readLabFile } from './lab-own-files.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**
@@ -18,10 +19,18 @@ import { kovoCommand } from './user-command.mjs'
  * @typedef {{ service: string | null, port: number | null }} WantedEntry
  */
 
-const entryPath = (home, project) => join(home, 'labs', `${project}.entry.json`)
+const entryName = project => `${project}.entry.json`
+
+const standingName = project => `${project}.standing.json`
 
 /** @param {string} home @param {string} project */
-export const standingFile = (home, project) => join(home, 'labs', `${project}.standing.json`)
+export const standingFile = (home, project) => labPath(home, standingName(project))
+
+/** What the last start that ended ready kept; null without it. @param {string} home @param {string} project @returns {any} */
+export const readStanding = (home, project) => JSON.parse(readLabFile(home, standingName(project)) ?? 'null')
+
+/** @param {string} home @param {string} project @param {string} text */
+export const writeStanding = (home, project, text) => writeFileDurable(standingFile(home, project), text, 0o600)
 
 /**
  * The containers of the lab are about to change: whatever stood before is no answer any more. A boot that ends before that changed
@@ -35,21 +44,20 @@ export const forgetStanding = (home, project) => rmSync(standingFile(home, proje
  * @returns {() => void} call it when the restore ended ready
  */
 export function setStandingAside(home, project) {
-  const file = standingFile(home, project)
-  const answer = existsSync(file) ? readFileSync(file, 'utf8') : null
+  const answer = readLabFile(home, standingName(project))
   forgetStanding(home, project)
   return () => {
-    if (answer !== null) writeFileDurable(file, answer, 0o600)
+    if (answer !== null) writeStanding(home, project, answer)
   }
 }
 
-const labFilePath = (home, repo) => join(home, 'labs', `${labProjectName(repo)}.lab-file`)
+const labFileName = repo => `${labProjectName(repo)}.lab-file`
 
 /**
  * Somebody asks for a boot with this lab file. @param {string} home @param {string} repo
  * @param {string} composeFile as `labFilePlace` gives it
  */
-export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labFilePath(home, repo), composeFile, 0o600)
+export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labPath(home, labFileName(repo)), composeFile, 0o600)
 
 /**
  * The lab file of this app: the one of the last boot somebody asked for, else of the last start, while it is there and a boot accepts
@@ -58,8 +66,7 @@ export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labFile
  * @returns {string} relative to `repo`
  */
 export function labFileOf(home, repo, unknown = LAB_COMPOSE_FILE) {
-  const path = labFilePath(home, repo)
-  const known = [existsSync(path) ? readFileSync(path, 'utf8') : null, startedLabFile(home, labProjectName(repo))]
+  const known = [readLabFile(home, labFileName(repo)), startedLabFile(home, labProjectName(repo))]
   const places = known.map(file => (file === null ? null : labFilePlace(repo, file)))
   return places.find(place => place !== null && existsSync(resolve(repo, place))) ?? unknown
 }
@@ -80,14 +87,11 @@ export function namedLabBoot(ctx, repo, composeFile, ...flags) {
 
 /** @param {string} home @param {string} project @param {LabEntryCandidate} entry */
 export function saveLabEntry(home, project, { service, port }) {
-  writeFileDurable(entryPath(home, project), `${JSON.stringify({ service, port }, null, 2)}\n`, 0o600)
+  writeFileDurable(labPath(home, entryName(project)), `${JSON.stringify({ service, port }, null, 2)}\n`, 0o600)
 }
 
 /** The saved choice as it was written; null without one. @param {string} home @param {string} project */
-export function savedLabEntry(home, project) {
-  const file = entryPath(home, project)
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
-}
+export const savedLabEntry = (home, project) => JSON.parse(readLabFile(home, entryName(project)) ?? 'null')
 
 /**
  * The entry a boot should test: the given flags, else the saved choice while it still fits the lab file (its service is

@@ -64,7 +64,7 @@ type GraphqlAnswerBasis =
   | { readonly kind: 'status_only' }
 
 /** A declared root field on the path that serves it, with its argument paths. */
-interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
+interface PlacedGraphqlOperation extends Pick<GraphqlRootField, 'args' | 'paramRead'> {
   readonly operation: DeclaredSpecOperation
 }
 
@@ -75,9 +75,10 @@ const placedOn = (
   path: CanonicalRouteTemplate,
   fields: readonly GraphqlRootField[],
 ): PlacedGraphqlOperation[] =>
-  fields.map(({ opType, field, args }) => ({
+  fields.map(({ opType, field, args, paramRead }) => ({
     operation: { kind: 'graphql_sdl', transport: { kind: 'observed', path }, opType, field },
     args,
+    paramRead,
   }))
 
 /**
@@ -356,10 +357,7 @@ export class DeclaredGraphqlSurface {
     source: 'declared_spec' | 'served_spec',
     liveExemplar: string | null,
   ): void {
-    // The repo's schema comes from a file; an introspection answer names none.
-    const declaredBy: readonly ParamDeclarationSource[] =
-      source === 'declared_spec' ? ['graphql', 'source_anchored'] : ['graphql']
-    for (const { operation, args } of operations) {
+    for (const { operation, args, paramRead } of operations) {
       const path = declaredTemplateOf(operation, origin)
       const out = this.ledger.recordDiscovery(
         { origin, method: 'POST', path, source },
@@ -369,8 +367,13 @@ export class DeclaredGraphqlSurface {
         this.counter(`route_ledger.discovery_${out.reason}`)
         continue
       }
+      const declaredBy: readonly ParamDeclarationSource[] = [
+        paramRead === 'whole' ? 'graphql' : 'graphql_partial',
+        // The repo's schema comes from a file; an introspection answer names none.
+        ...(source === 'declared_spec' ? (['source_anchored'] as const) : []),
+      ]
       this.ledger.recordDeclaredParams(out.key, paramNamesOf('graphql_arg', args), declaredBy)
-      if (args.length === 0) this.ledger.recordNoInput(out.key)
+      if (paramRead === 'whole' && args.length === 0) this.ledger.recordNoInput(out.key)
     }
   }
 
@@ -384,7 +387,11 @@ export class DeclaredGraphqlSurface {
       const places = this.places.get(group) ?? new Set<string>()
       if (places.has(place)) return []
       this.places.set(group, places.add(place))
-      return placedOn(path, this.rowsByGroup.get(group) ?? [])
+      const rows = this.rowsByGroup.get(group) ?? []
+      return placedOn(
+        path,
+        rows.map(row => ({ ...row, paramRead: 'whole' })),
+      )
     })
   }
 

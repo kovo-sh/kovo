@@ -132,6 +132,7 @@ test('a database of form 17 gains the index in the numbered step, with its event
   const storage = openStore(t, dir)
   assert.deepEqual(storage.migrationReport.applied, [
     { version: 18, name: 'v18_events_run_kind_index' },
+    { version: 19, name: 'v19_patch_trial_job' },
   ])
   assertModeLookupUsesIndex(storage, runId)
   assert.equal(storage.hasExplicitEnvironmentMode(runId), true)

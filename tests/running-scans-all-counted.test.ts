@@ -33,6 +33,7 @@ import { Execution } from '../src/server/execution.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const PLAIN = 'http://api:3001'
 /** More than the dashboard lists. */
@@ -145,7 +146,7 @@ for (const status of ['complete', 'paused'] as const)
     kovo.buryUnder(kovo.scanned)
     const retest = kovo.queueRetest(runId)
     for (const state of ['queued', 'running'] as const) {
-      kovo.store.updateWorker(retest.id, { status: state })
+      placeWorker(kovo.store, retest.id, { status: state })
       const check = await startLab(t, kovo.starting, kovo.rpc)
       assert.ok(check.kind === 'refused', `${state}: ${JSON.stringify(check)}`)
       assert.ok(check.reason.includes(PLAIN), check.reason)
@@ -156,7 +157,7 @@ for (const status of ['complete', 'paused'] as const)
         commands,
       )
     }
-    kovo.store.updateWorker(retest.id, { status: 'complete' })
+    placeWorker(kovo.store, retest.id, { status: 'complete' })
     assert.deepEqual(await startLab(t, kovo.starting, kovo.rpc), { kind: 'free' })
   })
 

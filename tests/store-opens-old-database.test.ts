@@ -23,8 +23,9 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
-const ORIGIN = 'https://app.old-store.example'
+const ORIGIN = 'https://app.old-store.localhost'
 const NOW = 1_700_000_000_000
 
 /**
@@ -257,6 +258,31 @@ test('a run under a status word of an older Kovo does not keep the store from op
   }
 })
 
+test('the trial of a patch that an older Kovo stored as a Verify Fix ends at the next start, and a real Verify Fix goes on', t => {
+  const dir = tempDir(t)
+  writeOldDatabase(dir, 18)
+  const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  old.exec("UPDATE runs SET status = 'complete', phase = 'complete'")
+  const insert =
+    old.prepare(`INSERT INTO assignments (id, run_id, phase, status, lease, lease_expires_at, scope_revision,
+      goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
+    VALUES (?, 'run-1', 'retest', 'running', 'dead', 1, 1, 1, ?, '[]', '[]', ?, 'Obj', ${NOW})`)
+  insert.run('trial', 'sess-2', 'Patch Gate 6 retest · Cross-tenant read')
+  insert.run('asked', 'sess-3', 'Verify Fix · Cross-tenant read')
+  old.close()
+
+  const storage = openStore(t, dir)
+  storage.recover()
+  const left = ['trial', 'asked'].map(id => storage.worker(id))
+  assert.deepEqual(
+    left.map(w => [w.phase, w.status, w.lease]),
+    [
+      ['patch_trial', 'canceled', null],
+      ['retest', 'queued', null],
+    ],
+  )
+})
+
 test('the tables a later form added take and merge rows in an upgraded database', t => {
   const dir = tempDir(t)
   writeOldDatabase(dir, 2)
@@ -367,7 +393,7 @@ function approvedRun(t: TestContext) {
   t.after(() => storage.close())
   const requestId = () => ({ requestId: randomUUID() })
   const { id: projectId } = storage.createProject({
-    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'public' },
+    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'local-lab' },
   })
   const { id: runId } = storage.createRun({
     ...{ ...requestId(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 2 },
@@ -383,7 +409,7 @@ function approvedRun(t: TestContext) {
   })
   const run = storage.run(runId)
   const worker = storage.makeWorker(run, 'investigation', asset, 'Old work', 'Old work')
-  storage.updateWorker(worker.id, { status: 'complete' })
+  placeWorker(storage, worker.id, { status: 'complete' })
   return { storage, run, asset, worker }
 }
 
@@ -416,7 +442,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   let sent = 0
   const execution = new Execution(storage, {
     broker: new SealedRunBroker({
-      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       transport: async () => {
         sent += 1
         throw new Error('a retired replay sends nothing')

@@ -338,6 +338,7 @@ describe('F-16: authentication and principal splits', () => {
     bytes: 2,
     preview: '{}',
     bodyDigest: `sha256:${seq}`,
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   const folded = (t: TestContext, ...rounds: ExploreScriptExchange[][]) => {

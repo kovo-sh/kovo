@@ -54,13 +54,14 @@ import {
   sanitizeProviderStream,
   scrubOutboundProviderRequest,
 } from '../src/server/runtime/llm/provider-stream.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
   scanSecurityOptional,
   writeRemovalOnlyBaseline,
 } from '../scripts/check-security-optional.ts'
 import { buildTestBrowserRefreshScopePolicy } from './helpers/browser-session-test-factory.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -244,7 +245,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
 
     // Record a run mutation against /settings -> next refresh via PersonaAuthManager MUST block before launching browser.
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId,
       runId: run.id,
       phase: 'investigation',
@@ -261,7 +262,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       title: 'Mutated settings',
       objective: 'Test',
       createdAt: Date.now(),
-    }).run()
+    })
     store.db.insert(brokerExchanges).values({
       id: randomUUID(),
       runId: run.id,

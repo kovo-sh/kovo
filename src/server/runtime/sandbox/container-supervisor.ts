@@ -38,6 +38,7 @@ import type {
 } from './container-supervisor-contract.ts'
 import { ContainerSupervisorReaper, PROC_VM_PROCESSES } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
+import { stackIn } from '../lab/lab-machine.ts'
 import { errorText } from './container-supervisor-registry.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
@@ -171,7 +172,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     extraContainerNames: readonly string[] = [],
   ): Promise<LabRecoveryResult> {
     validateLabRunId(runId)
-    if (this.inFlightBootIds.has(runId)) {
+    if (this.isBooting(runId)) {
       return {
         runId,
         containersRemoved: 0,
@@ -183,9 +184,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         residual: null,
       }
     }
-    if (this.active.has(runId)) {
-      await this.stopRun(runId)
-    }
+    if (stackIn(this.labs.read(runId)) !== undefined) await this.stopRun(runId)
     const read = readLabRunRecord(this.stateDir, runId)
     const record = isOk(read) ? read.value : null
     // Every claim is named in the record read above, so this pass reaps it; one made later stays the claimer's.
@@ -334,7 +333,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const runIds = new Set<string>()
     const extraContainersByRun = new Map<string, string[]>()
     const liveOwnerRunIds = new Set<string>()
-    const isProtectedRun = (runId: string) => this.active.has(runId) || this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)
+    const isProtectedRun = (runId: string) => this.ownsRun(runId)
 
     // 0. Optional pre-collected persisted rows (e.g., returned by Store.recover() before row wipe)
     for (const ref of options.persistedContainers ?? []) {

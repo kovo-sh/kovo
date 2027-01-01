@@ -176,6 +176,7 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
               bytes: 2,
               preview: '[]',
               bodyDigest: 'sha256:empty',
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             },
           ],
@@ -345,6 +346,7 @@ describe('declareSource beside a served base path', () => {
         exchanges: [
           {
             ...{ exchangeId: stem, persona: 'alice', method: 'GET', path: '/openapi.json' },
+            universe: { kind: 'canonical' as const },
             ...{ status: 200, bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
             archive: {
               ...{

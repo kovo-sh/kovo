@@ -11,8 +11,9 @@ import { resolveBrowserRefresherHostInputs } from '../../src/server/boundary/aut
 import { registerBrowserSessionPersonaFromAction } from '../../src/server/boundary/auth/browser-session-auth-persona.ts'
 import { resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
 import { CANONICAL_UNIVERSE } from '../../src/server/core/ids/exchange-universe.ts'
-import { assignments, brokerExchanges, runs } from '../../src/server/storage/schema.ts'
+import { brokerExchanges, runs } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
+import { insertWorker } from './place-worker.ts'
 
 export const APP = 'https://app.northstar.example'
 
@@ -26,16 +27,13 @@ export function recordWrite(
   const run = store.run(runId)
   const assignmentId = randomUUID()
   const common = { runId, scopeRevision: run.scopeRevision, createdAt: Date.now() }
-  store.db
-    .insert(assignments)
-    .values({
-      ...common,
-      ...{ id: assignmentId, phase: 'investigation', status: 'running' },
-      ...{ goalRevision: run.goalRevision, sessionId: 's', attempt: 1, maxTurns: 1 },
-      ...{ turnsUsed: 1, requestsUsed: 1, parentFactIds: [], sourceOrigins: [origin] },
-      ...{ title: 'write', objective: 'write' },
-    })
-    .run()
+  insertWorker(store, {
+    ...common,
+    ...{ id: assignmentId, phase: 'investigation', status: 'running' },
+    ...{ goalRevision: run.goalRevision, sessionId: 's', attempt: 1, maxTurns: 1 },
+    ...{ turnsUsed: 1, requestsUsed: 1, parentFactIds: [], sourceOrigins: [origin] },
+    ...{ title: 'write', objective: 'write' },
+  })
   store.db
     .insert(brokerExchanges)
     .values({

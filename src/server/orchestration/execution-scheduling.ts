@@ -5,7 +5,7 @@ import type { ExecutionContext } from './execution-contract.ts'
 import { evictCapabilityVault, trackMaintenance } from './execution-run-lifecycle.ts'
 import { approvedOriginsSet, authorize } from './execution-grants.ts'
 import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
-import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '../run-actor.ts'
+import { recordVerificationOrRetestFailure } from '../run-actor.ts'
 import {
   drainPendingOob as drainRelayOob,
   scheduleFinalReport as scheduleOobFinalReport,
@@ -276,8 +276,7 @@ function claimAndDispatchWorker(
   }
   const abandon = () => {
     scope.dispose()
-    ctx.claimRegistry.unregister(claimed.id, claimed.lease ?? undefined)
-    rollbackRejectedWorkerSpawn(ctx.storage, claimed)
+    claim.release()
   }
   let task: ReturnType<typeof ctx.spawnRunTask>
   try {

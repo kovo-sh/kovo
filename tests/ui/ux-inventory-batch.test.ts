@@ -13,6 +13,7 @@ import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
@@ -388,7 +389,8 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
       })
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Acme Batch Inventory')
-      await page.getByLabel('Sites').fill('https://acme-batch.example\nhttps://api.acme-batch.example\nhttps://auth.acme-batch.example')
+      await page.getByLabel('Sites').fill('https://acme-batch.localhost\nhttps://api.acme-batch.localhost\nhttps://auth.acme-batch.localhost')
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
       const projectMatch = /\/projects\/([a-f0-9-]+)/.exec(page.url())
@@ -418,10 +420,10 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
           stmt.run(
             assetId,
             projectId,
-            `https://${sub}.acme-batch.example`,
+            `https://${sub}.acme-batch.localhost`,
             'phase0_subdomain_discovery',
             0,
-            JSON.stringify({ zone: 'acme-batch.example' }),
+            JSON.stringify({ zone: 'acme-batch.localhost' }),
           )
         })
         thirdPartyEntries.forEach(entry => {
@@ -430,10 +432,10 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
           stmt.run(
             assetId,
             projectId,
-            `https://${entry.sub}.acme-batch.example`,
+            `https://${entry.sub}.acme-batch.localhost`,
             'phase0_subdomain_discovery',
             1,
-            JSON.stringify({ zone: 'acme-batch.example', externalAliases: [entry.cname] }),
+            JSON.stringify({ zone: 'acme-batch.localhost', externalAliases: [entry.cname] }),
           )
         })
       })
@@ -678,6 +680,7 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
       // Start a new run from the project page
       await page.setViewportSize({ width: 1280, height: 720 })
       await page.goto(`${kovo.origin}/projects/${projectId}`, { waitUntil: 'networkidle' })
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -689,11 +692,11 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
 
       // Put the run in review/waiting with a brand-new candidate not currently in projects.defaultScope
       const candidates = [
-        { id: randomUUID(), origin: 'https://acme-batch.example', source: 'Project seed', thirdParty: false },
-        { id: randomUUID(), origin: 'https://new-api.acme-batch.example', source: 'phase0_subdomain_discovery', thirdParty: false },
+        { id: randomUUID(), origin: 'https://acme-batch.localhost', source: 'Project seed', thirdParty: false },
+        { id: randomUUID(), origin: 'https://new-api.acme-batch.localhost', source: 'phase0_subdomain_discovery', thirdParty: false },
       ]
       withSqlite(kovo.dataDir, db => {
-        db.prepare('UPDATE projects SET default_scope = ? WHERE id = ?').run(JSON.stringify(['https://acme-batch.example']), projectId)
+        db.prepare('UPDATE projects SET default_scope = ? WHERE id = ?').run(JSON.stringify(['https://acme-batch.localhost']), projectId)
         db.prepare(
           `UPDATE runs
              SET phase = 'review',
@@ -715,7 +718,7 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
       assert.equal(await saveDefaultCheckbox.isChecked(), false, 'Save as project default must default to false')
 
       // Check the new host + check "Save as project default" + Approve & start
-      const newHostCheckbox = page.getByRole('checkbox', { name: 'Include new-api.acme-batch.example' })
+      const newHostCheckbox = page.getByRole('checkbox', { name: 'Include new-api.acme-batch.localhost' })
       if (!(await newHostCheckbox.isChecked())) {
         await newHostCheckbox.check()
       }
@@ -731,12 +734,12 @@ describe('Option 3 — Inventory Multi-Select Batch Actions + Scope Review Defau
           const row = db.prepare('SELECT default_scope FROM projects WHERE id = ?').get(projectId) as { default_scope: string } | undefined
           return row ? (JSON.parse(row.default_scope) as string[]) : []
         })
-        if (syncedScope.includes('https://new-api.acme-batch.example')) break
+        if (syncedScope.includes('https://new-api.acme-batch.localhost')) break
         await delay(25)
       }
       assert.deepEqual(
         syncedScope.sort(),
-        ['https://acme-batch.example', 'https://new-api.acme-batch.example'].sort(),
+        ['https://acme-batch.localhost', 'https://new-api.acme-batch.localhost'].sort(),
         'Checking "Save as project default" on Scope Review must sync approved hosts back to projects.defaultScope',
       )
 

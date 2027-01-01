@@ -10,10 +10,10 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { labPath, readLabFile } from './lab-own-files.mjs'
 import { getGateImage } from './lab-own-images.mjs'
 import { inspected } from './stack-owner.mjs'
 import { dockerFailure } from './stack.mjs'
@@ -142,13 +142,11 @@ export function readHostRoutes() {
   return { kind: 'read', routes: procRoutes(text) }
 }
 
-const recordPath = (home, project) => join(home, 'labs', `${project}.net.json`)
+const recordName = project => `${project}.net.json`
 
 /** @returns {{ lab: Record<string, unknown>, build: unknown }} */
 function readRecord(home, project) {
-  const file = recordPath(home, project)
-  if (!existsSync(file)) return { lab: {}, build: null }
-  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  const parsed = JSON.parse(readLabFile(home, recordName(project)) ?? 'null')
   const lab = parsed?.lab && typeof parsed.lab === 'object' ? parsed.lab : {}
   return { lab, build: parsed?.build ?? null }
 }
@@ -249,7 +247,7 @@ export async function planLabSubnets(engine, { home, project, networks, hostRout
   const build = pick('build', recorded.build)
   if (build === null) return { kind: 'failed', fixBy: 'kovo', reason: exhausted() }
   const record = { lab: Object.fromEntries(Object.entries(lab).map(([k, n]) => [k, n.subnet])), build: build.subnet }
-  writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
+  writeFileDurable(labPath(home, recordName(project)), `${JSON.stringify(record, null, 2)}\n`, 0o600)
   return { kind: 'planned', subnets: { lab, build } }
 }
 

@@ -23,6 +23,7 @@ import { tier3JudgeRunBindings } from '../src/server/orchestration/run-actor-app
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LAB_ORIGIN = 'http://127.0.0.1:4010'
@@ -58,6 +59,7 @@ async function projectWithRun(t: TestContext, policy: ApprovalPolicy) {
   const { id: projectId } = db.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', environment: 'local-lab', seeds: [LAB_ORIGIN] },
   })
+  mountSourceRepo(dataDir, projectId)
   const { id: latestRunId } = db.createRun(
     newRun.parse({
       ...{ requestId: randomUUID(), projectId, goal: 'Check the order routes.' },

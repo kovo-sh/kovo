@@ -222,8 +222,8 @@ const holderOf = (s: LiveLeadState): string | null => (s.kind === 'claimed' ? s.
 type LeadRoute = Pick<LeadAnchor, 'origin' | 'route' | 'routes'>
 
 /**
- * Whether a lead and an anomaly can name one operation: either route names the other (a bare URL covers each operation
- * multiplexed on it). A lead naming no origin may be on any.
+ * Whether a lead and an anomaly can name one operation: they share one exact template, and either route names the other (a
+ * bare URL covers each operation multiplexed on it). A lead naming no origin may be on any.
  */
 function routesMeet(
   lead: LeadRoute,
@@ -355,6 +355,7 @@ export class BoardLeadLifecycle {
       const state = this.birthStateOf(e)
       this.leads.set(e.seq, { lead: e, state, priorAttempts, beside: [] })
       if (state.kind === 'open') this.count('board.lead_opened')
+      this.routes.board(e)
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)

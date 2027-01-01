@@ -12,6 +12,7 @@ import { describeStackSocket, evaluateComposeIsolation, evaluateRuntimeIsolation
 import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
+import { labEngine } from './lab-engine.mjs'
 import { emitWithNews } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
@@ -22,6 +23,7 @@ import { ENGINE_VERSION_ARGS, engineAnswer } from './runtime/docker-answer.mjs'
 import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
 import { keeperState } from './runtime/wsl-guest.mjs'
 import { offText } from './sandbox-stop.mjs'
+import { jobDeps } from './setup-jobs.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import {
   checkChromiumSandbox, checkDockerApiVersion, compose, localLabConsent, maybePrintUpdateHint, resolveStackConfig, runCompose,
@@ -314,10 +316,11 @@ export async function runDoctor(ctx, flags) {
   ])
 
   // After the Docker probes: resolving the runtime may just have started the engine.
+  const look = { engineOf: () => ({ ...labEngine(ctx, home, config), docker: probes.docker }), labLive: jobDeps.labLive }
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
-      ...((await dockerOkP) ? await halfLabChecks(ctx, home, probes.docker) : []),
+      ...((await dockerOkP) ? await halfLabChecks(ctx, home, look) : []),
       ...((await dockerOkP) ? await standingLabChecks(ctx, home, probes.docker, config.project) : []), ...(await foldersCheck(ctx, config)),
       ...keptDataChecks(await keptData(ctx))],
   }))

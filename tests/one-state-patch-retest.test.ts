@@ -14,6 +14,7 @@ import {
 } from '../src/server/orchestration/execution-patch-workflow.ts'
 import { replaySpecs } from '../src/server/storage/schema.ts'
 import { patchRunWithLab } from './helpers/held-patch-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 type Ctx = Awaited<ReturnType<typeof patchRunWithLab>>
 const labRun = (t: TestContext) => patchRunWithLab(t, { status: 'complete', phase: 'complete' })
@@ -21,7 +22,7 @@ const labRun = (t: TestContext) => patchRunWithLab(t, { status: 'complete', phas
 const runAtWork = (t: TestContext) =>
   patchRunWithLab(t, { status: 'running', phase: 'investigation' })
 const retestsOf = ({ store, runId }: Ctx) =>
-  store.workerList(runId).filter(w => w.phase === 'retest')
+  store.workerList(runId).filter(w => w.phase === 'patch_trial')
 const setupFailures = ({ store, runId }: Ctx) =>
   store.eventsAfter(runId, 0).filter(e => e.kind === GATE6_SETUP_FAILED_EVENT)
 
@@ -73,12 +74,11 @@ const STOPS = [
   },
   {
     at: 'with the assignment queued',
-    // Somebody else ends the row before it is claimed.
-    arrange: ({ store }: Ctx) =>
-      void store.client.exec(
-        `CREATE TRIGGER end_retest AFTER INSERT ON assignments WHEN NEW.phase = 'retest'
-          BEGIN UPDATE assignments SET status = 'complete' WHERE id = NEW.id; END`,
-      ),
+    // Somebody else takes the row before it is claimed.
+    arrange: ({ store }: Ctx) => {
+      const make = store.makeWorker.bind(store)
+      store.makeWorker = (...args) => placeWorker(store, make(...args).id, { status: 'running' })
+    },
     ...{ reason: /^could not claim retest assignment /, row: 'canceled', refuseGrant: false },
     clones: [],
   },

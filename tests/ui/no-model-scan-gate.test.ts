@@ -34,6 +34,7 @@ import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openrouter-stand-in.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
@@ -86,6 +87,7 @@ describe('MODEL_REQUIRED server guard (runsRpc)', () => {
       environment: 'local-lab',
       includeSubdomains: false,
     })
+    mountSourceRepo(dir, project.id)
     const runInput = () => newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
@@ -398,6 +400,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
     projectId = /\/projects\/([a-f0-9-]+)/.exec(page.url())?.[1] ?? ''
     assert.ok(projectId, `Expected project URL, got ${page.url()}`)
+    mountSourceRepo(kovo.dataDir, projectId)
   })
 
   after(async () => {

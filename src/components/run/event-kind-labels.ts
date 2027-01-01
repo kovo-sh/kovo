@@ -45,6 +45,7 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'run.main_part_stopped_at_budget': 'Main part stopped at the budget',
   'run.main_part_ended_early': 'Scan ended early',
   'run.judging_short_of_money': 'Not every finding was judged',
+  'run.stored_answers_lost': 'Stored answers were lost',
   'llm.price_lookup_failed': 'Model prices could not be read',
   'llm.output_ceiling_lowered': 'Last calls went with a shorter answer',
   'scope.approved': 'Scope approved',
