@@ -46,7 +46,11 @@ export interface CapacityWaitSpec {
 
 /** What this wait shares with its offload: the pick under way, and its place in the line once one was refused. */
 interface Turn {
-  asked: { readonly what: readonly string[]; readonly mark: ReleaseMark; readonly at: number } | null
+  asked: {
+    readonly what: readonly string[]
+    readonly mark: ReleaseMark
+    readonly at: number
+  } | null
   line: PickLine | null
 }
 /** What one pick, or a refusal another waiter got, answered; `mark`: the journal position that answer speaks for. */
@@ -141,7 +145,5 @@ function sharedAnswer(
   const next = line.next(since, POST_JOB_WAIT_PROBE_MS, stopAt, () => false)
   const why = next.kind === 'probe' ? next.reason : 'shared_probe'
   s.say(placeWakeLine(s.label, why, s.clock.now() - t0))
-  return next.kind === 'answered'
-    ? { reason: String(next.decision.reason), mark: next.mark }
-    : null
+  return next.kind === 'answered' ? { reason: String(next.decision.reason), mark: next.mark } : null
 }

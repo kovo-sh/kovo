@@ -240,7 +240,10 @@ describe('(d) commands waiting for a machine', () => {
 
   test('a lease released 1 s after a refusal leads to a pick then', async () => {
     const freeAt = 1_600
-    const r = await wait({ answer: (_, now) => (now < freeAt ? FULL : 'place'), releases: [freeAt] })
+    const r = await wait({
+      answer: (_, now) => (now < freeAt ? FULL : 'place'),
+      releases: [freeAt],
+    })
     const picks = r.at('a', 'pick')
     assert.equal(picks.length, 2)
     soonAfter(picks[1], freeAt)

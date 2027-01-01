@@ -306,7 +306,8 @@ function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
       { job: SUITE, priority: 'low', leasePid: process.ppid, noLease: true },
       { store: createMemoryLeaseStore(), board, env: {} },
     ).decision
-  const wait = () => offloadWithCapacityWait({ ...run, clock }, held => runOnPoolNodeAtRef({ ...run, wait: held }))
+  const wait = () =>
+    offloadWithCapacityWait({ ...run, clock }, held => runOnPoolNodeAtRef({ ...run, wait: held }))
   return { run, board, between, lowSuite, wait }
 }
 
