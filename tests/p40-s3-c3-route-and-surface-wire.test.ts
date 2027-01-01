@@ -213,7 +213,7 @@ describe('a target-denied probe leads the RBAC reject hint', () => {
   ] as const) {
     it(`a ${status} probe heads the hint with probe_${outcome} before the kernel's reason`, () => {
       const probe = exchange(status, { error: 'nope' })
-      const served = probeServedFactOf(probe)
+      const served = probeServedFactOf(probe, [])
       assert.equal(served.served, false)
       const hint = rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served)
       assert.match(
@@ -228,7 +228,7 @@ describe('a target-denied probe leads the RBAC reject hint', () => {
 
   it('a served probe without a premise gap keeps the kernel reason alone', () => {
     const probe = exchange(200, { id: 7, name: 'n' })
-    const served = probeServedFactOf(probe)
+    const served = probeServedFactOf(probe, [])
     assert.equal(served.served, true)
     assert.equal(
       rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served),
