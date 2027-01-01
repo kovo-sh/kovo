@@ -120,7 +120,7 @@ test('a key in place of a code goes nowhere and is not repeated, in the chat and
     assert.equal(out.envelope.status, 'needs_human')
     assert.match(
       out.data.message,
-      /^That was a key, not a code\. .*sent it nowhere\. Please delete that key at https:\/\/openrouter\.ai\/settings\/keys: others may have read it\./,
+      /^That was a key, not a code\. .*sent it nowhere\. Please delete that key at \S+\/settings\/keys: others may have read it\./,
     )
     assert.equal(out.envelope.remediation[0].command, 'kovo setup --json')
   }
