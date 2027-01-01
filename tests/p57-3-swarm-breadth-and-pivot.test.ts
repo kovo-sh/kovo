@@ -99,11 +99,9 @@ describe('unvisited source directories: counted in the footer, named in route-co
     assert.equal(footer.includes('pkg/'), false, 'the footer carries no directory path')
   })
 
-  it('is empty once every directory is anchored or on a black-box run, null without a file', () => {
+  it('is empty once every directory is anchored, null without a file', () => {
     const done = anchoredDirShareOf(['lib/', 'src/'], listed('lib/', 'src/'))
     assert.deepEqual(done, { anchored: 2, total: 2, unvisited: [] })
-    const blackBox = anchoredDirShareOf([], { kind: 'black_box' })
-    assert.deepEqual(blackBox, { anchored: 0, total: 0, unvisited: [] })
     const untracked = anchoredDirShareOf(['./'], { kind: 'untracked' })
     assert.deepEqual(untracked, { anchored: 1, total: null, unvisited: null })
   })

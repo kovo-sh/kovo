@@ -180,7 +180,7 @@ describe('passwordCanary isolated-persona mint', () => {
   }
 
   it('arms a configured persona on a round that forks, and sends its password to no live target', () => {
-    const forks = newRoundForkLedger({ kind: 'fork_on_first_hop', checkout: null })
+    const forks = newRoundForkLedger({ kind: 'fork_on_first_hop' })
     const { core, state } = fixture(forks)
     const minted = mintPasswordCanary(core, state, { persona: SHARED })
     assert.ok(minted.kind === 'armed')
@@ -198,9 +198,7 @@ describe('passwordCanary isolated-persona mint', () => {
 
   for (const [persona, reason] of refusals.filter(([p]) => p !== SHARED))
     it(`a round that forks still refuses ${reason}`, () => {
-      const { core, state } = fixture(
-        newRoundForkLedger({ kind: 'fork_on_first_hop', checkout: null }),
-      )
+      const { core, state } = fixture(newRoundForkLedger({ kind: 'fork_on_first_hop' }))
       assert.deepEqual(mintPasswordCanary(core, state, { persona }), {
         kind: 'unarmed',
         persona,

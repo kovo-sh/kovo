@@ -175,7 +175,7 @@ export function writeDeclaredGraphqlDoc(rows: readonly DeclaredGraphqlRow[], out
   writeFileAtomic(join(outDir, GRAPHQL_OPERATIONS_DOC), body, SHARED_FILE_MODE)
 }
 
-/** The plane's published rows (`[]`: a black-box run or a repo without a schema document); a malformed row throws. */
+/** The plane's published rows (`[]`: a repo without a schema document); a malformed row throws. */
 export function planeDeclaredGraphqlOf(planeHostDir: string): DeclaredGraphqlRow[] {
   let text: string
   try {

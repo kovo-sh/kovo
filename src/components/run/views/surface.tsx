@@ -9,7 +9,7 @@ import { projectRunFindings, runFindingsScopeContext } from '../../../findings-v
 import { fmtDate, fmtN, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
 import { CovGlyph, CovSwatch, SevGlyph, StatusGlyph, TierBars } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { approvalLabel, CATS, COV_L, normFStatus, PHASE_LABEL, prettyCat, RISKL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
+import { CATS, COV_L, normFStatus, PHASE_LABEL, prettyCat, RISKL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
 import type { CoverageStatus } from '../meta.ts'
 import { isThreatRanking } from '../model.ts'
 import type { Coverage, SurfaceOrigin } from '../model.ts'
@@ -106,7 +106,6 @@ function SurfaceSummary({ modeSeg }: { modeSeg: ReactNode }) {
       ...o,
       found: findings.filter(x => x.finding.origin === o.origin).length,
       routes: listed.get(o.origin) ?? null,
-      waiting: (M.approvalsByOrigin[o.origin] ?? []).filter(a => a.status === 'pending').length,
     })).sort((a, b) => b.found - a.found || a.host.localeCompare(b.host))
   }, [M, findings, endpoints])
   const openLeads = () => { setFindingsTab('leads'); nav.setView('findings') }
@@ -152,7 +151,6 @@ function SurfaceSummary({ modeSeg }: { modeSeg: ReactNode }) {
             className={nav.sel?.kind === 'host' && nav.sel.id === o.origin ? 'bg-sel' : undefined}
             onClick={() => nav.select({ kind: 'host', id: o.origin })}
             right={[
-              o.waiting > 0 && plural(o.waiting, 'pending approval'),
               o.found > 0 && plural(o.found, 'finding'),
               o.routes && `${fmtN(o.routes.requested)} of ${plural(o.routes.listed, 'endpoint')} requested`,
             ].filter(Boolean).join(' · ') || undefined}><HostLabel host={o.host} apex={M.apex} max={48} /></LinkRow>)}
@@ -241,7 +239,6 @@ function HostInspector({ sel }: InspectorProps) {
   const om: SurfaceOrigin | undefined = M.origins.find(x => x.origin === o)
   const fl = M.findingsByOrigin[o] ?? []
   const wl = [...(M.workersByOrigin[o] ?? [])].map(w => model.workerById.get(w)!).filter(Boolean).sort((a, b) => a.createdAt - b.createdAt)
-  const aps = (M.approvalsByOrigin[o] ?? []).slice().sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending') || b.createdAt - a.createdAt)
   const tm = model.risk.get(o)
   const ranked = detail.threatModel?.entries ?? []
   const rank = ranked.findIndex(e => e.origin === o)
@@ -259,11 +256,6 @@ function HostInspector({ sel }: InspectorProps) {
       {isRanked && tm && <Section title="Threat model" right={rank >= 0 ? `#${rank + 1} of ${ranked.length}` : undefined}>
         <p>{tm.rationale}</p>
         {tm.surfaceTags.length > 4 && <div className="mb-2.5 flex flex-wrap gap-[5px]">{tm.surfaceTags.slice(4).map(t => <Tag key={t}>{t}</Tag>)}</div>}
-      </Section>}
-      {aps.length > 0 && <Section title="Approvals" right={aps.filter(a => a.status === 'pending').length ? aps.filter(a => a.status === 'pending').length + ' pending' : aps.length}>
-        {aps.slice(0, 6).map(a => <LinkRow key={a.id}
-          glyph={<StatusGlyph status={a.status === 'pending' ? 'waiting_approval' : a.status} />} right={approvalLabel(a.status)}
-          trailing="queue" onClick={() => links.queueItem('ap:' + a.id)}><span className="font-mono text-[12px]">{a.method} {a.pathAndQuery}</span></LinkRow>)}
       </Section>}
       {notes.length > 0 && <Section title="Controls and proof gaps" right={notes.length}>
         {notes.map(x => <LinkRow key={x.id} glyph={<CovSwatch status={x.status} size={[14, 11]} />} trailing={null}

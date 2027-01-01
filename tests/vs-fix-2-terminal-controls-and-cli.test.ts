@@ -45,6 +45,7 @@ import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-a
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 
@@ -153,7 +154,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         runExploreScript: async () => explore,
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,

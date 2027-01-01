@@ -26,8 +26,8 @@
  *
  * Auto-launch (META-AND-BL-COACHING: a): `approve` attaches an operator-approved launch plan (`deps` waves + one
  * `{brief, lease, model, allowKernel, ...dispatch fields}` job per stream). The coord-backlog drainer launches an approved wave's
- * unlaunched, unlanded streams once every dependency wave has landed (`launchableJobs`), recording each launch
- * (`markLaunched`) under this ledger's lock. A wave without a plan is never auto-launched.
+ * unlanded streams once every dependency wave has landed (`launchableJobs`). It only reads this ledger: which streams
+ * have started follows from their manifests (coord-backlog-drainer-claims.mts). A wave without a plan never launches.
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -100,7 +100,7 @@ export interface WaveLaunch {
   deps: string[]
   /** Keyed by stream; exactly the wave's `streams`. */
   jobs: Record<string, WaveLaunchJob>
-  /** stream -> ISO time the backlog drainer dispatched it (never relaunched while present). */
+  /** stream -> ISO time a drainer of before started it. Nobody writes it any more; those drainers need the field. */
   launched: Record<string, string>
 }
 
@@ -398,6 +398,10 @@ export interface WaveReadyJob {
   readonly wave: string
   readonly stream: string
   readonly approvedAt: string
+  /** A stream that started before this belongs to an earlier wave: names are used again. */
+  readonly registeredAt: string
+  /** A drainer of before wrote that it started this stream. */
+  readonly marked: boolean
   readonly job: WaveLaunchJob
 }
 /** An approved wave held back: a dependency is unknown or has not fully landed. */
@@ -408,8 +412,8 @@ export interface WaveHold {
 }
 
 /**
- * Approved, unfinished waves whose every dependency wave has landed (complete or replied): their streams that are
- * neither launched nor already landed. Unapproved waves (no `launch`) never appear. Deterministic order.
+ * Approved, unfinished waves whose every dependency wave has landed (complete or replied): their streams that
+ * have not landed, started or not. Unapproved waves (no `launch`) never appear. Deterministic order.
  */
 export function launchableJobs(
   ledger: WaveLedger,
@@ -440,11 +444,13 @@ export function launchableJobs(
       continue
     }
     for (const stream of entry.streams) {
-      if (launch.launched[stream] !== undefined || memo(stream, entry.registeredAt).landed) continue
+      if (memo(stream, entry.registeredAt).landed) continue
       ready.push({
         wave: entry.wave,
         stream,
         approvedAt: launch.approvedAt,
+        registeredAt: entry.registeredAt,
+        marked: launch.launched[stream] !== undefined,
         job: launch.jobs[stream],
       })
     }
@@ -452,35 +458,12 @@ export function launchableJobs(
   return { ready, held }
 }
 
-type LaunchClaim = Pick<WaveReadyJob, 'wave' | 'stream' | 'approvedAt'>
-
-/** Record drainer launches; refuses (throws) a claim whose plan changed or whose stream is already launched. */
-export function markLaunched(
-  ledger: WaveLedger,
-  claims: readonly LaunchClaim[],
-  at: string,
-): WaveLedger {
-  const next = structuredClone(ledger)
-  for (const { wave, stream, approvedAt } of claims) {
-    const launch = next.waves[wave]?.launch
-    if (!launch || launch.approvedAt !== approvedAt || launch.jobs[stream] === undefined)
-      throw new WaveLedgerError('WAVE_LEDGER_LAUNCH_STALE', `${wave}/${stream}: plan changed`)
-    if (launch.launched[stream] !== undefined)
-      throw new WaveLedgerError('WAVE_LEDGER_LAUNCH_STALE', `${wave}/${stream}: already launched`)
-    launch.launched[stream] = at
-  }
-  return next
-}
-
-/** Hand launches back (a dispatch rejected before any stream started); unknown claims are ignored. */
-export function releaseLaunched(ledger: WaveLedger, claims: readonly LaunchClaim[]): WaveLedger {
-  const next = structuredClone(ledger)
-  for (const { wave, stream } of claims) {
-    const launch = next.waves[wave]?.launch
-    if (launch) delete launch.launched[stream]
-  }
-  return next
-}
+/** Whether every job is still in the plan it was read from. */
+export const plansStand = (ledger: WaveLedger, jobs: readonly WaveReadyJob[]): boolean =>
+  jobs.every(({ wave, stream, approvedAt }) => {
+    const launch = ledger.waves[wave]?.launch
+    return launch?.approvedAt === approvedAt && launch.jobs[stream] !== undefined
+  })
 
 export function evaluateWave(entry: WaveEntry, lookup: StreamLookup): WaveEvaluation {
   if (entry.repliedAt !== null)

@@ -16,7 +16,6 @@ export {
   type ExecCapture,
   type ExecCoreServices,
   type ExecReviewInput,
-  type ExecTier3ApprovalInput,
   type RecordBrokerExchangeOptions,
 } from '../verify/inline/exec-verify-exchange.ts'
 

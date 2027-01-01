@@ -15,7 +15,7 @@ import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { placeRun } from '../helpers/place-run.ts'
-import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 import { placeWorker } from '../helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -191,7 +191,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
     assert.equal(wf.group, 'investigation')
     const investigationIds = VIEWS.filter(v => v.group === 'investigation').map(v => v.id)
     const telemetryIds = VIEWS.filter(v => v.group === 'telemetry').map(v => v.id)
-    assert.deepEqual(investigationIds, ['overview', 'workflow', 'queue', 'findings', 'report'])
+    assert.deepEqual(investigationIds, ['overview', 'workflow', 'findings', 'report'])
     assert.equal(telemetryIds.includes('workflow'), false)
   })
 
@@ -349,7 +349,6 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       await waitForHydrated(page, 'button', 15_000 * CI_TIMEOUT_MULT)
       await page.getByLabel('Project name').fill('Acme Cloud Workflow QA')
       await page.getByLabel('Sites').fill('https://app.acme-cloud.localhost\nhttps://api.acme-cloud.localhost\nhttps://admin.acme-cloud.localhost')
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 * CI_TIMEOUT_MULT })
 

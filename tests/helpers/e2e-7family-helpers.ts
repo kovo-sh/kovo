@@ -272,7 +272,7 @@ function root(
   const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
   if (family.rootSettles && givenBack)
     return bashReply('claim', `kovo-board claim ${/^open_lead \{.*"seq":(\d+)/m.exec(pushed)?.[1]}`)
-  if (family.rootSettles && /\bclaimed #\d+ target_mode=/.test(lastResult(view)))
+  if (family.rootSettles && /\bclaimed #\d+ observed_wire=/.test(lastResult(view)))
     return bashReply('prove', 'kovo-run', family.prove)
   return finish('lead settled')
 }

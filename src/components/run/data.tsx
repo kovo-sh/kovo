@@ -17,7 +17,7 @@ import { readExchange, readRunEventsPage, runData, runShellData } from '../../ac
 import type { RunCommand } from '../../domain.ts'
 import { PermissionDeniedError, postRunCommand } from './run-command.ts'
 import type { SendOptions } from './run-command.ts'
-import { buildRunModel, buildVerdict, computeRunEnd, normalizeRunDetail } from './model.ts'
+import { buildRunModel, buildVerdict, normalizeRunDetail } from './model.ts'
 import { operatorErrorCopy } from './format.ts'
 import { Button } from '../ui/button.tsx'
 import { CopyDiagnosticsButton, StatePanel } from '../ui/state-panel.tsx'
@@ -47,8 +47,6 @@ export type Connection = 'connecting' | 'live' | 'reconnecting'
 export interface RunContextValue {
   detail: Detail
   model: RunModel
-  /** Single shared expiry clock (epoch ms) synchronized across banner, queue, and rail. */
-  now: number
   /** Bounded live event window, oldest first (grows live; older history fetched on demand). */
   events: RunEvent[]
   /** True once the initial event replay has settled. */
@@ -150,27 +148,6 @@ export function iterativeMin(values: Iterable<number>, fallback = Infinity): num
     }
   }
   return found ? best : fallback
-}
-
-/**
- * Compute milliseconds until the next pending approval expires so one shared expiry clock
- * ticks at exact expiry boundaries (capped at `maxIntervalMs`) with zero cross-view drift.
- */
-export function nextApprovalExpiryDelayMs(
-  approvals: readonly { status: string; expiresAt?: number | null }[],
-  now: number,
-  maxIntervalMs = 15_000,
-): number | null {
-  let earliest = Infinity
-  for (const ap of approvals) {
-    if (ap.status !== 'pending') continue
-    const exp = ap.expiresAt
-    if (typeof exp === 'number' && Number.isFinite(exp) && exp > now && exp < earliest) {
-      earliest = exp
-    }
-  }
-  if (!Number.isFinite(earliest)) return null
-  return Math.max(50, Math.min(maxIntervalMs, earliest - now))
 }
 
 export interface SseRefreshCoalescer {
@@ -433,12 +410,7 @@ export function RunDataProvider({ initial, children, onError }: {
     if (samples.length) setStreamQuarantine(q => recordStreamQuarantine(q, samples))
   }, [])
   const runId = initial.run.id
-  // SSR and the hydration pass must agree, so the clock starts at the run's own
-  // latest timestamp (identical on server and client) and switches to the wall
-  // clock only after mount.
-  const [now, setNow] = useState(() => computeRunEnd(detail))
-  useEffect(() => setNow(Date.now()), [])
-  const model = useMemo(() => buildRunModel(detail, now), [detail, now])
+  const model = useMemo(() => buildRunModel(detail), [detail])
   const [events, setEvents] = useState<RunEvent[]>([])
   const [eventsReady, setEventsReady] = useState(false)
   const [loadingOlderEvents, setLoadingOlderEvents] = useState(false)
@@ -459,14 +431,6 @@ export function RunDataProvider({ initial, children, onError }: {
   const initialCursorRef = useRef(sseStreamSinceCursor(initial.cursor))
   initialCursorRef.current = sseStreamSinceCursor(initial.cursor)
 
-  // Single shared expiry clock across the run workspace: ticks right when the next pending approval expires.
-  useEffect(() => {
-    const delay = nextApprovalExpiryDelayMs(detail.approvals, now)
-    if (delay === null) return
-    const timer = window.setTimeout(() => setNow(Date.now()), delay)
-    return () => window.clearTimeout(timer)
-  }, [detail.approvals, now])
-
   const loadShell = useCallback(async () => {
     try {
       setShell(await runShellData({ data: { runId } }))
@@ -478,7 +442,6 @@ export function RunDataProvider({ initial, children, onError }: {
     try {
       const latest = await runData({ data: { runId } })
       setSnapshot(prev => !prev || prev.run.id !== latest.run.id || latest.cursor >= prev.cursor ? latest : prev)
-      setNow(Date.now())
       needsSyncRef.current = false
       refreshFailedRef.current = false
       setRefreshError('')
@@ -689,7 +652,7 @@ export function RunDataProvider({ initial, children, onError }: {
   const hasOlderEvents = !noOlderEventsOnServer && events.length > 0 && totalEvents > events.length
 
   const value = useMemo<RunContextValue>(() => ({
-    detail, model, now, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents,
+    detail, model, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents,
     counts: {
       exchanges: totalExchanges,
       events: totalEvents,
@@ -698,7 +661,7 @@ export function RunDataProvider({ initial, children, onError }: {
     connection, refresh, send, pending, error: error || refreshError || shellError,
     clearError: () => { setError(''); setRefreshError(''); setShellError('') },
     quarantine, quarantineDismissed, dismissQuarantine,
-  }), [detail, model, now, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents, totalExchanges, totalEvents, shell,
+  }), [detail, model, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents, totalExchanges, totalEvents, shell,
     connection, refresh, send, pending, error, refreshError, shellError, quarantine, quarantineDismissed, dismissQuarantine])
 
   return <RunContext.Provider value={value}>

@@ -1,18 +1,13 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
-import type { LlmJudgeProfile } from '../../core/ports/llm-judge.ts'
-import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { NamedSecret } from '../../redact.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { EnvironmentMode } from '../../core/scope/policy.ts'
 import type {
   ApprovalLeaseAuthorizer,
-  ApprovalPolicyMode,
   ApprovalRequestFacts,
   ApprovalRiskLevel,
-  Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 import { maxApprovalRiskLevel } from './approval-judge-types.ts'
 import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
@@ -32,7 +27,7 @@ import type {
   SharedReconStateChangeRefusal,
   StateChangeAuthorizationVia,
 } from './approval-judge-state-change.ts'
-import { isLocalLabAutoApprovalOrigin, sharedReconStateChangeRefusal } from './approval-judge-stages.ts'
+import { sharedReconStateChangeRefusal } from './approval-judge-stages.ts'
 
 // Facade over the state-change authorization sub-modules
 // (`approval-judge-{types,request-shape,state-change,stages}.ts`).
@@ -42,19 +37,15 @@ export {
   normalizeApprovalPathPattern,
 } from '../../approval-pattern.ts'
 export type {
-  ApprovalDecidedBy,
-  ApprovalDecisionKind,
   ApprovalLeaseAuthorizer,
   ApprovalRequestFacts,
   ApprovalRiskLevel,
-  Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 export { detectMultipartRequest, MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 export type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 export {
   buildStateChangeFingerprint,
   computeStateChangeBodyHash,
-  STATE_CHANGE_APPROVAL_TTL_MS,
   StateChangeApprovalLedger,
 } from './approval-judge-state-change.ts'
 export type {
@@ -64,33 +55,6 @@ export type {
   StateChangeFingerprintInput,
 } from './approval-judge-state-change.ts'
 export { isLocalLabAutoApprovalOrigin } from './approval-judge-stages.ts'
-
-/** What the run-actor approval coordinator hands over with one request. */
-export interface Tier3ApprovalInput {
-  policy: ApprovalPolicyMode
-  origin: CanonicalOrigin
-  method: string
-  pathAndQuery: string
-  environment: 'public' | 'local-lab'
-  facts: ApprovalRequestFacts
-  scopeRevision: number
-  personaHandle: string | null
-  rationale: string
-  bodyPreview: string | null
-  headers: HeaderBag
-  hasMultipart: boolean
-  isRceProof: boolean | undefined
-  isRaceBurst: boolean | undefined
-  hasCompressedBody: boolean
-  hostFloor: ApprovalRiskLevel
-  isStructuralMutation: boolean | undefined
-  mutationKind: RequestMutationKind
-  leaseAuthorizes: ApprovalLeaseAuthorizer | undefined
-  profiles: readonly LlmJudgeProfile[]
-  signal: AbortSignal
-  secrets: readonly NamedSecret[]
-  spend: LlmSpendMeter
-}
 
 /**
  * Assemble canonical host-derived approval facts once for every `authorizeStateChange` caller (`R3-03`).
@@ -354,37 +318,4 @@ export function computeHostApprovalRiskFloor(input: {
   }
 
   return 'low'
-}
-
-/**
- * @deprecated Deterministic seam for the run-actor approval coordinator, its only caller; it goes with that caller.
- * A lab origin of a local-lab project is approved, as `authorizeStateChange` does, unless the operator chose to approve
- * every write (`strict`). Everything else asks the operator. No model call, lease or environment contract decides.
- */
-export function evaluateTier3Approval(
-  input: Tier3ApprovalInput,
-): Tier3ApprovalEvaluation {
-  const { hostFloor } = input.facts
-  if (
-    input.environment === 'local-lab' &&
-    input.policy !== 'strict' &&
-    isLocalLabAutoApprovalOrigin(input.origin)
-  ) {
-    return {
-      decision: 'approve',
-      decidedBy: 'auto-review:local-lab',
-      riskLevel: 'medium',
-      hostFloor,
-      reason:
-        'Authorized local-lab auto-approval for loopback/lab-internal origin (broker destructive-payload, webshell, ' +
-        'SSRF metadata and RPS invariants still enforced).',
-    }
-  }
-  return {
-    decision: 'escalate_human',
-    decidedBy: 'operator',
-    riskLevel: maxApprovalRiskLevel(hostFloor, 'medium'),
-    hostFloor,
-    reason: 'This state change needs your approval.',
-  }
 }

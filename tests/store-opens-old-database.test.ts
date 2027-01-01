@@ -435,7 +435,7 @@ function approvedRun(t: TestContext) {
   return { storage, run, asset, worker }
 }
 
-test('a run an older Kovo left waiting for a replay finishes: the replay is retired unsent, and once', async t => {
+test('a run an older Kovo left waiting for a replay finishes: the finding is dismissed, and no replay starts', async t => {
   const { storage, run, asset, worker } = approvedRun(t)
 
   const request = { origin: ORIGIN, method: 'GET' as const, followRedirects: false }
@@ -489,11 +489,10 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
     .find(f => f.id === findingId)
   assert.equal(row?.finding.status, 'dismissed')
   assert.match(row?.finding.reason ?? '', /retired_legacy_spec_kind/)
-  assert.equal(storage.getReplaySpec(run.id, stored.id).lastVerificationDiff?.verdict, 'dismissed')
-  const replays = storage.workerList(run.id).filter(w => w.stepId === stored.id)
   assert.deepEqual(
-    replays.map(w => [w.phase, w.status]),
-    [['verification', 'complete']],
+    storage.workerList(run.id).filter(w => w.stepId === stored.id),
+    [],
+    'no worker is made for the replay',
   )
 })
 

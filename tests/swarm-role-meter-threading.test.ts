@@ -12,6 +12,7 @@ import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/work
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 
@@ -48,7 +49,7 @@ async function runEngine(ports: Pick<MinimalSwarmRuntime, 'llm' | 'roleMeter'>) 
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: testKernelPort({}),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,

@@ -308,9 +308,7 @@ export function createSeamKernelPort(
     forkRoleWitnesses: createForkRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),
-    sourceRepo: st.seam.v9RepoDir
-      ? { kind: 'mounted', repoRoot: st.seam.v9RepoDir }
-      : { kind: 'unavailable', reason: 'seam_black_box_no_repo' },
+    sourceRepo: { kind: 'mounted', repoRoot: st.seam.v9RepoDir },
     declaredRoutes,
     kernelSnapshots: kis.port,
     onCounter: (name, delta) => st.bump(name, delta),

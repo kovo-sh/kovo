@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
@@ -106,16 +105,6 @@ describe('the live Root Turn 0', () => {
       [...counters.keys()].filter(k => k.includes('orientation_card')),
       [],
     )
-  })
-
-  test('a black-box brief points at the declared-route doc too', () => {
-    const brief = renderRootBrief({
-      target: TARGET,
-      targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
-      maxChildren: 4,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.match(brief, /Shared plane pointers: \/kovo-shared\/openapi-routes\.jsonl \(/)
   })
 })
 

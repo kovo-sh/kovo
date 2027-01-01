@@ -29,7 +29,6 @@ const ROUTE = 'GET /api/items/:id'
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: [ORIGIN],
   personas: [],
-  repo: null,
   kernel: { listOracles: () => [] },
   telemetry: { recordCounter: () => {} },
 }
@@ -41,11 +40,10 @@ const COPY: Readonly<Record<string, string>> = {
   prover_head: headOf('child_prover'),
   root_brief: renderRootBrief({
     target: ORIGIN,
-    targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
     maxChildren: 2,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   }),
-  prover_duty: workerDutyLine('prover', 'black_box'),
+  prover_duty: workerDutyLine('prover'),
   read_only_pivot: READ_ONLY_SEEDED_PIVOT,
   non_authz_pivot: NON_AUTHZ_PIVOT,
 }

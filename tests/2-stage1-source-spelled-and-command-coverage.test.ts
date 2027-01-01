@@ -243,7 +243,6 @@ describe('raw facts, never gates', () => {
   it('the Root brief and the plane README scope a negative note to the instances it lists', () => {
     const brief = renderRootBrief({
       target: A,
-      targetMode: { kind: 'blackbox', liveBaseUrl: A },
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

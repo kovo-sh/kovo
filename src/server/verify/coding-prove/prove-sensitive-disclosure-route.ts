@@ -31,12 +31,11 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { isAuthenticatedActor } from './prove-request-targets.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { type RoundRejectFacts, withRejectFacts } from './prove-reject-facts-types.ts'
 import { arityRoleSlotGap, roleSlotGapReject, type RoleArity } from './prove-role-arity.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
-import { settleUnrefusedForeignRead } from './prove-unrefused-foreign-read.ts'
+import { settleUnrefusedSecret } from './prove-unrefused-foreign-read.ts'
 import {
   SENSITIVE_DISCLOSURE_ORACLE,
   type PreparedDisclosure,
@@ -212,26 +211,6 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
     core.onCounter?.(`coding_prove.sensitive_disclosure.claim_gap.${err.reasonCode}`)
     return { kind: 'gap', reasonCode: err.reasonCode, hint: err.message, facts: err.facts }
   }
-}
-
-/** A `secret_mint` read of another tenant (`null`: any other claim, or no one planted mint). */
-async function settleUnrefusedSecret(
-  core: ProveHostCore,
-  state: RoundState,
-  spec: SensitiveDisclosureCausalSpec,
-  pathTemplate: string | undefined,
-): Promise<RoundExecutionResult | null> {
-  if (spec.mode !== SECRET_MINT) return null
-  const plant = state.exchanges.find(e => e.exchangeId === spec.plant)
-  const probe = state.exchanges.find(e => e.exchangeId === spec.exposure)
-  const [secret, ...others] = [...state.deltaMints.values()].flatMap(m =>
-    m.kind === 'string' && plant?.requestBody?.includes(m.value) ? [m.value] : [],
-  )
-  // The producer names an unrecorded arm, an anonymous viewer and an unbound or ambiguous mint.
-  if (plant === undefined || probe === undefined || secret === undefined || others.length > 0)
-    return null
-  if (!isAuthenticatedActor(probe)) return null
-  return settleUnrefusedForeignRead(core, state, { plant, probe, secret, pathTemplate })
 }
 
 /**

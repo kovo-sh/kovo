@@ -47,6 +47,7 @@ import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineT
 import { type BrokerForkDial, forkDialExchangeHooks, requestForkDialOf } from './broker-fork-dial.ts'
 import { underDeadline } from './broker-wire-deadline.ts'
 import { acquireOriginWirePermit, breakerScopeOf, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
+import { denialRecoveryOf } from './origin-wire-budget.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
 import {
@@ -414,7 +415,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
           telemetryRunId, breakerScopeOf(requireCanonicalOrigin(origin), lane),
           this.options.originBudgetBreaker, emitBudget, this.runtime,
         )
-        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
+        if (!wire.ok) {
+          const recovery = denialRecoveryOf(wire.reason)
+          throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent', 'origin', undefined, recovery)
+        }
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
         state.inFlight += 1

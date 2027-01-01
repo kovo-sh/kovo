@@ -112,8 +112,6 @@ export interface LeadAcquittal {
 
 /** The run facts the lead verbs read, and the durable acquittal record. */
 export interface BoardLeadHost {
-  /** The run's checkout (`null`: a black-box run). */
-  readonly repoRoot: () => string | null
   readonly readWire: (cursor: number) => LeadWireRead
   readonly recordAcquittal: (acquittal: LeadAcquittal) => void
 }

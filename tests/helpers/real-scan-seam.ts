@@ -140,7 +140,7 @@ export function realScanRuntime(t: Pick<TestContext, 'after'>, setup: Omit<RealS
 }
 
 /**
- * The run's round ledger (`RunRoundLedger`) over `srt`, with the ledgers the engine gives it, in a black-box run that wrote no
+ * The run's round ledger (`RunRoundLedger`) over `srt`, with the ledgers the engine gives it, in a run whose checkout holds no file and that wrote no
  * wire index: nothing is spilled to its shared folder.
  */
 export function realRoundLedger(
@@ -164,7 +164,7 @@ export function realRoundLedger(
       ...{ runId: srt.runId, secrets: srt.vaultSecrets, count: counter },
     }),
     refusedWrites: new RefusedWriteFrontier(),
-    ...{ anchoredDirs: () => [], liveSourceDirs: () => ({ kind: 'black_box' }) },
+    ...{ anchoredDirs: () => [], liveSourceDirs: () => ({ kind: 'untracked' }) },
     ...{ wireIndexFile: () => null, spillRouteCoverage: async () => {} },
   })
   return { rounds, provesRun }

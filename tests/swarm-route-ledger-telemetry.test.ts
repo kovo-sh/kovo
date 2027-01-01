@@ -255,7 +255,7 @@ describe('(e) browser coverage leads', () => {
       { duty: 'prover', lead: leads()[0]!.seq },
       board,
       () => null,
-      'black_box',
+      'mounted',
     )
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 

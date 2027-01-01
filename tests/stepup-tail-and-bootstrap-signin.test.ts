@@ -53,7 +53,6 @@ function summariesOf(...personas: ResolvedPersona[]): SwarmFloorPersona[] {
 
 function render(personas: readonly SwarmFloorPersona[], kind: (typeof KINDS)[number]) {
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: [ORIGIN],
     personas,
     kernel: { listOracles: () => ['cross_tenant_read'] },

@@ -22,7 +22,7 @@ import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { settle } from '../helpers/ui-settle.ts'
-import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const T = 20_000 * (process.env.CI ? 2 : 1)
@@ -278,7 +278,6 @@ describe('confirmed vs reviewed tiers vs internal leads — no inflation, cards,
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible' })
       await page.getByLabel('Project name').fill('Leads UX')
       await page.getByLabel('Sites').fill(ORIGIN)
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/)
       mountOpenProjectSource(dataDir, page)

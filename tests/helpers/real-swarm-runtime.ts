@@ -23,6 +23,7 @@ import {
   type SeamScanRuntime,
   type SeamScanRuntimeOptions,
 } from './seam-scan-runtime.ts'
+import { SOURCE_REPO_DIR } from './source-repo.ts'
 
 /** Where a run's target would be: nothing listens there. */
 const IDLE_TARGET = 'http://127.0.0.1:9'
@@ -61,7 +62,7 @@ export const account = (tenant: string | null, role = 'member'): SeamScanPersona
 /** The run's pool of worker containers over a scripted container program. */
 const shellPoolOver = (container: (command: string) => string): WorkerShellPool =>
   createWorkerShellPool({
-    ...{ assignmentId: 'scripted', runId: 'scripted', reposDir: null, capacity: 6 },
+    ...{ assignmentId: 'scripted', runId: 'scripted', reposDir: SOURCE_REPO_DIR, capacity: 6 },
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => {},
     backend: {
