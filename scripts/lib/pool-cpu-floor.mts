@@ -64,9 +64,7 @@ const leastShared = <R extends Row>(rows: readonly R[]): R | undefined =>
  * next one less than every node with room. Room alone drew a landing's whole burst onto the one or two nodes that had
  * any: 11 container tests started together on one node took a median 327 s there, up to 4 took 39 s.
  */
-export function roomIsOverShared(
-  rows: readonly (Row & { readonly eligible: boolean })[],
-): boolean {
+export function roomIsOverShared(rows: readonly (Row & { readonly eligible: boolean })[]): boolean {
   const best = leastShared(rows)
   return best !== undefined && !rows.some(r => r.eligible && floorShare(r) <= floorShare(best))
 }
