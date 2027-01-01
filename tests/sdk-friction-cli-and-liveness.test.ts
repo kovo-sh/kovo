@@ -440,6 +440,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       ({
         ...base,
         origin: TARGET,
+        from: 'live_target',
         reason: 'x',
         timestamp: 0,
         statusClass: 'origin_down',
@@ -480,6 +481,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       kind: 'broker.origin_breaker_open',
       runId: 'r',
       origin: TARGET,
+      from: 'live_target',
       statusClass: 'origin_down',
       status: 502,
       consecutiveOpens: 2,
@@ -518,6 +520,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
       kind: 'broker.origin_breaker_open',
       runId,
       origin: TARGET,
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: n,
       reason: 'Observed 5 connection resets/timeouts within 30s.',

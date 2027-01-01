@@ -31,10 +31,14 @@ const audit: Grant['audit'] = () => undefined
 /** Exposes the protected status/slot seams; the clock is injected through the broker's `runtime` option. */
 class PacingBroker extends RequestBroker {
   status(status: number, headers?: Record<string, string>): void {
-    this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
+    this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
+      configuredRps: 10,
+      ...(headers ? { headers } : {}),
+    })
   }
   wireFailure(): void {
-    this.recordTransportFailure(ORIGIN, audit, { runId: null })
+    this.recordTransportFailure(ORIGIN, audit, { lane: ORIGIN, runId: null })
   }
   async slot(admissionBudgetMs: number): Promise<() => void> {
     return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {

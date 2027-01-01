@@ -14,7 +14,7 @@ import { isErr, isOk } from '../../core/fx/result.ts'
 import { removeLabTempDirs, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { keep } from '../../interlock/memory.ts'
-import { Lab, lab, isBootingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
+import { Lab, lab, isBootingIn, isStoppingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
 import type { LabTools } from '../lab/lab-machine.ts'
 import {
   emptyResources,
@@ -211,7 +211,7 @@ export abstract class ContainerSupervisorRegistry {
 
   /** Whether this process still holds the run, so its record must carry this owner's identity. */
   protected ownsRun(runId: string): boolean {
-    return this.keepsRun(runId) || this.labs.read(runId).kind === 'Stopping'
+    return this.keepsRun(runId) || isStoppingIn(this.labs.read(runId))
   }
   /** Whether it still will once the stop that is under way has ended. */
   private keepsRun(runId: string): boolean {

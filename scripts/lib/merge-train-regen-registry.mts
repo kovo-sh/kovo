@@ -20,7 +20,7 @@ export type ToolSpec = { readonly envKey: string; readonly argv: readonly string
 /**
  * Where a row tool runs: ALWAYS post-job-remote-offload.mts (a pool remote when `local` is disabled for heavy
  * compute, else serialized under this host's `label` lock), `writes` copied back. No row runs inline on the merge
- * host: only the trusted kernel review (`reviewCmd`) does.
+ * host, nor does the kernel review after them (`reviewMerge`).
  */
 export type ToolHost = {
   readonly label: string

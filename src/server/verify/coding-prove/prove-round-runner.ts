@@ -69,7 +69,11 @@ import {
 } from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
-import type { SecondOriginHops, SiblingReplayPass } from './prove-fork-round-ledger.ts'
+import {
+  ranOnCopiesOnly,
+  type SecondOriginHops,
+  type SiblingReplayPass,
+} from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
@@ -161,6 +165,8 @@ export interface ProveRoundOut {
   canonicalDemanded: boolean
   /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
   served: readonly CheckedOutForkEntropy[]
+  /** Every hop of the round dialed a lab copy ({@link ranOnCopiesOnly}). */
+  copiesOnly: boolean
   /** The seal of a settled round whose whole wire ran on one clean `S_0` fork (`null`: live, on twins, or refused). */
   forkIsolation: AttestedForkIsolation | null
   /** What the round had come to need of its forks when it ended. */
@@ -207,6 +213,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   cleanupWarnings: [],
   canonicalDemanded: false,
   served: [],
+  copiesOnly: false,
   forkIsolation: null,
   forkNeed: { kind: 'fresh_state' },
   raceTwinsDemanded: null,
@@ -483,6 +490,7 @@ async function runIsolatedRound(
     await releaseRoundFork(state, core)
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
     roundOut.served = state.fork.served
+    roundOut.copiesOnly = ranOnCopiesOnly(state.fork)
     roundOut.forkNeed = forkNeedOf(state)
     const { raceTwins } = state.fork
     roundOut.raceTwinsDemanded = raceTwins.kind === 'demanded' ? raceTwins.secondOrigin : null

@@ -32,7 +32,7 @@ import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { wireFailureOf, type WireFailureKind } from '../egress/wire-stream.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
-import { ForkAdmissionLanes } from './broker-fork-admission.ts'
+import { ForkAdmissionLanes, forkLaneDetail, type LoadSource } from './broker-fork-admission.ts'
 import { type OriginBudgetDenialReason, wireBurstCapacity } from './origin-wire-budget.ts'
 
 export type OriginWirePermit =
@@ -41,8 +41,7 @@ export type OriginWirePermit =
 export type OriginBudgetEventKind = 'broker.wire_budget_exhausted' | 'broker.origin_quarantined'
 export interface OriginBudgetEvent {
   readonly kind: OriginBudgetEventKind; readonly origin: string; readonly reason: string
-  /** The fork lane that tripped; absent when the live origin itself did. */
-  readonly forkLane?: string
+  readonly from: LoadSource
 }
 /** One lab fork's own breaker state: `lane` is the loopback forwarder its bytes reach, `origin` the target it copies. */
 export interface ForkBreakerScope { readonly origin: CanonicalOrigin; readonly lane: string }
@@ -55,8 +54,8 @@ export const breakerScopeOf = (origin: CanonicalOrigin, lane: string): BreakerSc
 const scopeOriginOf = (scope: string | ForkBreakerScope): string => typeof scope === 'string' ? scope : scope.origin
 const scopeLabelOf = (scope: BreakerScope): string =>
   typeof scope === 'string' ? scope : `fork lane ${scope.lane} of ${scope.origin}`
-const forkLaneField = (scope: BreakerScope): { readonly forkLane?: string } =>
-  typeof scope === 'string' ? {} : { forkLane: scope.lane }
+const sourceOf = (scope: BreakerScope): LoadSource =>
+  typeof scope === 'string' ? 'live_target' : { forkLane: scope.lane }
 /**
  * One timeout/completion verdict. `newlyQuarantined` is true for every (re-)trip; `halfOpenRetrip` marks the re-trip of a
  * failed half-open probe (the engine emits `host.quarantined` once per closed->open trip, not per re-trip).
@@ -577,7 +576,7 @@ export function acquireOriginWirePermit(
   if (!permit.ok) {
     if (permit.firstDenial)
       emit({
-        kind: 'broker.wire_budget_exhausted', origin: scopeOriginOf(scope), ...forkLaneField(scope),
+        kind: 'broker.wire_budget_exhausted', origin: scopeOriginOf(scope), from: sourceOf(scope),
         reason: `Pre-dial wire budget exhausted for ${scopeLabelOf(scope)}.`,
       })
     return { ok: false, reason: permit.reason }
@@ -597,7 +596,7 @@ export function acquireOriginWirePermit(
 function emitQuarantine(t: TarpitTransition, scope: BreakerScope, emit: (event: OriginBudgetEvent) => void): void {
   if (!t.newlyQuarantined) return
   emit({
-    kind: 'broker.origin_quarantined', origin: scopeOriginOf(scope), ...forkLaneField(scope),
+    kind: 'broker.origin_quarantined', origin: scopeOriginOf(scope), from: sourceOf(scope),
     reason: `Tarpit quarantine for ${scopeLabelOf(scope)}: ${t.reason ?? 'wire timeouts'}.`,
   })
 }
@@ -723,7 +722,8 @@ export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, sc
     if (rec?.newlyQuarantined && !rec.halfOpenRetrip) {
       const streak = `${rec.consecutiveTimeouts} consecutive request timeouts`
       hooks.emitQuarantined(`Quarantined ${scopeLabelOf(scope)} after ${streak}; further probes fail fast.`, {
-        origin, ...forkLaneField(scope), consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts',
+        origin, ...forkLaneDetail(sourceOf(scope)),
+        consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts',
         requestTimeoutMs: breaker.requestTimeoutMs,
       })
     }
