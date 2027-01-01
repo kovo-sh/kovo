@@ -8,7 +8,7 @@
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer as createHttpServer } from 'node:http'
@@ -764,6 +764,7 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
   const proxy = await EgressGateway.createLoopbackProxy({
     targetDial: CANONICAL_TARGET_DIAL,
     admitForward: admitAnyForward,
+    labTargetOrigin: noLabTarget,
     allowLocalLab: true,
     killSwitch: ks,
     tenantId: 'tenant-a',

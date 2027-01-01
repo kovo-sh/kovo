@@ -65,7 +65,7 @@ import {
 } from './broker-ephemeral-tokens.ts'
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import type { WireBindingHmac } from './wire-auth-atoms.ts'
-import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
+import { type RedeemedTokenRegistration, type RedeemedTokenScope, targetCopyOf } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
 import { type CompanionProofHop, probeOnOwnSession } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
@@ -137,6 +137,8 @@ export type Grant = {
   canaryBroker?: CanaryBroker
   mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null
   canRead: (origin: string) => boolean
+  /** The one page-asset host `canRead` was widened for (`assetScopedGrant`): no scan target, so a lab page's CDN stays public. */
+  pageAssetOrigin?: string
   /**
    * v6 Layer-1 three-tier scope + environment contract. When supplied, auth/asset origins are
    * reachable only through their narrow verbs and `prod_readonly`/`staging_isolated` decide
@@ -643,8 +645,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
   /** The persona vault secrets of the run as values (`vaultSecretValues`); no jar value, which a page may echo. */
   protected personaVaultValues(req: BrokerHttpRequest, grant: Grant): ReadonlySet<string> {
-    const custodied = this.personaCustodySecrets(this.resolveScopeRunKey(req, grant))
-    return vaultSecretValues([...this.collectRequestSecrets(req, grant), ...custodied], grant.personas)
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const secrets = [...this.collectRequestSecrets(req, grant), ...this.personaCustodySecrets(runKey)]
+    const scope = targetCopyOf(req)
+    return vaultSecretValues(secrets, grant.personas, value => this.appShippedValues.has(runKey, scope, value))
   }
 
   protected async executePreparedHttp(

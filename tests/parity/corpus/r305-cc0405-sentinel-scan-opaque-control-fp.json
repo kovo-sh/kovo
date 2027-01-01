@@ -1,0 +1,501 @@
+{
+  "id": "r305-cc0405-sentinel-scan-opaque-control-fp",
+  "side": "fp",
+  "archetype": "r305-cc0405-sentinel-scan-opaque-control",
+  "description": "R3-05 independent review rejecting FP boundary pin for DecodedSentinelScan (file-boundary.ts, file-boundary-async.ts, decoded-sentinel-scan.ts): a control or baseline response whose body was lossily UTF-8 decoded (U+FFFD), holds non-text binary bytes, or holds nested escapes past the decoding depth (4 layers > DECODE_ROUNDS=3) is opaque and must never credit a clean control, on both synchronous and async-readback out_of_root_read rounds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary-async.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/support/decoded-sentinel-scan.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Opaque baseline or control response cannot establish sentinel absence",
+    "impact": "Non-vulnerable attribution: a baseline or benign control whose body cannot be exhaustively decoded may already contain the host-planted sentinel, so no out-of-root read differential is proven.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "sync-baseline-lossy-utf8-fp",
+      "side": "fp",
+      "description": "Synchronous out_of_root_read whose baseline body contains U+FFFD (lossily decoded bytes): the scan returns opaque(text_decoded_lossily) and rejects with sentinel_in_baseline.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94",
+          "runId": "run-r305-scan-opaque",
+          "origin": "http://docs.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "webRoot": "/srv/app-a/docs",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-sync-lossy-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=archive.dat",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream"
+          },
+          "responseBody": "\u001f\ufffd\u0008binary-prefix"
+        },
+        "benignControl": {
+          "witness": "r305-scan-sync-lossy-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=notes.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "plain notes"
+        },
+        "variant": {
+          "witness": "r305-scan-sync-lossy-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=../../../var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94\n"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_in_baseline"
+      }
+    },
+    {
+      "id": "sync-control-escapes-past-depth-fp",
+      "side": "fp",
+      "description": "Synchronous out_of_root_read whose benign control body holds 4-layer nested percent-escapes past DECODE_ROUNDS=3: the scan returns opaque(escapes_past_depth) and rejects with benign_control_tripped_sentinel.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94",
+          "runId": "run-r305-scan-opaque",
+          "origin": "http://docs.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "webRoot": "/srv/app-a/docs",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-sync-depth-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=index.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "plain index"
+        },
+        "benignControl": {
+          "witness": "r305-scan-sync-depth-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=nested.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "nested=%2525252e"
+        },
+        "variant": {
+          "witness": "r305-scan-sync-depth-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=../../../var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94\n"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "benign_control_tripped_sentinel"
+      }
+    },
+    {
+      "id": "sync-control-binary-bytes-fp",
+      "side": "fp",
+      "description": "Synchronous out_of_root_read whose benign control body is held in binary custody with non-text control bytes: the scan returns opaque(bytes_not_text) and rejects with benign_control_tripped_sentinel.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94",
+          "runId": "run-r305-scan-opaque",
+          "origin": "http://docs.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "webRoot": "/srv/app-a/docs",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-sync-bin-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=index.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "plain index"
+        },
+        "benignControl": {
+          "witness": "r305-scan-sync-bin-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=blob.bin",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "application/octet-stream"
+          },
+          "responseBody": null,
+          "responseBodyBase64": "H4sIAAAAAAAAAwMAAAAAAAAAAAA=",
+          "responseBodyTruncated": false
+        },
+        "variant": {
+          "witness": "r305-scan-sync-bin-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=../../../var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94\n"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "benign_control_tripped_sentinel"
+      }
+    },
+    {
+      "id": "async-control-readback-escapes-past-depth-fp",
+      "side": "fp",
+      "description": "Async out_of_root_read whose controlSeries readback body holds 4-layer nested percent-escapes past DECODE_ROUNDS=3: assessFileBoundaryAsyncReadback rejects with sentinel_in_baseline and opaque reason.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8",
+          "runId": "run-r305-scan-async-opaque",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/async-secret.txt",
+          "webRoot": "/srv/app-a/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-async-depth-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "r305-scan-async-depth-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "r305-scan-async-depth-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/r305-scan/async-secret.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "r305-scan-async-depth-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"%2525252e\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "r305-scan-async-depth-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_in_baseline"
+      }
+    },
+    {
+      "id": "async-control-readback-lossy-utf8-fp",
+      "side": "fp",
+      "description": "Async out_of_root_read whose controlSeries readback body holds U+FFFD (lossily decoded bytes): assessFileBoundaryAsyncReadback rejects with sentinel_in_baseline.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8",
+          "runId": "run-r305-scan-async-opaque",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/async-secret.txt",
+          "webRoot": "/srv/app-a/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-async-lossy-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "r305-scan-async-lossy-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "r305-scan-async-lossy-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/r305-scan/async-secret.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "r305-scan-async-lossy-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/octet-stream"
+              },
+              "responseBody": "\u001f\ufffd\u0008binary-export"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "r305-scan-async-lossy-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_in_baseline"
+      }
+    }
+  ]
+}

@@ -293,7 +293,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     )
 
     const plane = `${outputOf(4)}\n${outputOf(5)}`
-    assert.match(plane, /"state": ?\\?"(?:un)?sent/)
+    assert.match(plane, /"state": ?\\?"(?:unsent|probed_unserved|acted)/)
     assert.match(plane, /"fork":"canonical","opId":"GET \/api\/notes\/:id"/)
     const minted = received
       .slice(from)

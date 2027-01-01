@@ -75,7 +75,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
 })
 
 test('regex-free board renders a lead without parsing it and refuses use after dispose', () => {
-  const board = new SwarmBoard(() => assert.fail('unexpected truncation'))
+  const board = new SwarmBoard()
   assert.equal(
     board.postLead('w1', 'area-2', 'inspect concrete boundary', { kind: 'model_authored' }).kind,
     'posted',
@@ -193,7 +193,7 @@ test(
         elapsedSec: () => 1,
       },
     }
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const controller = new AbortController()
     const pool = new SwarmWorkerPool({
       rt,

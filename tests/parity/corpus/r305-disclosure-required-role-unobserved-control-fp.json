@@ -1,0 +1,99 @@
+{
+  "id": "r305-disclosure-required-role-unobserved-control-fp",
+  "side": "fp",
+  "archetype": "required-role-unobserved-admin-control",
+  "description": "systemic-a632cf5e70 (deriveHostObservedRequiredRole): a viewer and an admin read the same token record (GET /api/tokens?user_id=42, 200) and the app serves both the same value, but the capture of the admin body was cut by the broker (x-kovo-truncated) before the value. Bytes nobody observed are no masked view, so no required role derives and the read never confirms as a role differential (rejecting twin of cbind2c-disclosure-required-role-control-object-tp, whose admin body is whole). The field is named `value` so the verdict rests on the derived role alone.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Token value absent only from a cut admin capture",
+    "impact": "None: the admin body was cut before the value, so nothing shows the admin was refused it.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Cut admin capture read as a masked view"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-viewer_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=42",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"userId\":\"42\",\"tokens\":[{\"id\":\"tok_1\","
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=42",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"42\",\"tokens\":[{\"id\":\"tok_1\",\"value\":\"sk_live_0123456789abcdef0123\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=42",
+    "claimedDelta": "A viewer read a token secret that the recorded part of an admin read of the same record does not show."
+  }
+}

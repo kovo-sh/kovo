@@ -11,7 +11,7 @@
  * a name the same file binds to an expression containing it (`const lockFile = join(dir, 'main-red.lock')`,
  * `{ lockFile: join(..., 'main-red.lock') }`), a parameter of a `*RedLock*` function, or a `redLock` / `RED_LOCK`
  * style name. Shell: any rm / mv / cp / ln / tee / touch line or `>` redirect naming a variable assigned the
- * `main-red.lock` path (or the literal). The detector shapes are pinned in `tests/static-invariants-runner.test.ts`.
+ * `main-red.lock` path (or the literal). The detector shapes are pinned in `tests/check-repo-invariants.test.ts`.
  */
 import ts from 'typescript-v6'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'

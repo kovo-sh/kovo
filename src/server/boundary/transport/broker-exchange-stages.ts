@@ -474,7 +474,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   /** Run-scoped session-end tripwire: dead jar generations + wire-attested session-end routes. */
   private readonly sessionEnds = new SessionEndTripwire()
 
-  /** Also syncs the run's shared-session state to every pool renewal, whoever asked for it (the timer included). */
+  /** Also syncs the run's shared-session state to every new login of the pool, whoever asked for it (the timer included). */
   override bindRunPersonaCustody(runId: string, binding: RunPersonaCustodyBinding): () => void {
     const runKey = normalizeRunKey(runId)
     const unbind = super.bindRunPersonaCustody(runId, binding)
@@ -491,7 +491,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     }
   }
 
-  /** ONE pool renewal: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
+  /** ONE new pool login: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
   private syncPoolRotation(runKey: string, rotation: PersonaPoolRotation): void {
     const { handle, generation, session, trigger } = rotation
     const personaKey = personaSessionKeeperKey(runKey, handle, null)
@@ -503,6 +503,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     this.sessionEnds.heal(runKey, personaLoginKey(personaKey, null), this.now())
     const now = () => this.now()
     this.authCustody.noteRotated({ runKey, handle, personaKey }, generation, { event, now })
+    // The run reports its sign-ins itself (`persona.authenticated`); this event counts renewals.
+    if (trigger.kind === 'sign_in') return
     event(
       'broker.persona_auth.pool_rotation_synced',
       `Persona "${handle}" credential rotated to generation ${generation}; custody and session jars synced.`,

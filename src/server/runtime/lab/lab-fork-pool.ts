@@ -416,7 +416,7 @@ export class LabForkPool<
     const run: ReadyRun<S, K, F> = {
       ...{ kind: 'ready', life, origin, started: universe },
       ...{ supply: new Map(), waiters: [], work: new Set(), failures: [] },
-      ...{ attesting: null, fastestBootMs: new Map(), arrivals: [], delivered: 0 },
+      ...{ attesting: null, finishedBootMs: new Map(), arrivals: [], delivered: 0 },
       ...{ arm: { kind: 'unarmed' }, gate: { kind: 'open' } },
       changed: Promise.withResolvers(),
     }

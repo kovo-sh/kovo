@@ -32,7 +32,7 @@ import { pushedFrontier } from './helpers/worker-events.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
-const A = 'http://app-a.test'
+const A = 'http://app-a.localhost'
 const DIGEST = 'a'.repeat(64)
 /** SYNTHETIC: the shape the Tier 2 gate mints. */
 const JUDGED = {
@@ -147,7 +147,7 @@ function rootOver() {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

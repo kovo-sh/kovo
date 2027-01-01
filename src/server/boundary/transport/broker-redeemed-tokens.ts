@@ -15,6 +15,7 @@ import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budg
 import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { BrokerHttpRequest } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
 export const REDEEMED_TOKEN_ADMITTED_EVENT = 'broker.admission.redeemed_token_admitted'
@@ -33,6 +34,14 @@ export const redeemedForkScopeOf = (
   dial !== undefined && origin === toCanonicalOrigin(dial.canonicalOrigin)
     ? { kind: 'fork', forkId: dial.forkId }
     : { kind: 'canonical' }
+
+/** The copy of the target a request is addressed to. */
+export function targetCopyOf(
+  req: Pick<BrokerHttpRequest, 'origin' | 'forkDial'>,
+): RedeemedForkScope {
+  const origin = toCanonicalOrigin(req.origin)
+  return origin === null ? { kind: 'canonical' } : redeemedForkScopeOf(req.forkDial, origin)
+}
 
 /** One round's captured-artifact scope: the run, the round's broker handle (`egress.roundId`), the fork, the origin. */
 export interface RedeemedTokenScope {

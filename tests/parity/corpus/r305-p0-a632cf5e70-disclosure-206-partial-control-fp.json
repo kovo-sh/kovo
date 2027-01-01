@@ -1,0 +1,108 @@
+{
+  "id": "r305-p0-a632cf5e70-disclosure-206-partial-control-fp",
+  "side": "fp",
+  "archetype": "required-role-partial-206-admin-control",
+  "description": "R3-05 independent review of systemic-a632cf5e70 (deriveHostObservedRequiredRole / wholeServedText): a viewer and an admin read the same token record (GET /api/tokens?user_id=7), and the field is named `value` so the verdict rests on the derived required role alone. The admin control is a 206 Partial Content byte-range slice with a valid JSON body and a matching Content-Length for the slice, without x-kovo-truncated. A 206 slice never proves a value absent from the whole representation, so wholeServedText refuses it, no required role derives, and the read fails closed (confirming symmetric noisy-TP twin: r305-p0-a632cf5e70-disclosure-206-partial-control-tp).",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Token value absent only from a 206 partial admin response",
+    "impact": "None: the admin response was a 206 Partial Content slice, so the full representation was never observed.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Partial 206 admin response read as a masked view"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a632cf5e70-viewer_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a632cf5e70-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "admin_a",
+      "status": 206,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "content-range": "bytes 0-23/128",
+        "content-length": "24"
+      },
+      "body": "{\"userId\":7,\"tokens\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"userId\":7,\"tokens\":[{\"_id\":\"tok_1\",\"value\":\"sk_live_0123456789abcdef0123\",\"updatedAt\":\"2026-12-31T23:59:59Z\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "disclosure",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl_admin"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=7",
+    "claimedDelta": "A viewer read a token secret absent only from a 206 Partial Content admin response."
+  },
+  "source": "independent_review"
+}

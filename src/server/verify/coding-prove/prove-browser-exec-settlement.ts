@@ -34,6 +34,7 @@ import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scope
 import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
+import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { assertPasswordCanaryOnFork, mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
@@ -647,6 +648,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
     return visitor !== null && visitor.probe.callbackCount > 0 ? seal(visitor) : sealed
   }
   const prewrite = prewriteTwinsOf(state)
+  const isAttested = (r: BrowserAttestationRecord): boolean => {
+    const id = sealedDocumentLoadOf(r)
+    const fact = sweep.kind === 'bound' && id !== null ? sweep.log?.getExchange(id) : undefined
+    return recordedArmIdentityOf(fact).kind === 'attested'
+  }
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
     settledReject(inferPathTemplate(input, state), code, hint)
@@ -659,7 +665,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
           ? null
           : await reflectedInertGate(state, input, judged, controlBrowser)
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
-      const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
+      const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite, isAttested)
       const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null
       return sealViewed({ probe: judged, twin })
     }
@@ -670,6 +676,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   let selected = await liveWitnessNavigationsOf(state, {
     prewrite,
+    isAttested,
     credentialOf: host.credentialOf,
     unplantedClassOf: (p, mint) => judgedVulnClassOf(state, input, p, mint, undefined),
     emitCounter,
@@ -747,7 +754,10 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
     if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
     return sealOnSettledVisit(state, page, PROBE_TAG, controlBrowser, judged =>
-      sealLive({ probe: judged, twin: prewriteTwinForProbe(state, judged, mint, prewrite) }),
+      sealLive({
+        probe: judged,
+        twin: prewriteTwinForProbe(state, judged, mint, prewrite, isAttested),
+      }),
     )
   }
   if (sweep.kind === 'unavailable') return unswept()

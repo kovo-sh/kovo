@@ -15,10 +15,6 @@ import {
   type Grant,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
-import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
-import { request as httpRequest } from 'node:http'
-import { exchangeHttp1 } from './boundary/egress/gateway-http1.ts'
-import { wireAbortReason } from './boundary/egress/wire-stream.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -146,44 +142,12 @@ export function createBroker(options: {
   canaryBroker: CanaryBroker
   runtime: HostRuntime
 }) {
-  const target = process.env.KOVO_NETWORK_FIXTURE
-  const sharedOpts = { // shared by all three production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
+  const sharedOpts = { // shared by both production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
     originBudgetBreaker: {}, storage: options.storage, canaryBroker: options.canaryBroker, runtime: options.runtime,
   }
-  if (!target) {
-    return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
-      ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
-      : new RequestBroker(sharedOpts)
-  }
-  const fixture = new URL(target)
-  if (fixture.origin !== target || fixture.hostname !== '127.0.0.1' || fixture.protocol !== 'http:' || !fixture.port) {
-    throw new Error('KOVO_NETWORK_FIXTURE must identify a loopback HTTP origin.')
-  }
-  return new RequestBroker({
-    ...sharedOpts,
-    source: 'fixture response',
-    resolve: async host => host.endsWith('.private-fixture.example')
-      ? [{ address: '127.0.0.1', family: 4 }]
-      : [{ address: '93.184.216.34', family: 4 }],
-    transport: async (url, _address, signal, options) => {
-      const headers: Record<string, string> = Object.fromEntries(
-        Object.entries(options?.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'content-length'),
-      )
-      headers['x-kovo-fixture-target'] = url.href
-      if (options?.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
-      const method = (options?.method ?? 'GET').toUpperCase()
-      return exchangeHttp1({
-        open: onResponse => httpRequest(fixture, { method, headers, signal, agent: false }, onResponse),
-        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, pinned: null, label: 'Fixture HTTP/1.1 response',
-        read: options?.readBody === false
-          ? { kind: 'skip' }
-          : {
-              kind: 'capture', cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
-              wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,
-            },
-      })
-    },
-  })
+  return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
+    ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
+    : new RequestBroker(sharedOpts)
 }
 
 export interface ExecutionOptions extends ExecutionWallClockOptions {
@@ -293,11 +257,6 @@ export class Execution {
   private readonly engine: KovoEngine
   /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
   private readonly runHardStops = new Map<string, RunHardStop>()
-  readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
-  readonly stagingUntaggedSkipped = this.runState.mapView('stagingUntaggedSkipped')
-  readonly stagingCleaned = this.runState.mapView('stagingCleaned')
-  readonly stagingCreatedEntities = this.runState.mapView('stagingCreatedEntities')
-  readonly stagingGrants = this.runState.mapView('stagingGrant')
   readonly claimRegistry = new AssignmentClaimRegistry()
   readonly board: RunBoardPoster
   readonly verifier: ExecVerifier

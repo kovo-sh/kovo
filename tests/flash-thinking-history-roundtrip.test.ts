@@ -41,7 +41,7 @@ import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -162,7 +162,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -279,7 +279,7 @@ describe('WorkerSession overflow accounting', () => {
     return new WorkerSession({
       o: {
         rt,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',

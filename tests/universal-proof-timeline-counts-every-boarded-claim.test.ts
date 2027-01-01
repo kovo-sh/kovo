@@ -219,7 +219,7 @@ async function timelineOf(t: TestContext, flaws: Flaws, proofs: number) {
     },
     surface: { read: () => null },
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const capsules = new SharedReceiptCapsules({
     ...{ runId: ports.runId, secrets: () => [], count: () => {} },
   })

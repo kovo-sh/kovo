@@ -29,7 +29,7 @@ const SCRIPT =
 function harness(t: { after(fn: () => void): void }, runId: string) {
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-receipt-capsules-'))
   const counts: Record<string, number> = {}
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   const capsules = new SharedReceiptCapsules({
     runId,
     secrets: () => [],

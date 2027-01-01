@@ -48,6 +48,8 @@ const ALWAYS_ASK: Case[] = [
   },
   { kind: 'account', method: 'POST', pathAndQuery: '/api/account/close', body: '{}' },
   { kind: 'account', method: 'PATCH', pathAndQuery: '/api/users/7', body: '{"is_admin":true}' },
+  { kind: 'malformed path', method: 'POST', pathAndQuery: '/api/%61dmin/%zz', body: '{}' },
+  { kind: 'malformed path', method: 'POST', pathAndQuery: '/api/notes/%ff', body: '{}' },
 ]
 
 for (const c of ALWAYS_ASK) {

@@ -185,7 +185,9 @@ test('the live seam of a run shares its requests with a retest until the run end
         ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
       })
       assert.equal(status, 404)
-      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
+      seam.onComplete?.({
+        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+      } as never)
     },
   })
   assert.deepEqual(heard(), [{ at: origin, method: 'GET', settledAfterSeq: 0 }])

@@ -230,7 +230,7 @@ async function endedSession(t: TestContext, duty: SubWorkerDuty, commands: reado
   }
   const result = await runMinimalCodingWorker({
     role: { kind: 'subworker', duty, brief: '' },
-    ...{ rt, llm, board: new SwarmBoard(() => {}), ledger },
+    ...{ rt, llm, board: new SwarmBoard(), ledger },
     ...{ workerId: 'w1', area: 'src', target: ORIGIN, sessionId: 's-w1' },
     ...hostOnlySession(join(dir, 'w1')),
     signal: new AbortController().signal,

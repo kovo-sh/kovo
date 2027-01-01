@@ -20,6 +20,8 @@
  * standing one that only restates the judged row and names nothing of the actor's is the app's own upkeep, which the
  * judged write itself may move: the first read leaves it out (`upkeepRowsOf`), so every later one counts it, and one that
  * finds it moved as no upkeep is answers `undeclared_grant_moved` (`upkeepStands`).
+ * A row referencing the actor born after the first read moves the frame as a mid-bracket grant would, unless it only
+ * restates one that read held: an app logging its actors' requests adds one inside the probe (`restatedActorRowsOf`).
  * Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
@@ -52,6 +54,7 @@ import type {
   LiveOwnershipResolution,
   OwnedRowTarget,
 } from './lab-db-row-ownership.ts'
+import { restatedActorRowsOf } from './lab-db-actor-activity.ts'
 import { upkeepRowsOf, upkeepStands, type UpkeepRow } from './lab-db-judged-dependents.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
@@ -347,7 +350,14 @@ export async function classifyLocated(
   const [soft, held] = beside
   if (soft.status === 'rejected') throw soft.reason
   if (held.status === 'rejected') throw held.reason
-  for (const { key, row } of held.value) joins.set(key, joinLink(joins.get(key), row))
+  const opening = focus.kind === 'judged_row' ? focus.opening : null
+  const restated =
+    opening === null
+      ? new Set<string>()
+      : await restatedActorRowsOf(reads, graph, opening.links, held.value, Date.now(), signal)
+  // A row the walks reached too refers to the judged row or an ancestor of it: always held.
+  for (const { key, row } of held.value)
+    if (joins.has(key) || !restated.has(key)) joins.set(key, joinLink(joins.get(key), row))
   const besideRows = [soft.value, held.value] as const
   const upkeep = await upkeepAtOpening(
     reads,
@@ -358,7 +368,6 @@ export async function classifyLocated(
     besideRows,
     signal,
   )
-  const opening = focus.kind === 'judged_row' ? focus.opening : null
   const stood = opening === null ? null : new Set(opening.links.map(rowKey))
   const softRows = new Map(soft.value.map(f => [f.key, f.row] as const))
   const moved = opening?.upkeep.find(u => !upkeepStands(u, softRows.get(rowKey(u.row))))

@@ -8,7 +8,11 @@ import {
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
-import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
+import {
+  operationReachOf,
+  type MethodSiblings,
+  type OperationReachState,
+} from './method-sibling-frontier.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
 import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
 import type {
@@ -108,11 +112,14 @@ export function surfaceTallyOf({
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
   const open = openOperationsOf(operations, mounts, params, personas)
+  const reaches = operations.map(operationReachOf(mounts))
+  const reached = (state: OperationReachState): number => reaches.filter(r => r === state).length
   return {
     open,
     discovered: count(o => o.sources.length > 0),
-    wireSent: count(wasSent),
-    unsent: count(o => !wasSent(o)),
+    wireSent: operations.length - reached('unsent'),
+    probedUnserved: reached('probed_unserved'),
+    unsent: reached('unsent'),
     live: count(o => o.answers.some(a => isServedAnswer(a) || (a.status >= 300 && a.status < 400))),
     verbsSent: Object.fromEntries(verbsSent),
     getOnlyPaths: siblings.getOnlyPaths.length,
@@ -144,11 +151,12 @@ export function surfaceCoverageOf({
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed } = siblings
   const declaredNamesOf = declaredNamesReader(operations)
+  const reachOf = operationReachOf(mounts)
   return {
     operations: operations.map(o => ({
       op: o.identity.operation.key,
       origin: o.identity.origin,
-      state: wasSent(o) ? 'sent' : 'unsent',
+      state: reachOf(o),
       sources: o.sources,
       paramSlots: o.paramSlots,
       authEvidence: o.answers,

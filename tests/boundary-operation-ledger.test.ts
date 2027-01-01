@@ -297,6 +297,22 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.deepEqual(broker.sessionEndRoutes(runId, site.grant), [])
   })
 
+  test('readOnlyPrivileged WireTap: a malformed % never hides an encoded destructive verb; a harmless one still reads', async () => {
+    const runId = `run-${randomUUID()}`
+    const { broker, calls } = wireBroker()
+    const readOnlyPrivileged = { primaryHref: `${APP}/home` }
+    const { site } = makeSite({ runId, broker, tier: 2, persona: 'admin', readOnlyPrivileged })
+    const hidden = ['/api/%64elete', '/api/%64elete?x=%ZZ', '/api/%64elete/%zz', '/api/%ff%64elete', '/api/items?action=%64estroy&q=100%']
+    for (const path of hidden) {
+      assert.equal((await tap(site, { url: `${APP}${path}` })).aborted, 'blockedbyclient', path)
+    }
+    assert.deepEqual(calls, [])
+    for (const path of ['/api/items?q=100%', '/api/caf%C3%A9?q=%ff']) {
+      assert.equal((await tap(site, { url: `${APP}${path}` })).fulfilled?.status, 200, path)
+    }
+    assert.equal(calls.length, 2)
+  })
+
   test('byte-bounded ledger reports ledger_truncated telemetry and is disposed with its run', () => {
     const intent: OperationIntent = { origin: API, method: 'GET', routeTemplate: '/a', opKey: 'GET /a', transport: 'rest', isReadOperation: true, bodyShape: [], headerNames: [] }
     const sent = { persona: null, stateId: '0', disposition: 'sent', delivery: 'fulfilled', source: 'wire' } as const

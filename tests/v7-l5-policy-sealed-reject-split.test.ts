@@ -49,6 +49,7 @@ const footerOf = (rejectSplit: RejectSplit): string =>
     uncollectedReports: 0,
     provesRun: { authz: 54, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
+    policySealedFootholds: null,
     transportErrorUnresolved: 0,
     rejectSplit,
     forbidden: { forbidden: 0, sends: 0 },
