@@ -357,7 +357,8 @@ function directImporters(
     '-z',
     '-I',
     '-E',
-    String.raw`(from|import|require)\s*\(?\s*['"]\.`,
+    // A POSIX class: `\s` is a GNU extension that the git of macOS does not read as white space.
+    String.raw`(from|import|require)[[:space:]]*\(?[[:space:]]*['"]\.`,
     headRef,
     '--',
     ...CODE_GLOBS,

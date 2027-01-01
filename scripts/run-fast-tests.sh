@@ -399,7 +399,7 @@ export UI_PINNED_JOINED
 
 node --input-type=module <<'EOF'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism, hostname, loadavg, tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -786,8 +786,12 @@ const poolSchedulerPath = resolve(repoRoot, 'scripts/pool-scheduler.mjs')
 
 function relPathInsideRepo(p) {
   if (!p) return ''
-  const rel = relative(repoRoot, resolve(p)).split(sep).join(posix.sep)
-  return rel && !rel.startsWith('..') && !rel.startsWith('/') ? rel : null
+  // repoRoot is the real path; `p` may name the same folder through a link (macOS: /tmp -> /private/tmp).
+  for (const abs of [resolve(p), ...(existsSync(p) ? [realpathSync(p)] : [])]) {
+    const rel = relative(repoRoot, abs).split(sep).join(posix.sep)
+    if (rel && !rel.startsWith('..') && !rel.startsWith('/')) return rel
+  }
+  return null
 }
 
 if (

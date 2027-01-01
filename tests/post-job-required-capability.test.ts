@@ -17,29 +17,35 @@ import {
   nodeCapabilities,
   partitionByCapability,
 } from '../scripts/lib/pool-capabilities.mts'
-import { parseRemoteProbe, REMOTE_PROBE_SCRIPT } from '../scripts/lib/pool-node-probe.mts'
+import { parseRemoteProbe, probeRemote } from '../scripts/lib/pool-node-probe.mts'
 import { runOffloadedPostJobCommand } from '../scripts/lib/post-job-remote-offload.mts'
 
-test('the remote probe advertises podman only where the binary resolves', t => {
+/** Probes this host as a pool node: ssh runs the real script in `shell` here. Which exit code is right is the probe's rule. */
+async function probeHere(shell: string, home: string, before = '') {
+  const node = await probeRemote({ name: 'n1', host: 'n1' } as never, {
+    exec: async (_host, script) => {
+      const env = { PATH: process.env.PATH, HOME: home }
+      const r = spawnSync(shell, ['-c', `${before}${script}`], { encoding: 'utf8', env })
+      return { code: r.status, stdout: r.stdout, error: `exit ${r.status}: ${r.stderr}` }
+    },
+  })
+  assert.ok(node.online, JSON.stringify(node))
+  return node
+}
+
+test('the remote probe advertises podman only where the binary resolves', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-podman-probe-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   // This host may or may not have podman, so the lookup itself is scripted.
   const probe = (found: boolean) => {
     const lookup = `command() { [ "$2" = podman ] && return ${found ? 0 : 1}; builtin command "$@"; }`
-    const r = spawnSync('bash', ['-c', `${lookup}; ${REMOTE_PROBE_SCRIPT}`], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH, HOME: dir },
-    })
-    assert.equal(r.status, 0, r.stderr)
-    const fields = parseRemoteProbe(r.stdout)
-    assert.ok(fields, r.stdout)
-    return fields
+    return probeHere('bash', dir, `${lookup}; `)
   }
-  const [has, lacks] = [probe(true), probe(false)]
+  const [has, lacks] = [await probe(true), await probe(false)]
   assert.deepEqual([has.hasPodman, lacks.hasPodman], [true, false])
   const nodes = [
-    { name: 'a', ...lacks },
-    { name: 'b', ...has },
+    { ...lacks, name: 'a' },
+    { ...has, name: 'b' },
   ]
   assert.ok(nodeCapabilities(nodes[1]!).includes('podman'))
   const { capable, rejected } = partitionByCapability(nodes, 'podman')
@@ -129,28 +135,21 @@ test('the pick names the required capability, and no node with it is no placemen
   assert.ok(!pickFor(null).args.includes('--require-cap'))
 })
 
-test('the remote probe counts only scan locks whose process is alive', t => {
+test('the remote probe counts only scan locks whose process is alive', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-scan-locks-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  const locks = () => {
-    const r = spawnSync('sh', ['-c', REMOTE_PROBE_SCRIPT], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH, HOME: home },
-    })
-    assert.equal(r.status, 0, r.stderr)
-    return parseRemoteProbe(r.stdout)?.scanLocks
-  }
+  const locks = async () => (await probeHere('sh', home)).scanLocks
   const lock = (app: string, pid: string) => {
     const dir = join(home, '.cache/kovo/node-locks', `${app}.lock`)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'pid'), pid)
   }
-  assert.equal(locks(), 0, 'no lock directory')
+  assert.equal(await locks(), 0, 'no lock directory')
   const gone = spawnSync('true').pid
   lock('dead', `${gone}\n`)
   lock('empty', '')
   lock('junk', '1; exit 1\n')
-  assert.equal(locks(), 0)
+  assert.equal(await locks(), 0)
   lock('live', `${process.pid}\n`)
-  assert.equal(locks(), 1)
+  assert.equal(await locks(), 1)
 })

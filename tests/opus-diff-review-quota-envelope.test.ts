@@ -446,11 +446,15 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   const { repo: repoDir, base, head } = repo(dir)
   const home = join(dir, 'home')
   mkdirSync(join(home, '.claude'), { recursive: true })
+  // A Linux node: a Mac keeps its login in the keychain, so there a missing file proves nothing.
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 })
   const ssh = join(dir, 'ssh')
   // `ssh … -- host script`: the script runs here under the node's own bare env.
   writeFileSync(
     ssh,
-    `#!/bin/bash\necho call >> '${dir}/calls'\nexec env -i PATH="$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
+    `#!/bin/bash\necho call >> '${dir}/calls'\nexec env -i PATH="${bin}:$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
   )
   chmodSync(ssh, 0o755)
   const node = { name: 'n1', host: 'n1', layout: { repo: repoDir } }
