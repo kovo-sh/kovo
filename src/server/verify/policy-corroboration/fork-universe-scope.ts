@@ -141,7 +141,7 @@ const wholeValuesOf = (value: string): string[] => [
 ]
 
 /** A header's value whole, and each credential or `name=value` its list grammar carries (`Bearer <token>`, `a=<token>; b=1`). */
-function headerValuesOf(value: string): string[] {
+export function headerValuesOf(value: string): string[] {
   const words = value.replaceAll(';', ' ').replaceAll(',', ' ').split(' ').filter(Boolean)
   return [value, ...words, ...words.map(w => w.slice(w.indexOf('=') + 1))]
 }

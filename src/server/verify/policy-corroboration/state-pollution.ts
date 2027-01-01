@@ -55,6 +55,7 @@ import {
   wordTieReaderOf,
   type GrantCandidate,
 } from './grant-candidates.ts'
+import { withoutUnusedRenewals } from './principal-renewal.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
@@ -81,7 +82,10 @@ export const PERSONA_AUTHORITY_CHANGED = 'persona_authority_changed'
 /** The host's own code: an earlier write of the run cannot be read, so it may hide a grant (fail closed). */
 export const RUN_CAPSULE_UNREADABLE = 'run_capsule_unreadable'
 
-/** The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. */
+/**
+ * The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. Only one that is
+ * not provably after the probe, and that reached the round's own reads, counts; an unrelated write of the run does not.
+ */
 export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 
 /** The kernel's code for a grant frontier that moved anywhere in a DB bracket, the probe's own window included. */
@@ -388,11 +392,13 @@ function scopeOf(codes: readonly string[]): PollutionScope {
  * kernel stops at the first such write, so the scan still looks for a tied one, and with none they are weighed the same way.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
  * pollutes any claim. A readback-window code never hides a grant of the same round: the grant widens the scope and is a cause.
+ * A token an answer issued and the probe's account never used is no part of any grant (`withoutUnusedRenewals`).
  */
 function capsulePollutionOf(
-  snapshot: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
+  const snapshot = withoutUnusedRenewals(recorded)
   const restsOnAuthority = restsOnAuthorityOf(snapshot)
   const everyCited = citedFactsOf(snapshot)
   const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)
