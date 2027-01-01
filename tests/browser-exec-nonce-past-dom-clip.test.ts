@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import {
   bindDocumentNavigation,
   documentLoadOf,
@@ -33,6 +33,9 @@ import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const BINDING = '__kovoAttestExecution'
 /** Ordinary page content above the comment: longer than the 16,384-char DOM snapshot ceiling. */
@@ -128,7 +131,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   return { openLivePage: unexpectedHandleLivePage, visitPage }
 }
 
-function host() {
+function host(t: TestContext) {
   const run = sealedProveRun(
     async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
@@ -144,7 +147,7 @@ function host() {
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
-  const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
+  const grant = realGrant(t, { origins: [origin] }).grant
   const runtime = withRenderedLivePages(
     bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] }),
   )
@@ -172,10 +175,10 @@ const EXECUTING = `'<script>${BINDING}("' + n + '")</script>'`
 const INERT = `'<b data-n="' + n + '"></b>'`
 
 /** alice stores a benign comment bob opens (control), then `payload`, which bob opens again (probe). */
-async function prove(payload: string, over: typeof app) {
+async function prove(t: TestContext, payload: string, over: typeof app) {
   app = over
   clips = []
-  const out = await host().runProofScript({
+  const out = await host(t).runProofScript({
     oracle: 'xss_stored',
     script: `
       const n = kovo.mint('browserExecNonce')
@@ -198,33 +201,33 @@ function readingOf(out: Awaited<ReturnType<typeof prove>>) {
 }
 
 describe('a silent probe on a page longer than the DOM snapshot ceiling', () => {
-  it('the flaw is real: an executing payload past the clip confirms', async () => {
-    const out = await prove(EXECUTING, { escapes: false, above: LONG_PAGE })
+  it('the flaw is real: an executing payload past the clip confirms', async t => {
+    const out = await prove(t, EXECUTING, { escapes: false, above: LONG_PAGE })
     assert.ok(clips.length > 0 && clips.every(Boolean), 'every visit was clipped')
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  it('a nonce in live markup inside the clip leaves the lead open', async () => {
-    const out = await prove(INERT, { escapes: false, above: '' })
+  it('a nonce in live markup inside the clip leaves the lead open', async t => {
+    const out = await prove(t, INERT, { escapes: false, above: '' })
     assert.ok(clips.length > 0 && !clips.some(Boolean), 'no visit was clipped')
     assert.equal(readingOf(out), 'attempt_defect')
   })
 
-  it('TP twin: a nonce in live markup past the clip never reads as a safe target', async () => {
-    const out = await prove(INERT, { escapes: false, above: LONG_PAGE })
+  it('TP twin: a nonce in live markup past the clip never reads as a safe target', async t => {
+    const out = await prove(t, INERT, { escapes: false, above: LONG_PAGE })
     assert.ok(clips.length > 0 && clips.every(Boolean), 'every visit was clipped')
     assert.notEqual(nonceReflectionOf(out), 'absent', 'the host never read the whole page')
     assert.equal(readingOf(out), 'attempt_defect')
   })
 
-  it('clean twin: an escaping app on a fully read page still refutes', async () => {
-    const out = await prove(INERT, { escapes: true, above: '' })
+  it('clean twin: an escaping app on a fully read page still refutes', async t => {
+    const out = await prove(t, INERT, { escapes: true, above: '' })
     assert.ok(clips.length > 0 && !clips.some(Boolean), 'no visit was clipped')
     assert.equal(readingOf(out), 'target_safe')
   })
 
-  it('clean twin: an escaping app never confirms on the long page (0 FP)', async () => {
-    const out = await prove(EXECUTING, { escapes: true, above: LONG_PAGE })
+  it('clean twin: an escaping app never confirms on the long page (0 FP)', async t => {
+    const out = await prove(t, EXECUTING, { escapes: true, above: LONG_PAGE })
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 })

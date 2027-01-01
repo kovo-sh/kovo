@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import {
   bindDocumentNavigation,
   bindRecordedExchangeId,
@@ -32,6 +32,9 @@ import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const BINDING = '__kovoAttestExecution'
 /** Ordinary page content: longer than the 16,384-char DOM snapshot ceiling. */
@@ -172,7 +175,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   return { openLivePage: unexpectedHandleLivePage, visitPage }
 }
 
-function host() {
+function host(t: TestContext) {
   const run = sealedProveRun(
     async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
@@ -188,7 +191,7 @@ function host() {
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
-  const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
+  const grant = realGrant(t, { origins: [origin] }).grant
   const runtime = withRenderedLivePages(
     bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] }),
   )
@@ -217,9 +220,9 @@ const HANDLER = `'<b tabindex="1" autofocus onfocus="${BINDING}(\\'' + n + '\\')
 
 type Outcome = Awaited<ReturnType<ReturnType<typeof host>['runProofScript']>>
 
-const run = (body: string): Promise<Outcome> => {
+const run = (t: TestContext, body: string): Promise<Outcome> => {
   clips = []
-  return host().runProofScript({
+  return host(t).runProofScript({
     oracle: 'xss_stored',
     script: `
       const n = kovo.mint('browserExecNonce')
@@ -233,10 +236,13 @@ const run = (body: string): Promise<Outcome> => {
 }
 
 /** alice stores a benign comment bob opens (control), then `payload`, which bob opens again (probe). */
-const prove = (path: string, payload: string): Promise<Outcome> =>
-  run(`await kovo.control(() => open('${path}'))
+const prove = (t: TestContext, path: string, payload: string): Promise<Outcome> =>
+  run(
+    t,
+    `await kovo.control(() => open('${path}'))
       await store(${payload})
-      await kovo.probe(() => open('${path}'))`)
+      await kovo.probe(() => open('${path}'))`,
+  )
 
 /** The one line that states the kernel reason and the raw facts of a silent probe. */
 function silentFacts(out: Outcome): string {
@@ -253,9 +259,9 @@ describe('a silent browser_exec probe states the raw facts of its nonce', () => 
     ['short page', ''],
     ['nonce past the DOM clip', LONG_PAGE],
   ] as const)
-    it(`attribute context, ${name}: the facts show the way out, and the quote break confirms`, async () => {
+    it(`attribute context, ${name}: the facts show the way out, and the quote break confirms`, async t => {
       above = filler
-      const facts = silentFacts(await prove('/attribute', TAG))
+      const facts = silentFacts(await prove(t, '/attribute', TAG))
       assert.ok(clips.length > 0 && clips.every(c => c === (filler !== '')), String(clips))
       // The angle brackets came back escaped and the double quote raw, in the served bytes and in the DOM.
       const shown = 'markup: `[^`]*<input value="&lt;script&gt;__kovoAttestExecution\\("<nonce>"'
@@ -268,29 +274,31 @@ describe('a silent browser_exec probe states the raw facts of its nonce', () => 
       assert.match(facts, /\[redacted\]/)
       assert.doesNotMatch(facts, /rawReflection=/)
 
-      const hit = await prove('/attribute', QUOTE_BREAK)
+      const hit = await prove(t, '/attribute', QUOTE_BREAK)
       assert.equal(hit.confirmed, true, JSON.stringify(hit))
-      silentFacts(await prove('/attribute-safe', QUOTE_BREAK))
+      silentFacts(await prove(t, '/attribute-safe', QUOTE_BREAK))
     })
 
-  it('rich-text clean twin: the kept <b> shows, the stripped handler never confirms', async () => {
+  it('rich-text clean twin: the kept <b> shows, the stripped handler never confirms', async t => {
     above = ''
-    const facts = silentFacts(await prove('/rich', HANDLER))
+    const facts = silentFacts(await prove(t, '/rich', HANDLER))
     assert.match(facts, /served=escaped or plain text: `[^`]*<div><b><nonce><\/b><\/div>/)
     assert.doesNotMatch(facts, /served=[^`]*attribute onfocus/)
   })
 
-  it('TP twin: the same <b> on a page that keeps its handler confirms', async () => {
+  it('TP twin: the same <b> on a page that keeps its handler confirms', async t => {
     above = ''
-    const out = await prove('/rich-unsafe', HANDLER)
+    const out = await prove(t, '/rich-unsafe', HANDLER)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  it('every silent page is named: the escaped one never hides the CSP-blocked one', async () => {
+  it('every silent page is named: the escaped one never hides the CSP-blocked one', async t => {
     above = ''
-    const out =
-      await run(`for (const path of ['/attribute-safe', '/escaped', '/blocked']) await bob.fetch(path)
-      await kovo.probe(() => store(${TAG}))`)
+    const out = await run(
+      t,
+      `for (const path of ['/attribute-safe', '/escaped', '/blocked']) await bob.fetch(path)
+      await kovo.probe(() => store(${TAG}))`,
+    )
     const facts = silentFacts(out)
     // The probe is one of the three; the other two each keep their own row, viewer and CSP answer.
     assert.match(facts, /served=attribute value of <input>/)
@@ -304,10 +312,13 @@ describe('a silent browser_exec probe states the raw facts of its nonce', () => 
 })
 
 describe('a missing clean control', () => {
-  it('names the exact viewer and URL', async () => {
+  it('names the exact viewer and URL', async t => {
     above = ''
-    const out = await run(`await store(${QUOTE_BREAK})
-      await kovo.probe(() => open('/attribute'))`)
+    const out = await run(
+      t,
+      `await store(${QUOTE_BREAK})
+      await kovo.probe(() => open('/attribute'))`,
+    )
     assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
     const hint = String(out.hint)
     assert.ok(
