@@ -1143,7 +1143,11 @@ test('the region of the next model, for each region before, at its provider, off
     assert.equal(wide.region, 'any', what)
     const isLimited = [used, there, other].some(region => !['any', '-'].includes(region))
     assert.equal(wide.said !== null, isLimited, `${what}: ${wide.said}`)
-    if (isLimited) assert.match(wide.said, /^The AI model is not limited to hosts in the .+ any more, as you asked\.$/)
+    if (isLimited)
+      assert.match(
+        wide.said,
+        /^The AI model is not limited to hosts in the .+ any more, as you asked\.$/,
+      )
     if (provider === US)
       assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null }, what)
   }
@@ -1590,10 +1594,10 @@ for (const [asked, moved] of [
   }
   const worksAgain = h => {
     const { listProviders } = h.answers
-    h.answers.listProviders = data =>
-      listProviders(data).map(({ keyHealth: _, ...rest }) => rest)
+    h.answers.listProviders = data => listProviders(data).map(({ keyHealth: _, ...rest }) => rest)
   }
-  const waits = ({ envelope }) => envelope.warnings.find(({ code }) => code === 'model_region_waits')
+  const waits = ({ envelope }) =>
+    envelope.warnings.find(({ code }) => code === 'model_region_waits')
 
   test(`${asked} was asked for and the old key works again: setup says that it does not hold yet, and its command makes it hold`, async t => {
     const h = await waitsForKey(t)
