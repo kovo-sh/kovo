@@ -58,7 +58,7 @@ const LISTENER_START_MS = 10_000
  *   & import('./process-identity.mjs').ProcessMark} ListenerState `saved.setupId`: whose server got the key (`aboutNow`), null
  *   for that of the first setup; `saved.said`: what the user has to know of the save; a listener of an older Kovo says neither
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
- * @typedef {({kind:'ready', said:string[]} & SavedProfile) | {kind:'staged'}
+ * @typedef {({kind:'ready', said:string[] | null} & SavedProfile) | {kind:'staged'}
  *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
  *   | {kind:'retry', failure:SignInFailure, reason:string, action:string, url:string, way:SignInWay} the previous listener failed
  *     (now recorded); a fresh one waits at `url`, and `reason` explains that link
@@ -527,7 +527,7 @@ export async function browserSignIn(ctx, home, options) {
     switch (state.kind) {
       case 'saved':
         stopSignInListener(home)
-        return { kind: 'ready', ...state.profile, said: state.said ?? [] }
+        return { kind: 'ready', ...state.profile, said: state.said ?? null }
       case 'staged':
         // Else that key has been saved, or removed, since.
         if (pendingKeyRecord(home) === null) break

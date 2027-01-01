@@ -14,7 +14,7 @@ import {
 } from '../packages/cli/src/model-providers.mjs'
 import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
-import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
+import { pendingKeyFile, runDir, signInStatePath } from '../packages/cli/src/openrouter-signin.mjs'
 import { initialSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
@@ -1194,6 +1194,54 @@ test('the model of setup is deleted: a new key keeps the region of the one the u
   done(await h.pipe(THIRD))
   assert.deepEqual(regionsOn(h), ['us'])
   assert.equal(h.find(mine).enabled, false)
+})
+
+for (const [what, change] of [
+  ['deleted', () => {}],
+  ['deleted before a reinstall', h => resetKeepingAnswers(h.home, Date.now(), false)],
+])
+  test(`the model in the US is ${what}, and an unused one without a limit is left: the next key stays in the US`, async t => {
+    for (const to of [[], OPENROUTER]) {
+      const h = await withModelServer(t, TOGETHER)
+      done(await h.pipe(SECOND, '--model-region', 'us'))
+      h.remove(h.on()[0].id)
+      change(h)
+      done(await h.pipe(THIRD, ...to))
+      assert.deepEqual(regionsOn(h), ['us'])
+    }
+    const h = await withModelServer(t, TOGETHER)
+    done(await h.pipe(SECOND, '--model-region', 'us'))
+    h.remove(h.on()[0].id)
+    change(h)
+    h.events.length = 0
+    const out = await h.pipe(THIRD, '--model-provider', 'deepinfra')
+    done(out)
+    assert.match(out.data.message, /DeepInfra has no choice of hosts in the United States,/)
+    saidFirst(h, /hosts in the United States/)
+  })
+
+test('the same wish for the US again, while the server does not say which models it has, changes nothing', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  h.answers.listModels = () => assert.fail('Busy.')
+  done(await h.run(['--model-region', 'us']))
+})
+
+test('a key that the sign-in page of an older Kovo saved without the limit in use: setup says so', async t => {
+  const h = await withModelServer(t)
+  await h.edit(h.own, { region: 'eu' })
+  h.loseKey(h.own)
+  assert.equal((await h.run([])).envelope.status, 'needs_human')
+  const { saveModel } = h.answers
+  h.answers.saveModel = ({ region: _, retention: __, providerRouting: ___, ...data }) =>
+    saveModel(data)
+  const { said: _, ...older } = await h.signIn()
+  h.answers.saveModel = saveModel
+  writeFileSync(signInStatePath(h.home), JSON.stringify(older))
+  h.setup.browserSignIn = undefined
+  const out = await h.run([])
+  done(out)
+  assert.deepEqual([h.find(h.own).enabled, regionsOn(h)], [false, ['any']])
+  assert.match(`${out.data.message} ${h.events.join(' ')}`, /is not limited to hosts in the EU,/)
 })
 
 test('no model of setup yet, and the user added one in the EU: going to a provider without that choice says so', async t => {

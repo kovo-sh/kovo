@@ -92,8 +92,19 @@ export const lostRegion = (before = 'any', after) =>
   before === 'any' || before === after ? null : `hosts in the ${before === 'us' ? 'United States' : before.toUpperCase()}`
 
 /**
+ * The limit that setup has noted, while the server has neither a model in use nor the one it was noted for: the user has deleted that one,
+ * and one that is off and was not in use says nothing of it.
+ * @param {readonly SavedModel[]} saved @param {KeyState} state @returns {string[]}
+ */
+function notedLimit(saved, state) {
+  const last = placeInUse(state)
+  if (last === null || last.region === 'any') return []
+  return saved.some(({ id, enabled }) => enabled || id === knownProfile(state, last.provider)) ? [] : [last.region]
+}
+
+/**
  * In which region the next model in use runs, and what to say before Kovo goes over to it: the one the user asks for now, else a limit that
- * holds already, that of the model in use first. Only OpenRouter has a choice of single hosts.
+ * holds already, that of the model in use first. One that is off can add a limit, never lift one. Only OpenRouter has a choice of single hosts.
  * @param {readonly SavedModel[]} saved @param {SavedModel | undefined} there the model of before at `place`
  * @param {ModelPlace} place @param {KeyState} state @returns {{ region: string, said: string | null }}
  */
@@ -103,8 +114,8 @@ export function nextRegion(saved, there, place, state) {
   const regions = before.map(regionOf)
   if (regions.some(region => typeof region !== 'string'))
     throw new CliError('The server does not say in which region the AI model of before may run.')
-  const limits = regions.filter(region => region !== 'any')
-  const kept = limits.find(region => offersRegion(place, region)) ?? (before.length === 0 ? place.region : 'any')
+  const limits = [...notedLimit(saved, state), ...regions.filter(region => region !== 'any')]
+  const kept = limits.find(region => offersRegion(place, region)) ?? 'any'
   const region = place.isAsked ? place.region : kept
   const hosts = place.isAsked ? null : lostRegion(limits[0], region)
   const lost = hosts === null ? [] : [hosts]

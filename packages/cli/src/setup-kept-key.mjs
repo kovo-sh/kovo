@@ -55,6 +55,37 @@ export async function keepGivenKey(ctx, home, state, flags, deps) {
   return { kind: 'kept' }
 }
 
+/** @typedef {import('./model-in-use.mjs').SavedModel} SavedModel */
+
+/** Kovo goes over to `next` as it is: the limit of region it does not keep. @param {SavedModel | undefined} used @param {SavedModel} next
+ * @param {(text: string) => void} say */
+function sayLostLimit(used, next, say) {
+  const limit = lostRegion(regionOf(used ?? next), regionOf(next))
+  if (limit !== null) say(`The AI model "${next.name}" is not limited to ${limit}, as the one before is.`)
+}
+
+/** The models of the server; null: it does not say. @param {object} ctx @param {string} home @param {Pick<import('./model-in-use.mjs').ModelPorts, 'listSavedModels'>} deps */
+async function savedModelsIfSaid(ctx, home, deps) {
+  try {
+    return await savedModels(ctx, home, deps)
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
+ * The sign-in page of an older Kovo, which an update leaves open, has saved the key without the limits of the model in use.
+ * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} profileId its model
+ * @param {Pick<import('./model-in-use.mjs').ModelPorts, 'listSavedModels'>} deps @param {(text: string) => void} say
+ */
+async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
+  const saved = await savedModelsIfSaid(ctx, home, deps)
+  const next = saved?.find(({ id }) => id === profileId)
+  if (next) sayLostLimit(modelInUse(saved.filter(model => model !== next), state), next, say)
+  else say('Kovo could not check in which region the new AI model may run: see its settings in the dashboard.')
+}
+
 /**
  * The key step's outcome when the server still has the key an earlier install saved; null when it is gone (the data was deleted, the
  * user removed the key, or a power cut took it) or its provider refuses it.
@@ -78,8 +109,7 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
     ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
   }
   const details = same ? state.keptKey : added
-  const limit = same ? null : lostRegion(regionOf(modelInUse(models, state) ?? other), regionOf(other))
-  if (limit !== null) say(`The AI model "${other.name}" is not limited to ${limit}, as the one before is.`)
+  if (!same) sayLostLimit(modelInUse(models, state), other, say)
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
 }
@@ -233,7 +263,8 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   }
   if (flags['model-region'] !== undefined) {
     // The user can have changed it in the dashboard since setup noted it.
-    const used = modelAt(await savedModels(ctx, home, deps), wantedPlace(state), state)
+    const saved = await savedModelsIfSaid(ctx, home, deps)
+    const used = saved === null ? undefined : modelAt(saved, wantedPlace(state), state)
     if (used !== undefined && regionOf(used) !== flags['model-region']) return true
   }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
@@ -447,7 +478,10 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   })
   // The user brings the code into the chat, as they answer a question.
   if ('way' in signed && signed.way === 'code') return { ...ends(signed), kind: 'question' }
-  if (signed.kind === 'ready') signed.said.forEach(say)
+  if (signed.kind === 'ready') {
+    if (signed.said === null) await sayLimitOfOlder(ctx, home, state, signed.profileId, deps, say)
+    else signed.said.forEach(say)
+  }
   if (signed.kind !== 'staged') return ends(signed)
   // The link was from before the server ran, and the user has just used it.
   if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say, isGone })
