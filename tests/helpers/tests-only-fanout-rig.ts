@@ -88,7 +88,7 @@ export interface NodeScript {
   readonly holdChecksFor?: string
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
-  /** In a rig that runs scripts `here`, its `remote-gate` runs are processes all the same: one will be stopped, or its end counts. */
+  /** In a rig that runs scripts `here`, its `remote-gate` runs are processes all the same: one of them will be stopped. */
   readonly ownProcess?: true
 }
 /**
@@ -287,16 +287,18 @@ export const missingCiBusy = (): string | null =>
 /**
  * Each remote run starts node twice to end what still works in its worktree and once to collect old temporary folders,
  * and mostly finds neither. This `node` of a rig's machines looks first: the real one starts when there is a process to
- * end or a folder past the age it is given, when it cannot tell, and for every other program.
+ * end or a folder past the age it is given, when it cannot tell, and for every other program; also once per test process for
+ * each of the two (noted in the folder `once`), so that a program that fails is seen.
  */
-const NODE_OF_MACHINES = `
+const nodeOfMachines = (once: string) => `
+first() { [ ! -e '${once}'/"$1" ] && : > '${once}'/"$1"; }
 case "$1 $2" in
 "-e "*'worktree cleanup: SIGKILLed'*)
-  if root=$(cd -P -- "\${4%/*}" && pwd -P); then
+  if ! first ended && root=$(cd -P -- "\${4%/*}" && pwd -P); then
     case "$(readlink /proc/[0-9]*/cwd)" in *"$root/\${4##*/}"*) ;; *) exit 0 ;; esac
   fi ;;
 "-e "*'remote-tmp-gc: removed'*)
-  if old=$(find "$4/" -maxdepth 1 -name 'kovo-remote-*' -mmin "+$(($5 / 60000 - 1))"); then
+  if ! first collected && old=$(find "$4/" -maxdepth 1 -name 'kovo-remote-*' -mmin "+$(($5 / 60000 - 1))"); then
     [ -n "$old" ] || exit 0
   fi ;;
 esac
@@ -443,7 +445,7 @@ export function fanoutRig(
   }
   if (o.here && process.platform === 'linux') {
     mkdirSync(join(dir, '.local/bin'), { recursive: true })
-    fakeTool(join(dir, '.local/bin/node'), NODE_OF_MACHINES)
+    fakeTool(join(dir, '.local/bin/node'), nodeOfMachines(made.dir))
   }
   /** Every ssh / scp call, when they are kept: its arguments, then the names and values of its environment. */
   const wire = join(dir, 'wire')
