@@ -74,7 +74,7 @@ export type ParamKnowledge =
 /**
  * What the declarations on one operation say of the inputs its handler takes:
  * - `authoritative_schema`: a spec or typed schema lists them (or says there are none). `partly_unread`: a spec may declare
- *   one the host could not read, so the list is no bound.
+ *   one the host could not read, or a schema answer one its query did not ask for, so the list is no bound.
  * - `ui_affordance`: only a page's form names some. It shows what that page submits, never all the handler reads.
  * - `undeclared`: nothing declares any.
  */
@@ -83,16 +83,18 @@ export type ParamContract =
   | { readonly kind: 'ui_affordance' }
   | { readonly kind: 'undeclared' }
 
-/** Whether a declaration of this source lists an operation's inputs in full. */
-function isSchemaSource(source: ParamDeclarationSource): boolean {
+/** How far a declaration of this source lists an operation's inputs (`none`: it is no schema). */
+function schemaReadOf(source: ParamDeclarationSource): 'whole' | 'partly_unread' | 'none' {
   switch (source) {
     case 'openapi':
     case 'graphql':
     // The `file:line` of a typed schema's own declaration.
     case 'source_anchored':
-      return true
+      return 'whole'
+    case 'graphql_partial':
+      return 'partly_unread'
     case 'html_form':
-      return false
+      return 'none'
     default:
       return assertNever(source, 'ParamDeclarationSource')
   }
@@ -166,14 +168,15 @@ export class ParamFrontier {
 
   /** The {@link ParamContract} `records` (every spelling of one operation) attest; a schema outranks a form beside it. */
   contractOf(records: readonly SurfaceOperationRecord[]): ParamContract {
-    const hasSchema = records.some(
-      o =>
-        o.paramSlots.length > 0 ||
-        o.declaredParams.some(p => p.sources.some(isSchemaSource)) ||
-        this.ledger.declaresNoInput(o.identity.key),
+    const reads = new Set(
+      records.flatMap(o => o.declaredParams.flatMap(p => p.sources.map(schemaReadOf))),
     )
-    if (hasSchema) {
-      const isPartial = records.some(o => this.ledger.hasUnreadParams(o.identity.key))
+    // One schema answer read whole lists what another left out.
+    const isListed =
+      reads.has('whole') ||
+      records.some(o => o.paramSlots.length > 0 || this.ledger.declaresNoInput(o.identity.key))
+    if (isListed || reads.has('partly_unread')) {
+      const isPartial = !isListed || records.some(o => this.ledger.hasUnreadParams(o.identity.key))
       return { kind: 'authoritative_schema', read: isPartial ? 'partly_unread' : 'whole' }
     }
     const hasForm = records.some(o => o.declaredParams.length > 0)

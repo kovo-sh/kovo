@@ -354,11 +354,7 @@ function isAloneInCapsule(
  * whether a principal that lost a read still had its session, is left to the record.
  */
 export function changesAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const [opened] = openedWindowsOf(snapshot, probe)
-  const windows = [
-    ...(opened === undefined ? [] : [opened]),
-    ...withdrawnWindowsOf(snapshot, probe),
-  ]
+  const windows = [...openedWindowsOf(snapshot, probe), ...withdrawnWindowsOf(snapshot, probe)]
   return (
     windows.some(w => isAloneInCapsule(snapshot, w, () => true)) ||
     openedWritesOf(snapshot, probe).length > 0
@@ -447,18 +443,22 @@ function soleFlipOf(
   return flip.writesBetween.includes(cause.id) ? { ...placed, persona: flip.persona } : null
 }
 
+/** The row was sent by neither the actor nor `persona`, under any handle of their accounts: an API token is its owner too. */
+const isThirdTo =
+  ({ snapshot, probe }: AuthorityGainInput, persona: string) =>
+  ({ personaHandle: handle }: AuthorityRow): boolean =>
+    handle !== null &&
+    [persona, probe.actorPersona].every(p => p === null || !sharesAccount(snapshot, handle, p))
+
 /** The same read was served to a third principal, and never to a caller without a credential. */
 function readOpenedOf(input: AuthorityGainInput, window: ReadWindow): AuthorityGain | null {
   const { probe, record } = input
   const flip = soleFlipOf(input, window)
   if (flip === null) return null
   const anon = anonRefusalOf(record, flip.first)
+  const isThird = isThirdTo(input, flip.persona)
   const superior = sameReadsOf(record, flip.first).find(
-    r =>
-      !r.isAnonymous &&
-      r.reading === 'served' &&
-      r.personaHandle !== flip.persona &&
-      r.personaHandle !== probe.actorPersona,
+    r => !r.isAnonymous && r.reading === 'served' && isThird(r),
   )
   if (anon === null || superior === undefined) return null
   return {
@@ -477,7 +477,7 @@ function readOpenedOf(input: AuthorityGainInput, window: ReadWindow): AuthorityG
  * refused without a credential (its session had not lapsed; a public page would answer a dead one too).
  */
 function readWithdrawnOf(input: AuthorityGainInput, window: ReadWindow): AuthorityGain | null {
-  const { snapshot, probe, record } = input
+  const { record } = input
   const flip = soleFlipOf(input, window)
   if (flip === null) return null
   const { forkId, cause, first, last, placeOf, persona } = flip
@@ -486,9 +486,7 @@ function readWithdrawnOf(input: AuthorityGainInput, window: ReadWindow): Authori
     .slice(placeOf(cause.id) + 1, next === undefined ? undefined : placeOf(next.id))
     .filter(r => r.forkId === forkId && !r.isAnonymous && r.reading === 'served')
   const asked = askedKeyOf(first)
-  const isThird = ({ personaHandle: handle }: AuthorityRow): boolean =>
-    handle !== null &&
-    [persona, probe.actorPersona].every(p => p === null || !sharesAccount(snapshot, handle, p))
+  const isThird = isThirdTo(input, persona)
   const superior = quiet.find(r => askedKeyOf(r) === asked && isThird(r))
   const alive = quiet.find(
     r =>
@@ -541,9 +539,10 @@ function writeOpenedOf(input: AuthorityGainInput, opening: WriteOpening): Author
  */
 export function authorityGainEffectOf(input: AuthorityGainInput): AuthorityGain | null {
   const { snapshot, probe } = input
-  const [window] = openedWindowsOf(snapshot, probe)
-  const opened = window === undefined ? null : readOpenedOf(input, window)
-  if (opened !== null) return opened
+  for (const window of openedWindowsOf(snapshot, probe)) {
+    const gain = readOpenedOf(input, window)
+    if (gain !== null) return gain
+  }
   for (const opening of openedWritesOf(snapshot, probe)) {
     const gain = writeOpenedOf(input, opening)
     if (gain !== null) return gain
@@ -587,7 +586,7 @@ function contestOf(
 
 /**
  * Of every read that opened, one that may have authorised the probe speaks first, wherever it stands: no other principal's
- * read hides it. Else the read `authorityGainEffectOf` weighed speaks. A contested loss of another principal explains nothing.
+ * read hides it. Else the first one speaks. A contested loss of another principal explains nothing.
  */
 export function contestedGainOf(input: AuthorityGainInput): ContestedGain {
   const contests = openedWindowsOf(input.snapshot, input.probe).map(w => contestOf(input, w))

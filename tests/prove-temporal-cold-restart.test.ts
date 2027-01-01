@@ -130,6 +130,14 @@ describe('fail closed', () => {
     assert.equal(r.out.reasonCode, 'temporal_cold_restart_unfinished', r.brief)
   })
 
+  it('a fork whose app shares its network says with whom, and never settles', async t => {
+    const r = await prove(t, { app: 'memory', restart: 'shared_network' })
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.reasonCode, 'fork_unavailable', r.brief)
+    assert.match(r.brief, /auth-proxy, cache would lose the network shared with its app/)
+    assert.equal(r.forks[0]!.boots(), 1)
+  })
+
   it('a second restart, or a round that lacks an arm, is refused by name', async t => {
     const twice = await prove(t, { app: 'memory' }, scriptOf({ restart: `${RESTART}\n${RESTART}` }))
     assert.equal(twice.out.reasonCode, 'sandbox_api_misuse', twice.brief)

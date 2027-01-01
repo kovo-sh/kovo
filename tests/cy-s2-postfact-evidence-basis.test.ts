@@ -78,6 +78,7 @@ function harness(t: TestContext) {
       const [method = '', path = ''] = op.split(' ')
       const exchange: ExploreScriptExchange = {
         ...{ exchangeId, persona: 'mia', method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: 'sha256:0', foreignCanaryHits: [] },
       }
       routeLedger.foldExplore({

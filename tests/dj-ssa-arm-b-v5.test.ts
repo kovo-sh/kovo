@@ -476,6 +476,7 @@ function boardHarness(t: TestContext, target = TARGET) {
       const [method = '', path = ''] = op.split(' ')
       return {
         ...{ exchangeId: `e${++sent}`, persona: 'olga', method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${sent}`, foreignCanaryHits: [] },
       }
     })

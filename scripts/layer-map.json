@@ -35,6 +35,7 @@
       "rank": 1,
       "globs": [
         "src/server/core/**",
+        "src/server/interlock/{machine,memory}.ts",
         "src/server/observability/**",
         "src/server/protocol/**"
       ],
@@ -102,7 +103,7 @@
       "rank": 3,
       "globs": [
         "src/server/storage/**",
-        "src/server/interlock/**"
+        "src/server/interlock/owner.ts"
       ],
       "dbWriter": true,
       "description": "SQLite schema, stores, relays, retention."

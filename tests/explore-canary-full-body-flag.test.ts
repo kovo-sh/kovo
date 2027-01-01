@@ -62,7 +62,8 @@ function exchange(overrides: Partial<ExploreRecordedExchange> = {}): ExploreReco
 const scrub = (t: string) => t.split(CANARY).join(HANDLE)
 
 function summarize(ex: ExploreRecordedExchange, canaries = [ALICE]) {
-  return summarizeExploreExchange(ex, scrub, undefined, undefined, new Set(), canaries)
+  const live = { kind: 'canonical' } as const
+  return summarizeExploreExchange(ex, live, scrub, undefined, undefined, new Set(), canaries)
 }
 
 function table(ex: ReturnType<typeof summarize>): string {
@@ -136,7 +137,7 @@ describe('explore foreign-canary full-body flag', () => {
   test('(d) a body without any foreign canary renders exactly as before', () => {
     const ex = exchange({ responseBody: bodyWith('plain_reference_value') })
     const flagged = summarize(ex)
-    const baseline = summarizeExploreExchange(ex, scrub)
+    const baseline = summarizeExploreExchange(ex, { kind: 'canonical' }, scrub)
     assert.deepEqual(flagged, baseline)
     assert.deepEqual(flagged.foreignCanaryHits, [])
     assert.equal(table(flagged), table(baseline))

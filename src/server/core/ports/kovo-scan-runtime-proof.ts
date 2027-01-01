@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
+import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { ExploreSensorFacts } from './host-sensor-digest.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type {
@@ -416,6 +417,8 @@ export interface PageBundleArchive {
 
 export interface ExploreScriptExchange {
   readonly exchangeId: string
+  /** The copy of the target that answered: the live one, or the round's disposable fork. */
+  readonly universe: EgressUniverse
   readonly persona: string
   readonly method: string
   readonly path: string

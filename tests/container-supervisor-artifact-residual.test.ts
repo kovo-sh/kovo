@@ -2,7 +2,7 @@
  * `cleanupDockerArtifacts` retains its own `cleanup_pending` residual (pmr-22ca8ca5bf8e): a caller that drops
  * the returned residual (boot failure, launch failure, patch-swap failure) can no longer leak an unlabelled
  * built image, volume, or network. A booting run keeps it (plus carried-forward resources) in its write-ahead
- * record, which `clearBooting` disowns for `recoverAll`; an active run tracks it in state for teardown.
+ * record, which the end of the boot disowns for `recoverAll`; an active run tracks it in state for teardown.
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -16,12 +16,12 @@ import {
   ContainerSupervisor,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const OWNER_PID = 5_001
 const IMAGE = 'kovo-lab-img-app-1:local'
@@ -79,7 +79,7 @@ function setup(t: TestContext): { d: Daemon; stateDir: string; sup: ContainerSup
   return { d, stateDir, sup }
 }
 
-function activeState(runId: string): SupervisedTargetState {
+function activeState(runId: string): PlainStack {
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
   return {
@@ -130,7 +130,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
     })
     d.volumes.add('kovo-lab-data-prior')
     d.images.add(IMAGE)
-    sup.markBooting(runId)
+    markBooting(sup, runId)
     // The boot-failure path: the caller ignores the returned residual.
     await sup.cleanupDockerArtifacts({ runId, images: [IMAGE] })
     const booting = readLabRunRecord(stateDir, runId)
@@ -138,7 +138,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
     assert.deepEqual(booting?.volumes, ['kovo-lab-data-prior'], 'carried-forward resources survive')
     assert.equal(booting?.pid, OWNER_PID, 'the write-ahead record stays owned while booting')
 
-    sup.clearBooting(runId)
+    await clearBooting(sup, runId)
     assert.equal(
       readLabRunRecord(stateDir, runId)?.pid,
       0,
@@ -156,7 +156,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
   test('an active run tracks a launch/swap residual in state so teardown reaps it', async t => {
     const { d, stateDir, sup } = setup(t)
     const runId = 'run-swap-fail-1'
-    sup.registerActiveRun(runId, activeState(runId))
+    putUp(sup, runId, activeState(runId))
     d.images.add(IMAGE)
     d.volumes.add('kovo-lab-data-next')
     await sup.cleanupDockerArtifacts({ runId, volumes: ['kovo-lab-data-next'], images: [IMAGE] })
@@ -266,7 +266,7 @@ describe('an orphan-container sweep that proves nothing never deletes the recove
     test(`stopRun keeps the record when the container listing is ${failure}`, async t => {
       const { engine, stateDir, owner } = strayEngine(t)
       const runId = `run-sweep-${failure}`
-      owner.registerActiveRun(runId, activeState(runId))
+      putUp(owner, runId, activeState(runId))
       engine.listing = text
       assert.deepEqual(await owner.sweepOrphanContainersForRun(runId), {
         kind: 'unproven',
@@ -285,7 +285,7 @@ describe('an orphan-container sweep that proves nothing never deletes the recove
   test('stopRun names a stray container the engine would not remove', async t => {
     const { engine, stateDir, owner } = strayEngine(t)
     const runId = 'run-sweep-retained'
-    owner.registerActiveRun(runId, activeState(runId))
+    putUp(owner, runId, activeState(runId))
     engine.rm = 'Error response from daemon: engine wedged'
     await owner.stopRun(runId)
     assert.deepEqual(readLabRunRecord(stateDir, runId)?.containerNames, ['aaaaaaaaaaaa'])
@@ -294,10 +294,10 @@ describe('an orphan-container sweep that proves nothing never deletes the recove
   test('a failed boot names the stray it could not remove in its disowned record', async t => {
     const { engine, stateDir, owner } = strayEngine(t)
     const runId = 'run-sweep-boot'
-    owner.markBooting(runId)
+    markBooting(owner, runId)
     engine.rm = 'Error response from daemon: engine wedged'
     await owner.sweepFailedBoot(runId)
-    owner.clearBooting(runId)
+    await clearBooting(owner, runId)
     const record = readLabRunRecord(stateDir, runId)
     assert.deepEqual(record?.containerNames, ['aaaaaaaaaaaa'])
     assert.equal(record?.pid, 0)
@@ -306,7 +306,7 @@ describe('an orphan-container sweep that proves nothing never deletes the recove
   test('clean twin: a proven sweep removes the stray and the record', async t => {
     const { engine, stateDir, owner } = strayEngine(t)
     const runId = 'run-sweep-clean'
-    owner.registerActiveRun(runId, activeState(runId))
+    putUp(owner, runId, activeState(runId))
     await owner.stopRun(runId)
     assert.equal(engine.strays.size, 0)
     assert.equal(readLabRunRecord(stateDir, runId), null)

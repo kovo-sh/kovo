@@ -45,10 +45,16 @@ const answers = (socket: net.Socket) =>
 const ends = (socket: net.Socket) => void socket.destroy()
 const resets = (socket: net.Socket) => void socket.resetAndDestroy()
 
-/** `onHello`: at the first bytes in the tunnel, in place of a handshake. `onRequest`: at the first bytes of a request. */
+/**
+ * `onConnect`: when the gate is asked for a tunnel, in place of its answer. `onHello`: at the first bytes in the tunnel, in place of a
+ * handshake. `onRequest`: at the first bytes of a request.
+ */
 async function openLab(
   t: TestContext,
-  does: { readonly onHello: typeof ends } | { readonly onRequest: typeof ends },
+  does:
+    | { readonly onConnect: typeof ends }
+    | { readonly onHello: typeof ends }
+    | { readonly onRequest: typeof ends },
 ) {
   const sockets = new Set<net.Socket>()
   const lab = { tunnels: 0, got: '' }
@@ -57,6 +63,7 @@ async function openLab(
     sockets.add(socket)
     lab.tunnels += 1
     socket.on('error', () => socket.destroy())
+    if ('onConnect' in does) return void does.onConnect(socket)
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     if ('onHello' in does) return void socket.once('data', () => does.onHello(socket))
     const { cert, key } = leaf
@@ -117,6 +124,19 @@ async function ask(
 const never = () => new AbortController().signal
 
 describe('a connection that breaks', () => {
+  for (const [how, breaks] of [
+    ['ends', ends],
+    ['is reset', resets],
+    ['ends within the answer', (socket: net.Socket) => void socket.end('HTTP/1.1 200 Conn')],
+  ] as const)
+    for (const href of [SECURED, PLAIN])
+      test(`and ${how} before the gate answered says that the gate is unreachable: ${href}`, async t => {
+        const { lab, routes } = await openLab(t, { onConnect: breaks })
+        // The signal ends only a wait that nothing else ends.
+        assert.match(await ask(routes, href, AbortSignal.timeout(2_000)), /^gate_unreachable: /)
+        assert.deepEqual(lab, { tunnels: 1, got: '' })
+      })
+
   for (const [how, breaks] of [
     ['ends', ends],
     ['is reset', resets],
@@ -188,12 +208,13 @@ test('nothing listens for a cancellation once the exchange is over, however it e
     [{ onRequest: answers }, /^answered$/],
     [{ onRequest: ends }, /^vendor_unreachable/],
     [{ onHello: ends }, /^tls_untrusted/],
+    [{ onConnect: ends }, /^gate_unreachable/],
   ] as const) {
     const { routes } = await openLab(t, does)
-    assert.match(await ask(routes, SECURED, never()), ended)
+    assert.match(await ask(routes, SECURED, AbortSignal.timeout(2_000)), ended)
   }
   assert.deepEqual(
     signals.map(signal => getEventListeners(signal, 'abort').length),
-    [0, 0, 0],
+    [0, 0, 0, 0],
   )
 })

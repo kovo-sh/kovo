@@ -290,7 +290,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
       'exploredOnly (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
       'input_execution stays outstanding until every declared parameter has one, ' +
-      'and always where nothing declares any, a spec row there has paramRead partial, or two or more path ids or undeclared ' +
+      'and always where nothing declares any, a spec row there has paramRead partial, its GraphQL schema was read only in part, ' +
+      'or two or more path ids or undeclared ' +
       'parameters are left (a round that names no parameter shows one of them at most); unreadRequests: requests there whose ' +
       'parameter names the host could not all read)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,

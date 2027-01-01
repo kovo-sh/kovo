@@ -9,7 +9,7 @@ import { folderNow, hasNoStartRecord, hasOtherFolder, isRestorable, isStoppedByU
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { isReadyOfOlderFiles } from './lab-standing.mjs'
 import { labFileOf } from './lab-state.mjs'
-import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
+import { whyHeld, whyNoBoot, whyOff, whyUnreadable } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { askedLater, jobReport, sayEnd, settleReport } from './reports.mjs'
@@ -213,7 +213,7 @@ const bootHeld = async (ctx, home, repo, deps) =>
 export async function labLiveness(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
-  if (leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
+  if (whyUnreadable(home, repo) !== null || leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
   const live = await probeLab(ctx, home, repo, deps, deadline)
   // How a boot that somebody asked for ended is told first.
   const isTold = liveLabBoot(home, repo, ctx.now()) === null
@@ -317,7 +317,7 @@ export const setupLabBoot = (home, state, repo, sameApp) =>
  * @returns {{ kind: 'restore' } | { kind: 'boot' } | AskFirst | StoppedLab}
  */
 function labWay(ctx, home, state, repo, now) {
-  if (leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
+  if (whyUnreadable(home, repo) !== null || leadsAway(ctx, home, repo)) return stoppedLab(ctx, home, repo)
   if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
   if (labJobRunning(home, repo, now)) return { kind: 'restore' }
   const project = labProjectName(repo)

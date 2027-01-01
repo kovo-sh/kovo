@@ -4,7 +4,6 @@
 import { markRead } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
-import { hasNoStartRecord } from './lab-folders.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { isAsking, labJobName } from './setup-job-poll.mjs'
 import { labData, labJobResult, labOutcome } from './setup-job-report.mjs'
@@ -39,10 +38,3 @@ export const tellOff = (ctx, home, off) => off.map(({ repo, reason, isBoot }) =>
   if (isBoot) markRead(ctx, home, labJobName(repo), () => true)
   return reason
 })
-
-/**
- * The labs with a start record that stay off. Of its own app's lab setup speaks itself, and of those without a start record, too
- * (`labsOffWarnings`).
- * @param {string} home @param {OffLab[]} off @param {string | null} app the folder of setup's app
- */
-export const othersOff = (home, off, app) => off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo)))

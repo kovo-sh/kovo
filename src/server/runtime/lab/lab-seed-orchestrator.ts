@@ -358,7 +358,7 @@ export interface LabVolumeCloneSwap {
   cloneVolume(baseline: string): Promise<string>
   /** Boots the patched container on `volume`; removes its own container on failure. */
   rebuild(volume: string): Promise<void>
-  /** Restarts the previous container on `liveVolume` (failed-swap rollback). */
+  /** Restarts the previous container on `liveVolume` and waits until it answers (failed-swap rollback). */
   resume(): Promise<void>
   /** Removes the previous (stopped) container after a successful swap, so its trial volume can be discarded. */
   retirePrevious(): Promise<void>
