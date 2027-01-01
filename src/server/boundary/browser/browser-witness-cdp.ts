@@ -368,7 +368,8 @@ export async function attachCdpWitnessBus(
     },
     hops: () => ledger.hops(),
     wireLog: () => {
-      const exchanges = ledger.hops().map(({ exchange, redirectFollowUp }) => ({
+      const exchanges = ledger.hops().map(({ requestId, exchange, redirectFollowUp }) => ({
+        requestId,
         exchange,
         redirectFollowUp,
       }))

@@ -14,6 +14,7 @@ import {
   HOST_CSRF_DIGEST_MARK,
   isHostCsrfScrubDigest,
 } from '../../support/host-csrf-placeholder.ts'
+import { partReadings } from '../../support/decoded-request-plane.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -104,7 +105,7 @@ const mayBeChosenName = (segment: string): boolean =>
   [...segment].some(ch => ch.charCodeAt(0) >= 128 || ch.toLowerCase() !== ch.toUpperCase())
 /**
  * An earlier request positively spells `name` as a whole word, raw or decoded: never a piece of a longer one (the `e4`
- * of a trace id), and an escape the view cannot decode chose nothing.
+ * of a trace id). A broken escape hides no name beside it: every reading a server may give the text counts.
  */
 function choseName(p: FactEvidenceProjection, arm: CustodyArm, name: string): boolean {
   if (requestCarries(p, arm, name) !== true) return false
@@ -116,7 +117,13 @@ function choseName(p: FactEvidenceProjection, arm: CustodyArm, name: string): bo
     ...Object.values(arm.fact.requestHeaders),
     body,
     ...(json.kind === 'json' ? json.strings : []),
-  ].some(text => [text, decodeComponentOrNull(text) ?? ''].some(t => carriesToken(t, name)))
+  ].some(text => {
+    // `&` is escaped first: it is text of this whole plane, never a separator to drop. The escaped text is no reading.
+    const escaped = text.replaceAll('&', '%26')
+    return [text, ...partReadings(escaped, 'literal').filter(r => r !== escaped)].some(t =>
+      carriesToken(t, name),
+    )
+  })
 }
 /** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
 const isPathChar = (c: number): boolean =>

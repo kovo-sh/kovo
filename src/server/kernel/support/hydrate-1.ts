@@ -45,6 +45,7 @@ export const isPosTs = (ts: unknown): ts is number =>
 export const posOrOne = (ts: number | undefined): number => (isPosTs(ts) ? ts : 1)
 export const normLow = (v: OptStr): string => v?.trim().toLowerCase() ?? '',
   up = (v: OptStr): string => v?.toUpperCase() ?? ''
+/** Strict (a broken escape keeps the whole raw text): for a match that credits; a veto reads `partReadings`. */
 export const tryDec = (s: string): string => {
   try {
     return decodeURIComponent(s)

@@ -21,7 +21,7 @@ export const ATTACH_MAX_BYTES = 5 * 1024 * 1024
 export const ATTACHMENTS_DIR_ENV = 'KOVO_ATTACHMENTS_DIR'
 export const ATTACHMENTS_SUBDIR = 'attachments'
 /** A basename that stays one literal path segment on every node (no quoting, globbing, or option-like names). */
-const ATTACH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+export const ATTACH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 /** Home-relative credential roots an attachment may never come from (AGENTS.md credential custody matrix). */
 const SECRET_HOME_ROOTS = ['.config/guardian-fixtures', '.config/guardian-bench', '.ssh'] as const
 const SECRET_SEGMENT = 'credentials'

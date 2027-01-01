@@ -16,6 +16,9 @@
  * threshold (the long intentional delay / `timing_dose` class) are tallied as tarpit-exempt. Rate-limit deferrals
  * (`BrokerThrottled`: route-scoped 429 Retry-After / admission waits) are never timeouts and never quarantine.
  *
+ * A hop that dials a lab fork keeps its own state per fork lane (`ForkBreakerScope`): a hung fork quarantines itself, never
+ * a sibling fork or the live origin. Coverage tallies and the run-wide ceiling still add up every lane of an origin.
+ *
  * Denials surface once per origin as structured `OriginBudgetEvent` telemetry (no URLs beyond the origin, no request
  * material). Broker breakers are run-scoped (one per run id, drained by `registerRunDisposer`).
  */
@@ -24,17 +27,36 @@ import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { cookieValueStrength } from '../identity/cookie-ablation.ts'
 import { wireFailureOf, type WireFailureKind } from '../egress/wire-stream.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { ForkAdmissionLanes } from './broker-fork-admission.ts'
 
 export type OriginBudgetDenialReason = 'budget_exhausted' | 'origin_quarantined'
 export type OriginWirePermit =
   | { readonly ok: true; readonly remaining: number }
   | { readonly ok: false; readonly reason: OriginBudgetDenialReason; readonly firstDenial: boolean }
 export type OriginBudgetEventKind = 'broker.wire_budget_exhausted' | 'broker.origin_quarantined'
-export interface OriginBudgetEvent { readonly kind: OriginBudgetEventKind; readonly origin: string; readonly reason: string }
+export interface OriginBudgetEvent {
+  readonly kind: OriginBudgetEventKind; readonly origin: string; readonly reason: string
+  /** The fork lane that tripped; absent when the live origin itself did. */
+  readonly forkLane?: string
+}
+/** One lab fork's own breaker state: `lane` is the loopback forwarder its bytes reach, `origin` the target it copies. */
+export interface ForkBreakerScope { readonly origin: CanonicalOrigin; readonly lane: string }
+/** Whose breaker state a send uses: the live origin's, or one fork's. */
+export type BreakerScope = CanonicalOrigin | ForkBreakerScope
+
+/** The scope of a hop admitted on `lane` (`ForkAdmissionLanes.laneOf`): the origin's own lane is the live origin. */
+export const breakerScopeOf = (origin: CanonicalOrigin, lane: string): BreakerScope =>
+  toCanonicalOrigin(lane) === origin ? origin : { origin, lane }
+const scopeOriginOf = (scope: string | ForkBreakerScope): string => typeof scope === 'string' ? scope : scope.origin
+const scopeLabelOf = (scope: BreakerScope): string =>
+  typeof scope === 'string' ? scope : `fork lane ${scope.lane} of ${scope.origin}`
+const forkLaneField = (scope: BreakerScope): { readonly forkLane?: string } =>
+  typeof scope === 'string' ? {} : { forkLane: scope.lane }
 /**
  * One timeout/completion verdict. `newlyQuarantined` is true for every (re-)trip; `halfOpenRetrip` marks the re-trip of a
  * failed half-open probe (the engine emits `host.quarantined` once per closed->open trip, not per re-trip).
@@ -65,7 +87,7 @@ export interface OriginBudgetBreakerConfig {
 }
 
 export interface OriginBudgetSnapshot {
-  readonly origin: string; readonly remaining: number; readonly granted: number; readonly denied: number
+  readonly origin: string; readonly forkLane?: string; readonly remaining: number; readonly granted: number; readonly denied: number
   readonly consecutiveTimeouts: number; readonly latencyEwmaMs: number | null; readonly slow: boolean
   readonly quarantined: boolean; readonly quarantinedUntil: number | null; readonly quarantineTrips: number
   readonly tarpitExempt: number
@@ -116,14 +138,21 @@ const UNTRACKED_ORIGIN_REASON = 'per-run origin tracking ceiling reached'
 export const UNPARSABLE_ORIGIN_REASON = 'origin is not a canonical http(s)/ws(s) origin'
 
 interface OriginState {
+  readonly origin: CanonicalOrigin
   tokens: number; lastRefill: number; granted: number; denied: number
   consecutiveTimeouts: number; lastTimeoutAt: number; ewmaMs: number | null
   quarantineReason: string | null; quarantinedUntil: number; quarantineTrips: number
   /** Active half-open probe token (`0` = none in flight). */
   probeToken: number
   exhaustionReported: boolean
-  responses: number; timeouts: number; throttled: number; recoveries: number; tarpitExempt: number
+  /** This very process answered an HTTP response (a fork's answer says nothing about the live origin). */
+  answered: boolean
+  tarpitExempt: number
+  readonly tally: OriginTally
 }
+
+/** Coverage counts of one logical origin, summed over the live target and its forks. */
+interface OriginTally { responses: number; timeouts: number; throttled: number; recoveries: number; tarpitExempt: number }
 
 function positiveOr(raw: number | undefined, fallback: number, allowZero = false): number {
   return typeof raw === 'number' && Number.isFinite(raw) && (raw > 0 || (allowZero && raw === 0)) ? raw : fallback
@@ -197,6 +226,10 @@ export class OriginBudgetBreaker {
   private readonly alpha: number
   private readonly clock: () => number
   private readonly origins = new Map<CanonicalOrigin, OriginState>()
+  /** Fork lane -> its state (bounded by loopback ports: a port a new fork took over drops its last owner's state). */
+  private readonly forks = new Map<string, OriginState>()
+  private readonly tallies = new Map<CanonicalOrigin, OriginTally>()
+  private readonly lanes = new ForkAdmissionLanes(lane => this.forgetForkLane(lane))
   private runGranted = 0
   private nextProbeToken = 1
   private untrackedOriginReported = false
@@ -218,25 +251,45 @@ export class OriginBudgetBreaker {
     return this.clock()
   }
 
-  /** Tracked state for `origin`; `null` (fail closed) for an unparsable origin or past the per-run tracking ceiling. */
-  private state(origin: string): OriginState | null {
-    const key = toCanonicalOrigin(origin)
+  /** The scope of one send: its fork's own lane when it dials one, else the live origin (`rawOrigin` as the hop spells it). */
+  dialScope(rawOrigin: string, forkDial: RuntimeForkDial | null): BreakerScope | null {
+    const origin = toCanonicalOrigin(rawOrigin)
+    if (origin === null) return null
+    const lane = this.lanes.laneOf('', { origin: rawOrigin, forkDial })
+    return breakerScopeOf(origin, lane)
+  }
+
+  /** Drop a fork lane's state: its forwarder port now serves another fork. */
+  forgetForkLane(lane: string): void {
+    this.forks.delete(lane)
+  }
+
+  /** Tracked state for `scope`; `null` (fail closed) for an unparsable origin or past the per-run tracking ceiling. */
+  private state(scope: string | ForkBreakerScope): OriginState | null {
+    const key = toCanonicalOrigin(scopeOriginOf(scope))
     if (key === null) return null
-    const existing = this.origins.get(key)
+    const existing = this.tracked(scope)
     if (existing) return existing
-    if (this.origins.size >= ORIGIN_STATES_PER_RUN) return null
-    const created: OriginState = {
-      tokens: this.burst, lastRefill: this.clock(), granted: 0, denied: 0, consecutiveTimeouts: 0, lastTimeoutAt: -Infinity,
-      ewmaMs: null, quarantineReason: null, quarantinedUntil: 0, quarantineTrips: 0, probeToken: 0, exhaustionReported: false,
-      responses: 0, timeouts: 0, throttled: 0, recoveries: 0, tarpitExempt: 0,
+    let tally = this.tallies.get(key)
+    if (!tally) {
+      if (this.tallies.size >= ORIGIN_STATES_PER_RUN) return null
+      tally = { responses: 0, timeouts: 0, throttled: 0, recoveries: 0, tarpitExempt: 0 }
+      this.tallies.set(key, tally)
     }
-    this.origins.set(key, created)
+    const created: OriginState = {
+      origin: key, tokens: this.burst, lastRefill: this.clock(), granted: 0, denied: 0, consecutiveTimeouts: 0, lastTimeoutAt: -Infinity,
+      ewmaMs: null, quarantineReason: null, quarantinedUntil: 0, quarantineTrips: 0, probeToken: 0, exhaustionReported: false,
+      answered: false, tarpitExempt: 0, tally,
+    }
+    if (typeof scope === 'string') this.origins.set(key, created)
+    else this.forks.set(scope.lane, created)
     return created
   }
 
   /** Read-only lookup: never creates state (an unparsable origin has none). */
-  private tracked(origin: string): OriginState | undefined {
-    const key = toCanonicalOrigin(origin)
+  private tracked(scope: string | ForkBreakerScope): OriginState | undefined {
+    if (typeof scope !== 'string') return this.forks.get(scope.lane)
+    const key = toCanonicalOrigin(scope)
     return key === null ? undefined : this.origins.get(key)
   }
 
@@ -262,7 +315,7 @@ export class OriginBudgetBreaker {
   }
 
   /** Atomic pre-dial permit: either `cost` tokens are debited (origin + run) or nothing is. */
-  tryAcquireWirePermit(origin: string, cost = 1): OriginWirePermit {
+  tryAcquireWirePermit(origin: string | ForkBreakerScope, cost = 1): OriginWirePermit {
     const units = Number.isFinite(cost) && cost > 0 ? Math.ceil(cost) : 1
     const s = this.state(origin)
     if (!s) {
@@ -293,7 +346,7 @@ export class OriginBudgetBreaker {
     return Math.max(0, Math.min(Math.floor(s.tokens), this.runCap - this.runGranted))
   }
 
-  remaining(origin: string): number {
+  remaining(origin: string | ForkBreakerScope): number {
     const s = this.tracked(origin)
     if (!s) return Math.min(this.burst, Math.max(0, this.runCap - this.runGranted))
     this.refill(s)
@@ -301,12 +354,12 @@ export class OriginBudgetBreaker {
   }
 
   /** True while the origin's tarpit cooldown is running (an expired cooldown awaiting its half-open probe is not). */
-  isQuarantined(origin: string): boolean {
+  isQuarantined(origin: string | ForkBreakerScope): boolean {
     return this.check(origin).quarantined
   }
 
   /** Pure in-memory lookup (never touches the network). Read-only: never claims the half-open probe slot. */
-  check(origin: string): HostCheckResult {
+  check(origin: string | ForkBreakerScope): HostCheckResult {
     const s = this.tracked(origin)
     if (!s || s.quarantineReason === null) return { quarantined: false }
     if (this.clock() >= s.quarantinedUntil) return { quarantined: false, halfOpenProbe: true }
@@ -314,18 +367,17 @@ export class OriginBudgetBreaker {
   }
 
   /** Admission: like `check`, but an expired cooldown claims the single half-open probe slot (concurrent callers fail fast). */
-  admit(origin: string): HostCheckResult {
+  admit(origin: string | ForkBreakerScope): HostCheckResult {
     const { probeToken: _probeToken, ...res } = this.admitOwned(origin)
     return res
   }
 
   /** `admit` + the half-open probe token: only that token may later release the slot or escalate the cooldown. */
-  admitOwned(origin: string): HostAdmission {
-    const key = toCanonicalOrigin(origin)
-    if (key === null) return { quarantined: true, reason: UNPARSABLE_ORIGIN_REASON, probeToken: null }
-    const res = this.check(key)
+  admitOwned(origin: string | ForkBreakerScope): HostAdmission {
+    if (toCanonicalOrigin(scopeOriginOf(origin)) === null) return { quarantined: true, reason: UNPARSABLE_ORIGIN_REASON, probeToken: null }
+    const res = this.check(origin)
     if (res.quarantined) return { ...res, probeToken: null }
-    const s = this.state(key)
+    const s = this.state(origin)
     if (!s) return { quarantined: true, reason: UNTRACKED_ORIGIN_REASON, probeToken: null }
     return res.halfOpenProbe ? { ...res, probeToken: this.claimProbe(s) } : { ...res, probeToken: null }
   }
@@ -353,7 +405,7 @@ export class OriginBudgetBreaker {
       s.quarantineReason = null
       s.quarantinedUntil = 0
       s.quarantineTrips = 0
-      s.recoveries += 1
+      s.tally.recoveries += 1
     }
     s.probeToken = 0
   }
@@ -361,17 +413,20 @@ export class OriginBudgetBreaker {
   /** Latency EWMA (telemetry only); a completion slower than the tarpit threshold is tallied as tarpit-exempt. */
   private observeLatency(s: OriginState, ms: number): void {
     s.ewmaMs = s.ewmaMs === null ? ms : this.alpha * ms + (1 - this.alpha) * s.ewmaMs
-    if (ms > this.tarpitMs) s.tarpitExempt += 1
+    if (ms > this.tarpitMs) {
+      s.tarpitExempt += 1
+      s.tally.tarpitExempt += 1
+    }
   }
 
   /**
    * A timeout on `origin` (never a throttle/policy denial). The probe owner's timeout re-trips at once (doubling the
    * cooldown); a stale (non-owner) timeout during a half-open probe counts but never clears the claim or escalates.
    */
-  recordTimeout(origin: string, detail?: string, owner?: HostProbeOwner): TarpitTransition {
+  recordTimeout(origin: string | ForkBreakerScope, detail?: string, owner?: HostProbeOwner): TarpitTransition {
     const s = this.state(origin)
     if (!s) return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: 0 }
-    s.timeouts += 1
+    s.tally.timeouts += 1
     s.consecutiveTimeouts += 1
     s.lastTimeoutAt = this.clock()
     const halfOpenFailure = this.ownsProbe(s, owner)
@@ -390,7 +445,7 @@ export class OriginBudgetBreaker {
    * timeout streak and closes the quarantine. A dial's own timeout (recorded just before its lease is released)
    * therefore never cancels itself.
    */
-  recordLatency(origin: string, ms: number): TarpitTransition {
+  recordLatency(origin: string | ForkBreakerScope, ms: number): TarpitTransition {
     const s = this.state(origin)
     if (!s || !Number.isFinite(ms) || ms < 0) {
       return { newlyQuarantined: false, halfOpenRetrip: false, consecutiveTimeouts: s?.consecutiveTimeouts ?? 0 }
@@ -401,52 +456,58 @@ export class OriginBudgetBreaker {
   }
 
   /** Any HTTP response (any status) proves the origin is live: count it, feed its latency, and close any quarantine. */
-  recordSuccess(origin: string, latencyMs?: number): void {
+  recordSuccess(origin: string | ForkBreakerScope, latencyMs?: number): void {
     const s = this.state(origin)
     if (!s) return
-    s.responses += 1
+    s.answered = true
+    s.tally.responses += 1
     if (latencyMs !== undefined && Number.isFinite(latencyMs) && latencyMs >= 0) this.observeLatency(s, latencyMs)
     this.markAlive(s)
   }
 
   /** A rate-limit deferral (route-scoped 429 / Retry-After) is neither a hang nor proof of life: it only releases the probe. */
-  recordThrottled(origin: string, owner?: HostProbeOwner): void {
+  recordThrottled(origin: string | ForkBreakerScope, owner?: HostProbeOwner): void {
     const s = this.state(origin)
     if (!s) return
-    s.throttled += 1
+    s.tally.throttled += 1
     this.releaseProbe(origin, owner)
   }
 
   /** Non-timeout, non-response failure (denied, aborted…): release an owned half-open probe without a verdict. */
-  releaseProbe(origin: string, owner?: HostProbeOwner): void {
+  releaseProbe(origin: string | ForkBreakerScope, owner?: HostProbeOwner): void {
     const s = this.tracked(origin)
     if (!s || !this.ownsProbe(s, owner)) return
     s.probeToken = 0
     s.quarantinedUntil = Math.min(s.quarantinedUntil, this.clock())
   }
 
-  /** True once `origin` answered any HTTP response this run (its quarantine may be a restart, not a dead host). */
-  hasAnswered(origin: string): boolean {
-    return (this.tracked(origin)?.responses ?? 0) > 0
+  /** True once the process behind `origin` answered any HTTP response this run (its quarantine may be a restart, not a dead host). */
+  hasAnswered(origin: string | ForkBreakerScope): boolean {
+    return this.tracked(origin)?.answered ?? false
   }
 
   quarantinedOrigins(): string[] {
     return [...this.origins].filter(([, s]) => s.quarantineReason !== null).map(([origin]) => origin)
   }
 
-  /** Per-origin engine coverage stats for report facts (only origins that were actually probed). */
+  /**
+   * Per-origin engine coverage stats for report facts (only origins that were actually probed). Counts include fork
+   * traffic; the streak and quarantine are the live origin's alone.
+   */
   originStats(): HostBreakerOriginStats[] {
-    return [...this.origins].map(([origin, s]) => ({
-      origin, responses: s.responses, timeouts: s.timeouts, consecutiveTimeouts: s.consecutiveTimeouts,
-      quarantined: s.quarantineReason !== null, throttled: s.throttled, recoveries: s.recoveries, tarpitExempt: s.tarpitExempt,
-      ...(s.quarantineReason !== null ? { reason: s.quarantineReason } : {}),
-    }))
+    return [...this.tallies].map(([origin, tally]) => {
+      const live = this.origins.get(origin), reason = live?.quarantineReason ?? null
+      return {
+        origin, ...tally, consecutiveTimeouts: live?.consecutiveTimeouts ?? 0, quarantined: reason !== null,
+        ...(reason !== null ? { reason } : {}),
+      }
+    })
   }
 
   /** SE-11 run counters: tarpit-exempt slow completions, route-scoped throttle deferrals, half-open recoveries. */
   counters(): OriginBreakerCounters {
     let exempt = 0, throttled = 0, recoveries = 0
-    for (const s of this.origins.values()) {
+    for (const s of this.tallies.values()) {
       exempt += s.tarpitExempt
       throttled += s.throttled
       recoveries += s.recoveries
@@ -455,16 +516,23 @@ export class OriginBudgetBreaker {
   }
 
   snapshot(): OriginBudgetSnapshot[] {
-    return [...this.origins.entries()].map(([origin, s]) => ({
+    const row = (origin: string, s: OriginState): OriginBudgetSnapshot => ({
       origin, remaining: this.remainingFor(s), granted: s.granted, denied: s.denied, consecutiveTimeouts: s.consecutiveTimeouts,
       latencyEwmaMs: s.ewmaMs, slow: s.ewmaMs !== null && s.ewmaMs > this.tarpitMs, quarantined: s.quarantineReason !== null,
       quarantinedUntil: s.quarantineReason !== null ? s.quarantinedUntil : null, quarantineTrips: s.quarantineTrips,
       tarpitExempt: s.tarpitExempt,
-    }))
+    })
+    return [
+      ...[...this.origins].map(([origin, s]) => row(origin, s)),
+      ...[...this.forks].map(([forkLane, s]) => ({ ...row(s.origin, s), forkLane })),
+    ]
   }
 
   dispose(): void {
     this.origins.clear()
+    this.forks.clear()
+    this.tallies.clear()
+    this.lanes.disposeRun('')
   }
 }
 
@@ -498,16 +566,20 @@ export type OriginWireLease = { readonly ok: true; readonly settle: () => void }
  */
 export function acquireOriginWirePermit(
   runId: string | null | undefined,
-  origin: CanonicalOrigin,
+  scope: BreakerScope,
   config: OriginBudgetBreakerConfig | undefined,
   emit: (event: OriginBudgetEvent) => void,
   runtime: HostRuntime,
 ): OriginWireLease {
   const breaker = resolveRunOriginBudgetBreaker(runId, config && { now: runtime.monotonicNow, ...config })
   if (!breaker) return { ok: true, settle: () => undefined }
-  const permit = breaker.tryAcquireWirePermit(origin)
+  const permit = breaker.tryAcquireWirePermit(scope)
   if (!permit.ok) {
-    if (permit.firstDenial) emit({ kind: 'broker.wire_budget_exhausted', origin, reason: `Pre-dial wire budget exhausted for ${origin}.` })
+    if (permit.firstDenial)
+      emit({
+        kind: 'broker.wire_budget_exhausted', origin: scopeOriginOf(scope), ...forkLaneField(scope),
+        reason: `Pre-dial wire budget exhausted for ${scopeLabelOf(scope)}.`,
+      })
     return { ok: false, reason: permit.reason }
   }
   const startedAt = breaker.now()
@@ -517,13 +589,17 @@ export function acquireOriginWirePermit(
     settle: () => {
       if (settled) return
       settled = true
-      emitQuarantine(breaker.recordLatency(origin, breaker.now() - startedAt), origin, emit)
+      emitQuarantine(breaker.recordLatency(scope, breaker.now() - startedAt), scope, emit)
     },
   }
 }
 
-function emitQuarantine(t: TarpitTransition, origin: string, emit: (event: OriginBudgetEvent) => void): void {
-  if (t.newlyQuarantined) emit({ kind: 'broker.origin_quarantined', origin, reason: `Tarpit quarantine for ${origin}: ${t.reason ?? 'wire timeouts'}.` })
+function emitQuarantine(t: TarpitTransition, scope: BreakerScope, emit: (event: OriginBudgetEvent) => void): void {
+  if (!t.newlyQuarantined) return
+  emit({
+    kind: 'broker.origin_quarantined', origin: scopeOriginOf(scope), ...forkLaneField(scope),
+    reason: `Tarpit quarantine for ${scopeLabelOf(scope)}: ${t.reason ?? 'wire timeouts'}.`,
+  })
 }
 
 /** `wire` = a real wire hang (tarpit evidence); `abort` = a deadline/caller abort, counted only under `includeAbort`. */
@@ -575,13 +651,13 @@ export function isWireTimeout(err: unknown): boolean {
   return matchesTimeoutTable(err, false)
 }
 
-/** Broker seam: record a failed wire dial; only timeouts advance the origin's tarpit streak. */
+/** Broker seam: record a failed wire dial; only timeouts advance the scope's tarpit streak. */
 export function recordOriginWireFailure(
-  runId: string | null | undefined, origin: CanonicalOrigin, err: unknown, emit: (event: OriginBudgetEvent) => void,
+  runId: string | null | undefined, scope: BreakerScope, err: unknown, emit: (event: OriginBudgetEvent) => void,
 ): void {
   if (!isWireTimeout(err)) return
   const breaker = resolveRunOriginBudgetBreaker(runId)
-  if (breaker) emitQuarantine(breaker.recordTimeout(origin), origin, emit)
+  if (breaker) emitQuarantine(breaker.recordTimeout(scope), scope, emit)
 }
 
 /** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
@@ -632,27 +708,28 @@ export interface HostBreakerHooks {
  * latency, so a slow completion is tarpit-exempt proof of life), count throttles as deferrals, and count only transport
  * hangs (never run-level aborts) as timeouts; `emitQuarantined` fires ONCE per closed->open trip (`host.quarantined`).
  */
-export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, origin: CanonicalOrigin, hooks: HostBreakerHooks,
+export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, scope: BreakerScope, hooks: HostBreakerHooks,
   send: () => Promise<T>): Promise<T> {
-  const key = normalizeBreakerOrigin(origin), q = breaker.admitOwned(key)
-  if (q.quarantined) throw new HostQuarantinedError(key, q.reason ?? 'consecutive request timeouts', breaker.hasAnswered(key))
+  const origin = scopeOriginOf(scope), q = breaker.admitOwned(scope)
+  if (q.quarantined) throw new HostQuarantinedError(origin, q.reason ?? 'consecutive request timeouts', breaker.hasAnswered(scope))
   const owner = q.probeToken, startedAt = breaker.now()
   let out: T
   try { out = await send() } catch (err) {
     const throttled = isThrottleError(err)
-    if (throttled) breaker.recordThrottled(key, owner)
+    if (throttled) breaker.recordThrottled(scope, owner)
     const detail = err instanceof Error ? err.message : String(err)
-    const rec = !throttled && !hooks.aborted() && isTimeoutError(err) ? breaker.recordTimeout(key, detail, owner) : null
-    if (!rec && !throttled) breaker.releaseProbe(key, owner)
+    const rec = !throttled && !hooks.aborted() && isTimeoutError(err) ? breaker.recordTimeout(scope, detail, owner) : null
+    if (!rec && !throttled) breaker.releaseProbe(scope, owner)
     if (rec?.newlyQuarantined && !rec.halfOpenRetrip) {
-      hooks.emitQuarantined(`Quarantined ${key} after ${rec.consecutiveTimeouts} consecutive request timeouts; further probes fail fast.`, {
-        origin: key, consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts',
+      const streak = `${rec.consecutiveTimeouts} consecutive request timeouts`
+      hooks.emitQuarantined(`Quarantined ${scopeLabelOf(scope)} after ${streak}; further probes fail fast.`, {
+        origin, ...forkLaneField(scope), consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts',
         requestTimeoutMs: breaker.requestTimeoutMs,
       })
     }
     throw err
   }
-  breaker.recordSuccess(key, Math.max(0, breaker.now() - startedAt))
+  breaker.recordSuccess(scope, Math.max(0, breaker.now() - startedAt))
   return out
 }
 

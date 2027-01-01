@@ -140,6 +140,27 @@ describe('transient 4xx before any output', () => {
   })
 })
 
+test('an abort during the retry backoff reports that 429 to the pool once', async t => {
+  const only = await upstream(t, 'only', 429, 100)
+  const caller = new AbortController()
+  const reason = new Error('operator stopped the run')
+  const reported: Array<number | null | undefined> = []
+  const { error } = await call([only.profile], {
+    signal: caller.signal,
+    maxTransportRetries: 2,
+    transportRetryBaseMs: 60_000,
+    onProfileFailure: (_id, _message, _hard, meta) => {
+      reported.push(meta?.status)
+      // The pool sleeps its backoff right after this report.
+      setImmediate(() => caller.abort(reason))
+    },
+  })
+  assert.ok(error instanceof Error)
+  assert.match(error.message, /operator stopped the run/)
+  // The first 429 is a peak-load rejection: retried once, unreported. The second is reported, and its backoff aborted.
+  assert.deepEqual([only.hits(), reported], [2, [429]])
+})
+
 test('the outage classifier follows the status policy', () => {
   const outage = (status: number) =>
     isolatableOutageStatus(new ProviderFailureError('scripted', { kind: 'server', status }))
