@@ -193,6 +193,24 @@ export function installSource(dir = INSTALL_DIR) {
   return parseInstallMetadata({ json: readBeside(dir, 'install.json'), ref: readBeside(dir, '.install-ref') })
 }
 
+/** Which Kovo a CLI is: two git installs can have the same package version, so their commit counts too. */
+function ownVersion() {
+  try {
+    const source = installSource()
+    return source.kind === 'package' ? CLI_VERSION : `${CLI_VERSION} ${source.commit ?? source.ref}`
+  } catch (error) {
+    // What needs the install record refuses it with its own error; `kovo --help` and the like go on without it.
+    if (error instanceof CliError) return `${CLI_VERSION} (unreadable install record)`
+    throw error
+  }
+}
+
+/**
+ * Names this very Kovo in the records it leaves for later commands. Read when the process starts: an installer can put another version in
+ * its place while a background job is at work.
+ */
+export const THIS_KOVO = ownVersion()
+
 /**
  * The web address of a page of `docs/`, as it was in the commit or release of this CLI (`ref` only when an old installer
  * recorded no commit). For a place that has no `kovo guide`: a system without Kovo, or an install without its guide.

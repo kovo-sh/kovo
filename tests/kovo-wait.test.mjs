@@ -739,6 +739,47 @@ for (const { step, platform, nameOf, task, ends } of ENDS)
       }
   })
 
+test('a job of another version is waited for, and how it ended is not told', async t => {
+  for (const [step, nameOf, taskOf] of [
+    ['start', () => 'start', () => ({ kind: 'start' })],
+    ['lab_boot', h => labJobName(h.repo), h => ({ kind: 'lab_boot', repo: h.repo })],
+  ]) {
+    const h = harness(t)
+    stateAt(h, step)
+    /** As v0.0.7-rc.1 wrote it, without a version. */
+    const leave = more => {
+      const owner = {
+        schema: JOB_SCHEMA,
+        pid: process.pid,
+        identity: null,
+        task: taskOf(h),
+        startedAt: 1,
+      }
+      mkdirSync(runDir(h.home), { recursive: true })
+      writeFileSync(
+        join(runDir(h.home), `${nameOf(h)}.json`),
+        JSON.stringify({ ...owner, ...more }),
+        { mode: 0o600 },
+      )
+    }
+    const failed = {
+      kind: 'finished',
+      result: { kind: 'error', reason: 'Not healthy.', fixes: [] },
+    }
+    leave({ kind: 'running', progress: PROGRESS })
+    const during = await wait(h, look => look === 2 && leave(failed))
+    assert.equal(during.looks, 2)
+    assert.match(during.data.message, /^What Kovo waited for is over\. /)
+    const after = await wait(h)
+    assert.equal(after.looks, 0)
+    assert.match(after.data.message, NOTHING)
+    for (const { stdout, data } of [during, after]) {
+      assert.doesNotMatch(stdout, /Not healthy/)
+      assert.notEqual(data.next.command, WAIT)
+    }
+  }
+})
+
 /** What a boot that ended ready stores. */
 const LAB_READY = {
   ...{ kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', vendors: [] },

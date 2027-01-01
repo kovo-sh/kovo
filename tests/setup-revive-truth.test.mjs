@@ -2,8 +2,11 @@
 // that same call, agrees with `kovo status --json` about what is down, and never says `complete` when it could not.
 // Hermetic: the real CLI, job records and revive code run over the shared setup harness, with stubbed engine ports.
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { dockerFailure } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -47,6 +50,16 @@ async function finished(t) {
       ...{ kind: 'finished', result },
     })
   return { ...h, world, leftBehind, labJob: labJobName(h.repo) }
+}
+
+/** The record of a job as another Kovo wrote it: v0.0.7-rc.1 named no version in it. */
+function leftByOther(h, name, task, more, version) {
+  const owner = { schema: JOB_SCHEMA, pid: process.pid, identity: null, task, startedAt: 1 }
+  mkdirSync(runDir(h.home), { recursive: true })
+  const record = { ...owner, ...more, ...(version === null ? {} : { version }) }
+  writeFileSync(join(runDir(h.home), `${name}.json`), `${JSON.stringify(record)}\n`, {
+    mode: 0o600,
+  })
 }
 
 /** The envelope says setup is not finished and what to do next. */
@@ -198,4 +211,63 @@ test('a docker failure folds a long log, says so, and keeps its last lines whole
   assert.ok(long.message.includes(lastLine), long.message)
   assert.match(long.message, /\[\d+ earlier lines left out\]/)
   assert.ok(!long.message.includes('layer 0 pulling'))
+})
+
+const UNHEALTHY = 'Kovo did not become healthy within 180s (last: no answer)'
+const FAILED = { kind: 'finished', result: { kind: 'error', reason: UNHEALTHY, fixes: [] } }
+const AT_WORK = { kind: 'running', progress: { label: 'starting the server', step: 3, total: 3 } }
+
+for (const [who, version] of [
+  ['v0.0.7-rc.1, which named no version', null],
+  ['another version', '0.0.6 0123456789abcdef0123456789abcdef01234567'],
+]) {
+  test(`the first setup call starts Kovo, and does not tell a start that failed before (${who})`, async t => {
+    const h = await finished(t)
+    h.world.kovo = false
+    leftByOther(h, 'start', { kind: 'start' }, FAILED, version)
+    const setup = await h.cli(['setup', '--json'])
+    assert.doesNotMatch(setup.stdout, /did not become healthy/)
+    assert.equal(setup.data.complete, true, setup.stdout)
+    assert.equal(h.world.starts, 1)
+  })
+
+  test(`the first setup call restores the lab, and does not tell a boot or restore that failed before (${who})`, async t => {
+    const h = await finished(t)
+    const source = { kind: 'host', path: h.repo }
+    const boot = { kind: 'lab_boot', repo: h.repo, source, composeFile: '.kovo/lab.compose.yml' }
+    for (const task of [boot, { kind: 'lab_restore', repo: h.repo }]) {
+      Object.assign(h.world, { lab: 'down', restores: 0 })
+      leftByOther(h, h.labJob, task, FAILED, version)
+      const setup = await h.cli(['setup', '--json'])
+      assert.doesNotMatch(setup.stdout, /did not become healthy/)
+      assert.equal(setup.data.complete, true, setup.stdout)
+      assert.equal(h.world.restores, 1)
+    }
+  })
+}
+
+test('a start that another version still works on is waited for, and then this version starts Kovo itself', async t => {
+  const h = await finished(t)
+  h.world.kovo = false
+  leftByOther(h, 'start', { kind: 'start' }, AT_WORK, null)
+  const during = await h.cli(['setup', '--json'])
+  assert.equal(during.data.job.progress.label, 'starting the server', during.stdout)
+  assert.equal(h.world.starts, 0, 'never two at once')
+
+  leftByOther(h, 'start', { kind: 'start' }, FAILED, null)
+  const setup = await h.cli(['setup', '--json'])
+  assert.equal(setup.data.complete, true, setup.stdout)
+  assert.equal(h.world.starts, 1)
+})
+
+test('a start of this version that failed is told once', async t => {
+  const h = await finished(t)
+  h.world.kovo = false
+  h.leftBehind('start', { kind: 'start' }, FAILED.result)
+  const told = await h.cli(['setup', '--json'])
+  assert.match(told.data.message, /did not become healthy within 180s/)
+  assert.equal(h.world.starts, 0)
+  const setup = await h.cli(['setup', '--json'])
+  assert.equal(setup.data.complete, true, setup.stdout)
+  assert.equal(h.world.starts, 1)
 })
