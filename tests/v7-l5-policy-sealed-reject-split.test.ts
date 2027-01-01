@@ -7,6 +7,16 @@ import { describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
+  buildProveJsonV2,
+  parseProveHeader,
+  renderProveRunPlainText,
+} from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
+import {
+  proveDispositionOf,
+  settlesOperation,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { rejectedProveOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import {
   ProveRejectTally,
   renderRootFooter,
   type RejectSplit,
@@ -99,5 +109,62 @@ describe('reject_split counts policy_sealed apart from kernel_open', () => {
 
   it('documents policy_sealed in the footer legend', () => {
     assert.match(renderRootProgressLegend(), /reject_split: [^;]*; policy_sealed: /)
+  })
+})
+
+/** One outcome through every reader of its disposition: the `--prove` text, its JSON, the peers' reject row, the tally. */
+const readersOf = (outcome: ProofScriptOutcome) => {
+  const disposition = proveDispositionOf(op, outcome)
+  const view = {
+    ...{ disposition, outcome, mode: null, script: '', exchanges: [], savedSeq: 1 },
+    ...{ recipe: null, example: null, repeatCount: null },
+  }
+  const header = renderProveRunPlainText(view).split('\n')[0] ?? ''
+  return {
+    disposition,
+    header,
+    json: buildProveJsonV2(view),
+    row: rejectedProveOf(op, outcome, disposition, 'w1'),
+    split: splitOf([outcome]),
+  }
+}
+
+describe('a sealed round is a policy_sealed disposition, not a kernel_open gap', () => {
+  it('reads policy_sealed on every surface for each fact that attests the seal', () => {
+    for (const fact of [
+      SEALED,
+      roleGap(true),
+      { kind: 'unlisted_hop_reject', wireEffectSealed: true },
+    ]) {
+      const r = readersOf(rejected('effect_policy_open', fact))
+      assert.equal(r.disposition.kind, 'policy_sealed', fact.kind)
+      assert.equal(r.disposition.scope.kind, 'claim')
+      assert.equal(settlesOperation(r.disposition), false, 'other actors and owners stay owed')
+      assert.equal(r.header, 'REJECTED [policy_sealed] effect_policy_open intra_tenant_rbac r1')
+      assert.deepEqual(parseProveHeader(r.header), {
+        kind: 'policy_sealed',
+        reasonCode: 'effect_policy_open',
+        oracle: op.oracle,
+        mode: null,
+        round: 1,
+      })
+      assert.equal(r.json.disposition, 'policy_sealed')
+      assert.equal(r.json.receiptId, null, 'a handoff is never a confirmation')
+      assert.equal(r.row?.disposition, 'policy_sealed')
+      assert.equal(r.split.policySealed, 1)
+      assert.equal(r.split.kernelOpen, 0)
+    }
+  })
+
+  it('clean twin: an unsealed open policy stays kernel_open on every surface', () => {
+    for (const fact of [null, roleGap(false)]) {
+      const r = readersOf(rejected('effect_policy_open', fact))
+      assert.equal(r.disposition.kind, 'kernel_open')
+      assert.equal(r.header, 'REJECTED [kernel_open] effect_policy_open intra_tenant_rbac r1')
+      assert.equal(r.json.disposition, 'kernel_open')
+      assert.equal(r.row?.disposition, 'kernel_open')
+      assert.equal(r.split.policySealed, 0)
+      assert.equal(r.split.kernelOpen, 1)
+    }
   })
 })
