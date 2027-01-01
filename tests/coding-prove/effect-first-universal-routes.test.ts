@@ -378,7 +378,7 @@ describe('2. every mode the sealed facts name is a claim of its own', () => {
 
   it('C5 / C80: a held family needs its own label, and a round so labelled is its alone', () => {
     const shaped = factsOf(WRITE, {
-      mints: ['victimCanary', 'membershipDecoy'],
+      mints: ['victimCanary'],
       params: ['objectId', 'fieldPath'],
     })
     const isHeld = (c: string) => c.startsWith('field_scope_rls') || c.startsWith('auth_state')
@@ -392,6 +392,14 @@ describe('2. every mode the sealed facts name is a claim of its own', () => {
     assert.deepEqual(claimsOf(factsOf(WRITE, { witness: 'protocol_state' })), [
       'csrf_bypass:default',
     ])
+  })
+
+  it('the host permutation decoy admits membership alone, with no label', () => {
+    const f = factsOf(WRITE, { mints: ['victimCanary', 'membershipDecoy'] })
+    assert.deepEqual(
+      claimsOf(f).filter(c => c.startsWith('field_scope_rls')),
+      ['field_scope_rls:membership'],
+    )
   })
 
   it('only the self-grant disposes the fork, so only it settles last', () => {
