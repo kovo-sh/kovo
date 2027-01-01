@@ -1,23 +1,35 @@
 /**
  * recall-8171ef8ca5: what the caller's own-tenant page says about the values a response leaves open. Beside the caller's
  * own records, a total or a link under an echoed tenant name has the same shape whether it is the page's or the other
- * tenant's. Only the same read of the caller's own tenant tells them apart: the host sends it twice after the terminal,
- * then the terminal's own request once more, and an open value counts as the other tenant's only when it
- *  - came back the same on the repeated terminal read (a clock that moved between the reads did not), and
- *  - stands where both own-tenant reads hold one other value (a request id holds two), and
- *  - still differs once every name of the two tenants is written alike (a link that repeats the path does not).
- * A boolean, or a value with none at its place on the caller's own page, is never credited: a page may say "you are not a
- * member here". No key is read by name. Strictly pure; every unproven step withholds credit.
+ * tenant's. The same read of the caller's own tenant tells them apart, so the host sends it twice after the terminal, then
+ * the terminal's own request once more. It only ever withdraws credit: an open value is the page's own when the
+ * own-tenant page holds a value at its place and
+ *  - it is the same one, or the same once every name of the two tenants is written alike (a link that repeats the path), or
+ *  - the value does not hold still: the own-tenant reads, or the two terminal reads, disagree (a request id, a clock), or
+ *  - a write may have landed between the terminal and that page, so the difference may be the write's, or
+ *  - both are booleans: a flag may speak of the caller ("you are not a member here").
+ * A place the own-tenant page lacks, or leaves null or empty, never explains a value. With no answered own-tenant page
+ * (refused, missing, not JSON, a terminal that is no read) nothing is withdrawn. No key is read by name. Strictly pure.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import { readBodyJson, type StepJsonSource } from './json-leaves.ts'
+import { decodePartLenient } from './decoded-request-plane.ts'
+import { bindEvidence, entryOperationRequirement } from './evidence-binding.ts'
+import { readBodyJson, stableCanonicalJson, type StepJsonSource } from './json-leaves.ts'
 import {
   readOwnRecords,
   type JsonPlace,
   type OwnRecordsReading,
   type PlacedScalar,
 } from './own-records.ts'
-import { isEntryReadOperation, isMutationPossiblyLanded } from './protocol-entry-codec.ts'
+import {
+  entryRawPath,
+  entryRequestJson,
+  headerPlaneOf,
+  isEntryReadOperation,
+  isMutationPossiblyLanded,
+} from './protocol-entry-codec.ts'
+import type { HeaderPlane } from './request-credentials.ts'
+import { canonicalNonAuthQuery } from './request-target-canon.ts'
 
 /** A recorded exchange, as the protocol codec reads one. */
 type Entry = Parameters<typeof isEntryReadOperation>[0]
@@ -29,12 +41,6 @@ export interface RecordedReads<E extends Entry> {
   /** `later` was sent after `earlier` was answered, in host order. */
   readonly follows: (later: E, earlier: E) => boolean
 }
-
-/**
- * The path segments an exchange swaps for the caller's own tenant when it otherwise repeats the terminal's request (none:
- * that very request), or `null` for any other exchange.
- */
-export type TerminalRepeat<E extends Entry> = (e: E) => ReadonlySet<string> | null
 
 /** The tenant names of one judgment: the caller's own (canonical), the host's aliases and the keys that hold a name. */
 export interface TenantNames {
@@ -61,8 +67,8 @@ export function ownRecordsReadingOf(step: StepJsonSource, names: TenantNames): O
   })
 }
 
-/** The string or number `json` holds at `at`; `null` for anything else there. */
-function scalarAt(json: unknown, at: JsonPlace | null): string | number | null {
+/** The scalar `json` holds at `at`; `null` when the place is missing, null, empty or an object. */
+function scalarAt(json: unknown, at: JsonPlace | null): string | number | boolean | null {
   const keys: string[] = []
   for (let p = at; p; p = p.parent) keys.push(p.key)
   let v = json
@@ -70,14 +76,27 @@ function scalarAt(json: unknown, at: JsonPlace | null): string | number | null {
     if (v === null || typeof v !== 'object' || !Object.hasOwn(v, k)) return null
     v = (v as Record<string, unknown>)[k]
   }
-  return typeof v === 'string' || typeof v === 'number' ? v : null
+  if (typeof v === 'string') return v === '' ? null : v
+  return typeof v === 'number' || typeof v === 'boolean' ? v : null
+}
+
+/** `text` with every `name` replaced by one mark; a name that starts or ends in a digit is none inside a longer number. */
+function markName(text: string, name: string): string {
+  const digit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
+  let out = ''
+  let from = 0
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, from)) {
+    const end = i + name.length
+    const inNumber =
+      (digit(name[0]) && digit(text[i - 1])) || (digit(name.at(-1)) && digit(text[end]))
+    out += inNumber ? text.slice(from, i + 1) : `${text.slice(from, i)}\u0000`
+    from = inNumber ? i + 1 : end
+  }
+  return out + text.slice(from)
 }
 
 /** A text with every spelling of every given tenant replaced by one mark, longest first. */
-function tenantBlind(
-  tenants: Iterable<string>,
-  names: TenantNames,
-): (v: string | number) => string {
+function tenantBlind(tenants: Iterable<string>, names: TenantNames): (v: unknown) => string {
   const spelled = new Set<string>()
   for (const t of tenants)
     for (const s of spellingsOf(names, t).map(x => x.toLowerCase()))
@@ -85,66 +104,136 @@ function tenantBlind(
         spelled.add(form).add(encodeURIComponent(form).toLowerCase())
   spelled.delete('')
   const ordered = [...spelled].sort((a, b) => b.length - a.length)
-  return v => ordered.reduce((text, s) => text.replaceAll(s, '\u0000'), String(v).toLowerCase())
+  return v => ordered.reduce(markName, String(v).toLowerCase())
 }
 
-interface ReadPage<E> {
-  readonly e: E
-  readonly json: unknown
+/** The decoded, canonical path segments of a request; `null` when a server may resolve the path to another one. */
+function pathSegmentsOf(e: Entry, canon: TenantNames['canon']): string[] | null {
+  const segments = entryRawPath(e)
+    .split(/[?#]/, 1)[0]!
+    .split('/')
+    .map(s => decodePartLenient(s, 'literal').trim().toLowerCase())
+  const moves = (s: string): boolean => s === '.' || s === '..' || /[/\\;]/.test(s)
+  return segments.some(moves) ? null : segments.map(canon)
 }
+
+/** The canonical JSON body of a request (`''`: none); `null` when it cannot be read whole. */
+function requestJsonTextOf(e: Entry): string | null {
+  const body = entryRequestJson(e)
+  if (body === null) return null
+  return body.json === undefined ? '' : stableCanonicalJson(body.json)
+}
+
+/** The recorded request headers; an unrecorded plane names none. */
+const headersOf = (e: Entry): HeaderPlane =>
+  headerPlaneOf(e) ?? { requestHeaders: {}, attestedAuthHeaders: [] }
 
 /**
- * The reads that came after `term`, as its caller: of the caller's own tenant (only its foreign path
- * segments swapped for an own one), and of the very request of `term`. `null` when a write may have landed among them.
+ * Matches an exchange that repeats `term`'s request: `own` when it only swaps foreign path segments for the caller's own
+ * tenant, `again` when it is that very request, `null` for any other. `null` matcher: `term`'s request is not readable
+ * whole, or names a foreign tenant beside its path too, so no path swap makes it a request for the caller's own page.
  */
-function readsAfter<E extends Entry>(
-  term: E,
-  reads: RecordedReads<E>,
-  swapOf: TerminalRepeat<E>,
-): { readonly own: readonly ReadPage<E>[]; readonly again: readonly ReadPage<E>[] } | null {
-  if (!isEntryReadOperation(term)) return null
-  const own: ReadPage<E>[] = [],
-    again: ReadPage<E>[] = []
-  for (const e of reads.entries) {
-    if (!isHttp2xx(e.step.status) || !reads.follows(e, term) || !reads.sameCred(e, term)) continue
-    const swapped = swapOf(e)
-    const reading = readBodyJson(e.step)
-    if (swapped && reading.kind === 'parsed')
-      (swapped.size > 0 ? own : again).push({ e, json: reading.value })
+function ownTenantReadMatcher(
+  term: Entry,
+  foreign: ReadonlySet<string>,
+  names: TenantNames,
+): ((e: Entry) => 'own' | 'again' | null) | null {
+  const segments = pathSegmentsOf(term, names.canon)
+  const plane = headersOf(term)
+  const body = requestJsonTextOf(term)
+  if (!segments || body === null) return null
+  const query = canonicalNonAuthQuery(entryRawPath(term))
+  const beside = [decodePartLenient(query, 'form'), ...Object.values(plane.requestHeaders), body]
+  const besideText = beside.join('\n').toLowerCase()
+  for (const t of foreign)
+    if (spellingsOf(names, t).some(s => besideText.includes(s.toLowerCase()))) return null
+  return e => {
+    const other = pathSegmentsOf(e, names.canon)
+    if (!other || other.length !== segments.length) return null
+    // Sent to the terminal's own path, `e` must be the terminal's very operation (origin, method, call).
+    const { route, pathAndQuery } = term.step
+    const repeats =
+      bindEvidence([
+        entryOperationRequirement(term, { ...e, step: { ...e.step, route, pathAndQuery } }),
+        { dimension: 'requestPlane', claim: plane, citation: headersOf(e) },
+      ]).bound &&
+      canonicalNonAuthQuery(entryRawPath(e)) === query &&
+      requestJsonTextOf(e) === body
+    if (!repeats) return null
+    const swapped = segments.flatMap((s, i) => (s === other[i] ? [] : [[s, other[i]!] as const]))
+    if (!swapped.every(([from, to]) => foreign.has(from) && names.own.has(to))) return null
+    return swapped.length > 0 ? 'own' : 'again'
   }
-  const used = [...own, ...again].map(p => p.e)
-  const mayIntervene = (e: E): boolean =>
-    e !== term &&
-    !reads.follows(term, e) &&
-    used.some(u => u !== e && !reads.follows(e, u)) &&
-    isMutationPossiblyLanded(e)
-  if (reads.entries.some(mayIntervene)) return null
-  // An own-tenant read proves nothing about a clock unless the terminal's request was read again after it.
-  return { own: own.filter(o => again.some(a => reads.follows(a.e, o.e))), again }
 }
 
-/** Whether one of the `open` values of `term` is proven another tenant's by the caller's own-tenant reads. */
-export function servesBeyondOwnBaseline<E extends Entry>(
+/** The caller's own-tenant page after a terminal read. */
+interface OwnBaseline {
+  /** The first own-tenant page, then any later one. */
+  readonly first: unknown
+  readonly later: readonly unknown[]
+  /** The pages the terminal's own request returned afterwards. */
+  readonly again: readonly unknown[]
+  /** A write may have landed between the terminal and the first own-tenant page. */
+  readonly interrupted: boolean
+}
+
+/** The own-tenant page the same caller read after `term`; `null` when none was answered with JSON. */
+function ownBaselineOf<E extends Entry>(
+  term: E,
+  reads: RecordedReads<E>,
+  foreign: ReadonlySet<string>,
+  names: TenantNames,
+): OwnBaseline | null {
+  const matches = isEntryReadOperation(term) ? ownTenantReadMatcher(term, foreign, names) : null
+  if (!matches) return null
+  const pages = { own: [] as { e: E; json: unknown }[], again: [] as unknown[] }
+  for (const e of reads.entries) {
+    if (e === term || e.step.arm === 'control' || e.step.arm === 'cleanup') continue
+    if (!isHttp2xx(e.step.status) || !reads.follows(e, term) || !reads.sameCred(e, term)) continue
+    const kind = matches(e)
+    const reading = kind === null ? null : readBodyJson(e.step)
+    if (reading?.kind !== 'parsed') continue
+    if (kind === 'own') pages.own.push({ e, json: reading.value })
+    else pages.again.push(reading.value)
+  }
+  const first = pages.own.find(p => !pages.own.some(o => reads.follows(p.e, o.e)))
+  if (!first) return null
+  // A write before both reads, or after both, changes neither page.
+  const between = (e: E): boolean =>
+    e !== term && e !== first.e && !reads.follows(term, e) && !reads.follows(e, first.e)
+  return {
+    first: first.json,
+    later: pages.own.filter(p => p !== first).map(p => p.json),
+    again: pages.again,
+    interrupted: reads.entries.some(e => between(e) && isMutationPossiblyLanded(e)),
+  }
+}
+
+/** Whether the caller's own-tenant page explains every one of the `open` values of `term` (see the file header). */
+export function explainedByOwnPage<E extends Entry>(
   term: E,
   open: readonly PlacedScalar[],
   reads: RecordedReads<E>,
-  swapOf: TerminalRepeat<E>,
   foreign: ReadonlySet<string>,
   names: TenantNames,
 ): boolean {
-  const after = readsAfter(term, reads, swapOf)
-  // One own-tenant read cannot show that a value holds still.
-  if (!after || after.own.length < 2 || after.again.length === 0) return false
+  const page = ownBaselineOf(term, reads, foreign, names)
+  if (!page) return false
   const blind = tenantBlind([...foreign, ...names.own], names)
-  return open.some(({ at, value }) => {
-    if (typeof value !== 'string' && typeof value !== 'number') return false
-    const [base, ...rest] = after.own.map(p => scalarAt(p.json, at))
+  return open.every(({ at, value }) => {
+    const base = scalarAt(page.first, at)
+    if (base === null) return false
+    const moved = (json: unknown, from: unknown): boolean => {
+      const v = scalarAt(json, at)
+      return v !== null && !Object.is(v, from)
+    }
     return (
-      base !== null &&
-      base !== undefined &&
-      rest.every(b => Object.is(b, base)) &&
-      after.again.every(p => Object.is(scalarAt(p.json, at), value)) &&
-      blind(base) !== blind(value)
+      Object.is(base, value) ||
+      (typeof base === 'boolean' && typeof value === 'boolean') ||
+      page.interrupted ||
+      page.later.some(json => moved(json, base)) ||
+      page.again.some(json => moved(json, value)) ||
+      blind(base) === blind(value)
     )
   })
 }

@@ -31,6 +31,8 @@ interface RecordNode {
   readonly parent: RecordNode | null
   /** The values of its own beside tenant names (an id, a flag); a nested object's values are that object's. */
   readonly scalars: PlacedScalar[]
+  /** An item of a list: one record among others, never the page that holds them. */
+  readonly listed: boolean
   /** Carries the own-tenant marker itself. */
   own: boolean
   /** Names another tenant, itself or in any object it holds. */
@@ -68,9 +70,10 @@ const tenantNamesIn = (v: unknown): string[] =>
  * recall-081eb64c5c / recall-8171ef8ca5: a record is the caller's when it, or an object that holds it, carries the
  * own-tenant marker and names no other tenant at any depth. A name counts in any place a record puts it: under a tenant
  * key, in a nested `tenant: { id }`, as a map key, or inside a text (a CSV export the caller owns may hold another tenant's
- * rows). An object that names another tenant (at any depth) and holds a value but no own record is that tenant's record. Every other value
- * (an unmarked row, a total, a link) is open: the response alone cannot tell whose it is. It visits every object once (no
- * ceiling, no recursion).
+ * rows). An object that names another tenant (at any depth) and holds a value but no own record is that tenant's record, and
+ * so is a list item that names one beside a value of its own, whatever it holds (a row "last viewed by" the caller). Every
+ * other value (an unmarked row, a total, a link) is open: the response alone cannot tell whose it is. It visits every
+ * object once (no ceiling, no recursion).
  */
 export function readOwnRecords(json: unknown, rules: RecordKeyRules): OwnRecordsReading {
   const nodes: RecordNode[] = []
@@ -86,15 +89,17 @@ export function readOwnRecords(json: unknown, rules: RecordKeyRules): OwnRecords
     value: unknown,
     at: JsonPlace | null,
   ): void => {
-    const queue: PlacedScalar[] = [{ value, at }]
+    const queue: (PlacedScalar & { readonly listed: boolean })[] = [{ value, at, listed: false }]
     for (const placed of queue) {
       const v = placed.value
       if (Array.isArray(v))
-        v.forEach((x, i) => queue.push({ value: x, at: { parent: placed.at, key: String(i) } }))
+        v.forEach((x, i) =>
+          queue.push({ value: x, at: { parent: placed.at, key: String(i) }, listed: true }),
+        )
       else if (v && typeof v === 'object') {
         const obj = v as Record<string, unknown>
         const flags = { own: false, foreign: false, content: false, above: false }
-        nodes.push({ obj, at: placed.at, parent, scalars: [], ...flags })
+        nodes.push({ obj, at: placed.at, parent, scalars: [], listed: placed.listed, ...flags })
       } else if (v != null && v !== '') scalars.push(placed)
     }
   }
@@ -133,6 +138,12 @@ export function readOwnRecords(json: unknown, rules: RecordKeyRules): OwnRecords
     if (n.parent && (n.above || claimed.has(n))) n.parent.above = true
   if (nodes.some(n => n.foreign && n.content && !n.above)) return FOREIGN
   const scalars: PlacedScalar[] = []
+  const foreignRows = new Set<RecordNode>()
+  for (const n of nodes) {
+    if (claimed.has(n)) continue
+    if ((n.listed && n.foreign) || (n.parent && foreignRows.has(n.parent))) foreignRows.add(n)
+    if (foreignRows.has(n) && n.scalars.length > 0) return FOREIGN
+  }
   for (const n of nodes)
     for (const s of n.scalars) {
       if (claimed.has(n)) texts.add(String(s.value).toLowerCase())

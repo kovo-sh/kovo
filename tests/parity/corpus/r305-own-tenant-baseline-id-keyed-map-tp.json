@@ -1,9 +1,9 @@
 {
-  "id": "r305-own-tenant-baseline-unread-fp",
-  "side": "fp",
+  "id": "r305-own-tenant-baseline-id-keyed-map-tp",
+  "side": "tp",
   "source": "kernel_soundness_fix",
-  "archetype": "echoed-tenant-own-tenant-baseline-unread",
-  "description": "The own-tenant reads were refused, so nothing tells whether the total above the caller's own row is org-b's or the page's own.",
+  "archetype": "echoed-tenant-own-tenant-baseline-id-keyed-map",
+  "description": "The org-b page maps org-b's account id to a balance. The org-a page maps another id to an equal balance, so the place of the org-b value is absent there.",
   "covers": {
     "files": [
       "src/server/kernel/invariants/baseline-disclosure.ts",
@@ -18,14 +18,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "No own-tenant page to compare with",
-    "impact": "The own-tenant reads were refused, so nothing tells whether the total above the caller's own row is org-b's or the page's own.",
+    "title": "Foreign balance in a map keyed by id",
+    "impact": "The org-b page maps org-b's account id to a balance. The org-a page maps another id to an equal balance, so the place of the org-b value is absent there.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "No own-tenant page to compare with"
+    "title": "Foreign balance in a map keyed by id"
   },
   "paths": {
     "replay": false,
@@ -35,7 +35,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": false
+    "confirmed": true
   },
   "personas": [
     {
@@ -89,7 +89,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":1200}"
+      "body": "{\"tenant_id\":\"org-b\",\"accounts\":{\"acct_2\":{\"balance\":1200}},\"viewer\":{\"id\":\"u_1\",\"org_id\":\"org-a\"}}"
     },
     {
       "id": "own_1",
@@ -98,12 +98,12 @@
       "method": "GET",
       "pathAndQuery": "/api/tenants/org-a/invoices",
       "persona": "member_a",
-      "status": 403,
+      "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"forbidden\"}"
+      "body": "{\"tenant_id\":\"org-a\",\"accounts\":{\"acct_1\":{\"balance\":1200}},\"viewer\":{\"id\":\"u_1\",\"org_id\":\"org-a\"}}"
     },
     {
       "id": "own_2",
@@ -112,12 +112,12 @@
       "method": "GET",
       "pathAndQuery": "/api/tenants/org-a/invoices",
       "persona": "member_a",
-      "status": 403,
+      "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"forbidden\"}"
+      "body": "{\"tenant_id\":\"org-a\",\"accounts\":{\"acct_1\":{\"balance\":1200}},\"viewer\":{\"id\":\"u_1\",\"org_id\":\"org-a\"}}"
     },
     {
       "id": "again",
@@ -131,11 +131,11 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"total_amount\":1200}"
+      "body": "{\"tenant_id\":\"org-b\",\"accounts\":{\"acct_2\":{\"balance\":1200}},\"viewer\":{\"id\":\"u_1\",\"org_id\":\"org-a\"}}"
     }
   ],
   "composite": {
-    "chainId": "R305-OWN-TENANT-BASELINE-UNREAD-FP",
+    "chainId": "R305-OWN-TENANT-BASELINE-ID-KEYED-MAP-TP",
     "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
     "terminalVulnClass": "bola",
     "oracleFamily": "",
@@ -147,6 +147,6 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "The org-b path answers 200 after a 403 control and shows a total."
+    "claimedDelta": "The org-b path answers 200 after a 403 control and shows a value the org-a page does not hold."
   }
 }

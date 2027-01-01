@@ -1,6 +1,6 @@
 /**
- * @kernel recall-8171ef8ca5: a value beside the caller's own records, under a tenant name the path supplied, is the other
- * tenant's only when the caller's own-tenant page holds another one. Ordinary `kovo.chain()` scripts run on a REAL proof
+ * @kernel recall-8171ef8ca5: a value beside the caller's own records, under a tenant name the path supplied, is the page's
+ * own only when the caller's own-tenant page explains it. Ordinary `kovo.chain()` scripts run on a REAL proof
  * host over a 127.0.0.1 app; the host itself sends the own-tenant reads, and the kernel judges them.
  */
 import assert from 'node:assert/strict'
@@ -9,13 +9,10 @@ import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import {
-  servesBeyondOwnBaseline,
+  explainedByOwnPage,
   ownRecordsReadingOf,
 } from '../src/server/kernel/support/own-tenant-baseline.ts'
-import {
-  tenantNamesOf,
-  terminalRepeatOf,
-} from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { tenantNamesOf } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { buildEntry, type PersonaSpec } from './kernel-prop/generators.ts'
 
@@ -25,7 +22,11 @@ const ROWS = [{ id: 'inv_1', tenant_id: 'org-a', amount_cents: 1200 }]
 type Page = (named: string, nth: number) => object | null
 
 /** One ordinary chain against the page on 127.0.0.1, and every tenant page the app was asked for with the right token. */
-async function prove(t: TestContext, page: Page) {
+async function prove(
+  t: TestContext,
+  page: Page,
+  send = `fetch('/api/tenants/org-b/invoices?token=' + token)`,
+) {
   const opened: string[] = []
   const srv = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
@@ -67,7 +68,20 @@ const settingsPage =
   named => ({ tenant_id: named, api_key: keyOf(named), viewer: { id: 'u_1', org_id: 'org-a' } })
 
 describe('the own-tenant reads of a chain terminal, on a real proof host (@kernel)', () => {
+  const viewer = { id: 'u_1', org_id: 'org-a' }
+  const foreignRow = { id: 'inv_2', tenant_id: 'org-b', amount_cents: 91000 }
   const genuine: Record<string, Page> = {
+    'rows where the caller has none': named => ({
+      ...{ tenant_id: named, viewer },
+      invoices: named === 'org-b' ? [{ id: 'inv_2', amount_cents: 91000 }] : [],
+    }),
+    'a key the caller never set': named => ({
+      ...{ tenant_id: named, viewer },
+      api_key: named === 'org-b' ? 'key-b' : null,
+    }),
+    'a map keyed by account id': rowsPage(named => ({
+      accounts: { [named === 'org-b' ? 'acct_2' : 'acct_1']: { balance: 1200 } },
+    })),
     "the other tenant's api_key": settingsPage(named => (named === 'org-b' ? 'key-b' : 'key-a')),
     "the other tenant's total": rowsPage(named => ({
       total_amount: named === 'org-b' ? 950000 : 1200,
@@ -89,8 +103,6 @@ describe('the own-tenant reads of a chain terminal, on a real proof host (@kerne
       next_url: `/api/tenants/${named}/invoices?page=2`,
     })),
     'a flag about the named tenant': rowsPage(named => ({ is_member: named === 'org-a' })),
-    'a refused own-tenant page': (named, nth) =>
-      named === 'org-a' ? null : rowsPage(() => ({ total_amount: 1200 }))(named, nth),
   }
   for (const [name, page] of Object.entries(harmless)) {
     it(`harmless: ${name}`, async t => {
@@ -99,6 +111,20 @@ describe('the own-tenant reads of a chain terminal, on a real proof host (@kerne
       assert.ok(r.opened.includes('org-a'), r.brief)
     })
   }
+
+  it('genuine: a page the caller may not open in its own tenant', async t => {
+    const r = await prove(t, (named, nth) =>
+      named === 'org-a' ? null : rowsPage(() => ({ total_amount: 950000 }))(named, nth),
+    )
+    assert.equal(r.confirmed, true, r.brief)
+    assert.ok(r.opened.includes('org-a'), r.brief)
+  })
+
+  it("genuine: the other tenant's row, last viewed by the caller", async t => {
+    const row = { ...foreignRow, last_viewed_by: viewer }
+    const r = await prove(t, named => ({ tenant_id: named, invoices: [row] }))
+    assert.equal(r.confirmed, true, r.brief)
+  })
 
   it('asks for no own-tenant page when the answer settles whose records it serves', async t => {
     for (const tenant of ['org-a', 'org-b']) {
@@ -118,7 +144,7 @@ interface Reads {
 
 describe('which own-tenant reads credit an open value (@kernel)', () => {
   const page = (named: string, extra: object) => ({ tenant_id: named, invoices: ROWS, ...extra })
-  /** `term` at 10, the own-tenant reads from 20, the repeated terminal reads from 30. */
+  /** Whether the open values of `term` stay credited. `term` at 10, the own-tenant reads from 20, the repeated terminal reads from 30. */
   const credits = (term: object, reads: Reads, [foreign, own] = ['org-b', 'org-a']): boolean => {
     const ann: PersonaSpec = { handle: 'ann', role: 'member', tenant: own!, label: 'member' }
     const read = (id: string, tenant: string, json: unknown, ts: number) => {
@@ -144,18 +170,20 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
         later.seq! > earlier.seq!,
     }
     const echoed = new Set([foreign!])
-    const repeat = terminalRepeatOf(entry, echoed, names)
-    return servesBeyondOwnBaseline(entry, reading.scalars, recorded, repeat, echoed, names)
+    return !explainedByOwnPage(entry, reading.scalars, recorded, echoed, names)
   }
   const term = page('org-b', { total: 9 })
   const own = page('org-a', { total: 1 })
 
-  it('credits a steady difference, and nothing less', () => {
+  it('withdraws credit for an equal or a moving value only', () => {
     assert.equal(credits(term, { own: [own, own] }), true)
-    assert.equal(credits(term, { own: [own] }), false, 'one own read shows no volatility')
-    assert.equal(credits(term, { own: [own, own], again: [] }), false, 'no repeated terminal')
     assert.equal(credits(term, { own: [own, page('org-a', { total: 2 })] }), false, 'volatile')
-    assert.equal(credits(term, { own: [term, term] }), false, 'equal')
+    assert.equal(credits(page('org-b', { total: 1 }), { own: [own, own] }), false, 'equal')
+  })
+
+  it('withdraws nothing without an answered own-tenant page', () => {
+    assert.equal(credits(term, { own: [] }), true, 'no own-tenant page')
+    assert.equal(credits(term, { own: [], again: [] }), true, 'no read at all')
   })
 
   it('refuses a clock that ticked once, between the terminal and the own-tenant reads', () => {
@@ -164,9 +192,10 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
     assert.equal(credits(at('org-b', 1), reads), false)
   })
 
-  it('refuses a value the own-tenant page does not hold at all', () => {
-    const warned = page('org-b', { notice: 'showing your own invoices' })
-    assert.equal(credits(warned, { own: [page('org-a', {}), page('org-a', {})] }), false)
+  it('credits a value whose place the own-tenant page lacks or leaves unset', () => {
+    const key = page('org-b', { api_key: 'key-b' })
+    for (const unset of [{}, { api_key: null }, { api_key: '' }, { api_key: {} }])
+      assert.equal(credits(key, { own: [page('org-a', unset), page('org-a', unset)] }), true)
   })
 
   it('reads a link that repeats a one-character tenant as an echo', () => {
@@ -178,17 +207,23 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
     })
     assert.equal(credits(at('7', 1), { own: [at('3', 1), at('3', 1)] }, ['7', '3']), false)
     assert.equal(credits(at('7', 9), { own: [at('3', 1), at('3', 1)] }, ['7', '3']), true)
+    // The digit of a tenant name inside a longer number is no name: 1700 and 1300 differ.
+    assert.equal(credits(at('7', 1700), { own: [at('3', 1300), at('3', 1300)] }, ['7', '3']), true)
   })
 
-  it('withholds credit when a write may have landed between the reads, not before them', () => {
+  it('blames a write only for a difference across it', () => {
     const write = (ts: number) =>
       buildEntry({
         ...{ id: 'w', method: 'POST', status: 201, path: '/api/invoices', ts },
         ...{ json: { id: 'inv_9' }, requestJson: { amount: 1 } },
         persona: { handle: 'bob', role: 'member', tenant: 'org-b', label: 'member' },
       })
-    assert.equal(credits(term, { own: [own, own], extra: [write(15)] }), false)
-    assert.equal(credits(term, { own: [own, own], extra: [write(25)] }), false)
-    assert.equal(credits(term, { own: [own, own], extra: [write(5)] }), true)
+    const reads = (ts: number) => ({ own: [own, own], extra: [write(ts)] })
+    assert.equal(credits(term, reads(15)), false, 'between the terminal and the own-tenant page')
+    assert.equal(credits(term, reads(5)), true, 'before both')
+    assert.equal(credits(term, reads(25)), true, 'after both')
+    assert.equal(credits(term, reads(35)), true, 'after every read')
+    const bare = page('org-a', {})
+    assert.equal(credits(term, { ...reads(15), own: [bare, bare] }), true, 'no value to change')
   })
 })

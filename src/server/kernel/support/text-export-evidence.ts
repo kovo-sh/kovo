@@ -568,49 +568,6 @@ export function isCleanDeniedExactTextTerminalControl(
 }
 
 /**
- * Matches an exchange that repeats `term`'s request (same origin, method, non-auth query, payload, headers and actor
- * context): the foreign path segments it swaps for the caller's own tenant (none: the very request of `term`), or `null`
- * for any other exchange. `null` matcher: `term`'s own request is not readable whole.
- */
-export function ownTenantReadMatcher(
-  term: TextExportExchangeView,
-  foreignMarkers: ReadonlySet<string>,
-  ownTenants: ReadonlySet<string>,
-  canon: (t: string) => string,
-): ((b: TextExportExchangeView) => ReadonlySet<string> | null) | null {
-  const tSegs = pathSegmentsOf(term, canon)
-  const method = (term.method ?? '').trim().toUpperCase()
-  const termNonPathHay = requestHaystack(term, true)
-  const termPayload = canonicalRequestPayload(term)
-  if (!tSegs || !method || termNonPathHay === null || termPayload === null) return null
-  const termQuery = canonicalNonAuthQuery(term.pathAndQuery ?? term.route ?? '')
-  const termHeaders = canonicalNonAuthRequestHeaders(term)
-  return b => {
-    if (b === term || b.cleanSession === false || b.arm === 'control' || b.arm === 'cleanup')
-      return null
-    if ((b.method ?? '').trim().toUpperCase() !== method) return null
-    if (!originsAgree(b, term)) return null
-    if (canonicalNonAuthQuery(b.pathAndQuery ?? b.route ?? '') !== termQuery) return null
-    if (canonicalRequestPayload(b) !== termPayload) return null
-    if (canonicalNonAuthRequestHeaders(b) !== termHeaders) return null
-    const bSegs = pathSegmentsOf(b, canon)
-    if (!bSegs || bSegs.length !== tSegs.length) return null
-    const swappedForeign = new Set<string>()
-    for (let i = 0; i < tSegs.length; i++) {
-      if (tSegs[i] === bSegs[i]) continue
-      const tSeg = tSegs[i]!,
-        bSeg = bSegs[i]!
-      if (!foreignMarkers.has(tSeg) || !ownTenants.has(bSeg) || termNonPathHay.includes(tSeg))
-        return null
-      swappedForeign.add(tSeg)
-    }
-    return sameBaselineActorContext(term, b, ownTenants, swappedForeign, canon)
-      ? swappedForeign
-      : null
-  }
-}
-
-/**
  * Own-tenant baseline differential for a structured-text terminal export whose path names a foreign tenant.
  * Requires a clean, same-origin, same-method, same-query, same-payload, same-header, same-actor 2xx own-tenant
  * baseline whose RFC-4180 / KV / XML export has the same format and EXACTLY the same schema (header tuple or key
@@ -632,10 +589,12 @@ export function hasOwnTenantTextBaselineDifferential(
   if (term.cleanSession === false || term.arm === 'control' || term.arm === 'cleanup') return false
   const termExport = structuredTextExportOf(term)
   const tSegs = pathSegmentsOf(term, canon)
-  const swapOf = ownTenantReadMatcher(term, foreignMarkers, ownTenants, canon)
-  if (!termExport || !tSegs || !swapOf) return false
+  const method = (term.method ?? '').trim().toUpperCase()
+  if (!termExport || !tSegs || !method) return false
   const termHay = requestHaystack(term, false)
-  if (termHay === null) return false
+  const termNonPathHay = requestHaystack(term, true)
+  const termPayload = canonicalRequestPayload(term)
+  if (termHay === null || termNonPathHay === null || termPayload === null) return false
   const termRespVol = volatileResponseHeaderTokens(term)
   const termProbes = new Set<string>()
   for (const rec of termExport.records) {
@@ -645,10 +604,30 @@ export function hasOwnTenantTextBaselineDifferential(
     }
   }
   if (termProbes.size === 0) return false
+  const termQuery = canonicalNonAuthQuery(term.pathAndQuery ?? term.route ?? '')
+  const termHeaders = canonicalNonAuthRequestHeaders(term)
 
   return upstream.some(b => {
-    const swappedForeign = swapOf(b)
-    if (!swappedForeign || swappedForeign.size === 0) return false
+    if (b === term || b.cleanSession === false || b.arm === 'control' || b.arm === 'cleanup')
+      return false
+    if ((b.method ?? '').trim().toUpperCase() !== method) return false
+    if (!originsAgree(b, term)) return false
+    if (canonicalNonAuthQuery(b.pathAndQuery ?? b.route ?? '') !== termQuery) return false
+    if (canonicalRequestPayload(b) !== termPayload) return false
+    if (canonicalNonAuthRequestHeaders(b) !== termHeaders) return false
+    const bSegs = pathSegmentsOf(b, canon)
+    if (!bSegs || bSegs.length !== tSegs.length) return false
+    const swappedForeign = new Set<string>()
+    for (let i = 0; i < tSegs.length; i++) {
+      if (tSegs[i] === bSegs[i]) continue
+      const tSeg = tSegs[i]!,
+        bSeg = bSegs[i]!
+      if (!foreignMarkers.has(tSeg) || !ownTenants.has(bSeg) || termNonPathHay.includes(tSeg))
+        return false
+      swappedForeign.add(tSeg)
+    }
+    if (swappedForeign.size === 0) return false
+    if (!sameBaselineActorContext(term, b, ownTenants, swappedForeign, canon)) return false
     const baseExport = structuredTextExportOf(b)
     if (
       !baseExport ||

@@ -26,12 +26,11 @@ import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
-  ownTenantReadMatcher,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
 import {
+  explainedByOwnPage,
   ownRecordsReadingOf,
-  servesBeyondOwnBaseline,
   type RecordedReads,
   type TenantNames,
 } from '../support/own-tenant-baseline.ts'
@@ -497,7 +496,7 @@ function isCsvOrJsonEntry(entry: HostTranscriptEntry): boolean {
 }
 
 type RecordedExchanges = RecordedReads<HostTranscriptEntry>
-/** No exchange beside the chain's own was supplied: no open value is ever credited. */
+/** No exchange beside the chain's own was supplied: no open value is ever explained away. */
 const NO_RECORDED_READS: RecordedExchanges = Object.freeze({
   entries: [],
   sameCred: () => false,
@@ -512,15 +511,6 @@ export const tenantNamesOf = (
   ...{ own, canon, aliases },
   isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
 })
-/** Which exchanges repeat `term`'s request but for the foreign path tenants they swap for an own one. */
-export function terminalRepeatOf(
-  term: HostTranscriptEntry,
-  foreign: ReadonlySet<string>,
-  { own, canon }: TenantNames,
-): (e: HostTranscriptEntry) => ReadonlySet<string> | null {
-  const swapOf = ownTenantReadMatcher(toTextExportView(term), foreign, own, canon)
-  return e => swapOf?.(toTextExportView(e)) ?? null
-}
 
 export interface CrossTenantTerminalAnalysis {
   ownTenantOnly: boolean
@@ -620,8 +610,8 @@ export function analyzeCrossTenantTerminalEvidence(
       canon,
     )
   const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
-  // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo until the caller's own-tenant reads show
-  // that an open value is not the page's own (no such reads: an echo).
+  // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo only when the caller's own-tenant page
+  // explains every open value (no such page: no echo).
   const tenantNames = tenantNamesOf(attackerTenants, canon, tenantAliases)
   const served = ownRecordsReadingOf(termEx.step, tenantNames)
   const pathEchoes = new Set(
@@ -631,11 +621,7 @@ export function analyzeCrossTenantTerminalEvidence(
     served.kind === 'own_only' ||
     (served.kind === 'open' &&
       pathEchoes.size > 0 &&
-      !servesBeyondOwnBaseline(
-        ...([termEx, served.scalars, recordedReads] as const),
-        terminalRepeatOf(termEx, pathEchoes, tenantNames),
-        ...([pathEchoes, tenantNames] as const),
-      ))
+      explainedByOwnPage(termEx, served.scalars, recordedReads, pathEchoes, tenantNames))
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
@@ -750,7 +736,7 @@ export interface BaselineDisclosureInput {
   readonly hasCleanDeniedTerminalControl?: boolean
   /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
   readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
-  /** Every recorded exchange with the receipt's credential and order relations; absent = none (fail closed). */
+  /** Every recorded exchange with the receipt's credential and order relations; absent = none (nothing is explained). */
   readonly recordedReads?: RecordedExchanges
 }
 

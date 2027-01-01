@@ -6,8 +6,8 @@
  *   1. the same request with that path segment swapped for the sender's own tenant, twice;
  *   2. the terminal's own request once more.
  * They are recorded like every hop, under a role of their own: never a hop of the chain and never a control. The kernel
- * alone judges them (`own-tenant-baseline.ts`) and withholds credit when one is missing, so a failed send costs nothing
- * but the finding.
+ * alone judges them (`own-tenant-baseline.ts`) and only withdraws credit on an answered own-tenant page, so a failed
+ * send changes no verdict.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { tenantNamesOf } from '../../kernel/invariants/baseline-disclosure.ts'
