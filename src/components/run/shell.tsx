@@ -5,7 +5,7 @@ import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import type { ErrorInfo, ReactNode } from 'react'
 import { BoardPane, useBoardSeen } from './coordinator.tsx'
 import { RunDataProvider, useRun } from './data.tsx'
-import { ACTIONS, approvalCommand, DecisionsProvider, useDecisions } from './decisions.tsx'
+import { ACTIONS, decideOnceCommand, DecisionsProvider, useDecisions } from './decisions.tsx'
 import { fmtN, fmtUsd, host, RUN_SUBMODE_PARAMS } from './format.ts'
 import { openBudgetPopover, RunHeader } from './header.tsx'
 import { Icon } from './icons.tsx'
@@ -682,7 +682,7 @@ function RunBanners() {
   })
   const decideApproval = (ap: Approval, act: 'approve' | 'deny') => {
     q.decide('ap:' + ap.id, act, {
-      command: approvalCommand(ap.id, act),
+      command: decideOnceCommand(ap.id, act),
       message: `${ACTIONS[act].label} ${ap.method} ${host(ap.origin)}${ap.pathAndQuery}`,
     })
   }

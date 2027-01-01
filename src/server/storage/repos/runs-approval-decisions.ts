@@ -1,11 +1,11 @@
 /**
  * Operator and automatic Tier-3 approval decisions for the `RunsRepository` facade (`./runs.ts`):
  * the audited auto-decision row and `decideApproval` with its once / route / prefix /
- * host (non-destructive) / legacy scopes. Reaches the repository only through `RunsFacadeHost`.
+ * host (non-destructive) scopes. Reaches the repository only through `RunsFacadeHost`.
  */
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import type { ApprovalScope } from '../../../domain.ts'
+import type { ApprovalChoice, DenialScope } from '../../../domain.ts'
 import {
   deriveOperatorPrefixPattern,
   evaluateLeaseEligibility,
@@ -189,12 +189,10 @@ export function decideApprovalRequest(
   host: RunsFacadeHost,
   run: Run,
   approvalId: string,
-  decision: 'approved' | 'denied',
-  scope?: ApprovalScope,
-  leaseOptions?: ApprovalLeaseOptions,
+  choice: ApprovalChoice,
 ): ApprovalRequest {
   return commitStaleApprovalCancelOnThrow(host, () =>
-    decideApprovalRequestInTx(host, run, approvalId, decision, scope, leaseOptions),
+    decideApprovalRequestInTx(host, run, approvalId, choice),
   )
 }
 
@@ -202,9 +200,7 @@ function decideApprovalRequestInTx(
   host: RunsFacadeHost,
   run: Run,
   approvalId: string,
-  decision: 'approved' | 'denied',
-  scope?: ApprovalScope,
-  leaseOptions?: ApprovalLeaseOptions,
+  choice: ApprovalChoice,
 ): ApprovalRequest {
   return host.session.transaction(
     () => {
@@ -217,17 +213,18 @@ function decideApprovalRequestInTx(
       if (existing.scopeRevision !== currentRun.scopeRevision)
         throw new StaleApprovalScopeError(currentRun.id, approvalId)
 
-      if (decision === 'denied')
-        return denyApproval(host, currentRun, existing, approvalId, now, scope)
+      if (choice.decision === 'denied')
+        return denyApproval(host, currentRun, existing, approvalId, now, choice.scope)
+      const { scope, ...leaseOptions } = choice
 
       // Explicit `route` scope: route lease + projected approved endpoint patterns + bulk resolve matching pending cards.
       if (scope === 'route') {
         const updated = host.applyRouteOrPrefixApproval(currentRun, existing, {
           mode: 'route',
           now,
-          expiresInMs: leaseOptions?.expiresInMs,
-          maxUses: leaseOptions?.maxUses,
-          crossPersona: leaseOptions?.crossPersona,
+          expiresInMs: leaseOptions.expiresInMs,
+          maxUses: leaseOptions.maxUses,
+          crossPersona: leaseOptions.crossPersona,
         })
         host.session.event(
           currentRun.id,
@@ -260,25 +257,16 @@ function decideApprovalRequestInTx(
         )
       }
 
-      // `once` approves ONLY this exact request via the 60s one-shot ledger (NO durable lease). Legacy
-      // unscoped approve adds a route lease only when the card is eligible (fail closed otherwise).
-      const leaseWithheld =
-        scope === 'once' ? null : grantUnscopedRouteLease(host, currentRun, existing, leaseOptions)
-      const label = scope === 'once' ? ' once' : ''
-      const note =
-        scope === 'once'
-          ? 'Approved once by operator (single request only; no durable lease).'
-          : leaseWithheld &&
-            `Approved by operator for this request only; no route lease (${leaseWithheld})`
+      // `once` approves ONLY this exact request via the 60s one-shot ledger (NO durable lease).
+      scope satisfies 'once'
+      const note = 'Approved once by operator (single request only; no durable lease).'
       const updated = host.session.db
         .update(tables.approvalRequests)
         .set({
           status: 'approved',
           decidedBy: 'operator',
           decidedAt: now,
-          ...(note
-            ? { policyNote: existing.policyNote ? `${existing.policyNote} ${note}` : note }
-            : {}),
+          policyNote: existing.policyNote ? `${existing.policyNote} ${note}` : note,
         })
         .where(eq(tables.approvalRequests.id, approvalId))
         .returning()
@@ -286,64 +274,25 @@ function decideApprovalRequestInTx(
       host.session.event(
         currentRun.id,
         'approval.decided',
-        `Tier 3 request approved${label} for ${updated.method} ${updated.origin}.`,
+        `Tier 3 request approved once for ${updated.method} ${updated.origin}.`,
         {
           approvalId: updated.id,
           assignmentId: updated.assignmentId,
           decision: 'approved',
           decidedBy: 'operator',
-          ...(scope === 'once' ? { scope } : {}),
-          ...(leaseWithheld ? { leaseWithheldReason: leaseWithheld } : {}),
+          scope,
         },
       )
       host.session.message(
         currentRun.id,
         currentRun.coordinatorId,
         'kovo',
-        `Tier 3 request approved${label}: ${updated.method} ${updated.origin}${updated.pathAndQuery}`,
+        `Tier 3 request approved once: ${updated.method} ${updated.origin}${updated.pathAndQuery}`,
       )
       return updated
     },
     { behavior: 'immediate' },
   )
-}
-
-/**
- * Route lease for the unscoped approve paths (`decide_approval` without a scope, `approveAllPending`).
- * Fails closed: `prod_readonly`, DELETE / structural, and high-risk cards are approved for the exact
- * request only and never mint a reusable lease. Returns the withheld reason, or `null` when granted.
- */
-export function grantUnscopedRouteLease(
-  host: Pick<RunsFacadeHost, 'grantApprovalLease'>,
-  run: Run,
-  card: ApprovalRequest,
-  leaseOptions: ApprovalLeaseOptions = {},
-): string | null {
-  const check =
-    card.riskLevel === 'high'
-      ? { eligible: false, reason: 'high-risk requests need an explicit route scope' }
-      : evaluateLeaseEligibility({
-          scope: 'route',
-          origin: card.origin,
-          method: card.method,
-          pathAndQuery: card.pathAndQuery,
-          riskLevel: card.riskLevel,
-          environmentMode: run.environmentMode,
-        })
-  if (!check.eligible) return check.reason ?? 'request is not lease-eligible'
-  host.grantApprovalLease(run, {
-    origin: card.origin,
-    method: card.method,
-    pathAndQuery: card.pathAndQuery,
-    leaseScope: 'route',
-    personaHandle: card.personaHandle,
-    crossPersona: Boolean(leaseOptions.crossPersona),
-    sourceApprovalId: card.id,
-    createdBy: 'operator',
-    ...(leaseOptions.expiresInMs !== undefined ? { expiresInMs: leaseOptions.expiresInMs } : {}),
-    ...(leaseOptions.maxUses !== undefined ? { maxUses: leaseOptions.maxUses } : {}),
-  })
-  return null
 }
 
 /** `decideApproval` deny branch; `route` scope also denies duplicate pending cards for the same route. */
@@ -353,7 +302,7 @@ function denyApproval(
   existing: ApprovalRequest,
   approvalId: string,
   now: number,
-  scope?: ApprovalScope,
+  scope: DenialScope | undefined,
 ): ApprovalRequest {
   const updated = host.session.db
     .update(tables.approvalRequests)
