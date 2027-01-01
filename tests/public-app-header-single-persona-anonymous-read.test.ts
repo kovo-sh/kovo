@@ -5,7 +5,7 @@
  * kernel. Synthetic app, personas and values.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { AppShippedValues } from '../src/server/boundary/transport/app-shipped-values.ts'
@@ -45,13 +45,15 @@ function app(variant: Variant) {
     const note = notes.find(n => path === `/api/notes/${n.id}`)
     if (!note) return json(404, { error: 'not_found' })
     if (user === null && variant === 'clean') return json(401, { error: 'unauthorized' })
-    return user === null || user === note.owner ? json(200, note) : json(404, { error: 'not_found' })
+    return user === null || user === note.owner
+      ? json(200, note)
+      : json(404, { error: 'not_found' })
   }
-  return createServer((req, res) => {
+  return (req: IncomingMessage, res: ServerResponse): void => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => answer(req, res, raw))
-  })
+  }
 }
 
 async function open(t: TestContext, variant: Variant) {
@@ -60,7 +62,12 @@ async function open(t: TestContext, variant: Variant) {
     target: server.origin,
     personas: {
       // Alice alone declares the key, so only the wire can tell it is the app's.
-      alice: { tenant: 't1', role: 'member', cookies: { sid: SID.alice }, headers: { apikey: APP_KEY } },
+      alice: {
+        tenant: 't1',
+        role: 'member',
+        cookies: { sid: SID.alice },
+        headers: { apikey: APP_KEY },
+      },
       bob: { tenant: 't2', role: 'member', cookies: { sid: SID.bob } },
     },
   })

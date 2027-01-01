@@ -15,7 +15,8 @@ import { MIN_PERSONA_SECRET_NEEDLE_LENGTH } from '../custody/vault-secret-needle
 import type { RedeemedForkScope } from './broker-redeemed-tokens.ts'
 import { authorizationCredentialOf } from './request-admission-headers.ts'
 
-/** The media types a browser runs as a script (WHATWG MIME Sniffing, the ones servers still send). */
+/** The media types a browser runs as a script, the ones servers still send. */
+// @syntactic-regex: wire-grammar WHATWG MIME Sniffing 4.6 JavaScript MIME type essences
 const SCRIPT_MEDIA: ReadonlySet<string> = new Set([
   'text/javascript',
   'application/javascript',
@@ -27,7 +28,9 @@ const digestOf = (value: string): string => createHash('sha256').update(value, '
 /** Whether `script` spells `value` as one whole string literal; a short value may be there by chance. */
 const spellsLiteral = (script: string, value: string): boolean =>
   value.length >= MIN_PERSONA_SECRET_NEEDLE_LENGTH &&
-  ['"', "'", '`'].some(quote => script.includes(quote + value + quote))
+  (script.includes(`"${value}"`) ||
+    script.includes(`'${value}'`) ||
+    script.includes('`' + value + '`'))
 
 /** One answer as the broker received it, before redaction. */
 export interface ScriptAnswer {
