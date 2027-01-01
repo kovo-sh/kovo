@@ -13,20 +13,18 @@
  *   - no anonymous caller was served that read without the handle. The read itself may be anonymous: what the handle opened
  *     is no public serve;
  *   - all of them ran on one attested state, with no other write that may have landed in between.
- * A handle never shows that an anonymous probe crossed a boundary (`anon-crossing-proof.ts`).
+ * A handle alone never shows that an anonymous probe crossed a boundary: that takes a decoy of the probe itself
+ * (`guardedHandleDecoyOf`). Where the script sent no decoy read, the host sends one (`prove-decoy-handle-replay.ts`).
  */
 import type { MintedCredentialReachWitness } from '../../core/ports/sealed-effect-witness.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
-import { isWireCapabilityToken } from '../../kernel/support/wire-capability-tokens.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isCredentialFree } from './credential-free.ts'
 import { requestSlotsOf, swappedValueOf } from './decoy-selector-control.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
-import { readsAsIssued } from './issued-capability.ts'
-import { jsonScalarsIn } from './json-scalars.ts'
+import { capabilityStringsOf } from './issued-capability.ts'
 import {
   outranksOwner,
   plantedOwnerOf,
@@ -59,7 +57,7 @@ function issuedHandlesOf(
   if (decodedRequestOf(probe).isReadOperation || !outcomeIsOk(foldStatus(probe.status))) return []
   if (carriesBrokerCutMark(probe.responseHeaders)) return []
   const parsed = parseJsonSafe(probe.responseBody)
-  const root = parsed.ok ? parsed.value : probe.responseJson
+  const issued = capabilityStringsOf(parsed.ok ? probe.responseBody : probe.responseJson)
   const minted = mintedValuesOf(snapshot)
   const isFresh = (value: string): boolean =>
     !asks(probe, value) &&
@@ -70,17 +68,7 @@ function issuedHandlesOf(
           ? asks(f, value) || !shows(f, value) || !isAnonymousKisFact(snapshot, f)
           : !asks(f, value) && !shows(f, value)),
     )
-  const whole = jsonScalarsIn(root, null, () => null).flatMap(([, v]) =>
-    typeof v === 'string' ? [v] : [],
-  )
-  return [...new Set(whole)].filter(
-    v =>
-      v.length >= CAPABILITY_FLOOR_CHARS &&
-      isWireCapabilityToken(v, CAPABILITY_FLOOR_CHARS) &&
-      readsAsIssued(v.toLowerCase()) &&
-      !minted.some(mint => v.includes(mint)) &&
-      isFresh(v),
-  )
+  return issued.filter(v => !minted.some(mint => v.includes(mint)) && isFresh(v))
 }
 
 const isAlphanumeric = (ch: string): boolean =>

@@ -36,6 +36,7 @@ import {
   type SlotRequest,
 } from '../../kernel/support/jwt-wire-carrier.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { jwsCustodyOf } from '../../core/http/jws-custody.ts'
 import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
@@ -302,7 +303,10 @@ function withJwsHeaderCustody<X extends LedgerExchange>(
     const atoms = plane.custody.wireCredentialAtoms
     if (atoms.some(a => a.carrier === 'header' && a.name === header))
       return { ...x, attestedAuthHeaders }
-    const atom = { carrier: 'header', name: header, valueHmac: bind(value) } as const
+    const atom = {
+      ...{ carrier: 'header', name: header, valueHmac: bind(value) },
+      jwsCustody: jwsCustodyOf('header', header, value),
+    } as const
     const custody = { ...plane.custody, wireCredentialAtoms: [...atoms, atom] }
     return { ...x, attestedAuthHeaders, wireAuthCustody: { kind: 'projected', custody } }
   })

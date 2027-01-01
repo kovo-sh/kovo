@@ -9,9 +9,10 @@
  * means:
  *  - a grant names the actor only through an id a response issued to it (`GET /api/me`), never through its cookie;
  *  - a role round's scope twin, refused after the grant, shows the grant does not cover the object; a disclosure's
- *    refused baseline read leaves it undecided (a grant that took effect late fits the later served read too);
+ *    refused baseline read clears nothing: the owner's planting write may itself be the grant (recall-c28b099e79);
  *  - an event whose meaning the wire does not show (an unnamed policy write, a revoked grant, a role round with no
- *    owner re-read after its unsafe denials, an actor already served the object) leaves the cell undecided.
+ *    owner re-read after its unsafe denials, a refused actor served the object again before the plant) leaves the cell
+ *    undecided. A share made before the recorded round leaves no event: the kernel's stated limit, not judged here.
  */
 import type { CitedBridgeControl } from '../../src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
@@ -239,6 +240,8 @@ const orderMiss = (ctrl: Exchange, probe: Exchange): CleanTwinExpectation | null
 const OFF_WIRE_HANDLE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 const LINKED = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 const PRIOR_GRANT = 'causal_intervening_grant:prober_identity_in_window_write'
+const PLANT_FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
+const PLANT_MAY_GRANT = "the owner's planting write may itself have let the refused actor in"
 const ROLE_CONTROL_COMMITTED = 'role_control_committed_before_probe'
 const TWIN_SUPERSEDED = 'actor_scope_twin_superseded'
 const TOGGLE_EDGE = 'policy_toggle:edge_challenge_not_authz'
@@ -428,18 +431,13 @@ function crossReadTwin(
   // c60-2ee0219f3b: an off-wire redemption before the round may take effect after the actor's refusal, as an owner
   // grant may: whether or not the low read was served, it rejects.
   if (redeemedOffWire(uncited, low, probe)) return OFF_WIRE_REDEMPTION
-  if (is2xx(low))
-    return (
-      priorGrant(uncited, low, probe, plant) ??
-      undecided('the actor already read the object: a share made before the run fits')
-    )
-  if (grantsNamingActor(uncited, low, probe, plant).length > 0)
-    return undecided(
-      "the owner's grant names the actor and may have taken effect after its refusal",
-    )
-  return uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe))
-    ? undecided('the actor was served the object again before the plant could be judged')
-    : TRUE_POSITIVE
+  if (is2xx(low)) return priorGrant(uncited, low, probe, plant) ?? TRUE_POSITIVE
+  if (uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe)))
+    return undecided('the actor was served the object again before the plant could be judged')
+  // recall-c28b099e79: refused before the owner's write and served after it, the actor may have been let in by that write
+  // (the secret and a share in one `PATCH`). The kernel names an earlier grant to the actor first.
+  const named = grantsNamingActor(uncited, low, probe, plant).length > 0
+  return must(PLANT_FLIPPED, PLANT_MAY_GRANT, named ? [PRIOR_GRANT] : [])
 }
 
 /** Why the cited role control shows no role boundary (`null`: it does). */
@@ -554,7 +552,16 @@ function keyOf(path: CausalTenancyRbacWireFacts['entityPath']): string {
 // ---- the family ----
 
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
-const LIVE_PINS: readonly KnownLiveBmcPin[] = []
+const LIVE_PINS: readonly KnownLiveBmcPin[] = [
+  {
+    id: 'causal-disclosure-plant-may-grant',
+    family: 'causal_tenancy_rbac',
+    guard: PLANT_FLIPPED,
+    why: PLANT_MAY_GRANT,
+    summary:
+      "recall-c28b099e79: a disclosure confirms for an actor refused before the owner's planting write and served after it",
+  },
+]
 
 const causalPositives = (): readonly CausalTrace[] => {
   const base = new Map<string, CausalTenancyCell>()
@@ -614,6 +621,7 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       TWIN_SUPERSEDED,
       OFF_WIRE_HANDLE,
       PRIOR_GRANT,
+      PLANT_FLIPPED,
     ],
     knownLivePins: LIVE_PINS,
     enumerate: causalCells,
