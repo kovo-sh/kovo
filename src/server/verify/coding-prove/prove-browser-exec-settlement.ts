@@ -624,6 +624,20 @@ export async function sealBrowserExecRoundWithRenderSweep(
       () => pair.unread ?? unreadTracedPagesOf(state, pair.probe, sweep),
       text => scrubMintedSecretsFromBody(text, state),
     )
+  // An execution whose viewer's (or twin's) session was voided names no viewer. A public page shows the stored copy to
+  // the credential-free visitor too, so that visitor's own twin and view are judged; no execution there changes nothing.
+  const voided = (r: BrowserAttestationRecord) =>
+    state.exchanges.some(e => e.sessionOver === true && e.exchangeId === sealedDocumentLoadOf(r))
+  const sealViewed = async (pair: JudgedNavigations): Promise<SealedBrowserExecRound> => {
+    const { probe: viewed, twin } = pair
+    const sealed = seal(pair)
+    if (sealed.kind !== 'armed' || sweep.kind !== 'bound' || viewed.callbackCount === 0)
+      return sealed
+    if (twin === null || twin.callbackCount + twin.rejectedAttempts > 0) return sealed
+    if (!voided(viewed) && !voided(twin)) return sealed
+    const visitor = await sweptNavigationsOf(state, { ...sweep, personas: [ANONYMOUS_PERSONA] })
+    return visitor !== null && visitor.probe.callbackCount > 0 ? seal(visitor) : sealed
+  }
   const prewrite = prewriteTwinsOf(state)
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
@@ -638,7 +652,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
       const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null
-      return seal({ probe: judged, twin })
+      return sealViewed({ probe: judged, twin })
     }
     return manualProbeReopens(state, input, probe)
       ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
@@ -690,14 +704,14 @@ export async function sealBrowserExecRoundWithRenderSweep(
       null
     )
   }
-  const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
+  const sealLive = async ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
     if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
     // The host twin of the probe's own document holds the slot; a same-template stand-in yields it to the script's
     // recorded `control` visit. Either way the chosen twin is held to every clean-twin gate.
     const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
     const twin = cleanTwinOf(judged, twinSlot, hostTwin, ownDocument ? 'host' : 'control')
-    return seal({ probe: judged, twin: twin ?? page })
+    return sealViewed({ probe: judged, twin: twin ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its
