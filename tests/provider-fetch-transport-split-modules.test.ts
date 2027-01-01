@@ -40,11 +40,7 @@ test('a typed failure keeps its type and takes the context of the caller', () =>
 })
 
 test('a refusal of our own is never a provider failure, whatever status came with it', () => {
-  const refusals = [
-    new BudgetExceededError('over'),
-    denied(),
-    new LlmCallOverBudgetError('over'),
-  ]
+  const refusals = [new BudgetExceededError('over'), denied(), new LlmCallOverBudgetError('over')]
   for (const error of refusals) assert.equal(classifyProviderFailure(error, { status: 503 }), null)
   assert.equal(classifyProviderFailure(new Error('busy'), { status: 503 })?.status, 503)
 })

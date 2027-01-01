@@ -740,7 +740,10 @@ export function decodeSseFrame(
         ?.slice(6)
         .replace(/^ /, '') ?? ''
     if ((isMessagesEvent(event) || isMessagesEvent(String(data.type))) && data.type !== event) {
-      return err({ kind: 'event_mismatch', message: 'The model returned a mismatched Messages event.' })
+      return err({
+        kind: 'event_mismatch',
+        message: 'The model returned a mismatched Messages event.',
+      })
     }
   }
   const terminal = isTerminalEventType(data.type)

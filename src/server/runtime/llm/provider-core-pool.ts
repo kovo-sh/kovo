@@ -24,7 +24,11 @@ import {
   type PoolAffinityState,
 } from './model-pool.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
-import { type ModelCallFailure, modelCallErrorOf, ProviderFailureError } from './provider-core-errors.ts'
+import {
+  type ModelCallFailure,
+  modelCallErrorOf,
+  ProviderFailureError,
+} from './provider-core-errors.ts'
 import {
   createTelemetryEmitter,
   defaultMaxTransportRetries,
@@ -121,7 +125,10 @@ interface PoolCallContext {
 }
 
 /** Sleep that ends the call with the caller's abort reason. */
-async function sleepInCall(ctx: PoolCallContext, waitMs: number): Promise<Result<void, PoolCallEnd>> {
+async function sleepInCall(
+  ctx: PoolCallContext,
+  waitMs: number,
+): Promise<Result<void, PoolCallEnd>> {
   try {
     return ok(await ctx.runtime.sleep(waitMs, ctx.signal))
   } catch (waitErr) {
@@ -343,7 +350,11 @@ async function* runPoolAttempt(
       return ok({ kind: 'failover', typed, attempt, startedAtMs })
     recordAttemptFailure(ctx.emitTelemetry, candidate, attempt, typed, false, null)
     if (!result)
-      return err(typed ? { kind: 'provider_failed', failure: typed } : { kind: 'threw', error: failed.error })
+      return err(
+        typed
+          ? { kind: 'provider_failed', failure: typed }
+          : { kind: 'threw', error: failed.error },
+      )
     if (!emitted) yield* held
     return ok({ kind: 'final' })
   } finally {
@@ -573,7 +584,9 @@ export function connectionErrorOf(failure: ConnectionFailure): Error {
     case 'egress_denied':
       return failure.denial
     case 'no_reply':
-      return new Error('The provider connection failed. Check the base URL, model, key, and protocol.')
+      return new Error(
+        'The provider connection failed. Check the base URL, model, key, and protocol.',
+      )
     case 'no_tool_call':
       return new Error('The model did not return the expected streamed tool call.')
     default:

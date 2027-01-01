@@ -135,7 +135,10 @@ export interface LlmSpendMeter {
    * than calls like it needed: then it is refused. A call of the main part leaves the money kept
    * back for judging, and also waits for judgings under way, which give back what they did not need.
    */
-  reserve(ask: LlmCallAsk, signal: AbortSignal | undefined): Promise<Result<LlmCallHold, LlmCallOverBudget>>
+  reserve(
+    ask: LlmCallAsk,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<LlmCallHold, LlmCallOverBudget>>
   readonly prices: LlmPriceList
   /** What providers counted of the run's requests, shared by all its calls. */
   readonly counted: Map<string, CountedInput>

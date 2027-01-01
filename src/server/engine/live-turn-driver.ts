@@ -293,7 +293,10 @@ async function runCandidateAttempt(
     return ok({ ok: true, terminated: false, actions: served, elapsedMs })
   } catch (error) {
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
-    if (error instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return ok({ ok: false, terminated: true, elapsedMs }) }
+    if (error instanceof BudgetExceededError) {
+      deps.metrics.terminationReason = 'budget_exhausted'
+      return ok({ ok: false, terminated: true, elapsedMs })
+    }
     // `assertRunLimit` already latched why: the run refused this send, the provider never failed it.
     if (error instanceof RunLimitError) return ok({ ok: false, terminated: true, elapsedMs })
     if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {

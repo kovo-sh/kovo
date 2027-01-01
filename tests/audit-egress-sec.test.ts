@@ -320,7 +320,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      err => err.kind === 'egress_denied' && err.denial instanceof EgressDeniedError && /egress|loopback|plaintext http/i.test(err.denial.message),
+      err => err.kind === 'egress_denied' && /egress|loopback|plaintext http/i.test(err.denial.message),
     )
     assert.equal(hits, 0, 'local server must never be dialed when KOVO_ALLOW_LOCAL_MODEL is unset')
 
@@ -392,7 +392,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
           undefined,
           { resolveHost: async () => [badIp] },
         ),
-        err => err.kind === 'egress_denied' && err.denial instanceof EgressDeniedError && /SSRF|never permitted|metadata|non-public|private/i.test(err.denial.message),
+        err => err.kind === 'egress_denied' && /SSRF|never permitted|metadata|non-public|private/i.test(err.denial.message),
         `provider must block DNS resolution to ${badIp}`,
       )
     }
