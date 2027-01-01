@@ -18,6 +18,7 @@ import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.
 import { runPrimaryOriginOf } from '../src/server/orchestration/run-egress-seal.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
@@ -76,10 +77,18 @@ async function world(t: TestContext) {
     if (handler === undefined) return void res.writeHead(404).end('{}')
     const payload = JSON.parse(body || at.searchParams.get('payload') || 'null')
     const input = payload === null ? undefined : wire.decodePayload(payload).data
-    res.writeHead(200, { 'content-type': 'application/json' })
-    // As over the wire: `undefined` members are not sent.
-    const result = JSON.parse(JSON.stringify(await handler(input)))
-    res.end(JSON.stringify(wire.encodePayload({ result }).t))
+    try {
+      // As over the wire: `undefined` members are not sent.
+      const result = JSON.parse(JSON.stringify(await handler(input)))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(wire.encodePayload({ result }).t))
+    } catch (error) {
+      // As the server answers a refusal: HTTP 500 with the message in an error node.
+      const s = { message: { t: 1, s: (error as Error).message } }
+      const v = [{ t: 25, i: 1, s, c: '$TSR/Error' }]
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ t: 10, i: 0, p: { k: ['error'], v }, o: 0 }))
+    }
   })
 
   /** What `kovo lab boot` leaves behind for an app in this folder, with a Supabase gateway. */
@@ -103,7 +112,12 @@ async function world(t: TestContext) {
       rpc('addProjectAsset', {
         ...{ requestId: randomUUID(), projectId, origin, source: 'kovo lab address', thirdParty },
       })
-    return { repo, projectId, app, gateway, at, add }
+    /** A public address that an older Kovo saved in the project; no call would save it today. */
+    const stored = (origin: string, thirdParty = false) => {
+      db.projectsRepo.saveCandidate(projectId, { origin, source: 'kovo lab address', thirdParty })
+      if (!thirdParty) storeLegacyLabScope(db, projectId, origin)
+    }
+    return { repo, projectId, app, gateway, at, add, stored }
   }
 
   const cli = async (cwd: string, ...argv: string[]) => {
@@ -170,7 +184,7 @@ test('the answer and the report name what a scan leaves out, each with its reaso
   const w = await world(t)
   const lab = await w.boot('app-a')
   const other = await w.boot('app-b')
-  await lab.add('https://cdn.example.com', true)
+  lab.stored('https://cdn.example.com', true)
   // An older Kovo added the address of a second lab when both were named.
   await lab.add(other.app)
   await lab.add(lab.at('admin', 9000))
@@ -211,29 +225,38 @@ test('the answer and the report name what a scan leaves out, each with its reaso
   })
 })
 
-test('a live address in the project of a lab needs permission, whichever address --origin names', async t => {
+test('a live address that an older Kovo saved in a lab project needs permission, and a yes still does not scan it', async t => {
   const w = await world(t)
   const lab = await w.boot('app-a')
   const live = 'https://staging.example.com'
-  await lab.add(live)
+  await assert.rejects(lab.add(live), /Enter an allowed local-lab/, 'no call saves it today')
+  lab.stored(live)
   const ways = [[], [lab.app], [lab.gateway]]
   for (const named of ways) {
     const asked = await w.scan(lab.repo, ...w.originFlags(...named))
     assert.equal(asked.status, 'needs_human', asked.data.message)
     assert.equal(asked.data.target.origin, live)
   }
-  const { runs } = (await w.rpc('projectData', { projectId: lab.projectId })) as any
-  assert.deepEqual(runs, [], 'nothing starts before the answer')
+  const runsOf = async (): Promise<{ id: string }[]> =>
+    ((await w.rpc('projectData', { projectId: lab.projectId })) as any).runs
+  assert.deepEqual(await runsOf(), [], 'nothing starts before the answer')
 
   const confirm = ['--environment', 'staging', '--owner-confirmed', '--approvals', 'review']
   assert.equal((await w.cli(lab.repo, 'target', 'confirm', live, ...confirm)).status, 'ok')
-  for (const named of ways) {
-    const { approved, runId } = await w.scan(lab.repo, ...w.originFlags(...named))
-    assert.deepEqual(approved, [lab.app, lab.gateway, live].sort(), `--origin ${named.join(' ')}`)
-    assert.equal(w.db.run(runId).approvalPolicy, 'strict', 'the policy the user picked for it')
+  // The yes lets the scan ask the server, which takes no public address as the target of a lab: the run ends with nothing approved.
+  const liveAlone = ['--project', lab.projectId, '--origin', live]
+  for (const argv of [...ways.map(named => w.originFlags(...named)), liveAlone]) {
+    const before = new Set((await runsOf()).map(run => run.id))
+    const refused = await w.scan(lab.repo, ...argv)
+    assert.equal(refused.status, 'error', argv.join(' '))
+    assert.match(refused.data.message, /Enter an allowed local-lab HTTP\/HTTPS origin/)
+    const made = (await runsOf()).filter(run => !before.has(run.id))
+    assert.equal(made.length, 1)
+    const run = w.db.run(made[0]!.id)
+    assert.deepEqual(run.approved, [], argv.join(' '))
+    assert.equal(run.status, 'stopped')
+    assert.equal(run.approvalPolicy, 'strict', 'the policy the user picked for it')
   }
-  const own = await w.scan(lab.repo, '--project', lab.projectId, '--origin', live)
-  assert.deepEqual(own.approved, [live], 'the live app itself: only that')
 })
 
 test('a second lab, or a name that the project does not have, starts nothing and adds nothing', async t => {

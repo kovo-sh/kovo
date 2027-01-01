@@ -88,6 +88,8 @@ interface ConfirmedOutcomeBase {
   readonly opId?: string
   /** What the confirming rounds mutated, from host facts only: distinct inputs of one operation are distinct rows. */
   readonly mutation: MutationIdentity
+  /** The unchanged pairs that chose the handler of `path` (`confirmedDispatchOf`); `''`: none. */
+  readonly dispatch: string
   readonly vulnClass: string
   readonly sourceOrigins: readonly string[]
   readonly finding: ConfirmedFindingCopy
@@ -280,6 +282,7 @@ interface FindingAttribution extends Pick<Finding, 'codeLocations'> {
   /** Canonical dedupe identity: confirms sharing it persist onto one row (also the lineage self-identity). */
   readonly fingerprintHash: string
   readonly endpointId: string
+  /** The redacted template, with the pairs that chose its handler (`/index.php?action=a`). */
   readonly endpoint: string
   readonly method: HttpMethod
 }
@@ -307,6 +310,7 @@ function resolveFindingAttribution(
     endpoint: withOperationSuffix(resolved.pathTemplate, opId),
   })
   const endpoint = redact(resolved.pathTemplate, deps.secrets)
+  const dispatch = redact(outcome.dispatch, deps.secrets)
   const { cwe, category } = outcome.finding
   const fingerprintHash = confirmedFindingFingerprint({
     origin: outcome.origin,
@@ -315,6 +319,7 @@ function resolveFindingAttribution(
     endpoint,
     method: resolved.method,
     opId,
+    dispatch,
     mutation: outcome.mutation,
   })
   const codeLocations = (outcome.finding.codeLocations ?? []).flatMap(
@@ -322,7 +327,7 @@ function resolveFindingAttribution(
   )
   const attribution: FindingAttribution = {
     endpointId: resolved.endpointId,
-    endpoint,
+    endpoint: dispatch === '' ? endpoint : `${endpoint}?${dispatch}`,
     method: resolved.method,
     fingerprintHash,
     ...(codeLocations.length > 0 ? { codeLocations } : {}),

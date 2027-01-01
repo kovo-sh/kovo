@@ -14,7 +14,8 @@
  * When a reviewed commit reverts X (`Revert-of:` or `This reverts commit`, read by stale-revert-guard.mts), the finding
  * is excluded only if the release holds X, by ancestry or as a copy, and holds no other revert of it. Otherwise it blocks
  * (`restored_by_revert`), and an X that is no commit in the repo blocks as `unknown_ancestry`. Each X counts on its own.
- * Git cannot tell which part of a revert a finding is about, so this can block a release without the defect.
+ * Git cannot tell which part of a revert a finding is about, so this can block a release without the defect. Only the
+ * tests of the fix can clear it then, outside this module: post-merge-review-absence-proof.mts.
  *
  * A revert that takes back only what its own range brought restores nothing older than the range, so it is ignored
  * (post-merge-review-own-reverts.mts says what git must prove for that).

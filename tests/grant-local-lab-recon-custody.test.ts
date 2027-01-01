@@ -21,7 +21,7 @@ import { placeRun } from './helpers/place-run.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:43117')
 
-function labGrant(t: { after(fn: () => void): void }) {
+function labGrant(t: { after(fn: () => void): void }, origin = LAB_ORIGIN) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v9-lab-custody-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -31,7 +31,7 @@ function labGrant(t: { after(fn: () => void): void }) {
   const project = storage.createProject({
     requestId: randomUUID(),
     name: `Lab custody ${randomUUID().slice(0, 6)}`,
-    seeds: [LAB_ORIGIN],
+    seeds: [origin],
     environment: 'local-lab',
   })
   const { id: runId } = storage.createRun({
@@ -64,7 +64,7 @@ function labGrant(t: { after(fn: () => void): void }) {
     'Lab worker',
     'Lab custody',
     {
-      sourceOrigins: [LAB_ORIGIN],
+      sourceOrigins: [origin],
     },
   )
   const worker = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
@@ -134,6 +134,21 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
     )
     const denials = storage.listApprovalRequests(runId).filter(a => a.status === 'denied')
     assert.ok(denials.length >= 2, 'each refused recon write is audited')
+  })
+
+  test('an approved host outside the lab address rule is never auto-approved', t => {
+    const origin = requireCanonicalOrigin('http://app.localhost:43117')
+    const { approve } = labGrant(t, origin)
+    for (const hopCustody of ['shared_explore', 'isolated_prove'] as const)
+      assert.notEqual(
+        approve(origin, 'POST', '/api/entries', {
+          body: '{"title":"canary"}',
+          headers: JSON_HEADERS,
+          hopCustody,
+        }).kind,
+        'approved',
+        hopCustody,
+      )
   })
 
   test('a benign shared explore create stays approved', t => {

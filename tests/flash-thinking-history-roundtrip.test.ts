@@ -41,7 +41,7 @@ import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })

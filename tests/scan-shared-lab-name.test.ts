@@ -20,6 +20,7 @@ import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
 
@@ -122,9 +123,11 @@ async function server(
     rmSync(dir, { recursive: true, force: true })
     env[Symbol.dispose]()
   })
+  const seeds = [origin, ...signInAt.filter(at => !faked.includes(new URL(at).hostname))]
   const project = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [origin, ...signInAt], environment },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds, environment },
   })
+  for (const at of signInAt) storeLegacyLabScope(store, project.id, at)
   if (linked) {
     mkdirSync(join(dir, 'lab-ext', MINE.project), { recursive: true })
     mkdirSync(join(dir, 'lab-ext', 'by-project'))

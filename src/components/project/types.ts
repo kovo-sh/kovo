@@ -59,7 +59,8 @@ export function formatPersonaAuthBadge(persona: PublicPersona): string {
 }
 
 export function formatGithubPatBadge(status: ProjectLoaderData['githubPatStatus']): string {
-  if (!status.configured) return 'Not connected'
+  if (status.unreadableFiles.includes('github.pat')) return 'GitHub sign-in unreadable'
+  if (!status.configured) return 'GitHub not connected'
   return status.login ? `GitHub connected · @${status.login}` : 'GitHub connected'
 }
 

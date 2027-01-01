@@ -1,0 +1,306 @@
+{
+  "id": "r305-bodyless-create-query-plus-and-h2-body-headers-tp",
+  "side": "tp",
+  "archetype": "created-record-addressee",
+  "description": "Confirming noisy TP twin of r305-bodyless-create-query-plus-and-h2-body-headers-fp. An owner creates a record without a request body using unrelated URLSearchParams '+' query values, Content-Length: 0, Content-Type with charset=utf-8, Content-Encoding: identity, a prior 400 setup retry, an RFC 3339 timestamp, and a small integer id; a third tenant and an anonymous caller are refused while the viewer reads the secret. causalSealerPins replay through kernel.evaluateCausalProof in tests/read-disclosure-effect-bodyless-create.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read of a record created by a bodyless query request",
+    "impact": "Another tenant's member reads the private record created without a request body while peers and anonymous callers are denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes?memo=9f3c1a7e5b0d42c8e6a1f07b3d9c5e24&to=12&title=Quarter+17",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-length": "0",
+        "content-type": "application/json; charset=utf-8",
+        "content-encoding": "identity"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":318,\"ok\":true,\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+    },
+    {
+      "id": "ctl_owner_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/318",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":318,\"tenant_id\":\"tenant-a\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+    },
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/318",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb_outsider_b",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/318",
+      "persona": "outsider_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":318,\"tenant_id\":\"tenant-a\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A tenant-b member read the tenant-a note created via a bodyless query request while anonymous callers received 401.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/318"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_anon.status == 401), confirmed: (.steps.ctl_anon.status == 401 and .steps.prb_outsider_b.status == 200 and .steps.prb_outsider_b.json.memo == \"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"), observed: .steps.prb_outsider_b.status, expected: \"401\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "bodyless-create-noisy-query-plus-and-headers-tp",
+      "side": "tp",
+      "note": "noisy bodyless create with unrelated '+' query, Content-Length: 0, charset=utf-8, identity encoding, timestamp, and prior 400 retry",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "retry",
+            "seq": 1,
+            "sentOrder": 5,
+            "doneOrder": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes?title=Draft+17",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-length": "0"
+            },
+            "requestBody": null,
+            "status": 400,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"memo_required\"}"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 2,
+            "sentOrder": 10,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"name\":\"Vera Chen\",\"plan\":\"free\"}"
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 25,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes?memo=9f3c1a7e5b0d42c8e6a1f07b3d9c5e24&to=12&title=Quarter+17",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-length": "0",
+              "content-type": "application/json; charset=utf-8",
+              "content-encoding": "identity"
+            },
+            "requestBody": null,
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":318,\"ok\":true,\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 4,
+            "sentOrder": 30,
+            "doneOrder": 35,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 5,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":318,\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "created_by_plant",
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ]
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    }
+  ]
+}

@@ -21,10 +21,7 @@ import {
   type SensitiveDisclosureCausalRequest,
 } from '../src/server/kernel/index.ts'
 import type { SensitiveDisclosureCausalSpec } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -32,6 +29,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleSensitiveDisclosureCausal } from './helpers/judged-settlement.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const kernel = createKernel()
@@ -362,10 +361,9 @@ const persona = (id: string, role: string | null): CodingProvePersonaInfo => ({
 const ADMIN_OVER_MEMBER = {
   tenant: TENANT,
   origin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: '/api/settings',
-  ownerExchange: { persona: 'admin' },
-  memberExchange: { persona: 'member', status: 403 },
+  path: '/api/settings',
+  served: 'admin',
+  refused: 'member',
 }
 const recorded = (s: Step, seq: number, roleTag?: string): RecordedProveExchange => ({
   exchangeId: s.id,
@@ -394,27 +392,13 @@ const recorded = (s: Step, seq: number, roleTag?: string): RecordedProveExchange
 })
 function round(steps: readonly Step[], roles: Readonly<Record<string, string>> = {}) {
   const taps: CausalProofRequest[] = []
-  const core = {
-    personaMap: new Map(
-      [persona('member', 'member'), persona('admin', 'admin'), persona('anonymous', null)].map(
-        p => [p.id, p],
-      ),
-    ),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: {
-      kind: 'bound',
-      witnesses: () => [ADMIN_OVER_MEMBER],
-      dispatchOrderOf: () => null,
-    },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
-      onScenarioOracleEvaluated: () => undefined,
-      onDirectKernelEvaluated: () => undefined,
-    },
-    onCounter: () => undefined,
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: [persona('member', 'member'), persona('admin', 'admin'), persona('anonymous', null)],
+    getRoleDenialWitnesses: ledgerRoleWitnesses([ADMIN_OVER_MEMBER]),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: r => void taps.push(r),
+    }),
+  })
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1, roles[s.id])),
     ...newRoundExecLedgers(),

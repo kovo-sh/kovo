@@ -139,10 +139,12 @@ describe('CO-T3: the count-dose width floor (hi - lo >= 2)', () => {
   )
   const withSupport = (lo: number, hi: number): FamilyRequest => {
     assert.ok(dosed && dosed.request.family === 'jwt_oauth_bypass')
-    const e = dosed.request.effect
+    const { request } = dosed
+    assert.ok('baseline' in request)
+    const e = request.effect
     assert.ok(e.kind === 'count_dose')
     const magnitude = { ...e.witness.magnitude, lo, hi }
-    return { ...dosed.request, effect: { ...e, witness: { ...e.witness, magnitude } } }
+    return { ...request, effect: { ...e, witness: { ...e.witness, magnitude } } }
   }
 
   it('a 1-bit two-point draw around the dose never discharges', () => {

@@ -75,6 +75,7 @@
     "src/server/kernel/causal/adapters/browser-message-parity.ts",
     "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+    "src/server/kernel/causal/adapters/cited-causal-effect.ts",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
     "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
     "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
@@ -339,6 +340,7 @@
     "src/server/kernel/support/custody-view.ts",
     "src/server/kernel/support/declared-policy-binding.ts",
     "src/server/kernel/support/decoded-request-plane.ts",
+    "src/server/kernel/support/decoded-sentinel-scan.ts",
     "src/server/kernel/support/delete-held.ts",
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/entity-handle.ts",
@@ -1991,6 +1993,14 @@
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/cited-causal-effect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
@@ -5138,6 +5148,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/decoded-sentinel-scan.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/delete-held.ts",

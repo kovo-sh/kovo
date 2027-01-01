@@ -282,12 +282,12 @@ describe('a confirmed browser_cswsh frame disclosure persists through the Findin
 })
 
 describe('the websocket_endpoint target fails closed', () => {
-  const ORIGIN = 'https://app-a.example'
+  const ORIGIN = 'https://app-a.localhost'
   const ENDPOINT = {
     socketHandle: 'ctx-1:ws-1',
     origin: ORIGIN,
     path: '/live',
-    wsUrl: 'wss://app-a.example/live?feed=notes',
+    wsUrl: 'wss://app-a.localhost/live?feed=notes',
   }
   const round = (over: Record<string, unknown> = {}) => ({
     exchangeIds: [],
@@ -320,7 +320,7 @@ describe('the websocket_endpoint target fails closed', () => {
       'socketHandles missing': round({ socketHandles: undefined }),
       'endpoint null': round({ websocketEndpoint: null }),
       'foreign origin': endpoint({ origin: 'https://app-b.example' }),
-      'ws origin': endpoint({ origin: 'wss://app-a.example' }),
+      'ws origin': endpoint({ origin: 'wss://app-a.localhost' }),
       'non-canonical origin': endpoint({ origin: `${ORIGIN}/` }),
       'relative path': endpoint({ path: 'live' }),
       "another route's path": endpoint({ path: '/admin' }),

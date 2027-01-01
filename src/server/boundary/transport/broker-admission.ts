@@ -29,6 +29,7 @@ import {
 } from './request-admission.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { withAbort } from './wire-helpers.ts'
+import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
@@ -686,6 +687,14 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           allowHttp: true,
           // The broker already scope-admitted THIS origin, so it is the explicit local-lab grant (B5 rebind guard).
           allowLocalLabOrigin: origin => origin === validationOrigin,
+          labTargetOrigin: origin => {
+            // A sign-in provider or a page's asset host is no target: it keeps its public address.
+            const role =
+              grant.scopePolicy && defaultScopeEvaluator.originRole(grant.scopePolicy, origin)
+            const isSupport =
+              role === 'auth' || role === 'asset' || grant.pageAssetOrigin === origin
+            return localLab && !isSupport
+          },
           ...(customResolve
             ? { resolveHost: async host => (await customResolve(host)).map(a => a.address) }
             : {}),
@@ -699,7 +708,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         const reason =
           err.code === 'metadata_blocked'
             ? 'The target hostname resolved to a link-local/metadata address; cloud metadata and link-local endpoints are never permitted.'
-            : err.code === 'lab_not_running'
+            : err.code === 'lab_not_running' || err.code === 'public_ip_blocked'
               ? err.message
               : 'The target hostname did not resolve exclusively to public addresses.'
         this.auditDenied(

@@ -25,8 +25,6 @@ import {
   type FormLoginDrive,
 } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import { settlePreparedAntiAbuse } from '../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import {
   newRoundOrderClock,
@@ -34,7 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
 const LOGIN = '/api/session'
@@ -147,20 +145,19 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
   })
   const counters: string[] = []
   const directProbes: string[] = []
-  const core = {
+  const recordedIds = new Set(exchanges.map(e => e.exchangeId))
+  const core = testProveHostCore({
     runId: 'run-anti-abuse-parity',
     targetOrigin: ORIGIN,
-    kernel: createProveHostKernel(),
     kernelSnapshots: boundKernelSnapshotTestPort({
       onDirectKernelEvaluated: ids => void directProbes.push(...ids),
     }),
     evidence:
       opts.bound === false
         ? { kind: 'unbound', reason: 'no_recording_transport' }
-        : { kind: 'recorded', factLog, recordedIds: new Set(exchanges.map(e => e.exchangeId)) },
-    personaMap: new Map(),
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+        : { kind: 'recorded', factLog, recordedIds },
+    onCounter: name => counters.push(name),
+  })
   const bindings = newProveRoundBindings({})
   const state = {
     choreography: newRoundChoreographyState(),
@@ -175,7 +172,7 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
     const o = h.order === undefined ? { sent: 2 * i + 1, done: 2 * i + 2 } : h.order
     if (o) recordHostOrder(state, exchanges[i]!.exchangeId, o.sent, o.done)
   })
-  return { core, state, factLog, exchanges, counters, directProbes }
+  return { core, state, factLog, recordedIds, exchanges, counters, directProbes }
 }
 
 /** How the readback route answers one host replay (`fail`: the send throws). */
@@ -216,7 +213,7 @@ function recordingReplay(
       startedAt: T0 + i * 100,
       endedAt: T0 + i * 100 + 20,
     })
-    ;(r.core.evidence as unknown as { recordedIds: Set<string> }).recordedIds.add(exchangeId)
+    r.recordedIds.add(exchangeId)
     const recorded = { ...src, exchangeId, seq: i + 1, requestHeaders, status: answer.status }
     r.exchanges.push({ ...r.exchanges[i - 1]!, ...recorded, roleTag: undefined } as never)
     recordHostOrder(r.state, exchangeId, 2 * i + 1, 2 * i + 2)

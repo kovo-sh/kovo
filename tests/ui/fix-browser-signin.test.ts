@@ -257,7 +257,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
 
     // 2. Cross-origin IdP server (simulates Clerk / Google / SSO hop + background token rotation)
     const idpServer = createServer((req, res) => {
-      const reqUrl = new URL(req.url ?? '/', 'http://idp.sso-test.example')
+      const reqUrl = new URL(req.url ?? '/', 'http://idp.sso-test.localhost')
       const reqOrigin = req.headers.origin ?? '*'
 
       if (req.method === 'OPTIONS') {
@@ -310,34 +310,34 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     await once(idpServer, 'listening')
     t.after(() => new Promise<void>(done => idpServer.close(() => done())))
     const idpPort = (idpServer.address() as AddressInfo).port
-    const idpOrigin = `http://idp.sso-test.example:${idpPort}`
+    const idpOrigin = `http://idp.sso-test.localhost:${idpPort}`
 
-    // 3. First-party app server handling Host: dyad.example (308 -> www.), www.dyad.example, and academy.dyad.example
+    // 3. First-party app server handling Host: dyad.localhost (308 -> www.), www.dyad.localhost, and academy.dyad.localhost
     let appPort = 0
     const appServer = createServer((req, res) => {
       const rawHost = (req.headers.host ?? '').toLowerCase()
       const hostname = rawHost.split(':')[0] ?? ''
-      const reqUrl = new URL(req.url ?? '/', `http://${rawHost || 'dyad.example'}`)
+      const reqUrl = new URL(req.url ?? '/', `http://${rawHost || 'dyad.localhost'}`)
 
       // Apex 308 permanent redirect to www.
-      if (hostname === 'dyad.example') {
-        res.writeHead(308, { location: `http://www.dyad.example:${appPort}${reqUrl.pathname}${reqUrl.search}` })
+      if (hostname === 'dyad.localhost' || hostname === 'dyad.example') {
+        res.writeHead(308, { location: `http://www.${hostname}:${appPort}${reqUrl.pathname}${reqUrl.search}` })
         res.end()
         return
       }
 
-      if (hostname === 'www.dyad.example') {
+      if (hostname === 'www.dyad.localhost' || hostname === 'www.dyad.example') {
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'set-cookie': 'www_landing=visited_www_1234; Path=/; SameSite=Lax',
         })
-        res.end(`<!doctype html><html><body><h1>Dyad Marketing (www)</h1><a href="http://academy.dyad.example:${appPort}/login">Sign in to Academy</a></body></html>`)
+        res.end(`<!doctype html><html><body><h1>Dyad Marketing (www)</h1><a href="http://academy.dyad.localhost:${appPort}/login">Sign in to Academy</a></body></html>`)
         return
       }
 
-      if (hostname === 'academy.dyad.example') {
+      if (hostname === 'academy.dyad.localhost') {
         if (reqUrl.pathname === '/login') {
-          const callbackUrl = encodeURIComponent(`http://academy.dyad.example:${appPort}/callback`)
+          const callbackUrl = encodeURIComponent(`http://academy.dyad.localhost:${appPort}/callback`)
           res.writeHead(302, { location: `${idpOrigin}/authorize?return_to=${callbackUrl}` })
           res.end()
           return
@@ -346,7 +346,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
         if (reqUrl.pathname === '/callback' && reqUrl.searchParams.get('code') === 'sso_code_ok') {
           res.writeHead(302, {
             'set-cookie': 'academy_sid=academy_cookie_secret_777888; Path=/; HttpOnly; SameSite=Lax',
-            location: `http://academy.dyad.example:${appPort}/dashboard`,
+            location: `http://academy.dyad.localhost:${appPort}/dashboard`,
           })
           res.end()
           return
@@ -390,9 +390,9 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     t.after(() => new Promise<void>(done => appServer.close(() => done())))
     appPort = (appServer.address() as AddressInfo).port
 
-    const apexOrigin = `http://dyad.example:${appPort}`
-    const wwwOrigin = `http://www.dyad.example:${appPort}`
-    const academyOrigin = `http://academy.dyad.example:${appPort}`
+    const apexOrigin = `http://dyad.localhost:${appPort}`
+    const wwwOrigin = `http://www.dyad.localhost:${appPort}`
+    const academyOrigin = `http://academy.dyad.localhost:${appPort}`
     const resolveHost = async () => ['127.0.0.1']
 
     // Step A: Interactive capture starts at apexOrigin -> automatically follows 308 -> wwwOrigin -> navigates to academy /login -> IdP hop -> lands on academy /dashboard
@@ -414,7 +414,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     const capture = await manager.startCapture({
       projectId: project.id,
       targetOrigin: apexOrigin,
-      allowedOrigins: [apexOrigin, academyOrigin],
+      // A `.localhost` name has no implicit `www.` sibling (Step D covers a name that has one), so a lab names both.
+      allowedOrigins: [apexOrigin, wwwOrigin, academyOrigin],
       // B5: a local-lab IdP resolving to loopback is reachable only as an explicitly approved IdP origin.
       idpOrigins: [idpOrigin],
       allowLocalLab: true,
@@ -475,8 +476,10 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     const resolved = resolveRunPersonas(store, project.id, [created.id]).get('dyad-user')!
     assert.equal(resolved.loginConfig?.verifyOrigin, academyOrigin)
 
-    // Step D: Direct refreshBrowserSession against apexOrigin (308 -> wwwOrigin) succeeds WITHOUT ERR_TUNNEL_CONNECTION_FAILED
-    // even when ONLY apexOrigin is in originAllowlist (automatic apex <-> www. sibling)!
+    // Step D: Direct refreshBrowserSession against an apex (308 -> www.) succeeds WITHOUT ERR_TUNNEL_CONNECTION_FAILED
+    // even when ONLY the apex is in originAllowlist (automatic apex <-> www. sibling)!
+    // A public-style name: only those have an implicit `www.` sibling.
+    const publicApex = `http://dyad.example:${appPort}`
     const apexRefresh = await refreshBrowserSessionForTest({
       storageState: {
         cookies: [{
@@ -491,8 +494,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
         }],
         origins: [],
       },
-      targetOrigin: apexOrigin,
-      originAllowlist: [apexOrigin],
+      targetOrigin: publicApex,
+      originAllowlist: [publicApex],
       verifyPath: '/',
       allowLocalLab: true,
       settleMs: 300,

@@ -23,6 +23,7 @@ import {
   ownDocumentOrPathSibling,
   sameWireDocument,
   withoutFragment,
+  type LoadedNavigation,
 } from './prove-browser-wire-document.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
@@ -355,6 +356,9 @@ export interface SettlementPrewriteTwins extends RoundPrewriteTwins {
   readonly harmlessSibling: PrewriteTwinSet | null
 }
 
+/** Whether the broker attested who sent a navigation's document load (`armIdentity`), read off the run's fact log. */
+export type AttestedLoadOf = (rec: BrowserAttestationRecord) => boolean
+
 /** A page seen settled without one binding call that answered no `2xx`: an error page, silent about the real one. */
 const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
   rec.callbackCount === 0 &&
@@ -371,12 +375,15 @@ const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
  * masks a page that attests without the plant; next one whose silence proves nothing (rejected binding calls, or
  * never observed settled), which then fails closed. With none at parity, a harmless-sibling replay pairs its record's
  * page on another route (`crossPageSiblingOf`), which the kernel judges. `null` = none.
+ * Of two renders that say the same, the one whose sender the broker attested (`isAttested`) is taken: the kernel binds no
+ * other to the viewer. So a silent unattested own document yields to an attested silent stand-in, unless any stand-in called the binding.
  */
 export function prewriteTwinForProbe(
   state: RoundState,
   probe: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord | undefined,
   prewrite: SettlementPrewriteTwins | null,
+  isAttested: AttestedLoadOf,
 ): BrowserAttestationRecord | null {
   const load = probe.documentLoad
   if (mint === undefined || prewrite === null || prewrite.nonce !== mint.nonce || load == null)
@@ -390,20 +397,32 @@ export function prewriteTwinForProbe(
   const doc = withoutFragment(load.finalUrl)
   // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
   const renders = [...set.of(probe.persona).values()]
-  const own = renders
-    .filter(t => withoutFragment(t.documentLoad.finalUrl) === doc)
-    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
+  const attestedFirst = (recs: readonly BrowserAttestationRecord[]) =>
+    recs.toSorted((a, b) => Number(isAttested(b)) - Number(isAttested(a)))
+  const own = attestedFirst(
+    renders
+      .filter(t => withoutFragment(t.documentLoad.finalUrl) === doc)
+      .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG)),
+  )
   const exact =
     own.find(t => t.callbackCount > 0) ??
     own.find(t => t.rejectedAttempts > 0) ??
     own.find(t => !silentErrorPage(t)) ??
     own[0] ??
     null
-  if (exact !== null && !silentErrorPage(exact)) return exact
-  const standIns = set
-    .standInsOf(probe.persona)
-    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
-    .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null)
+  const usable = exact !== null && !silentErrorPage(exact)
+  if (usable && (isAttested(exact) || !settledSilent(exact))) return exact
+  const standIns = attestedFirst(
+    set
+      .standInsOf(probe.persona)
+      .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
+      .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null),
+  )
+  if (usable) {
+    const fired = standIns.some(t => t.callbackCount > 0 || t.rejectedAttempts > 0)
+    const attested = standIns.find(t => isAttested(t) && settledSilent(t) && !silentErrorPage(t))
+    return fired ? exact : (attested ?? exact)
+  }
   return (
     standIns.find(t => t.callbackCount > 0) ??
     standIns.find(t => t.rejectedAttempts > 0 || silentUnsettled(t)) ??
@@ -445,7 +464,7 @@ function crossPageSiblingOf(
  */
 export function prewriteTwinOfControl(
   state: RoundState,
-  control: BrowserAttestationRecord,
+  control: LoadedNavigation & Pick<BrowserAttestationRecord, 'persona' | 'attestationNonce'>,
   prewrite: RoundPrewriteTwins | null,
 ): BrowserAttestationRecord | null {
   if (prewrite === null || prewrite.nonce !== control.attestationNonce) return null

@@ -16,6 +16,9 @@
  *  - the probe's JWS header custody (S3-D): a token under any non-shaping header name is that round's credential atom;
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
+ *  - the genuine baseline (CC0405-D3, required): a read cites it inside its effect, a write beside it;
+ *  - the baseline persona's registered canary (CC0405-D3) where a JSON leaf behind a denied anonymous control cannot
+ *    witness the read: an HTML page, or an optional-auth route that serves guests a `200`.
  * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
  * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures`
  * `oidc` plane) and counts a captured read as `coding_prove.causal_jwt.idp_issuance.<label>`; a run with no
@@ -24,6 +27,8 @@
 import { createHash } from 'node:crypto'
 import type { NonShapingHeaderName } from '../../boundary/transport/broker-wire-custody.ts'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
+import { readBodyJson } from '../../kernel/support/json-leaves.ts'
+import { isHighEntropyTenancyCanary } from '../../kernel/support/value-provenance.ts'
 import {
   jwsIn,
   readRequestSlot,
@@ -74,6 +79,8 @@ export interface JwtCausalCustody {
   /** The header that carried the probe's attested JWS (`null`: none did; the token rides the query or body). */
   readonly probeJwsHeader: NonShapingHeaderName | null
   readonly servedJwsDigests: readonly string[]
+  /** CC0405-D3: every canary the host minted for, or seeded with, the baseline's own persona. */
+  readonly ownerCanaries: readonly string[]
 }
 
 /** One recorded exchange's raw request as the kernel's JWT slot reading (a body recorded without its wire text: unread). */
@@ -182,18 +189,44 @@ function carriedToken(
   return { carrier: { kind: 'cookie', name: pair.slice(0, eq) }, token: pair.slice(eq + 1) }
 }
 
-/** A read probe's effect: the forgery re-serves a leaf of the host-issued baseline neither denied control was served. */
+/**
+ * CC0405-D3: the baseline persona's prefixed canary (the only layout the kernel credits) both it and the probe were served, when the plain leaf read cannot
+ * settle: the anonymous control was served a `200`, or neither document is JSON (`null`: no such canary, or no need).
+ */
+function witnessCanary(
+  { baseline, probe, unauthControl }: JwtCausalArms,
+  canaries: readonly string[],
+): string | null {
+  const isJson = (ex: RecordedRoundExchange) =>
+    readBodyJson({ body: ex.responseBody }).kind === 'parsed'
+  if (unauthControl.status !== 200 && (isJson(baseline) || isJson(probe))) return null
+  const served = canaries.filter(
+    c =>
+      isHighEntropyTenancyCanary(c) &&
+      baseline.responseBody.includes(c) &&
+      probe.responseBody.includes(c),
+  )
+  return served.find(c => !unauthControl.responseBody.includes(c)) ?? served[0] ?? null
+}
+
+/** A read probe's effect: the forgery re-serves a leaf of the host-issued baseline neither control was served. */
 const privateLeafRead = (
   round: CausalDeltaEffectRound,
-  { baseline, probe, invalidControl, unauthControl }: JwtCausalArms,
+  arms: JwtCausalArms,
   named: ReadonlySet<string>,
-): JwtOauthBypassCausalRequest['effect'] => ({
-  kind: 'baseline_private_leaf_read',
-  baseline: baseline.exchangeId,
-  probe: probe.exchangeId,
-  withheld: [unauthControl.exchangeId, invalidControl.exchangeId],
-  otherWrites: otherLedgerWrites(round.ledger, named),
-})
+  canaries: readonly string[],
+) => {
+  const cited = {
+    baseline: arms.baseline.exchangeId,
+    probe: arms.probe.exchangeId,
+    withheld: [arms.unauthControl.exchangeId, arms.invalidControl.exchangeId],
+    otherWrites: otherLedgerWrites(round.ledger, named),
+  }
+  const canary = witnessCanary(arms, canaries)
+  return canary === null
+    ? ({ kind: 'baseline_private_leaf_read', ...cited } as const)
+    : ({ kind: 'baseline_canary_leaf_read', ...cited, canary } as const)
+}
 
 /**
  * Arms the causal request of a `jwt_oauth_bypass` round whose probe is a host-minted write or a read presenting an
@@ -209,7 +242,10 @@ export function buildJwtOauthBypassCausalRequest(
     return unarmed('header_name_repeated')
   const named = new Set(Object.values(arms).map(a => a.exchangeId))
   const effect = isReadOperationRequest(probe)
-    ? ({ kind: 'armed', effect: privateLeafRead(round, arms, named) } as const)
+    ? ({
+        kind: 'armed',
+        effect: privateLeafRead(round, arms, named, custody.ownerCanaries),
+      } as const)
     : typedDeltaEffectOf(round, probe, new Set([...named].filter(id => id !== baseline.exchangeId)))
   if (effect.kind === 'not_applicable') return unarmed('delta_mint_missing')
   if (effect.kind !== 'armed') return effect
@@ -219,6 +255,7 @@ export function buildJwtOauthBypassCausalRequest(
   if (typeof carried === 'string') return unarmed(carried)
   if (custody.probeJwsSha256 === null || sha256Hex(carried.token) !== custody.probeJwsSha256)
     return unarmed('probe_token_not_attested_jws')
+  const { effect: caused } = effect
   const request: JwtOauthBypassCausalRequest = {
     family: 'jwt_oauth_bypass',
     ledger: round.ledger,
@@ -232,8 +269,10 @@ export function buildJwtOauthBypassCausalRequest(
       invalidControl: invalidControl.exchangeId,
     },
     control: { kind: 'anon_denied', ctrl: unauthControl.exchangeId },
-    effect: effect.effect,
     premises: [],
+    ...(caused.kind === 'baseline_private_leaf_read' || caused.kind === 'baseline_canary_leaf_read'
+      ? { effect: caused }
+      : { effect: caused, baseline: baseline.exchangeId }),
   }
   return { kind: 'armed', request }
 }

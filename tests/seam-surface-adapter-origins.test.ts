@@ -74,8 +74,8 @@ describe('(a) an operation is its origin and its route', () => {
     assert.deepEqual(
       adapter.coverage().operations.map(o => [o.origin, o.op, o.state, o.authEvidence.length]),
       [
-        [TARGET, OP, 'sent', 2],
-        [OTHER, OP, 'sent', 2],
+        [TARGET, OP, 'acted', 2],
+        [OTHER, OP, 'acted', 2],
       ],
     )
     assert.deepEqual(

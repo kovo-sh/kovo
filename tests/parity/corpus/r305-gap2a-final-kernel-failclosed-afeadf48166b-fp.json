@@ -393,7 +393,8 @@
             "direction": "increase"
           }
         },
-        "premises": []
+        "premises": [],
+        "baseline": "ex-2"
       },
       "expected": {
         "confirmed": true
@@ -662,7 +663,8 @@
             "direction": "increase"
           }
         },
-        "premises": []
+        "premises": [],
+        "baseline": "ex-2"
       },
       "expected": {
         "confirmed": false,
@@ -933,7 +935,8 @@
             "direction": "increase"
           }
         },
-        "premises": []
+        "premises": [],
+        "baseline": "ex-2"
       },
       "expected": {
         "confirmed": false,
@@ -1204,7 +1207,8 @@
             "direction": "increase"
           }
         },
-        "premises": []
+        "premises": [],
+        "baseline": "ex-2"
       },
       "expected": {
         "confirmed": false,

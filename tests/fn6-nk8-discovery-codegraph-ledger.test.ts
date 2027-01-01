@@ -346,7 +346,7 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     const b = await booted(t, FILES)
     b.answer('/api/graphql#gql:query:posts', 200)
     assert.deepEqual(b.ops(), [
-      'POST /api/graphql#gql:query:posts sent declared_spec',
+      'POST /api/graphql#gql:query:posts acted declared_spec',
       'POST /api/graphql#gql:query:me unsent declared_spec',
       'POST /api/graphql#gql:mutation:addPost unsent declared_spec',
     ])
@@ -357,8 +357,8 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     assert.equal(b.adapter.tally().declaredSpecOps, 5)
     b.answer('/admin/gql#gql:query:audit,me', 200)
     assert.deepEqual(b.unplaced(), [])
-    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit sent declared_spec'))
-    assert.ok(b.ops().includes('POST /admin/gql#gql:query:me sent declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit acted declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:me acted declared_spec'))
   })
 
   test('an emitted schema beside its modules binds once a second field singles it out', async t => {
@@ -380,7 +380,9 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     b.answer('/graphql#gql:query:__schema', 200)
     b.answer('/posts', 200)
     assert.equal(b.unplaced().length, 5)
-    assert.ok(b.ops().every(o => o.endsWith(' sent ')))
+    assert.ok(
+      b.ops().every(o => o.endsWith(o.includes(':posts ') ? ' probed_unserved ' : ' acted ')),
+    )
   })
 
   test('clean twin: a schema whose path is withheld is counted, never named; none writes no doc', async t => {
