@@ -526,11 +526,18 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.redeemedTokens.register(runKey, scope, digests, this.runCustodyDigests(runKey), this.options.storage)
   }
 
-  /** The `authorization` atom HMAC of a hop sending `Bearer <token>`; `null` when `token` is not registered on `scope`. */
-  bindRedeemedBearer(scope: RedeemedTokenScope, token: string): WireBindingHmac | null {
+  /**
+   * The HMAC of the credential atom a hop sending `token` under `scheme` carries, in any header (`scheme: null`: the token
+   * alone). `null` when `token` is not registered on `scope`, or is a `key:secret` pair whose secret is run custody: the
+   * registration compared the whole pair alone.
+   */
+  bindRedeemedBearer(scope: RedeemedTokenScope, token: string, scheme: string | null = 'Bearer'): WireBindingHmac | null {
     const runKey = normalizeRunKey(scope.runId)
     if (!this.redeemedTokens.has(runKey, scope, sha256Hex(token))) return null
-    return this.wireAuthCustody.bind(runKey, `Bearer ${token}`)
+    const pair = scheme?.toLowerCase() === 'basic' ? Buffer.from(token, 'base64').toString('utf8') : token
+    const secret = pair.slice(pair.indexOf(':') + 1)
+    if (secret !== token && this.runCustodyDigests(runKey).has(sha256Hex(secret))) return null
+    return this.wireAuthCustody.bind(runKey, scheme === null ? token : `${scheme} ${token}`)
   }
 
   /** Anonymous-only redemption of a registered token on `origin` (`isRedeemedTokenAdmitted`). */

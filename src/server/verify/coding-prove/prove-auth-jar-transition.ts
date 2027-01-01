@@ -47,6 +47,7 @@ import {
   sealJarAtomAlgebra,
   wireAtomsFingerprint,
   type JarAtomAlgebraGap,
+  type JarBearerTransition,
   type JarCeremony,
   type JarCookieTransition,
   type JarWireHop,
@@ -583,6 +584,15 @@ function cookieTransitionsOf(
 const bearerOutcomeOf = ({ bearer }: JarRecord, exchangeId: string) =>
   bearer.kind === 'declared' ? bearer.custody.outcomeOf(exchangeId) : undefined
 
+/** The token hop `exchangeId` minted on `jar`, as the atom algebra reads it (empty: none). */
+function bearerTransitionsOf({ bearer }: JarRecord, exchangeId: string): JarBearerTransition[] {
+  if (bearer.kind !== 'declared') return []
+  const minted = bearer.custody.outcomeOf(exchangeId)
+  return minted?.kind === 'minted'
+    ? [{ kind: 'bearer_minted', header: bearer.custody.headerName, valueHmac: minted.valueHmac }]
+    : []
+}
+
 /** One jar exchange as the atom algebra reads it, or the gap that leaves its wire custody unread. */
 function jarHopOf(
   fact: HostExchangeFact | undefined,
@@ -609,16 +619,11 @@ function jarHopOf(
   }
   const personaBound = wire.hostPersonaBinding.kind !== 'unbound'
   const vaultReplay = jar.vaultSecretExchangeIds.has(exchangeId) || personaBound
-  const minted = bearerOutcomeOf(jar, exchangeId)
-  const bearer =
-    minted?.kind === 'minted'
-      ? [{ kind: 'bearer_minted' as const, valueHmac: minted.valueHmac }]
-      : []
   return {
     kind: 'read',
     hop: {
       ...{ requestPath, presented: wire.wireCredentialAtoms, vaultReplay },
-      transitions: [...transitions, ...bearer],
+      transitions: [...transitions, ...bearerTransitionsOf(jar, exchangeId)],
     },
     personaBound,
   }

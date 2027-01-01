@@ -9,6 +9,7 @@
  * A scope the application enforces as documented is no defect: nothing here is ever confirmed on wire proof.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
@@ -26,7 +27,10 @@ import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { observedDenialsReaderOf } from '../src/server/orchestration/run-session-judged.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { ANONYMOUS_PERSONA } from '../src/server/verify/coding-prove/persona-aliases.ts'
-import { openRoundAuthJars } from '../src/server/verify/coding-prove/prove-auth-jar-transition.ts'
+import {
+  openRoundAuthJars,
+  sealAuthJarTransition,
+} from '../src/server/verify/coding-prove/prove-auth-jar-transition.ts'
 import { bindDiffPageResponse } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -35,6 +39,9 @@ import { factHostPersonaOf } from '../src/server/verify/coding-prove/prove-host-
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { normalizeUserFetchCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
@@ -63,13 +70,27 @@ const TOKENS = '/api/v1/tokens'
 /** Which operations a build refuses a token on, whatever scope the token states. */
 type Refuses = (route: string) => boolean
 
+interface AppOptions {
+  readonly header?: string | undefined
+  readonly refuses?: Refuses | undefined
+  /** The auth-scheme the build reads a token under (`null`: alone in its header). */
+  readonly scheme?: string | null
+  /** The form a mint hands a token out in. */
+  readonly servedAs?: (token: string) => string
+}
+
 /**
  * `a` owns every item and mints tokens. A token is read off `header` alone. `/login` signs a caller in with a token of its
  * own and `/session` with a cookie, `/public` serves everybody, and `pause` refuses every token until `resume`.
  */
 async function startApp(
   t: Pick<TestContext, 'after'>,
-  { header = 'authorization', refuses = () => false }: { header?: string; refuses?: Refuses } = {},
+  {
+    header = 'authorization',
+    refuses = () => false,
+    scheme = 'Bearer',
+    servedAs = token => token,
+  }: AppOptions = {},
 ) {
   const live = new Set<string>()
   const seen: { readonly route: string; readonly headers: IncomingHttpHeaders }[] = []
@@ -86,7 +107,9 @@ async function startApp(
         res.end(JSON.stringify(body))
       }
       const fresh = (): string => {
-        const token = `minted-token-${String(live.size + 1).padStart(4, '0')}-${origin.split(':').at(-1)}`
+        const token = servedAs(
+          `minted-token-${String(live.size + 1).padStart(4, '0')}-${origin.split(':').at(-1)}`,
+        )
         live.add(token)
         return token
       }
@@ -97,8 +120,10 @@ async function startApp(
       }
       if (route.startsWith('GET /public')) return send(200, { open: true })
       const isOwner = req.headers.authorization === `Bearer ${VAULT}`
-      const sent = String(req.headers[header] ?? '').replace(/^Bearer /, '')
-      const isToken = !isOwner && !paused && live.has(sent)
+      const prefix = scheme === null ? '' : `${scheme} `
+      const sent = String(req.headers[header] ?? '')
+      const isToken =
+        !isOwner && !paused && sent.startsWith(prefix) && live.has(sent.slice(prefix.length))
       const isSession = live.has(/(?:^|; )sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '')
       if (!isOwner && !isToken && !isSession) return send(401, { error: 'unauthenticated' })
       if (route === `POST ${TOKENS}`) return send(201, { token: fresh() })
@@ -118,8 +143,15 @@ async function startApp(
 
 // ------------------------------------------------------------------ one round, over the real broker
 
-async function openRound(t: TestContext, header?: string) {
-  const app = await startApp(t, { header })
+/** The run broker, which a test may hand a vault secret of the run. */
+class VaultBroker extends SealedRunBroker {
+  holdSecret(runId: string, value: string): void {
+    this.registerSecret(runId, 'persona-a', value)
+  }
+}
+
+async function openRound(t: TestContext, header?: string, build: AppOptions = {}) {
+  const app = await startApp(t, { ...build, header })
   const { origin } = app
   const a = {
     ...{ id: 'persona-a', handle: 'a', roleLabel: 'member:org-a', tenantRef: 'org-a' },
@@ -133,9 +165,10 @@ async function openRound(t: TestContext, header?: string) {
     personas: new Map([['a', a]]),
   }
   const runId = 'run-subprincipal'
-  const broker = new SealedRunBroker({
+  const broker = new VaultBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
   })
+  broker.holdSecret(runId, VAULT)
   broker.bindRunEgressSeal(runId, {
     ...{ authority: 'run_session', approvedOrigins: [origin], sharedPersonas: new Set() },
     forkability: forkableAtS0,
@@ -163,8 +196,8 @@ async function openRound(t: TestContext, header?: string) {
       kind: 'bound',
       register: (session, at, digests, forkScope) =>
         broker.registerRedeemedTokenDigests(scope(session, at, forkScope), digests),
-      bindBearer: (session, at, token, forkScope) =>
-        broker.bindRedeemedBearer(scope(session, at, forkScope), token),
+      bindBearer: (session, at, token, forkScope, scheme) =>
+        broker.bindRedeemedBearer(scope(session, at, forkScope), token, scheme),
     },
     send: async (persona, req, signal) => {
       const url = new URL(req.url)
@@ -209,10 +242,16 @@ async function openRound(t: TestContext, header?: string) {
     return async (path: string, init?: object) =>
       (await jar.fetch(path, init)) as RecordedProveExchange
   }
-  const sendAs = (persona: string, path: string, method = 'GET') =>
+  const sendAs = (persona: string, path: string, method = 'GET', headers = {}) =>
     dispatchExchange(core, state, persona, {
       ...{ method, url: `${origin}${path}`, ...(method === 'GET' ? {} : { json: {} }) },
+      headers,
     })
+  const seal = (
+    before: RecordedProveExchange,
+    login: RecordedProveExchange,
+    after: RecordedProveExchange,
+  ) => sealAuthJarTransition(core, state, { before, ceremony: [login], after })
   /** The response object the script would hold for a token `a` minted. */
   const mint = async () => {
     const recorded = await sendAs('a', TOKENS, 'POST')
@@ -224,7 +263,13 @@ async function openRound(t: TestContext, header?: string) {
     const fact = factLog.getExchange(e.exchangeId)
     return fact === undefined ? undefined : factHostPersonaOf(fact)?.incarnation.mintedBearer
   }
-  return { ...app, core, factLog, counters, hostValues, open, sendAs, mint, mintOf }
+  /** Whether the broker binds `token`, once registered, as a credential atom under `scheme`. */
+  const binds = (token: string, scheme: string | null): boolean => {
+    const at = scope(state.session, origin, { kind: 'canonical' })
+    broker.registerRedeemedTokenDigests(at, [createHash('sha256').update(token).digest('hex')])
+    return broker.bindRedeemedBearer(at, token, scheme) !== null
+  }
+  return { ...app, binds, core, factLog, counters, hostValues, open, sendAs, mint, mintOf, seal }
 }
 
 const POST = { method: 'POST', json: {} }
@@ -351,16 +396,84 @@ describe('the header a jar’s token rides in', () => {
     assert.ok(!isAnonymous(await send(ITEM)))
   })
 
-  it('CLEAN: a value the broker binds no HMAC for is never held, nor sent', async t => {
-    const r = await openRound(t, 'x-api-key')
-    const from = await r.mint()
-    const sent = r.seen.length
-    for (const scheme of [null, 'Token'])
+  const pairOf = (token: string): string => `key-id:${token}`
+  const SCHEMES: readonly (readonly [string, string, AppOptions & { scheme: string | null }])[] = [
+    ['a key:secret pair alone in its header', 'x-api-key', { scheme: null, servedAs: pairOf }],
+    ['a token alone in a header no list names', 'x-service-token', { scheme: null }],
+    ['Token in Authorization', 'authorization', { scheme: 'Token' }],
+    [
+      'Basic in Authorization',
+      'authorization',
+      { scheme: 'Basic', servedAs: token => Buffer.from(pairOf(token)).toString('base64') },
+    ],
+  ]
+  for (const [name, header, build] of SCHEMES) {
+    const { scheme } = build
+    it(`TP: ${name} is the token’s account, and its host replay sends the same value`, async t => {
+      const r = await openRound(t, header, build)
+      const send = r.open({ bearer: '/token', from: await r.mint(), header, scheme })
+      const read = await send(ITEM)
+      assert.deepEqual([read.status, isAnonymous(read)], [200, false])
+      assert.equal(r.mintOf(read)?.kind, 'minted_bearer')
+      const replay = await r.sendAs(read.actorPersona, ITEM)
+      assert.deepEqual([replay.status, replay.actorPersona], [200, read.actorPersona])
+      const sent = r.seen.filter(s => s.route === `GET ${ITEM}`).map(s => s.headers[header])
+      assert.equal(sent.length, 2)
+      assert.equal(sent[0], sent[1])
+      assert.equal(JSON.stringify(read).includes(String(sent[0])), false)
+    })
+
+    it(`TP: a sign-in whose token rides as ${name} seals its transition`, async t => {
+      const r = await openRound(t, header, build)
+      const send = r.open({ bearer: '/token', header, scheme })
+      const denied = await send(ITEM)
+      const login = await send('/login', POST)
+      const served = await send(ITEM)
+      assert.deepEqual([denied.status, served.status], [401, 200])
+      const sealed = r.seal(denied, login, served)
+      assert.equal(sealed.kind, 'attested', JSON.stringify(sealed))
+    })
+  }
+
+  it('CLEAN: a pair whose secret is a persona’s own is never held, nor sent', async t => {
+    for (const [scheme, servedAs] of [
+      [null, () => pairOf(VAULT)],
+      ['Basic', () => Buffer.from(pairOf(VAULT)).toString('base64')],
+    ] as const) {
+      const r = await openRound(t, 'x-api-key', { scheme, servedAs })
+      const from = await r.mint()
+      const sent = r.seen.length
       assert.throws(
         () => r.open({ bearer: '/token', from, header: 'x-api-key', scheme }),
         /minted_bearer_custody_refused/,
       )
-    assert.equal(r.seen.length, sent)
+      assert.equal(r.seen.length, sent)
+    }
+  })
+
+  it('CLEAN: the broker binds no pair whose secret is a persona’s own', async t => {
+    const r = await openRound(t, 'x-api-key')
+    const base64 = (pair: string): string => Buffer.from(pair).toString('base64')
+    for (const [token, scheme, isBound] of [
+      [pairOf(VAULT), null, false],
+      [base64(pairOf(VAULT)), 'Basic', false],
+      [pairOf('another-secret'), null, true],
+      [base64(pairOf('another-secret')), 'Basic', true],
+    ] as const)
+      assert.equal(r.binds(token, scheme), isBound, `${scheme} ${token}`)
+  })
+
+  it('CLEAN: a standing key a request already sent under another scheme is no fresh mint', async t => {
+    const standing = 'standing-key-0001-known-from-source'
+    for (const sentAs of [standing, `Bearer ${standing}`]) {
+      const r = await openRound(t, 'x-api-key', { scheme: 'Token', servedAs: () => standing })
+      await r.sendAs(ANONYMOUS_PERSONA, ITEM, 'GET', { 'x-service-token': sentAs, 'x-api-key': sentAs })
+      const from = await r.mint()
+      assert.throws(
+        () => r.open({ bearer: '/token', from, header: 'x-api-key', scheme: 'Token' }),
+        /minted_bearer_not_fresh/,
+      )
+    }
   })
 
   it('CLEAN: an option that names no credential header is refused', async t => {
@@ -377,6 +490,18 @@ describe('the header a jar’s token rides in', () => {
     ]
     for (const [options, why] of bad) assert.throws(() => r.open(options), why)
   })
+})
+
+it('kovo.d.ts types the header and scheme of a jar that names its token alone', () => {
+  const isTyped = (options: string): boolean => {
+    const script = `await kovo.jar(${options}).fetch('/x')`
+    const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+    return out.hardErrors.length + out.warnings.length === 0
+  }
+  for (const ok of ["header: 'x-api-key'", "header: 'x-api-key', scheme: null", "scheme: 'Token'"])
+    assert.ok(isTyped(`{ bearer: '/token', ${ok} }`), ok)
+  for (const bad of ["{ header: 'x-api-key' }", "{ bearer: '/token', header: 7 }"])
+    assert.ok(!isTyped(bad), bad)
 })
 
 // ------------------------------------------------------------------ the sealed run, read back for review

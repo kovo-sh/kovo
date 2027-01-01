@@ -14,7 +14,7 @@
  *  - the run broker registers it for exactly this `(run, round, fork, origin)`, which refuses every vault value.
  *
  * A held bearer rides later hops of its own jar, on its own origin and its own copy of the target only, as
- * `Authorization: Bearer <token>`, or in the header the script names ({@link JarBearerHeaderSpec}). The recorded request
+ * `Authorization: Bearer <token>`, or in the header and under the scheme the script names ({@link JarBearerHeaderSpec}). The recorded request
  * carries the label.
  *
  * `kovo.jar({ bearer, from })` reads the same leaf off a response the round already recorded instead
@@ -44,6 +44,7 @@ import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import { holdsPlaceholder } from '../../core/redact/redact-export.ts'
 import { buildSecretEncodingVariants } from '../../core/redact/redact-variants.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { readPath } from '../../kernel/oracles/protocol-state-helpers.ts'
@@ -137,6 +138,8 @@ function nonIdentityClaimsOf(token: string): Readonly<Record<string, unknown>> |
 interface HeldBearer {
   readonly token: string
   readonly valueHmac: WireBindingHmac
+  /** The atoms another request may have carried it as: {@link valueHmac}, `Bearer <token>`, and the token alone. */
+  readonly atomHmacs: readonly WireBindingHmac[]
   readonly origin: string
   readonly forkScope: RedeemedForkScope
 }
@@ -181,14 +184,21 @@ const requestTexts = (f: HostExchangeFact): readonly string[] => [
 const carriesAny = (texts: readonly string[], needles: readonly string[]): boolean =>
   texts.some(text => needles.some(needle => text.includes(needle)))
 
-/** Whether the request of `f` carried the token: its text, or its credential atoms (`hmac: null`: its text alone). */
+/** Whether the request of `f` carried the token: its text, or its credential atoms (`hmacs` empty: its text alone). */
+const requestCarriesAs = (
+  f: HostExchangeFact,
+  needles: readonly string[],
+  hmacs: readonly WireBindingHmac[],
+): boolean =>
+  carriesAny(requestTexts(f), needles) ||
+  f.wireAuthCustody?.wireCredentialAtoms.some(a => hmacs.includes(a.valueHmac)) === true
+
+/** {@link requestCarriesAs} for a token bound as one atom (`null`: its text alone). */
 export const requestCarries = (
   f: HostExchangeFact,
   needles: readonly string[],
   hmac: WireBindingHmac | null,
-): boolean =>
-  carriesAny(requestTexts(f), needles) ||
-  f.wireAuthCustody?.wireCredentialAtoms.some(a => a.valueHmac === hmac) === true
+): boolean => requestCarriesAs(f, needles, hmac === null ? [] : [hmac])
 
 export const responseCarries = (f: HostExchangeFact, needles: readonly string[]): boolean =>
   carriesAny([...Object.values(f.responseHeaders), f.rawResponseBody ?? ''], needles)
@@ -197,8 +207,8 @@ export const responseCarries = (f: HostExchangeFact, needles: readonly string[])
 const factCarries = (
   f: HostExchangeFact,
   needles: readonly string[],
-  hmac: WireBindingHmac | null,
-): boolean => requestCarries(f, needles, hmac) || responseCarries(f, needles)
+  hmacs: readonly WireBindingHmac[],
+): boolean => requestCarriesAs(f, needles, hmacs) || responseCarries(f, needles)
 
 const LIVE_TARGET: DispatchUniverses = Object.freeze({
   kind: 'only',
@@ -210,7 +220,7 @@ const LIVE_TARGET: DispatchUniverses = Object.freeze({
  * cut so it may have (`unread`), or it was `absent`. One that may have reached the mint's own copy or the live target
  * counts at once. Forks start from one state, so a sibling fork may mint the same token: there a state-changing request
  * that did not carry it must have been answered with it before any other carrier or cut exchange was sent, else the
- * fork may serve a standing key. `hmac: null` (the token is not registered yet) reads no credential atoms, so that
+ * fork may serve a standing key. No `hmacs` (the token is not registered yet) reads no credential atoms, so that
  * answer may miss a carrier but never invents one.
  */
 function prefixBeforeMint(
@@ -218,16 +228,16 @@ function prefixBeforeMint(
   prior: readonly HostExchangeFact[],
   mintedOn: DispatchUniverses,
   needles: readonly string[],
-  hmac: WireBindingHmac | null,
+  hmacs: readonly WireBindingHmac[],
 ): 'carried' | 'unread' | 'absent' {
-  const carriers = prior.filter(f => factCarries(f, needles, hmac))
+  const carriers = prior.filter(f => factCarries(f, needles, hmacs))
   const mints = carriers.filter(
     f =>
       !isSafeMethod(f.method) &&
       isWholeOkStatus(f.status) &&
       f.status !== 206 &&
       responseCarries(f, needles) &&
-      !requestCarries(f, needles, hmac),
+      !requestCarriesAs(f, needles, hmacs),
   )
   const mayShowStandingKey = (f: HostExchangeFact): boolean => {
     if (dispatches.mayReach(f, mintedOn) || dispatches.mayReach(f, LIVE_TARGET)) return true
@@ -255,10 +265,11 @@ function token68Under(scheme: string, value: string): string | null {
 
 /**
  * The token a leaf holds, or `null` when the broker would never admit it. Under a scheme it is a token68, and some logins
- * serve the whole header value (`Bearer x`). With no scheme it is the whole leaf (`key:secret`).
+ * serve the whole header value (`Bearer x`). With no scheme it is the whole leaf (`key:secret`), unless the host masked a
+ * part of it.
  */
 function sendableTokenOf(leaf: string, scheme: string | null): string | null {
-  const bare = isVisibleAscii(leaf) ? leaf : null
+  const bare = isVisibleAscii(leaf) && !holdsPlaceholder(leaf) ? leaf : null
   const token =
     scheme === null
       ? bare
@@ -354,7 +365,7 @@ export class JarBearerCustody {
     const held = this.#held
     if (held === null || held.valueHmac !== valueHmac) return true
     const needles = forms(held.token)
-    return others.some(f => factCarries(f, needles, valueHmac))
+    return others.some(f => factCarries(f, needles, held.atomHmacs))
   }
 
   /** The mint a `from` jar is bound to (`none`: no {@link adopt} held a token). */
@@ -494,29 +505,30 @@ export class JarBearerCustody {
     const needles = forms(token)
     if (carriesAny(requestTexts(mint), needles)) return refused('minted_bearer_request_echo')
     const port = core.wire.redeemedTokens
-    // The broker binds a token only as `Bearer <token>`: under another value the HMAC would name no atom of the wire, so
-    // neither the jar's account nor an earlier carrier of the token could be told.
-    if (port.kind === 'unavailable' || this.scheme !== 'Bearer')
-      return refused('minted_bearer_custody_refused')
+    if (port.kind === 'unavailable') return refused('minted_bearer_custody_refused')
     const prior = facts.filter(
       f => f.exchangeId !== exchangeId && dispatches.dispatchedAfterSeq(f) < mint.seq,
     )
-    const prefixGapOf = (hmac: WireBindingHmac | null): JarBearerGap | null => {
-      const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, hmac)
+    const prefixGapOf = (hmacs: readonly WireBindingHmac[]): JarBearerGap | null => {
+      const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, hmacs)
       if (prefix === 'carried') return 'minted_bearer_not_fresh'
       return prefix === 'unread' && !allowUnreadPrefix ? 'minted_bearer_prefix_unread' : null
     }
-    const textGap = prefixGapOf(null)
+    const textGap = prefixGapOf([])
     if (textGap !== null) return refused(textGap)
     const digest = createHash('sha256').update(token, 'utf8').digest('hex')
     port.register(session, origin, [digest], forkScope)
+    const boundAs = (scheme: string | null): WireBindingHmac | null =>
+      port.bindBearer(session, origin, token, forkScope, scheme)
     // `null` whenever the registration was refused: a vault value, a clipped digest or saturated custody.
-    const valueHmac = port.bindBearer(session, origin, token, forkScope)
+    const valueHmac = boundAs(this.scheme)
     if (valueHmac === null) return refused('minted_bearer_custody_refused')
-    // The binding also finds a request that carried the token only as a credential the host masked.
-    const atomGap = prefixGapOf(valueHmac)
+    // The bindings also find a request that carried the token only as a credential the host masked. An HMAC covers the
+    // whole header value, so the token is looked for as a bearer and alone too, not only as this jar sends it.
+    const atomHmacs = [valueHmac, boundAs('Bearer'), boundAs(null)].filter(h => h !== null)
+    const atomGap = prefixGapOf(atomHmacs)
     if (atomGap !== null) return refused(atomGap)
-    this.#held = { token, valueHmac, origin, forkScope }
+    this.#held = { token, valueHmac, atomHmacs, origin, forkScope }
     return { kind: 'minted', valueHmac }
   }
 }
