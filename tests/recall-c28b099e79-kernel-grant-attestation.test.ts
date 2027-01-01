@@ -26,7 +26,7 @@ import {
 import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { captureCausalProofSnapshot } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { createdRecordDisclosure, SECRET, type Row } from './helpers/fn6-k5-rounds.ts'
+import { createdRecordDisclosure, ledgerOf, SECRET, type Row } from './helpers/fn6-k5-rounds.ts'
 
 type Disclosure = Extract<CausalProofRequest, { readonly family: 'sensitive_disclosure' }>
 type Identity = NonNullable<Disclosure['proberIdentity']>
@@ -143,6 +143,72 @@ test('@kernel TP twin: a reader served the draft before the plant still confirms
   const request = sharedNote({ send: { email: 'cyd@app.test' } })
   assert.equal(settle({ ...request, proberIdentity: BEA }), 'confirmed')
 })
+
+const DENIED = { status: 403, body: { error: 'denied' } } as const
+type Placed = 'before the probe' | 'concurrent with the probe' | 'unordered' | 'after the probe'
+/** `request` with `hop` recorded between the plant and the probe, or placed against the probe otherwise. */
+function withHop(request: Disclosure, hop: Row, placed: Placed = 'before the probe'): Disclosure {
+  const rows = [...request.ledger]
+  const [fact] = ledgerOf([hop])
+  assert.ok(fact)
+  const probe = rows.find(e => e.exchangeId === 'exposure')!
+  const [sent, done] = [probe.sentOrder!, probe.doneOrder!]
+  const at = {
+    'before the probe': { sentOrder: sent - 4, doneOrder: sent - 2 },
+    'concurrent with the probe': { sentOrder: sent - 1, doneOrder: sent + 1 },
+    unordered: { sentOrder: undefined, doneOrder: undefined },
+    'after the probe': { sentOrder: done + 1, doneOrder: done + 3 },
+  }[placed]
+  rows.splice(rows.indexOf(probe) + (placed === 'after the probe' ? 1 : 0), 0, { ...fact, ...at })
+  return { ...request, ledger: rows.map((e, i) => ({ ...e, seq: i + 1 })) } as Disclosure
+}
+const OTHER_SHARE = { send: { email: 'cyd@app.test' } }
+/** A create that plants the secret, and a note the reader was served before the secret was saved into it. */
+const LATE_SHARE_ROUNDS = {
+  'created by the plant': createdRecordDisclosure({
+    plant: { send: { memo: SECRET, readers: [7] } },
+  }),
+  'served before the plant': sharedNote(OTHER_SHARE),
+}
+const refusedRead: Row = { id: 'refused', who: 'viewer', path: NOTE, ...DENIED }
+
+for (const [name, request] of Object.entries(LATE_SHARE_ROUNDS)) {
+  test(`@kernel FP: a reader refused the probe's own request after the plant may be let in late (${name})`, () => {
+    for (const status of [401, 403, 404, 500])
+      assert.equal(settle(withHop(request, { ...refusedRead, status })), FLIPPED, String(status))
+  })
+
+  test(`@kernel FP: a refusal the host cannot place surely after the probe rejects (${name})`, () => {
+    assert.equal(settle(withHop(request, refusedRead, 'concurrent with the probe')), FLIPPED)
+    // A read of a created note that may precede the create already voids the create's own baseline.
+    const { disclosure } = request
+    const isCreated =
+      disclosure.kind === 'secret_mint' && disclosure.viewerBaseline.kind === 'created_by_plant'
+    const code = isCreated ? 'plant_entity_not_fresh' : FLIPPED
+    assert.equal(settle(withHop(request, refusedRead, 'unordered')), code)
+  })
+
+  test(`@kernel TP twin: a refusal that says nothing of the reader's access still confirms (${name})`, () => {
+    const hops: Record<string, Row> = {
+      'another object': { ...refusedRead, path: '/api/notes/n-51d0c2' },
+      'another endpoint': { ...refusedRead, path: '/api/admin/audit' },
+      'another operation on the object': { ...refusedRead, method: 'DELETE' },
+      'the owner': { ...refusedRead, who: 'owner' },
+      'an anonymous caller': { ...refusedRead, who: null },
+    }
+    for (const [hop, row] of Object.entries(hops))
+      assert.equal(settle(withHop(request, row)), 'confirmed', hop)
+    assert.equal(settle(withHop(request, refusedRead, 'after the probe')), 'confirmed')
+    // The app refused the altered signature header, not the reader.
+    const reframed = withHop(request, refusedRead)
+    const ledger = reframed.ledger.map(e =>
+      e.exchangeId === 'refused'
+        ? { ...e, requestHeaders: { ...e.requestHeaders, 'x-acme-sig': 'altered' } }
+        : e,
+    )
+    assert.equal(settle({ ...reframed, ledger }), 'confirmed', 'an altered signature header')
+  })
+}
 
 /** The veto alone on a share sent between the plant and the read: the quiet window refuses that round before it. */
 function inWindowShareVeto(email: string) {
@@ -261,6 +327,9 @@ for (const file of [
   './parity/corpus/r305-recall-c28b-plant-flip-save-and-share-fp.json',
   './parity/corpus/r305-recall-c28b-plant-flip-soft-refusal-fp.json',
   './parity/corpus/r305-recall-c28b-plant-flip-unshared-tp.json',
+  './parity/corpus/r305-recall-c28b-late-share-post-plant-refusal-fp.json',
+  './parity/corpus/r305-recall-c28b-late-share-created-post-plant-refusal-fp.json',
+  './parity/corpus/r305-recall-c28b-late-share-other-endpoint-403-tp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string
