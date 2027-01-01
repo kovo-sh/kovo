@@ -8,7 +8,7 @@
  *  - sent without a persona's vault value: that login is the persona's own session, never a fresh credential;
  *  - on a `kovo.jar()`, sent before any hop that carried a persona's own secret: from that login on the jar may act as the
  *    persona while its hops are recorded as `anonymous`, so its token would be stated as minted by nobody signed in.
- * `JarBearerCustody.adopt` then applies the freshness rules every jar token meets. A held token is masked out of the
+ * `JarBearerCustody.adopt` then applies its freshness rules. A held token is masked out of the
  * recorded row, which was committed before the host knew the leaf held a credential.
  */
 import { redeemedForkScopeOf } from '../../boundary/transport/broker-redeemed-tokens.ts'
@@ -63,7 +63,7 @@ const GAP_MOVE = {
   minted_bearer_not_fresh:
     'another exchange of the run already carried that token; mint a new one in this round',
   minted_bearer_prefix_unread:
-    'a response of the run was cut, so the host cannot show the token is new; retry in a run without cut responses',
+    'the host did not record which copy of the target minted the token; mint a new one in this round',
   minted_bearer_custody_refused:
     'the value is no bearer the host may hold (a persona credential, a masked value, or off the token grammar); ' +
     'mint one token per jar',
