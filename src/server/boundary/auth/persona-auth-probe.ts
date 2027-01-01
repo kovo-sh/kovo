@@ -309,11 +309,13 @@ async function probePersonaAuth(
   check.undecidedBefore =
     storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
     check.key
-  // Before any sign-in: `checkGrant` refuses the same origin, but a sign-in goes out without its grant.
+  // Before any sign-in, which goes out without `checkGrant`, to the first origin whatever the check asks. A sign-in
+  // provider outside the lab is none of the persona's origins (`loginConfig.idpOrigins`).
+  const signInAt = persona.authKind === 'login' ? (persona.originAllowlist[0] ?? origin) : origin
   const refusal =
     request.method === 'POST' && !allowsLocalLab(project)
       ? 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here'
-      : scanTargetRefusal([origin])
+      : scanTargetRefusal([signInAt, origin])
   if (refusal !== null)
     return {
       ...{ ok: false, outcome: 'refused', origin, path: request.path, method: request.method },
