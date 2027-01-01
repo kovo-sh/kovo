@@ -57,7 +57,9 @@ function leftByOther(h, name, task, more, version) {
   const owner = { schema: JOB_SCHEMA, pid: process.pid, identity: null, task, startedAt: 1 }
   mkdirSync(runDir(h.home), { recursive: true })
   const record = { ...owner, ...more, ...(version === null ? {} : { version }) }
-  writeFileSync(join(runDir(h.home), `${name}.json`), `${JSON.stringify(record)}\n`, { mode: 0o600 })
+  writeFileSync(join(runDir(h.home), `${name}.json`), `${JSON.stringify(record)}\n`, {
+    mode: 0o600,
+  })
 }
 
 /** The envelope says setup is not finished and what to do next. */

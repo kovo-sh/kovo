@@ -748,11 +748,24 @@ test('a job of another version is waited for, and how it ended is not told', asy
     stateAt(h, step)
     /** As v0.0.7-rc.1 wrote it, without a version. */
     const leave = more => {
-      const owner = { schema: JOB_SCHEMA, pid: process.pid, identity: null, task: taskOf(h), startedAt: 1 }
+      const owner = {
+        schema: JOB_SCHEMA,
+        pid: process.pid,
+        identity: null,
+        task: taskOf(h),
+        startedAt: 1,
+      }
       mkdirSync(runDir(h.home), { recursive: true })
-      writeFileSync(join(runDir(h.home), `${nameOf(h)}.json`), JSON.stringify({ ...owner, ...more }), { mode: 0o600 })
+      writeFileSync(
+        join(runDir(h.home), `${nameOf(h)}.json`),
+        JSON.stringify({ ...owner, ...more }),
+        { mode: 0o600 },
+      )
     }
-    const failed = { kind: 'finished', result: { kind: 'error', reason: 'Not healthy.', fixes: [] } }
+    const failed = {
+      kind: 'finished',
+      result: { kind: 'error', reason: 'Not healthy.', fixes: [] },
+    }
     leave({ kind: 'running', progress: PROGRESS })
     const during = await wait(h, look => look === 2 && leave(failed))
     assert.equal(during.looks, 2)

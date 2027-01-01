@@ -8,7 +8,14 @@
  */
 import assert from 'node:assert/strict'
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -143,7 +150,10 @@ test('the end of a job of another version gives way to a new job, and its told m
   await stop()
   const { mark } = jobs.endOf(JOB, old)
   assert.notEqual(mark, `running ${pid} ${now}`, 'the mark that an older Kovo left')
-  assert.deepEqual([jobs.peekJob(home, JOB, now), jobs.readJob(home, JOB), jobs.endedJobs(home)], [null, null, []])
+  assert.deepEqual(
+    [jobs.peekJob(home, JOB, now), jobs.readJob(home, JOB), jobs.endedJobs(home)],
+    [null, null, []],
+  )
   assert.equal(jobs.takeJob(home, JOB, TASK, now), true)
   assert.equal(jobs.readJob(home, JOB).pid, process.pid)
 
@@ -154,13 +164,25 @@ test('the end of a job of another version gives way to a new job, and its told m
   rmSync(join(home, 'run', `${JOB}.claim`))
   const spawnJob = async (_home, name, task, startedAt) => {
     const result = { kind: 'error', reason: 'its own', fixes: [] }
-    jobs.publishJob(home, name, { ...old, pid: process.pid, task, startedAt, kind: 'finished', result })
+    jobs.publishJob(home, name, {
+      ...old,
+      pid: process.pid,
+      task,
+      startedAt,
+      kind: 'finished',
+      result,
+    })
     return process.pid
   }
   assert.equal((await caller(home, now, { spawnJob })).result.reason, 'its own')
 
   writeFileSync(file, JSON.stringify(old))
-  const port = { kill: () => assert.fail('it is gone'), isAlive: () => false, now: () => now, sleep: async () => {} }
+  const port = {
+    kill: () => assert.fail('it is gone'),
+    isAlive: () => false,
+    now: () => now,
+    sleep: async () => {},
+  }
   assert.equal(await jobs.discardJob(home, JOB, port), 'idle')
   assert.equal(existsSync(file), false)
 })
