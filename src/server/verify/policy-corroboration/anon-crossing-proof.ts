@@ -9,16 +9,16 @@
  * So the exemption covers the probe alone, and needs that refusal: any other anonymous serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
+import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { isKernelJudged } from '../leads/lead-refutation.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { guardedDisclosureOf } from './anonymous-read-corroboration.ts'
+import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { decoySelectorRefusalOf } from './decoy-selector-control.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -71,8 +71,7 @@ export function tokenGatedCrossingOf(
   const reach = mintedReachEffectOf(snapshot, probe)
   if (reach === null) return null
   const owner = new Set([reachedPersonaOf(reach.counterparty)])
-  const refusal =
-    bareRefusalOf(snapshot, probe) ?? decoySelectorRefusalOf(snapshot, probe, owner)
+  const refusal = bareRefusalOf(snapshot, probe) ?? decoySelectorRefusalOf(snapshot, probe, owner)
   return refusal === null
     ? null
     : { kind: 'minted_credential_reach', bareRefusalId: refusal.exchangeId }
@@ -122,7 +121,10 @@ export function anonCrossingProofOf(
     : null
 }
 
-/** The refusal behind a crossing that a presented value or a named owner gated: the probe's own serve is then no public one. `null`: it counts like any other. */
+/**
+ * The refusal behind a crossing that a presented value or a named owner gated: the probe's own serve is then no public one.
+ * `null`: it counts like any other.
+ */
 export function bareRefusalIdOf(proof: AnonCrossingProof | null): string | null {
   return proof !== null && 'bareRefusalId' in proof ? proof.bareRefusalId : null
 }

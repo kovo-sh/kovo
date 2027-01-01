@@ -10,11 +10,16 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
+import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import { tokenGatedCrossingOf } from '../src/server/verify/policy-corroboration/anon-crossing-proof.ts'
 import { guardedDisclosureOf } from '../src/server/verify/policy-corroboration/anonymous-read-corroboration.ts'
 import { swappedValueOf } from '../src/server/verify/policy-corroboration/decoy-selector-control.ts'
+import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { issuedHandleReachOf } from '../src/server/verify/policy-corroboration/issued-handle-reach.ts'
 import {
   admissibleLiveEffectOf,
@@ -33,7 +38,8 @@ import {
   type AppCopy,
   type Who,
 } from './helpers/authz-core-loopback.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OLGA = 'usr_olga_41c7'
 const NOBODY = 'usr_nobody_00'
@@ -187,7 +193,10 @@ describe('1. one settlement admits a lead and reviews it', () => {
     assert.deepEqual(admissibleLiveEffectOf(s, probeOf(s)), settled.effect)
     assert.equal(selectionClassOf(s, probeOf(s), 'glue', 'missing_witness_role'), 'control_gap')
 
-    const { snapshot: bare } = edited(row, without(f => f.path.startsWith('/api/exports/')))
+    const { snapshot: bare } = edited(
+      row,
+      without(f => f.path.startsWith('/api/exports/')),
+    )
     assert.equal(admissibleKindOf(bare, probeOf(bare)), 'none')
     assert.equal(selectionClassOf(bare, probeOf(bare), 'glue', 'missing_witness_role'), 'glue')
     assert.equal(reviewOf({ ...row, snapshot: bare }).wire, 'served_only')
@@ -209,6 +218,22 @@ describe('2. a handle the probe was issued', () => {
     })
     for (const judged of [row, fellShort(row)])
       assert.deepEqual(reviewOf(judged), { leads: 1, drops: [], wire: 'minted_credential_reach' })
+
+    const [lead] = selectWireLeads({ rows: [row], confirmed: [] }).leads
+    const [intake] = selectUnifiedReviewCandidates(
+      {
+        leads: [storedLeadOf('run', lead!)],
+        witnessesOf: stored => leadWitnessesOf([leadWitness(stored, s)]),
+        ...{ settledChoices: new Map(), observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY },
+        ...{ effects: WIRE_ONLY, secrets: [], source: NO_SOURCE_FACTS },
+      },
+      hostDrawOf({ kind: 'seeded', seed: 1 }),
+    )
+    assert.ok(intake?.kind === 'review', JSON.stringify(intake))
+    const text = projectDefenseCaseFile(intake.case.doc)
+    assert.ok(text.includes('issued a value that no earlier exchange held'), text)
+    assert.ok(text.includes('with another value of the same form in place of the issued one (404'))
+    assert.ok(!text.includes('request_handle') && !text.includes('session cookie, withheld'))
 
     // TP twin: a signed-out read with the handle is what the handle opened, never a public serve.
     const anonymous = s.facts.find(f => f.path === '/api/notes' && f.status === 401)
@@ -256,10 +281,9 @@ describe('2. a handle the probe was issued', () => {
         f => f === probe,
         answering({ next: `/api/exports/${handle}` }, 201),
       ),
-      'the read holds the handle inside a longer text': changed(
-        f => f === read || f === decoy,
-        { path: `/api/exports/report-${handle}.json` },
-      ),
+      'the read holds the handle inside a longer text': changed(f => f === read || f === decoy, {
+        path: `/api/exports/report-${handle}.json`,
+      }),
       'another write came in between': adding(first, {
         ...{ method: 'POST', sentOrder: probe.doneOrder!, doneOrder: read.sentOrder! },
       }),

@@ -392,8 +392,8 @@ const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly stri
   reached === undefined
     ? []
     : [
-        `${reached.carrier === 'request_handle' ? 'value' : 'credential'} the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
-          `issued ${issuedText(reached.carrier)};`,
+        `${reached.carrier === 'request_handle' ? 'value' : 'credential'} the probe was issued (host-recorded): ` +
+          `the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) issued ${issuedText(reached.carrier)};`,
         `  ${reachLine(reached)};`,
         `  the same ${reached.changedRecord === undefined ? 'read' : 'write'} was refused ${reachRefusalText(reached.refused)} ` +
           `(${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +

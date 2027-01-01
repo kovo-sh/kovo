@@ -46,7 +46,10 @@ export const acknowledgesProbe = (probe: KisFact): boolean =>
  * attests another principal's data. A claim outside the anonymous veto never rests on whose object was served, so the mints
  * its decoded leaves carry are not classified.
  */
-export function disclosureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
+export function disclosureOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): DisclosureWitness | null {
   if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
     return null
   const witness = (mint: DisclosureBearing['mint'], carrier: MintCarrier): DisclosureWitness => ({
@@ -103,7 +106,10 @@ export function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFac
  * a write (`isAddressedToProber`). So does the stored answer of another principal's earlier write (`replaysEarlierAnswer`):
  * this request ran nothing.
  */
-export function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
+export function leakedMintOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): DisclosureWitness | null {
   const answered = disclosureOf(snapshot, probe)
   return answered?.bearing.mint === 'counterparty' &&
     !anchorNamesProber(snapshot, probe) &&

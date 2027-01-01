@@ -9,9 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
-import {
-  selectionClassOf,
-} from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { anonymousWriteEffectOf } from '../src/server/verify/policy-corroboration/anonymous-write-effect.ts'

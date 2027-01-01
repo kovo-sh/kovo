@@ -40,7 +40,8 @@
  *   - `credential_takeover`: an access-control write that no check refused, and with whose value a fresh session then signed
  *     in to another principal's account (`credential-takeover-effect.ts`). It lifts no refusal;
  *   - `minted_credential_reach`: an access-control probe that only answered, with a credential that then opened another
- *     principal's data (`minted-reach-effect.ts`), or with a handle that did (`issued-handle-reach.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
+ *     principal's data (`minted-reach-effect.ts`), or with a handle that
+ *     did (`issued-handle-reach.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -397,7 +398,10 @@ export function admissibleLiveEffectOf(
   }
 }
 
-/** The one change a read, or a write answered as refused, is credited with has no reader the host tells from the prober. */
+/**
+ * A read, or a write answered as refused, is credited with a deletion alone. A lead on one needs more than the review does:
+ * the capsule's own row bracket, or a reader the host attests as another account that the prober does not outrank.
+ */
 const isDeletionInDoubt = (snapshot: KernelInputSnapshotV1, probe: KisFact): boolean =>
   (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe))) &&
   dbRowEffectOf(snapshot) === null &&

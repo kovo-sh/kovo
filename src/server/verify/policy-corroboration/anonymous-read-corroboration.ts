@@ -11,7 +11,9 @@
  * such refusal the object stays public.
  *
  * An anonymous request that is no read (a `POST` lookup) needs more, as its answer may be what everyone is told
- * ({@link guardedDisclosureOf}). Only a refused read counts: a public page whose edits need a sign-in is public all the same. Pure over the sealed facts;
+ * ({@link guardedDisclosureOf}).
+ *
+ * Only a refused read counts: a public page whose edits need a sign-in is public all the same. Pure over the sealed facts;
  * any doubt is `null`. It imports the sibling readings directly, never `wire-facts.ts`, which reads it.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
