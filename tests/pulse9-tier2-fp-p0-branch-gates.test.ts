@@ -28,7 +28,7 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { scenario as templateDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-template-defaults.mts'
