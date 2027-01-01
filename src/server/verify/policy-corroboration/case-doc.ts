@@ -7,7 +7,8 @@
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
  * active grant that explains the access, so it is shown under the neutral slot `prior`. So is a grant only the round's
  * window ties to the probe (`SuspectedGrantFact`), which the document also lists for the reviewer to weigh. Every exchange any other claim field
- * cites is shown. What is left out is counted, and its reviewer may read it (`omitted-exchange-tools.ts`). No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
+ * cites is shown. What is left out is counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
+ * No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
  * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note

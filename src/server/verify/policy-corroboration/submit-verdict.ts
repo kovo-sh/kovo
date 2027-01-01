@@ -25,7 +25,8 @@
  * restriction on a request the host decoded as a read, a stored sink the host never saw run) is not in the schema, and a
  * call that states it anyway is a correctable `not_offered`: it admits nothing about the access. A conviction cites both
  * sides: the `unguarded_path` lines and the `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
- * and where it would be found (`MissingFact`: telemetry alone, it settles nothing, and no other label is read for it). `addressedDenials` is offered only when the case file marks recorded refusals of
+ * and where it would be found (`MissingFact`: telemetry alone, it settles nothing, and no other label is read for it).
+ * `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
  * never required by the decoder. An acquittal under a grant or on witnessed authority gain needs it to settle. `primaryEntity` is
