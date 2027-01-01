@@ -40,6 +40,7 @@ import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
 import { askLabCopyGate, LabCopyGateAway } from './lab-copy-gate-client.ts'
 import { LabCopyLedger } from './lab-copy-ledger.ts'
+import { LabStandstill } from './lab-copy-standstill.ts'
 import type { LabCopyReading } from './lab-copy-rows.ts'
 import { LabCopySpool } from './lab-copy-spool.ts'
 import type { LabForkOutcome, LabForkPort, LaunchedForkUniverse } from './lab-fork-coordinator.ts'
@@ -126,6 +127,10 @@ class FrozenLab {
   #frozen: FrozenId | null = null
   /** The gate ran out of its memory over this lab: nothing more is asked of it but to remove. */
   #ranOut: Extract<LabCopyRefusal, { readonly kind: 'out_of_memory' }> | null = null
+  /** The gate went away over a request, and no other one has answered since. */
+  #isGateAway = false
+  /** Of the freeze that is asked for now. */
+  #standstill: LabStandstill | null = null
   #originals: readonly AppAnswers[] = []
   /** The copy the start compared, until a checkout or the end takes it. */
   #first: CopyLease | null = null
@@ -171,13 +176,13 @@ class FrozenLab {
     })
   }
 
-  /** `begins`: called when the gate has come to this request. */
+  /** `interim`: called when the gate has come to this request, and at what else it says before its answer. */
   #ask(
     request: LabCopyRequest,
     signal: AbortSignal,
-    begins: () => void = () => {},
+    interim: () => void = () => {},
   ): Promise<LabCopyAnswer> {
-    return askLabCopyGate(this.#at.gate, request, signal, begins)
+    return askLabCopyGate(this.#at.gate, request, signal, interim)
   }
 
   /**
@@ -198,12 +203,26 @@ class FrozenLab {
         ? settled.value.kind === 'unknown_frozen' || settled.value.kind === 'unknown_copy'
         : (begun || this.#hasCopies) && settled.reason instanceof LabCopyGateAway
     if (!isLost || this.over !== null) return asked
+    this.#isGateAway = true
     const why = await this.#whyLost(signal)
-    if (why === null && settled.status === 'rejected') this.#losesAll(errDetail(settled.reason))
+    this.#isGateAway = why === null
+    if (why === null && settled.status === 'rejected') {
+      const gone = begun ? this.#endedOver(settled.reason) : settled.reason
+      this.#losesAll(errDetail(gone))
+      throw gone
+    }
     if (why?.kind !== 'out_of_memory') return asked
     this.#ranOut = why
     this.#losesAll(why.reason)
     return why
+  }
+
+  /** The gate went away over this lab and does not come back: nothing lets the lab go on that it had paused. */
+  #endedOver(cause: unknown): Error {
+    const ended =
+      'The helper that makes private copies of a lab ended while it worked on this lab, and did not start again.'
+    const still = ' The lab stands still since then: `kovo setup` lets it go on.'
+    return new Error(this.#standstill?.isStill === true ? `${ended}${still}` : ended, { cause })
   }
 
   get #hasCopies(): boolean {
@@ -310,9 +329,7 @@ class FrozenLab {
 
   async #freeze(signal: AbortSignal): Promise<MadeCopy> {
     const before = await this.#readOriginal(signal)
-    const answer = await this.#worked(signal, begun =>
-      this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, begun),
-    )
+    const answer = await this.#frozenBy(signal)
     if (answer.kind === 'data_locked') return { kind: 'locked', reason: answer.reason }
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
@@ -341,6 +358,24 @@ class FrozenLab {
       )
     this.#originals = [before, await this.#readOriginal(signal)]
     return this.#make(answer.frozen, signal)
+  }
+
+  /** The gate's answer to `freeze`, with what the run hears of the lab standing still. */
+  async #frozenBy(signal: AbortSignal): Promise<LabCopyAnswer> {
+    const standstill = new LabStandstill(this.#runId)
+    this.#standstill = standstill
+    try {
+      return await this.#worked(signal, begun =>
+        this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, () => {
+          begun()
+          standstill.interim()
+        }),
+      )
+    } finally {
+      // A gate that runs again has let the lab go on before it takes a request.
+      standstill.over(this.#isGateAway ? 'not_known' : 'goes_on')
+      this.#standstill = null
+    }
   }
 
   // ---- Copies ----

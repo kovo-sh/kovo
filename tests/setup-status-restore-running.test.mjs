@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { dirname } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { recordedLabs } from '../packages/cli/src/lab-record.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { imageDiskFull } from '../packages/cli/src/full-disk.mjs'
 import { cmdSetupStatus } from '../packages/cli/src/setup-status.mjs'
@@ -379,4 +380,38 @@ test('setup and status tell an update that is still at work on the database from
     (await status()).data.message,
     /^An update of Kovo is not finished: its new server is stopped, .*`kovo setup --json` starts it again\./,
   )
+})
+
+test('a lab of another app that stands still without its gate is named by status, and every setup lets it go on', async t => {
+  const h = await finishedSetup(t)
+  writeState(h.home, { labCopyGate: true })
+  const other = 'kovo-lab-other-0123abcd'
+  fs.mkdirSync(`${h.home}/labs`, { recursive: true })
+  fs.writeFileSync(`${h.home}/labs/${other}.json`, '{}')
+  assert.ok(recordedLabs(h.home).includes(other))
+  let paused = true
+  const { labEngine } = h.setup
+  h.setup.labEngine = (ctx, home) => {
+    const engine = labEngine(ctx, home)
+    const docker = async (args, ...rest) => {
+      const line = args.join(' ')
+      const ok = stdout => ({ code: 0, stdout, stderr: '' })
+      if (line.includes('service=lab-copy-gate')) return ok('')
+      if (line.includes('status=paused')) return ok(paused ? `c1 ${other}\n` : '')
+      if (args[0] !== 'unpause') return engine.docker(args, ...rest)
+      assert.deepEqual(args, ['unpause', 'c1'])
+      paused = false
+      return ok('')
+    }
+    return { ...engine, docker }
+  }
+  const named = ({ envelope }) => envelope.warnings.filter(({ code }) => code === 'lab_stands_still')
+  const [warning, ...more] = named(await h.status())
+  assert.deepEqual(more, [])
+  assert.match(warning.message, /^The lab of \S+ stands still: .*`kovo setup --json` lets it go on\.$/)
+  assert.equal(paused, true, 'status changes nothing')
+  const done = await h.runSetup()
+  assert.equal(paused, false)
+  assert.match(done.data.message, /Kovo let the lab of \S+ go on/)
+  assert.deepEqual(named(await h.status()), [])
 })

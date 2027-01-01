@@ -8,7 +8,8 @@
  * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { COPY_LABEL, GATE_LABEL } from '../src/server/runtime/lab-copy-gate/workshop.ts'
@@ -23,9 +24,21 @@ import {
 } from './helpers/lab-copy-gate-rig.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 
+const { endStandstill, labsStandingStill } = await import(
+  '../packages/cli/src/lab-standstill.mjs' as string
+)
+
 /** Bytes no engine can pack, so an image of them takes seconds. */
 const FILL = `for (let i = 0; i < 12; i++)
   require('node:fs').appendFileSync('/root/big', require('node:crypto').randomBytes(1e8))`
+
+/** Docker as the CLI calls it: an exit code, never a throw. */
+const cliDocker = (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
+  new Promise(resolve => {
+    execFile('docker', args, (err, stdout, stderr) =>
+      resolve({ code: err === null ? 0 : 1, stdout, stderr }),
+    )
+  })
 
 describe('what the lab copy gate leaves', { skip }, () => {
   let rig: Rig
@@ -68,6 +81,39 @@ describe('what the lab copy gate leaves', { skip }, () => {
     assert.equal(await stateNow(app), 'running')
     await docker('start', rig.gate)
     await rig.listening(2)
+    await rig.drop(lab, [app])
+  })
+
+  test('a lab whose gate was killed while it stood still is named, and the next `kovo setup` lets it go on', async () => {
+    // Labels as compose gives them, by which Kovo finds the containers of a lab and its gate.
+    const lab = `kovo-lab-${rig.tag}`
+    const app = await rig.idle('killed', ['--label', `com.docker.compose.project=${lab}`])
+    const users = await rig.idle('users', ['--label', 'com.docker.compose.project=my-app'])
+    await docker('exec', app, 'node', '-e', FILL)
+    rig.record('killed', app, [], [], lab)
+    const home = join(rig.root, 'home')
+    mkdirSync(join(home, 'labs'), { recursive: true })
+    writeFileSync(join(home, 'kovo-cli.json'), JSON.stringify({ labCopyGate: true }))
+    writeFileSync(join(home, 'labs', `${lab}.json`), JSON.stringify({ projectId: 'killed' }))
+    const engineOf = () => ({ docker: cliDocker, kovoProject: rig.tag })
+    const ctx = { now: () => Date.now() }
+
+    const cutOff = rig.ask({ kind: 'freeze', lab }).catch(() => null)
+    await rig.becomes(app, 'paused', cutOff)
+    await docker('kill', rig.gate)
+    await cutOff
+    await docker('pause', users)
+    assert.equal(await stateNow(app), 'paused', 'nobody lets it go on by itself')
+    const [named, ...more] = await labsStandingStill(ctx, engineOf, home)
+    assert.match(named?.what ?? '', new RegExp(`the lab of ${lab} stands still`))
+    assert.deepEqual(more, [])
+    const [said] = await endStandstill(ctx, engineOf, home)
+    assert.match(said ?? '', /^Kovo let the lab of .* go on/)
+    assert.deepEqual([await stateNow(app), await stateNow(users)], ['running', 'paused'])
+    assert.deepEqual(await labsStandingStill(ctx, engineOf, home), [])
+    await docker('start', rig.gate)
+    await rig.listening(3)
+    await docker('rm', '--force', users)
     await rig.drop(lab, [app])
   })
 

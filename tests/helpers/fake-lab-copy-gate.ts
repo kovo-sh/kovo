@@ -163,6 +163,9 @@ export async function fakeLabCopyGate(
         asked.push(request.kind === 'remove' ? `remove:${request.what.kind}` : request.kind)
         const at = holds.findIndex(one => one.kind === request.kind)
         const [held] = at < 0 ? [] : holds.splice(at, 1)
+        // A lab that is refused is not paused here.
+        const pauses = request.kind === 'freeze' && !refusals.some(one => one.kind === 'freeze')
+        if (pauses) res.writeProcessing()
         held?.arrived()
         await held?.go
         const death = deaths.findIndex(one => one.kind === request.kind)
@@ -181,6 +184,7 @@ export async function fakeLabCopyGate(
           return void res.destroy()
         }
         const answer = await answered(request, res)
+        if (pauses && !gone) res.writeProcessing()
         const bad = garbled.findIndex(one => one.kind === request.kind)
         if (bad >= 0) return void res.end(garbled.splice(bad, 1)[0]?.text)
         if (!gone) return void res.end(JSON.stringify(answer))
