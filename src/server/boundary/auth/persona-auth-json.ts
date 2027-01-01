@@ -273,7 +273,7 @@ function jsonSessionRefresh(
         }
         currentRefreshToken = getJsonPath(rb, refreshTokenPath) ?? currentRefreshToken
         // Recorded before the session is judged: the token just sent may already be spent.
-        recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
+        if (currentRefreshToken) flight.rotated(currentRefreshToken)
         const rotated = rotateJsonSession(refreshPersonaSession(persona) ?? session, {
           headers: rr.headers,
           url: refreshTarget.url,
