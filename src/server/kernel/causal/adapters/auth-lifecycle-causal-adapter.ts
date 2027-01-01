@@ -178,11 +178,19 @@ export function adaptJwtOauthBypass(
   // The wire token, never the script's `tamperKind` label, decides `alg_none`: a token whose JOSE header does not
   // unambiguously name a non-`none` alg must ALSO witness `alg_none` (a strict conjunction, never a relabelled accept).
   if (e.forgery.technique !== 'alg_none' && readJws(e.forgery.token)?.unsecured === false) return r
-  // The gate holds it to a signed genuine baseline (an unsigned one makes `alg: none` the app's own scheme); a write's
-  // must have carried its signed JWS in the forged token's own carrier (`alg_none_baseline_uncited` otherwise).
   const unsecured =
     e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
-  return unsecured ?? r
+  if (unsecured !== null) return unsecured
+  // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
+  // only a private-leaf read's baseline is the probe's own request: a write probe's `alg_none` fails closed.
+  if (leaf === null)
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      fam,
+      'alg_none_baseline_uncited',
+      'cite_projected_arms',
+    )
+  return r
 }
 
 /**

@@ -35,9 +35,29 @@ function tokenCustodyOf(token: string): WireAtomJwsCustody {
   return alg.toLowerCase() === 'none' || signature === '' ? 'unsecured_jws' : 'signed_jws'
 }
 
+/** `value`, and its percent-decoded text when it has one (a cookie often holds `Bearer%20<token>`). */
+function textsOf(value: string): readonly string[] {
+  if (!value.includes('%')) return [value]
+  try {
+    return [value, decodeURIComponent(value)]
+  } catch {
+    return [value] // a malformed escape has no decoded text: the raw one is all the wire carried
+  }
+}
+
+// @syntactic-regex: wire-grammar RFC 4648 §5, RFC 7515 §7.1 — everything outside a compact JWS's base64url and `.` characters
+const NON_JWS_RUN = /[^A-Za-z0-9_.-]+/
+
+/** Some base64url / `.` run inside `value` is an unsecured JWS (behind another scheme word, quoted or encoded). */
+const embedsUnsecuredJws = (value: string): boolean =>
+  textsOf(value).some(text =>
+    text.split(NON_JWS_RUN).some(run => tokenCustodyOf(run) === 'unsecured_jws'),
+  )
+
 /**
  * The stamp of one credential `value` on its carrier. `Authorization` holds a token behind `Bearer ` only (the form the
- * kernel's bearer carrier reads); every other carrier holds it whole. Anything else is `non_jws`, which vouches for nothing.
+ * kernel's bearer carrier reads); every other carrier holds it whole. Any other value is `non_jws`, which vouches for
+ * nothing, unless an unsecured JWS rides inside it: the app may read that one, so it is stamped (the stamp only refuses).
  */
 export function jwsCustodyOf(
   carrier: WireCredentialCarrier,
@@ -45,7 +65,12 @@ export function jwsCustodyOf(
   value: string,
 ): WireAtomJwsCustody {
   const whole = value.trim()
-  if (carrier !== 'header' || name.trim().toLowerCase() !== 'authorization')
-    return tokenCustodyOf(whole)
-  return whole.startsWith(BEARER) ? tokenCustodyOf(whole.slice(BEARER.length).trim()) : 'non_jws'
+  const isAuthorization = carrier === 'header' && name.trim().toLowerCase() === 'authorization'
+  const token = !isAuthorization
+    ? whole
+    : whole.startsWith(BEARER)
+      ? whole.slice(BEARER.length).trim()
+      : ''
+  const custody = tokenCustodyOf(token)
+  return custody === 'non_jws' && embedsUnsecuredJws(whole) ? 'unsecured_jws' : custody
 }

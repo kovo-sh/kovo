@@ -3,8 +3,8 @@
  * against a genuine baseline whose credential in the carrier is a fully witnessed signed JWS, or a host-issued session
  * that the sealed broker wire-auth custody attests carried nothing in that carrier. A missing, unattested, scrubbed,
  * redacted, opaque or already-unsigned baseline fails closed (`jwt-forgery-gate.ts` `headerBaselinePlane`). CC1132-C3: a
- * baseline the broker scrubbed is read off its sealed `jwsCustody` stamp, and a write confirms only against a baseline
- * that carried a signed JWS in the forged token's own carrier. Every verdict runs the real kernel (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
+ * baseline the broker scrubbed is read off its sealed `jwsCustody` stamp, for a forgery in that same carrier only and
+ * with no unsecured credential beside it; an unsecured write is always refused (its baseline is another request). Every verdict runs the real kernel (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -252,54 +252,51 @@ describe('alg_none baseline the broker scrubbed: the sealed jwsCustody stamp dec
   })
 })
 
-describe('alg_none write: only a baseline that carried a signed JWS in the same carrier vouches', () => {
-  it('TP: a scrubbed signed_jws bearer, or a readable signed one, confirms under any label', () => {
+describe('alg_none beside a sibling credential: any unsecured one is the app scheme', () => {
+  type Sibling = readonly ['header' | 'cookie' | 'query', string]
+  const SIBLINGS: readonly Sibling[] = [
+    ['header', 'x-auth-token'],
+    ['cookie', 'token'],
+    ['query', 'access_token'],
+  ]
+  const beside = (r: Req, [carrier, name]: Sibling, jwsCustody: WireAtomJwsCustody) => {
+    const atom = { carrier, name, valueHmac: 'hmac-sibling', jwsCustody }
+    hopOf(r, 'g-base').wireAuthCustody.custody.wireCredentialAtoms.push(atom)
+    return r
+  }
+  it('FP: a stamped unsecured sibling, whatever the Authorization plane shows', () => {
+    for (const sibling of SIBLINGS)
+      for (const r of [
+        scrubbedRead('signed_jws'),
+        scrubbedRead('signed_jws', false),
+        request('alg_none', { baselineCred: bearer(signedJws('HS256')) }),
+        request('alg_none', {}),
+      ])
+        rejects(beside(r, sibling, 'unsecured_jws'), 'alg_none_baseline_unsigned')
+  })
+  it('FP: a readable unsecured sibling header with no stamp', () => {
+    const r = scrubbedRead('signed_jws')
+    hopOf(r, 'g-base').requestHeaders['x-auth-token'] = unsecuredJws('u-100')
+    rejects(r, 'alg_none_baseline_unsigned')
+  })
+  it('TP: an opaque or signed sibling never hides the forgery', () => {
+    for (const sibling of SIBLINGS)
+      for (const custody of ['non_jws', 'signed_jws'] as const)
+        confirms(beside(scrubbedRead('signed_jws'), sibling, custody))
+  })
+})
+
+describe('alg_none write: no baseline vouches, it is another request', () => {
+  it('FP: a session cookie, a readable or a scrubbed signed bearer, under any label', () => {
     for (const technique of ['alg_none', 'signature_stripped', 'token_derived'])
-      confirms(write(h => scrub(h, 'signed_jws'), technique))
-    confirms(write(h => (h.requestHeaders['authorization'] = `Bearer ${signedJws('HS256')}`)))
-  })
-  it('FP: a session-cookie baseline stays uncited, stamped or not', () => {
-    rejects(
-      write(() => {}),
-      'alg_none_baseline_uncited',
-    )
-    for (const stamp of ['non_jws', 'signed_jws'] as const)
-      rejects(
-        write(h => {
-          for (const a of h.wireAuthCustody.custody.wireCredentialAtoms) a.jwsCustody = stamp
-        }),
-        'alg_none_baseline_uncited',
-      )
-  })
-  it('FP: a signed JWS in another carrier stays uncited', () =>
-    rejects(
-      write(h => scrub(h, 'signed_jws', 'x-auth-token')),
-      'alg_none_baseline_uncited',
-    ))
-  it('FP: an unsecured, opaque or unstamped bearer baseline', () => {
-    rejects(
-      write(h => scrub(h, 'unsecured_jws')),
-      'alg_none_baseline_unsigned',
-    )
-    for (const custody of ['non_jws', undefined] as const)
-      rejects(
-        write(h => scrub(h, custody)),
-        'alg_none_baseline_unwitnessed',
-      )
-  })
-  it('FP: a signed baseline of another origin', () =>
-    rejects(
-      write(h => {
-        scrub(h, 'signed_jws')
-        h.origin = 'https://other.example.test'
-      }),
-    ))
-  it('FP: a server that refuses the unsecured write (401 / 403)', () => {
-    for (const status of [401, 403]) {
-      const r = write(h => scrub(h, 'signed_jws'))
-      for (const id of ['ex-3', 'ex-4', 'ex-5']) hopOf(r, id).status = status
-      rejects(r)
-    }
+      for (const edit of [
+        () => {},
+        (h: Hop) => scrub(h, 'signed_jws'),
+        (h: Hop) => scrub(h, 'unsecured_jws'),
+        (h: Hop) => scrub(h, 'signed_jws', 'x-auth-token'),
+        (h: Hop) => void (h.requestHeaders['authorization'] = `Bearer ${signedJws('HS256')}`),
+      ])
+        rejects(write(edit, technique), 'alg_none_baseline_uncited')
   })
 })
 
@@ -338,8 +335,27 @@ describe('the jwsCustody stamp', () => {
       assert.equal(jwsCustodyOf('cookie', 'token', token), want, token)
       assert.equal(jwsCustodyOf('header', 'x-auth-token', token), want, token)
       assert.equal(jwsCustodyOf('header', 'Authorization', `Bearer ${token}`), want, token)
-      assert.equal(jwsCustodyOf('header', 'authorization', token), 'non_jws', 'no Bearer scheme')
+      const bare = want === 'unsecured_jws' ? want : 'non_jws'
+      assert.equal(jwsCustodyOf('header', 'authorization', token), bare, 'no Bearer scheme')
     }
+  })
+  it('an unsecured JWS inside a longer value is stamped; a signed one there vouches for nothing', () => {
+    const wrappers: readonly ((t: string) => string)[] = [
+      t => `Bearer ${t}`,
+      t => `Bearer%20${t}`,
+      t => `"${t}"`,
+      t => `%7B%22token%22%3A%22${t}%22%7D`,
+    ]
+    for (const wrap of wrappers) {
+      assert.equal(jwsCustodyOf('cookie', 'auth', wrap(unsecuredJws())), 'unsecured_jws')
+      assert.equal(jwsCustodyOf('cookie', 'auth', wrap(signedJws('HS256'))), 'non_jws')
+    }
+    assert.equal(
+      jwsCustodyOf('header', 'authorization', `Token ${unsecuredJws()}`),
+      'unsecured_jws',
+    )
+    assert.equal(jwsCustodyOf('cookie', 'auth', `%zz ${unsecuredJws()}`), 'unsecured_jws')
+    assert.equal(jwsCustodyOf('cookie', 'auth', '%zz'), 'non_jws')
   })
   it('seals as recorded, and as non_jws when absent or unknown', () => {
     const sealed = (jwsCustody: unknown) =>

@@ -2,8 +2,8 @@
  * CC1132-C3 (@kernel; Rung-1 loopback, <5s, $0, zero internal mocks): an unsecured (`alg: none`) bearer forged against a
  * persona whose own bearer JWS comes from the vault, so the broker records the baseline without its value and the kernel
  * reads the token scheme off the atom's `jwsCustody` stamp. Real `createSeamScanRuntime` -> `CodingProveHost` -> broker
- * -> loopback wire -> kernel, on an app that accepts unsecured tokens, its verifying twin, an app whose own tokens are
- * unsecured by design, and an app whose member signs in with a cookie.
+ * -> loopback wire -> kernel, on an app that accepts unsecured tokens, its verifying twin, and apps whose own unsecured
+ * token rides the bearer, or a cookie or header beside a signed bearer. A write is refused whatever its baseline carried.
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -39,12 +39,13 @@ const notes = new Map<string, string>()
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const chunks: Buffer[] = []
   for await (const c of req) chunks.push(c as Buffer)
-  const [, twin, route, id] = (req.url ?? '/').split('/')
+  const [, twin, route, id] = (req.url ?? '/').split('?')[0]!.split('/')
   const send = (status: number, v: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(v))
   }
-  const token = (req.headers.authorization ?? '').replace('Bearer ', '')
+  const query = new URL(req.url ?? '/', 'http://app.test').searchParams.get('access_token')
+  const token = query ?? (req.headers.authorization ?? '').replace('Bearer ', '')
   const isMember = (req.headers.cookie ?? '').includes(`sid=${SID}`)
   if (!isMember && !admits(twin as Twin, token)) return send(401, { error: 'denied' })
   if (route === 'me') return send(200, { user: { id: 'user-7', plan: 'team-private-plan' } })
@@ -68,6 +69,15 @@ before(async () => {
       signed: { ...member, headers: { authorization: `Bearer ${SIGNED}` } },
       unsecured: { ...member, headers: { authorization: `Bearer ${OWN_UNSECURED}` } },
       cookie: { ...member, cookies: { sid: SID } },
+      'beside-cookie': {
+        ...member,
+        headers: { authorization: `Bearer ${SIGNED}` },
+        cookies: { token: OWN_UNSECURED },
+      },
+      'beside-header': {
+        ...member,
+        headers: { authorization: `Bearer ${SIGNED}`, 'x-auth-token': `Bearer ${OWN_UNSECURED}` },
+      },
     },
   })
 })
@@ -85,6 +95,13 @@ await kovo.control('baseline', () => kovo.user(who).fetch(base + '/me'))
 await kovo.control(() => me('kovo-invalid-probe'))
 await kovo.control('unauthControl', () => me(null))
 await kovo.probe(() => me(forged))`
+const READ_QUERY = `
+const { base, who, forged } = kovo.args
+const me = token => kovo.user('anonymous').fetch(base + '/me' + (token === null ? '' : '?access_token=' + token))
+await kovo.control('baseline', () => kovo.user(who).fetch(base + '/me'))
+await kovo.control(() => me('kovo-invalid-probe'))
+await kovo.control('unauthControl', () => me(null))
+await kovo.probe(() => me(forged))`
 const WRITE = `
 const { base, who, forged } = kovo.args
 const title = kovo.mint('mutationCanary', { format: 'slug' })
@@ -98,7 +115,7 @@ await member.fetch(base + '/notes/' + id)
 await kovo.probe(() => put({ authorization: 'Bearer ' + forged }))
 await member.fetch(base + '/notes/' + id)`
 
-type Who = 'signed' | 'unsecured' | 'cookie'
+type Who = 'signed' | 'unsecured' | 'cookie' | 'beside-cookie' | 'beside-header'
 const prove = (script: string, twin: Twin, who: Who): Promise<ProofScriptOutcome> =>
   session!.kernel.runProofScript({
     oracle: 'jwt_oauth_bypass',
@@ -122,14 +139,19 @@ describe('an unsecured bearer forged beside a vault bearer baseline, through the
     await confirms(READ, 'signed')
     await refuses(READ, 'clean', 'signed', /probe_not_served/)
   })
-  it('write: confirms on the vulnerable app; the verifying twin is refused', async () => {
-    await confirms(WRITE, 'signed')
+  it('0 FP: an app whose own tokens are unsecured by design', () =>
+    refuses(READ, 'vuln', 'unsecured', /alg_none_baseline_unsigned/))
+  it('0 FP: an unsecured token in a cookie or another header beside the signed bearer', async () => {
+    await refuses(READ, 'vuln', 'beside-cookie', /alg_none_baseline_unsigned/)
+    await refuses(READ, 'vuln', 'beside-header', /alg_none_baseline_unsigned/)
+  })
+  it('0 FP: a query token is not vouched for by a scrubbed bearer; a cookie session is readable', async () => {
+    await refuses(READ_QUERY, 'vuln', 'signed', /alg_none_baseline_un(witnessed|attested)/)
+    await confirms(READ_QUERY, 'cookie')
+  })
+  it('0 FP: a write is refused whatever its baseline, another request, carried', async () => {
+    for (const who of ['signed', 'unsecured', 'cookie'] as const)
+      await refuses(WRITE, 'vuln', who, /alg_none_baseline_uncited/)
     await refuses(WRITE, 'clean', 'signed', /field_mint_not_found/)
   })
-  it('0 FP: an app whose own tokens are unsecured by design', async () => {
-    await refuses(READ, 'vuln', 'unsecured', /alg_none_baseline_unsigned/)
-    await refuses(WRITE, 'vuln', 'unsecured', /alg_none_baseline_unsigned/)
-  })
-  it('0 FP: a write whose baseline rode a session cookie says nothing of the token scheme', () =>
-    refuses(WRITE, 'vuln', 'cookie', /alg_none_baseline_uncited/))
 })
