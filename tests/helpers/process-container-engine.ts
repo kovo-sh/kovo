@@ -14,7 +14,7 @@
  * Only fixture code the calling test wrote ever runs here: never point it at a third-party app.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { hostname, release } from 'node:os'
@@ -377,6 +377,8 @@ class ProcessContainerEngine implements ContainerEngine {
       case 'unpause':
         for (const name of rest) this.#setPaused(this.#container(name), verb === 'pause')
         return ok()
+      case 'diff':
+        return ok(this.#changedRootfs(this.#container(rest[0]!)).join(''))
       case 'stop':
       case 'kill':
       case 'rm':
@@ -681,6 +683,26 @@ class ProcessContainerEngine implements ContainerEngine {
       )
     process.kill(target.child.pid, paused ? 'SIGSTOP' : 'SIGCONT')
     container.paused = paused
+  }
+
+  /**
+   * What changed in the root file system of `container` since it was made, its mounts left out: all a host process has of
+   * one is the directory of its image. Every change reads as `C`; an engine without `commit` then refuses to freeze it.
+   */
+  #changedRootfs({ image, mounts, createdAt }: Container): string[] {
+    const rootfs = this.#images.get(image)
+    if (rootfs === undefined) return []
+    const mounted = new Set(mounts.flatMap(({ target, hostDir }) => [target, hostDir]))
+    const since = Date.parse(createdAt)
+    const changedIn = (hostPath: string, path: string): string[] => {
+      if (mounted.has(hostPath) || mounted.has(path)) return []
+      const stat = lstatSync(hostPath)
+      const below = stat.isDirectory()
+        ? readdirSync(hostPath).flatMap(name => changedIn(join(hostPath, name), join(path, name)))
+        : []
+      return [...(stat.mtimeMs > since ? [`C ${path}\n`] : []), ...below]
+    }
+    return changedIn(rootfs.hostDir, rootfs.workdir)
   }
 
   async #stop(ref: string, remove: boolean): Promise<void> {
