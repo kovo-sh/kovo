@@ -270,7 +270,7 @@ interface SettledCoverage {
 /**
  * What the run knows of an operation's inputs. `closed_schema`: a spec or schema declares its parameters, or that it takes
  * none (`ParamFrontier.contractOf`); `left` counts the inputs no verdict tested, and `pathIds` the ids of its path, which no
- * verdict names. `open_or_schemaless`: nothing declares any, only a page's form does, or a spec declares one the host could
+ * verdict names. `open_or_schemaless`: nothing declares any, only a page's form or a source reading does, or a spec declares one the host could
  * not read, so the known names are no bound on the ones its handler reads.
  */
 type InputArity =
