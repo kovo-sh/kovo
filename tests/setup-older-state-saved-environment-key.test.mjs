@@ -29,7 +29,10 @@ async function savedByOlderKovo(t) {
     return { status: 200, headers: {}, text: JSON.stringify({ data }) }
   }
   const run = (key, ...more) =>
-    h.cli(['setup', '--json', '--full', ...more], { env: { SSH_TTY: '/dev/pts/1', OPENROUTER_API_KEY: key }, request })
+    h.cli(['setup', '--json', '--full', ...more], {
+      env: { SSH_TTY: '/dev/pts/1', OPENROUTER_API_KEY: key },
+      request,
+    })
   const step = () => loadSetupState(h.home, 0).steps.model_key
 
   await run(LOW)
@@ -37,7 +40,10 @@ async function savedByOlderKovo(t) {
   const state = loadSetupState(h.home, 0)
   const { savedKeys, ...details } = state.steps.model_key.details
   assert.equal(savedKeys.length, 1)
-  saveSetupState(h.home, { ...state, steps: { ...state.steps, model_key: { ...state.steps.model_key, details } } })
+  saveSetupState(h.home, {
+    ...state,
+    steps: { ...state.steps, model_key: { ...state.steps.model_key, details } },
+  })
   assert.equal(step().details.savedKeys, undefined)
   assert.equal(step().details.credit.kind, 'low')
   saved.length = 0
