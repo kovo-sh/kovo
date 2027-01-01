@@ -22,7 +22,7 @@ import type {
 import { hostOnlyPlaneOf } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 
-export const ORIGIN = 'http://app-a.test'
+export const ORIGIN = 'http://app-a.localhost'
 const RBAC = 'intra_tenant_rbac'
 
 /** The reject code that shows the target safe only on the object the owner was seen to hold ({@link ownerSighted}). */
