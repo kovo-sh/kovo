@@ -24,6 +24,7 @@ const load = rel => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', re
 const clerk = await load('lab-clerk.mjs')
 const vendors = await load('lab-vendors.mjs')
 const lab = await load('lab-boot.mjs')
+const { labRestore } = await load('lab-restore.mjs')
 const { parseDotenv } = await load('dotenv-read.mjs')
 const { runCli } = await load('cli.mjs')
 const wire = await load('wire.mjs')
@@ -121,21 +122,37 @@ async function logsOf(app, keys) {
   return out
 }
 
-/** A boot of the lab in which Docker Compose fails at `failsAt` and prints these keys. */
-function failedBoot(app, failsAt, keys) {
+/** A start of the lab in which Docker Compose fails at `failsAt` (null: nowhere) and prints these keys. */
+function startLab(app, failsAt, keys, start = lab.labBoot) {
   const services = { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } }
   const networks = { default: { name: `${app.project}_default` } }
+  const rpc = async name => {
+    const id = '00000000-0000-4000-8000-0000000000ec'
+    if (name === 'createProject') return { id }
+    if (name === 'registerLabSignInProvider') return { id, origin: `https://${OTHER.host}` }
+    return name === 'workspaceData' ? noProjects(name) : { hosts: [] }
+  }
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
-      if (args.includes(failsAt)) return { code: 1, stdout: '', stderr: printed(keys).join('\n') }
+      if (failsAt !== null && args.includes(failsAt))
+        return { code: 1, stdout: '', stderr: printed(keys).join('\n') }
+      if (args.includes('ps'))
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return ok(
         args.includes('config') ? JSON.stringify({ name: app.project, services, networks }) : '',
       )
     },
-    docker: async args => ok(args.join(' ').startsWith('ps -q --filter') ? 'kovo0000f00d\n' : ''),
+    docker: async args => {
+      const cmd = args.join(' ')
+      if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
+      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
+      if (args[0] === 'exec') return ok(args[2] === 'id' ? '10001\n' : '200\n')
+      return ok()
+    },
   })
-  return lab.labBoot(
+  return start(
     {
       ...{ cwd: app.repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
       runner: async () => ({ code: 128, stdout: '', stderr: 'not a git repository' }),
@@ -143,7 +160,7 @@ function failedBoot(app, failsAt, keys) {
     {
       ...{ repo: app.repo, home: app.home, engine, composeFile: join('.kovo', 'lab.compose.yml') },
       ...{ service: 'web', port: 3000, knownProjectId: null, learnBuildHosts: false },
-      ...{ rpc: noProjects, onProgress: () => {} },
+      ...{ rpc, onProgress: () => {} },
       labSource: async () => ({ kind: 'host', path: app.repo }),
       enableLocalLab: async () => assert.fail('not reached'),
       fetch: async () => assert.fail('no Clerk call'),
@@ -174,8 +191,10 @@ test('keys typed into .kovo/.env win, then the local env files, then an app Kovo
   )
   assert.deepEqual(clerk.clerkSignIn(local.result), { publishableKey: APP.pk, devApp: 'user' })
 
-  const none = await prepare(labRepo(t, { 'package.json': '{}' }))
+  const app = labRepo(t, { 'package.json': '{}' })
+  const none = await prepare(app)
   assert.equal(none.result.kind, 'kovo_app')
+  assert.equal(isShown(await logsOf(app, [KOVO]), KOVO), false, 'kovo lab logs hides them')
 })
 
 test('the file that wins in local development wins, and a pair may be split over two files', async t => {
@@ -403,12 +422,12 @@ test('the note of the keys changes only with the lab, and a start that fails hal
   runsOn(app, '.')
   const note = readFileSync(noteOf(app), 'utf8')
 
-  const refused = await failedBoot(app, 'config', [OTHER, APP])
+  const refused = await startLab(app, 'config', [OTHER, APP])
   assert.equal(refused.stage, 'validate', JSON.stringify(refused))
   assert.equal(readFileSync(noteOf(app), 'utf8'), note, 'nothing of the lab has started')
   assert.equal(isShown(await logsOf(app, [OTHER]), OTHER), false)
 
-  const half = await failedBoot(app, 'up', [OTHER, APP])
+  const half = await startLab(app, 'up', [OTHER, APP])
   assert.equal(half.stage, 'start', JSON.stringify(half))
   const log = readFileSync(join(app.home, 'logs', 'setup.log'), 'utf8')
   assert.match(log, /\[CLERK_SECRET_KEY from \.env\.local\]/)
@@ -424,6 +443,33 @@ test('the note of the keys changes only with the lab, and a start that fails hal
   assert.deepEqual(JSON.parse(readFileSync(noteOf(app), 'utf8')), { dir: 'apps/web' })
   clerk.noteClerkStarted(app.home, app.project, { kind: 'off' })
   assert.equal(existsSync(noteOf(app)), false)
+})
+
+test('a restore hides the keys of a boot that failed half way, and once all of the lab runs again only its own are noted', async t => {
+  const files = { '.env.local': env(OTHER), 'apps/web/.env.local': env(APP) }
+  const app = labRepo(
+    t,
+    { ...files, '.kovo/lab.compose.yml': 'services:\n  web:\n    image: app-a\n' },
+    { keysFrom: '.' },
+  )
+  const ready = await startLab(app, null, [])
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  const manifest = join(app.repo, '.kovo', 'lab.json')
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"."', '"apps/web"'))
+  assert.equal((await startLab(app, 'up', [])).stage, 'start')
+  const note = () => JSON.parse(readFileSync(noteOf(app), 'utf8'))
+  assert.deepEqual(note(), { dir: '.', tried: ['apps/web'] })
+
+  const failed = await startLab(app, 'up', [OTHER, APP], labRestore)
+  assert.equal(failed.stage, 'start', JSON.stringify(failed))
+  const log = readFileSync(join(app.home, 'logs', 'setup.log'), 'utf8')
+  assert.match(log, /\[CLERK_SECRET_KEY from apps\/web\/\.env\.local\]/)
+  for (const keys of [OTHER, APP]) assert.equal(isShown({ failed, log }, keys), false)
+  assert.deepEqual(note(), { dir: '.', tried: ['apps/web'] })
+
+  const restored = await startLab(app, null, [], labRestore)
+  assert.equal(restored.kind, 'ready', JSON.stringify(restored))
+  assert.deepEqual(note(), { dir: '.' })
 })
 
 test("persona add --create-in-clerk creates the test user in the user's own instance and says so", async t => {
