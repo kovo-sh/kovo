@@ -20,13 +20,6 @@ import assert from 'node:assert/strict'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { test } from 'node:test'
 
-<<<<<<< HEAD
-import { evaluateTier3Approval, createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge.ts'
-=======
-import {
-  classifyWorkerErrorToStepStatus,
-} from '../src/server/orchestration/assignments/exec-dispatch.ts'
->>>>>>> main
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   ProviderFailureError,
