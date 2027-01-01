@@ -41,6 +41,7 @@ import { classifyRemoteExecEnd } from '../scripts/lib/pool-exec-exit.mts'
 import { probeRemote, REMOTE_PROBE_SCRIPT, type SshExec } from '../scripts/lib/pool-node-probe.mts'
 import { remoteWorktreeLifecycle } from '../scripts/lib/pool-remote-run.mts'
 import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
+import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
 import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
 import { startForTest } from './helpers/spawn-async.ts'
 
@@ -462,47 +463,60 @@ function onMac(t: TestContext, shims: Shims, code: string, env: NodeJS.ProcessEn
   })
 }
 
-test('process trees on a Mac add up across calls, and an odd ps answer throws', t => {
+/** What the process table's perl prints: the clock rate, then `pid ppid pgid` and own and reaped user and system time. */
+const MAC_TABLE = (rows: string) => `24000000\n1 0 1 2400000 0 0 0\n${rows}`
+/** The reading process: 0.10 s, under launchd. */
+const SELF_ROW = 'echo "$PPID 1 $PPID 1200000 1200000 0 0"'
+
+test('process trees on a Mac keep the time of ended children, and an odd answer throws', t => {
   const answers = scratch(t)
-  const table = (rows: string) =>
-    `  PID  PPID  PGID      TIME\n    1     0     1 123:45.67\n${rows}`
-  // The runner (10) loses child 11 (9 s) and starts 12; 11 comes back as a new process that burnt less.
-  writeFileSync(
-    join(answers, '1'),
-    table('   10     1    10   0:01.00\n   11    10    11   0:09.00\n'),
-  )
-  writeFileSync(
-    join(answers, '2'),
-    table('   10     1    10   0:01.50\n   12    10    12   0:02.00\n'),
-  )
-  writeFileSync(
-    join(answers, '3'),
-    table(
-      '   10     1    10   0:01.50\n   11    12    11   1:00.25\n   12    10    12   0:02.00\n',
-    ),
-  )
-  const ps = `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; echo "$PPID 1 $PPID 0:00.10"`
+  // The runner (10) has used 1 s and its child 11 2 s. 11 burns 7 s more and ends; 12 starts, burns 3 s with a child of its
+  // own (1 s) and ends too. No look saw those times in a live process.
+  const looks = [
+    '10 1 10 20000000 4000000 0 0\n11 10 11 40000000 8000000 0 0\n',
+    '10 1 10 30000000 6000000 200000000 16000000\n12 10 12 0 0 0 0\n',
+    '10 1 10 30000000 6000000 290000000 22000000\n',
+  ]
+  for (const [i, rows] of looks.entries()) writeFileSync(join(answers, `${i + 1}`), MAC_TABLE(rows))
   writeFileSync(join(answers, 'n'), '1\n')
+  // `ps` is not asked: one process start per look.
+  const shims = {
+    perl: `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; ${SELF_ROW}`,
+    ps: 'echo asked >&2; exit 1',
+  }
   const code = `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
     console.log([1, 2, 3].map(() => procTreeTicks(new Set([10])).get(10)).join(' '))`
-  const r = onMac(t, { ps }, code)
-  assert.equal(r.stdout.trim(), '1000 1250 7275', r.stderr)
+  const r = onMac(t, shims, code)
+  assert.equal(r.stdout.trim(), '300 1050 1450', r.stderr)
+  assert.equal(readFileSync(join(answers, 'n'), 'utf8'), '4\n', 'one process start per look')
   // A process that moves under a root the last call did not have brings all it burnt, as on Linux.
   writeFileSync(join(answers, 'n'), '1\n')
   const moved = onMac(
     t,
-    { ps },
+    shims,
     `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
     procTreeTicks(new Set([10]))
     console.log(procTreeTicks(new Set([1])).get(1))`,
   )
-  // launchd's 742567, all 150 of the runner (100 of them seen before), 200 of its child and 10 of this process.
-  assert.equal(moved.stdout.trim(), '742927', moved.stderr)
-  const odd = (answer: string) => onMac(t, { ps: answer }, code).stderr
-  assert.match(odd('exit 1'), /Command failed: ps/)
-  assert.match(odd('echo " PID TT"'), /unexpected ps header/)
-  assert.match(odd(cat(table('   10     1    10   soon\n'))), /unparseable ps row/)
-  assert.match(odd(cat(table(''))), /did not list this process/)
+  // launchd's 10, the runner's 150 and its ended child's 900, and 10 of this process.
+  assert.equal(moved.stdout.trim(), '1070', moved.stderr)
+  const odd = (perl: string) => onMac(t, { perl }, code).stderr
+  assert.match(odd('exit 1'), /Command failed: perl/)
+  assert.match(odd('echo odd'), /unreadable hw\.tbfrequency/)
+  assert.match(odd('echo 0'), /hw\.tbfrequency 0/)
+  for (const row of ['10 1 10 soon 0 0 0', '10 1 10 1 2 3', '10 1 10 1 2 3 -4'])
+    assert.match(odd(`${cat(MAC_TABLE(row))}\n${SELF_ROW}`), /unreadable process table row/, row)
+  const noSelf = /holds no CPU time of this process/
+  assert.match(odd(cat(MAC_TABLE(''))), noSelf)
+  assert.match(odd(`${cat(MAC_TABLE(''))}\necho "$PPID 1 $PPID 0 0 0 0"`), noSelf)
+})
+
+test('the tree of this process keeps the time of a child that ended between two looks', () => {
+  const own = () => procTreeTicks(new Set([process.pid])).get(process.pid) ?? 0
+  const before = own()
+  assert.equal(spawnSync(process.execPath, ['-e', BURN]).status, 0)
+  const ms = (own() - before) * 10
+  assert.ok(ms >= BURN_MS - 40 && ms < BURN_MS * 10, `${ms}ms`)
 })
 
 test('the live slot count on a Mac is measured, not taken from the load average', t => {

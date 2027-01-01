@@ -89,6 +89,8 @@ export interface RealGrantSetup {
   readonly capabilityTier?: NonNullable<SeededRun['capabilityTier']>
   readonly approvalPolicy?: NonNullable<SeededRun['approvalPolicy']>
   readonly maxRpsPerOrigin?: number
+  /** Origins the operator gave the sign-in role: a redirect may pass through them, and nothing else is sent there. */
+  readonly authOrigins?: readonly string[]
 }
 
 type Hook = Pick<TestContext, 'after'>
@@ -169,6 +171,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
     environmentMode:
       setup.environmentMode ??
       deriveDefaultEnvironmentMode(environment, capabilityTier, approvalPolicy),
+    ...(setup.authOrigins ? { authOrigins: [...setup.authOrigins] } : {}),
     approvedPersonaIds: (setup.personas ?? []).map(one => register(store, projectId, origins, one)),
   })
   const run = store.run(runId)

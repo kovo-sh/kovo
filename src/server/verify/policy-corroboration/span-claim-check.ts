@@ -81,24 +81,30 @@ interface SpanClaimStepRow {
   readonly database: SpanClaimDatabase
 }
 
+/** What was recorded of an exchange's two sides; the type is `null` when the response named none. */
+interface SpanClaimRecorded {
+  readonly request: CaseBody
+  readonly response: CaseBody
+  readonly responseContentType: string | null
+}
+
 /**
  * One host-recorded step of the case file's timeline joined with its exchange row. The probe's own step names the
  * top-level probe instead of repeating its bodies.
  */
 export type SpanClaimTimelineStep =
-  | (SpanClaimStepRow & { readonly request: CaseBody; readonly response: CaseBody })
+  | (SpanClaimStepRow & SpanClaimRecorded)
   | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
   | SpanClaimRetrievedStep
 
 /** An exchange the case file left out and its reviewer then read, under the name it was read by. */
-type SpanClaimRetrievedStep = Omit<SpanClaimStepRow, 'step' | 'slot'> & {
-  readonly step: null
-  /** The last step recorded before it (0: none; `null`: not recorded). */
-  readonly afterStep: number | null
-  readonly slot: Exclude<CaseSlot, ShownSlot>
-  readonly request: CaseBody
-  readonly response: CaseBody
-}
+type SpanClaimRetrievedStep = Omit<SpanClaimStepRow, 'step' | 'slot'> &
+  SpanClaimRecorded & {
+    readonly step: null
+    /** The last step recorded before it (0: none; `null`: not recorded). */
+    readonly afterStep: number | null
+    readonly slot: Exclude<CaseSlot, ShownSlot>
+  }
 
 /**
  * Which database a step ran on, relative to the probe's own: `proved` the same one, `isolated` a separate copy whose rows
@@ -117,7 +123,7 @@ const databaseOf = (fork: CaseForkLabel, proved: CaseForkLabel): SpanClaimDataba
  * with the scope each was shown under: refusals, redirects included (`probedObjectDenials`), apart from `404`s (`probedObjectNotFound`), and
  * its actor and owner identity reads.
  */
-export interface SpanClaimProbe {
+export interface SpanClaimProbe extends SpanClaimRecorded {
   readonly operation: string
   readonly actor: DefenseCaseDoc['actor']
   readonly counterparty: DefenseCaseDoc['counterparty']
@@ -128,8 +134,6 @@ export interface SpanClaimProbe {
   readonly fork: CaseForkLabel
   /** The fork the probe ran on: the one database the claims are proved on. */
   readonly provedFork: CaseForkLabel
-  readonly request: CaseBody
-  readonly response: CaseBody
   readonly timeline: readonly SpanClaimTimelineStep[]
   readonly probedObjectDenials: readonly CaseObservedDenial[]
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
@@ -241,11 +245,13 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     const r = rowOfStep.get(t.step)
     if (r === undefined) return []
     const { step, exchangeId, method, path, status } = t
-    const { slot, party, fork, request, response } = r
+    const { slot, party, fork, request, response, responseContentType } = r
     const database = databaseOf(fork, row.fork)
     const named = { step, exchangeId, slot, method, path, status, party, fork, database }
     return [
-      r === row ? { ...named, same_as_top_level_probe: true } : { ...named, request, response },
+      r === row
+        ? { ...named, same_as_top_level_probe: true }
+        : { ...named, request, response, responseContentType },
     ]
   })
   return {
@@ -260,6 +266,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     provedFork: row.fork,
     request: row.request,
     response: row.response,
+    responseContentType: row.responseContentType,
     timeline,
     probedObjectDenials: doc.observedDenials.filter(d => d.outcome !== 'not_found'),
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
@@ -289,9 +296,10 @@ export function withRetrievedExchanges(
     const r = omittedExchanges.find(({ exchangeId }) => exchangeId === id)
     if (r === undefined) throw new Error('A reviewer read an exchange its case does not hold.')
     const { exchangeId, afterStep, method, target: path, status, party, fork } = r
+    const { request, response, responseContentType } = r
     return {
       ...{ step: null, afterStep, exchangeId, slot: 'omitted', method, path, status, party, fork },
-      ...{ database: databaseOf(fork, probe.provedFork), request: r.request, response: r.response },
+      ...{ database: databaseOf(fork, probe.provedFork), request, response, responseContentType },
     }
   })
   return { ...probe, timeline: [...probe.timeline, ...steps] }
@@ -420,8 +428,9 @@ export const spanClaimToolsOf = (
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 export const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's exchangeId, slot, party, method, path, status, request and response body; the probe's own step says
-  same_as_top_level_probe, and its request and response are the PROBE's top-level ones), refusals
+  each step's exchangeId, slot, party, method, path, status, request and response body, and responseContentType: the
+  response's recorded Content-Type header, null when none was recorded; the probe's own step says same_as_top_level_probe,
+  and its request, response and responseContentType are the PROBE's top-level ones), refusals
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
   other routes, and what the application answered the probe's own party on reads that name no object or that party's own account (actorIdentity), and what it answered
   on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
@@ -532,7 +541,9 @@ shows, states
 no exchange and is never contradicted by the PROBE recording none. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
-override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
+override; when it is restricted_or_bypassed yet those lines return early, before the cited restriction, on an explicit
+exemption or open-mode setting this request meets (never one met merely because the caller left out or chose the value the
+restriction checks); when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
 platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
 tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a

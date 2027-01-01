@@ -17,7 +17,8 @@
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
- *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
+ *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had;
+ *     beside a stored browser execution, each response also states its recorded `Content-Type`
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
  *     actor (`refused_party=self`) or a same-tenant peer (`refused_party=peer`) refused (401/403) the probed object
  *     another persona was served (2xx), the earliest per route and refused persona, with its full recorded path and
@@ -65,7 +66,11 @@ const plantedNoteOf = ({ plantedValue }: Extract<CaseBody, { kind: 'binary' }>):
     ? '; the harness found in them a value it planted as another persona, which this request did not send'
     : ''
 
-function bodyLine(side: 'request' | 'response', b: CaseBody): string {
+/** The recorded `Content-Type` decides whether a browser runs the body as a page, so a stored-script case states it. */
+const typedResponse = (contentType: string | null): string =>
+  `response content_type=${contentType === null ? '(none recorded)' : JSON.stringify(contentType)}`
+
+function bodyLine(side: string, b: CaseBody): string {
   switch (b.kind) {
     case 'none':
       return `    ${side}: (none recorded)`
@@ -94,6 +99,7 @@ function exchangeLines(
   r: CaseExchangeRow,
   at: ProveTimelineRow | undefined,
   spillOf: ExchangeBodySpillPolicy,
+  ran: DefenseCaseDoc['storedExecution'],
 ): readonly string[] {
   const headers = [
     ...replayHeaderLines('request', r.requestReplayHeaders),
@@ -101,13 +107,16 @@ function exchangeLines(
   ]
   const row = `  step=#${r.step} slot=${r.slot} ${partyLine(r.party)} status=${r.status}`
   if (r.slot !== 'prior') {
-    const lineOf = (side: 'request' | 'response', body: CaseBody, type: string | null): string =>
-      spillOf(r.slot, body) === null ? bodyLine(side, body) : priorBodyLine(side, body, type)
+    const inlineResponse = ran === 'none' ? 'response' : typedResponse(r.responseContentType)
     return [
       row,
       ...headers,
-      lineOf('request', r.request, r.requestContentType),
-      lineOf('response', r.response, r.responseContentType),
+      spillOf(r.slot, r.request) === null
+        ? bodyLine('request', r.request)
+        : priorBodyLine('request', r.request, r.requestContentType),
+      spillOf(r.slot, r.response) === null
+        ? bodyLine(inlineResponse, r.response)
+        : priorBodyLine('response', r.response, r.responseContentType),
     ]
   }
   const target = at === undefined ? '' : ` ${at.method} ${JSON.stringify(at.path)}`
@@ -484,7 +493,9 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     '',
     'exchanges (host-shuffled order; step = timeline position):',
     ...priorFilesGuideOf(doc.exchanges),
-    ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step), spillOf)),
+    ...doc.exchanges.flatMap(r =>
+      exchangeLines(r, timelineAt.get(r.step), spillOf, doc.storedExecution),
+    ),
     ...presentedValueSourceLines(doc.presentedValueSources),
     ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),

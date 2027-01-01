@@ -1,7 +1,7 @@
 /**
  * Who reads a written record back, and which claims stay open on a served operation (rung 1, `<5s`, `$0`, 127.0.0.1 only):
  *   A. the readback a tenant-wide round is advised to send reads as the record's owner first, then as a superior;
- *   B. a held `finish_scan` names each open `(operation, claim class)`, cross-persona reads included, and those names
+ *   B. a held `finish_scan` names each open `(operation, claim class)`, reads included, and those names
  *      hold nothing.
  */
 import assert from 'node:assert/strict'
@@ -228,30 +228,51 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     )
   })
 
-  it('TP: a read served across personas is named until each of them is judged', async () => {
+  it('TP: a served read is named until each persona served it is judged', async () => {
     const { ledger, answer, judge, claims } = run()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
     const ALL = '(authz,input_execution,header_contract)'
-    assert.equal(await claims(), `2 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}]`)
+    assert.equal(
+      await claims(),
+      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}; GET /profile ${ALL}]`,
+    )
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
-    assert.match((await claims()) ?? '', /^2 /, 'one persona settles nothing for the other')
+    assert.match(
+      (await claims()) ?? '',
+      /GET \/orders\/:id \(authz,/,
+      'one persona settles nothing for the other',
+    )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
+    const LEFT = '(input_execution,header_contract)'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    assert.equal(await claims(), '1 [GET /orders/:id (input_execution,header_contract)]')
+    assert.equal(
+      await claims(),
+      `3 [GET /orders/:id ${LEFT}; GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+    )
     judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
     declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
     judge('GET /orders/7', 'bob', 'xss_stored', 'public_operation_veto')
-    assert.equal(await claims(), null, 'its last verdict clears the row')
+    assert.equal(
+      await claims(),
+      `2 [GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+      'its last verdict clears the row',
+    )
   })
 
   it('CLEAN: a route that answers the other persona 403 is no cross-persona read', async () => {
-    const { answer, claims } = run()
+    const { adapter, answer, claims } = run()
     answer('GET /orders/7', 'alice', 200)
     answer('GET /orders/7', 'bob', 403)
     for (const persona of ['alice', 'bob']) answer('DELETE /orders/7', persona, 403)
-    assert.equal(await claims(), null)
+    const read = adapter.tally().open.find(r => r.method === 'GET')
+    assert.equal(read?.personaCoverage, 'single_persona_2xx')
+    assert.equal(
+      await claims(),
+      '1 [GET /orders/:id (authz,input_execution,header_contract)]',
+      'the read is named for the persona it served, the refused write for none',
+    )
   })
 
   it('CLEAN: open claims hold no finish_scan', async () => {

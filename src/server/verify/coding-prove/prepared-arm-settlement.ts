@@ -83,8 +83,8 @@ function unobservedMadeUpTwinRejection(
   for (const twin of state.choreography.madeUpTwins.values()) {
     if (twin.kind === 'settled') continue
     const hint =
-      `the host re-sent the probed read ${twin.probeExchangeId} with made-up credentials and got no usable answer ` +
-      `(${answerText(twin.answer)}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
+      `the host re-sent the probed read ${twin.probeExchangeId} as a visitor without an account and got no usable answer ` +
+      `(${answerText(twin.answer)}), so the page may be open to anybody: the claim is unjudged, prove it again once the target answers`
     return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
   }
   return null

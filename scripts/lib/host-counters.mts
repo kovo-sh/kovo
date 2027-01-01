@@ -94,15 +94,38 @@ export function reapedChildCpuMs(io: Metrology, platform: string = process.platf
 export interface MacProcess {
   readonly ppid: number
   readonly pgrp: number
-  /** CPU of the process itself. macOS keeps no time of ended children here (Linux `cutime`). */
+  /** CPU of the process and of the children it reaped, as Linux utime + stime + cutime + cstime. */
   readonly ticks: number
 }
 
-/** `ps` TIME: `[[dd-]hh:]mm:ss[.cc]`; macOS lets the minutes run past 59 (`123:45.67`). */
-const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
-const PS_ROW_RE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/
+/**
+ * The clock rate of the times, then `pid ppid pgid` and four times per process: own user and system, then those of its
+ * reaped children. Raw system calls as in `MAC_REAPED_CPU_PERL`, all in one process: `sysctlbyname` (274) and `proc_info`
+ * (336) with call 1 (all pids, zombies too; a full buffer may be cut short, so it doubles), call 9 (`proc_pid_rusage`) and
+ * call 2 flavor 13 (`proc_bsdshortinfo`, 64 bytes, starts with pid, ppid and pgid). EPERM (1, another user's process) and
+ * ESRCH (3, it ended) leave a process out; any other error ends the script.
+ */
+const MAC_PROCESS_TABLE_PERL = [
+  'my ($name, $hz, $len) = ("hw.tbfrequency", "\\0" x 8, pack("Q", 8));',
+  'syscall(274, $name, length($name), $hz, $len, 0, 0) == 0 or die "hw.tbfrequency: $!\\n";',
+  'print unpack("Q", $hz), "\\n";',
+  'my ($size, $got, $list) = (4096);',
+  'do { $size *= 2; $list = "\\0" x $size; $got = syscall(336, 1, 1, 0, 0, $list, $size);',
+  '$got > 0 or die "proc_listpids: $!\\n" } while $got >= $size;',
+  'for my $pid (unpack("L" . int($got / 4), $list)) {',
+  'my ($b, $i) = ("\\0" x 512, "\\0" x 64);',
+  'if (syscall(336, 9, $pid, 4, 0, $b, 0) != 0) {',
+  'next if $! == 1 || $! == 3; die "proc_pid_rusage $pid: $!\\n" }',
+  'if (syscall(336, 2, $pid, 13, 0, $i, 64) != 64) {',
+  'next if $! == 1 || $! == 3; die "proc_pidinfo $pid: $!\\n" }',
+  'my @q = unpack("x16 Q12", $b);',
+  'print join(" ", unpack("L3", $i), @q[0, 1, 10, 11]), "\\n" }',
+].join(' ')
 
-/** Hundredths of a second of a `ps` TIME or ELAPSED, or null. */
+/** `ps` ELAPSED: `[[dd-]hh:]mm:ss[.cc]`. */
+const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
+
+/** Hundredths of a second of a `ps` ELAPSED, or null. */
 function psTicks(text: string): number | null {
   const t = PS_TIME_RE.exec(text)
   if (!t) return null
@@ -138,20 +161,20 @@ export function macRun(
   }
 }
 
-/** Every process from one `ps -axo pid,ppid,pgid,time`. */
+/** Every process this user may read, from one `perl` call. */
 export function readMacProcessTable(): Map<number, MacProcess> {
-  const text = macRun('ps', ['-axo', 'pid,ppid,pgid,time'])
-  const [header = '', ...rows] = text.trimEnd().split('\n')
-  if (!/^\s*PID\s+PPID\s+PGID\s+TIME\s*$/.test(header))
-    throw new Error(`unexpected ps header: ${JSON.stringify(header)}`)
+  const [clock = '', ...rows] = macRun('perl', ['-e', MAC_PROCESS_TABLE_PERL]).trimEnd().split('\n')
+  const [hz] = wholeNumbers('hw.tbfrequency', clock, 1)
+  if (hz === 0) throw new Error('empty CPU answer: hw.tbfrequency 0')
   const procs = new Map<number, MacProcess>()
   for (const row of rows) {
-    const m = PS_ROW_RE.exec(row)
-    const ticks = m && psTicks(m[4]!)
-    if (!m || ticks === null) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
-    procs.set(Number(m[1]), { ppid: Number(m[2]), pgrp: Number(m[3]), ticks })
+    const [pid, ppid, pgrp, ...times] = wholeNumbers('process table row', row, 7)
+    const ticks = (times.reduce((a, b) => a + b, 0) * TICKS_PER_SEC) / hz!
+    procs.set(pid!, { ppid: ppid!, pgrp: pgrp!, ticks })
   }
-  if (!procs.has(process.pid)) throw new Error('ps did not list this process')
+  // This process has used CPU itself: a zero there is a buffer nobody filled.
+  if (!procs.get(process.pid)?.ticks)
+    throw new Error('the process table holds no CPU time of this process')
   return procs
 }
 

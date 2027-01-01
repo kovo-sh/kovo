@@ -353,15 +353,20 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
 }
 
 /**
- * `kovo status --json` before Kovo runs: the browser sign-in that is still waiting (live listener, link not expired), so a
- * resumed agent can share its link again without running setup.
+ * For `kovo status --json`: the sign-in that is still waiting (live listener, link not expired), so a resumed agent can share its link
+ * again without running setup. One whose browser calls back counts before Kovo runs: after that its step names it. One that waits for a
+ * code always does, because only the chat can bring that.
  * @param {{ now: () => number } & Parameters<typeof waitingResult>[0]} ctx @param {string} home
  * @param {import('./setup-state.mjs').SetupState} state
- * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
+ * @returns {{ kind: 'waiting', reason: string, action: string, url: string, way: import('./openrouter-signin.mjs').SignInWay }
+ *   | { kind: 'none' }}
  */
 export function waitingSignInAhead(ctx, home, state) {
-  if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
+  if (keyReceived(home)) return { kind: 'none' }
   const listener = signInNow(home, ctx.now())
-  if (listener?.kind !== 'waiting' || listener.sink !== 'stage') return { kind: 'none' }
-  return { kind: 'waiting', reason: waitingResult(ctx, listener, false).reason, url: listener.url }
+  if (listener?.kind !== 'waiting') return { kind: 'none' }
+  const isAhead = !isPassed(state.steps.model_key) && listener.sink === 'stage'
+  if (listener.way !== 'code' && !isAhead) return { kind: 'none' }
+  const { reason, action, url, way } = waitingResult(ctx, listener, false)
+  return { kind: 'waiting', reason, action, url, way }
 }

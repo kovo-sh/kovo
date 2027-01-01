@@ -50,22 +50,46 @@ const BUSY = 29
 const HELD = 21
 
 test('the recorded busy node offers fewer slots; an idle one keeps the ceiling', () => {
-  const at = (outsideCores: number) => planHostSlotCapacity({ cores: CORES, outsideCores }).slots
+  const plan = (cores: number, outsideCores: number) =>
+    planHostSlotCapacity({ system: 'linux', cores, outsideCores }).slots
+  const at = (outsideCores: number) => plan(CORES, outsideCores)
   assert.equal(hostTestSlotCount({ nproc: CORES }), 21)
   assert.equal(at(BUSY - HELD * 1.22), 18, 'test children charged at the 1.22-core estimate')
   assert.equal(at(BUSY - 14), 6, 'every gate process together burnt 14 cores')
   assert.equal(at(0), 21)
   assert.equal(at(0.5), 21, 'background noise inside the unshared fifth costs nothing')
   assert.equal(at(CPUS), 4, 'the heaviest child still fits a saturated node')
-  assert.equal(planHostSlotCapacity({ cores: 2, outsideCores: 9 }).slots, 1)
+  assert.equal(plan(2, 9), 1)
   assert.throws(() => at(Number.NaN), RangeError)
   assert.equal(hostTestSlotCount({ nproc: CORES, envSlots: '40' }), 40, 'operator override')
+})
+
+test('a Mac takes outside load from all its cores, up to the same ceiling', () => {
+  const at = (system: 'linux' | 'darwin', outsideCores: number) =>
+    planHostSlotCapacity({ system, cores: 10, outsideCores }).slots
+  assert.deepEqual([at('darwin', 2), at('linux', 2)], [8, 6])
+  assert.deepEqual([at('darwin', 0), at('darwin', 5)], [8, 5])
+  assert.equal(at('darwin', 10), 4, 'the heaviest child still fits a saturated Mac')
+
+  // The same through the live reading: ten windows of 2 busy cores.
+  const live = (system: 'linux' | 'darwin') => {
+    let windows = 0
+    const read = createHostSlotCapacity({
+      ...{ system, cores: () => 10, statCores: () => 10, load1: () => 0 },
+      cpuTimes: () => ({ busy: windows * 200, total: windows * 1000, outranked: 0 }),
+      now: () => windows * CPU_SAMPLE_MS,
+    })
+    for (; windows < 10; windows++) read()
+    return read().slots
+  }
+  assert.deepEqual([live('darwin'), live('linux')], [8, 6])
 })
 
 test('the live reading scales by the CPUs /proc/stat covers, ignores one-slot noise and recovers', () => {
   let now = 0
   let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   const probe: OutsideLoadProbe = {
+    system: 'linux',
     cores: () => CORES,
     statCores: () => CPUS,
     cpuTimes: () => times,
@@ -161,6 +185,7 @@ function scriptedOutside() {
   let now = 0
   let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   const probe = (landing: boolean): OutsideLoadProbe => ({
+    system: 'linux',
     cores: () => CPUS,
     statCores: () => CPUS,
     cpuTimes: () => (landing ? times : { ...times, outranked: 0 }),

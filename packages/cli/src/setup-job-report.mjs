@@ -151,7 +151,9 @@ export function withLastStart(home, state) {
   const told = state.steps[step]
   if (job?.kind !== 'finished' || job.result.kind !== 'ready') return { state, bootUnread: false }
   if ('at' in told && job.startedAt <= Date.parse(told.at)) return { state, bootUnread: false }
-  return { state: doneBy(state, step, job), bootUnread: false }
+  const done = doneBy(state, step, job)
+  // The job that prepares the sandbox goes on with the start, which can have ended too.
+  return step === 'runtime' ? withLastStart(home, done) : { state: done, bootUnread: false }
 }
 
 /** @param {SetupState} state @param {JobStep} step @param {{ startedAt: number, finishedAt?: number }} job that ended well */
@@ -324,9 +326,12 @@ function setupRunStatus(home, state, owner, step, at) {
 export function workNow(home, state, run, at) {
   const command = WAIT_COMMAND
   if (run) {
-    const step = run.step ?? nextStep(state) ?? 'preflight'
+    const next = nextStep(state)
+    // The sandbox job goes on with the start, while that setup still asks the user for something.
+    const isPast = run.step === 'runtime' && next === 'start' && stepJobStatus(home, state, next, at.now)?.kind === 'running'
+    const step = (isPast ? next : run.step) ?? next ?? 'preflight'
     const { message, job } = setupRunStatus(home, state, run, step, at)
-    const data = { setupRun: { kind: 'running', ...run }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
+    const data = { setupRun: { kind: 'running', ...run, ...(isPast ? { step } : {}) }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
     return { kind: /** @type {const} */ ('running'), message, data }
   }
   const job = state.restartPending ? null : setupJobStatus(home, state, at.now)
