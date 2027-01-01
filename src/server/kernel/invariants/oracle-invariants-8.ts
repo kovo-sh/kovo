@@ -95,6 +95,28 @@ const OBJECT_ID_READERS: ObjectIdReaders = Object.freeze({
   objectScoped: isObjectScopedRequest,
 })
 
+type Fields = readonly (readonly [string, string])[]
+/** Every recorded field the two reads share (volatile ones aside) is equal; `null` when they share none. */
+function sharedFieldsAgree(a: Fields, b: Fields): boolean | null {
+  const shown = new Map<string, Set<string>>()
+  for (const [k, v] of b) shown.set(k, (shown.get(k) ?? new Set()).add(v))
+  const common = a.filter(([k]) => !isVolatileMetadataField(k) && shown.has(k))
+  if (common.length === 0) return null
+  return common.every(([k, v]) => shown.get(k)!.size === 1 && shown.get(k)!.has(v))
+}
+/** Reads of two targets may wrap one record apart (`{data:{..}}` beside a list row): one outer key is then dropped. */
+function bindsByFields(a: Fields, b: Fields, mayWrap: boolean): boolean {
+  const exact = sharedFieldsAgree(a, b)
+  if (exact !== null || !mayWrap) return exact ?? false
+  const peel = (f: Fields): Fields => f.map(([k, v]) => [k.slice(k.indexOf('.') + 1), v])
+  return (
+    sharedFieldsAgree(peel(a), b) ??
+    sharedFieldsAgree(a, peel(b)) ??
+    sharedFieldsAgree(peel(a), peel(b)) ??
+    false
+  )
+}
+
 export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAssessment {
   const { steps, canaryMarkers: hostCanaries = null } = input
   const probes = steps.filter(step => step.arm === 'probe')
@@ -400,12 +422,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         if (vcRoot !== null && bRoot !== null && vcRoot !== bRoot) return false
         const vcIds = resourceIdsInJson(vcView)
         if (vcIds.size > 0 && bIds.size > 0) return [...bIds].some(id => vcIds.has(id))
-        if (!sameReadTarget(vc, b)) return true
+        // c60-49a9e74132: with no id on one side only the recorded fields bind the two reads, on any pair of targets.
         const order = hostOrder(vc, mutatingProbe)
         if (order === 'concurrent') return false // a control straddling the write reads neither side of it
-        const [vf, rf] = [flattenJson(vcView), flattenJson(order === 'before' ? bView : aView)]
-        const common = [...vf.entries()].filter(([k]) => !isVolatileMetadataField(k) && rf.has(k))
-        return common.length > 0 && common.every(([k, v]) => rf.get(k) === v)
+        const [vf, rf] = [vcView, order === 'before' ? bView : aView].map(v => [...flattenJson(v)])
+        return bindsByFields(vf!, rf!, !sameReadTarget(vc, b))
       })
     }
     // c60-36ccd3e148: either reader proves a crossing only on an object the probe does not own (an owner deleting its
