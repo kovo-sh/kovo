@@ -14,8 +14,8 @@
  * results only when no other job is red.
  *
  * Exit: 0 every red job was searched and each failure has an answer, which may be "nobody" with the reason; 75 not so: a job
- * is listed as not searched (a type check or lint too), a run got no free node or was lost, or GitHub or git gave no answer; 2
- * wrong use. Ctrl-C ends the test runs first, on the pool too.
+ * is listed as not searched (a type check, lint or browser test too), a run got no free node or was lost, or GitHub or git
+ * gave no answer; 2 wrong use. Ctrl-C ends the test runs first, on the pool too.
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -100,6 +100,9 @@ const STOPPED_RE = /^##\[error\]The /
 /** What the test runner fails on beside test files: a stale quarantine entry, drift, a failed set-up. */
 const NO_FILE_RE = /^(?: *STALE |FAIL: )/
 
+/** The browser tier runs on GitHub only, so a landing that broke one of its files is not searched for on the pool. */
+const BROWSER_TIER = 'tests/ui/'
+
 /** The failing test files of a run, and its jobs with a failure beside theirs. */
 function failuresOf(runId: string) {
   const jobsJson = ghJson('view', runId, '--json', 'jobs')
@@ -118,7 +121,10 @@ function failuresOf(runId: string) {
     const log = lines.map(l => l.msg)
     const named = new Set(log.flatMap(m => gateFailFile(m) ?? []))
     if (red.length > 1 && isAggregatorJob({ failingTests: [...named], failedSteps })) continue
-    for (const f of named) files.add(f)
+    const inBrowser = [...named].filter(f => f.startsWith(BROWSER_TIER))
+    for (const f of named) if (!f.startsWith(BROWSER_TIER)) files.add(f)
+    if (inBrowser.length > 0)
+      notSearched.push({ job, why: `browser tests run on GitHub only: ${inBrowser.join(', ')}` })
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
     const namingSteps = new Set(lines.filter(l => gateFailFile(l.msg)).map(l => l.step))
     const others = log.filter(m => STOPPED_RE.test(m) || NO_FILE_RE.test(m))
