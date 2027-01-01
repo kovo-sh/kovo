@@ -132,7 +132,12 @@ const AUDITOR_WORKFLOW_LINE =
   'kovo-graph) and judge what the code really does with untrusted input, identity, ownership and secrets, not what its ' +
   'names promise. Run `kovo-board leads` before you post and post only a distinct flaw: another parameter or sink on the ' +
   'same route is its own lead, a reworded copy is not. A lead names the exact line and request, and says who can do what ' +
-  'they should not. When your area is read, call end_task({ summary }): what you read, the leads you posted and what is ' +
+  'they should not. ' +
+  'We are hunting serious, unintended security defects — not intentional role features. Before posting an ' +
+  "access-control lead, check `/kovo-shared/personas.json` and the app's own role and permission model in source: skip " +
+  'actions clearly intended for that role, and focus on real boundary crossings (crossing tenant, team, or owner ' +
+  'isolation, bypassing a permission check, or escalating privilege). ' +
+  'When your area is read, call end_task({ summary }): what you read, the leads you posted and what is ' +
   'still unread. Only end_task ends your session.'
 
 /** What a prover's `end_task` report says. */
@@ -291,11 +296,11 @@ const ROOT_OPEN_LEADS_LINE =
   '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
   'drains the related ones itself, on a copy of the context of the auditor that posted that lead. ' +
   `${LEAD_PRIORITY_LINE} ` +
-  'You are not woken on a new lead of an auditor whose fork still runs (activeForks): that prover takes it, and you may ' +
-  'still fork that auditor again. ' +
+  'Whenever an auditor has already read the target area, prefer a prover forked from it over a fresh one: pass a lead it ' +
+  'posted as lead, or name it in fork_from. ' +
   `${FORK_REUSE_LINE} ` +
   'When ' +
-  'provers exit while open_leads > 0 and runway remains, start fresh ones. Investigate beside your workers. ' +
+  'provers exit while open_leads > 0 and runway remains, start new ones the same way. Investigate beside your workers. ' +
   'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
   'or acquit it.'
 
