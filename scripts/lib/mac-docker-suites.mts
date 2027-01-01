@@ -11,7 +11,7 @@
  */
 import { spawnSync } from 'node:child_process'
 
-/** Starts every tag line; the same lines as merge-stream.sh `WARM_FORK_SUITE_TAG` and its two needs tags. */
+/** Starts every tag line; the same lines as docker-suite-pick.mts and the two needs tags of merge-stream.sh. */
 const TAG_RE = '^ [*] @landing-'
 const IMAGES = ' * @landing-docker-images '
 const NEEDS = [' * @landing-requires-kvm', ' * @landing-requires-podman']

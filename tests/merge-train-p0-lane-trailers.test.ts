@@ -194,7 +194,7 @@ describe('needsDocker: does the landing of the branch run a live-Docker suite', 
   test("only the branch's own diff counts, not what main gained since", t => {
     const s = setup(t)
     s.commit('agents/other', { 'src/ui/x.ts': '1\n' })
-    s.commit('main', { 'worker/a.ts': '1\n' }) // main moved on, by a Docker path
+    s.commit('main', { 'worker/Dockerfile': '1\n' }) // main moved on, by a Docker path
     assert.equal(s.enqueue('agents/other', 'normal').ticket.needsDocker, false)
   })
 })
