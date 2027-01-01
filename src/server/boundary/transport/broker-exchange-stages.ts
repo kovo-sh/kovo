@@ -503,12 +503,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     this.sessionEnds.heal(runKey, personaLoginKey(personaKey, null), this.now())
     const now = () => this.now()
     this.authCustody.noteRotated({ runKey, handle, personaKey }, generation, { event, now })
+    // The run reports its sign-ins itself (`persona.authenticated`); this event counts renewals.
+    if (trigger.kind === 'sign_in') return
     event(
       'broker.persona_auth.pool_rotation_synced',
       `Persona "${handle}" credential rotated to generation ${generation}; custody and session jars synced.`,
       {
         ...{ persona: handle, generation, jars },
-        cause: trigger.kind === 'forced_remint' ? trigger.reason : trigger.kind,
+        cause: trigger.kind === 'expiry' ? 'expiry' : trigger.reason,
       },
     )
   }
