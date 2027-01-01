@@ -6,7 +6,6 @@
   "description": "R3-05 review of c60-9e57e66bbd: on a safe app anyone may read an item until its owner archives it. The owner archives it through a bulk route whose URL names no item: only a numeric id in the JSON body does, and the reply is an empty 204. The anonymous 404 that follows describes the archived item, so tenancy_handle_squat must reject it (missing_denied_control). tests/c60-9e57e66bbd-squat-control-state.test.ts loads this case; the receipt path rejects it as well.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/support/tenancy-probe-window.ts"
     ],
