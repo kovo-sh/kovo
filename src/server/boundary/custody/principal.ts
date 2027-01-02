@@ -39,6 +39,8 @@ export interface Principal {
 export interface PrincipalCustodyStoreOptions { runId: string; vault?: DerivedCapabilityVault; persistDir?: string; vaultOptions?: Omit<DerivedCapabilityVaultOptions, 'runId'>; now?: () => number }
 export interface RegisterIsolatedSessionInput {
   sessionKey: string; personaHandle: string; origin: string; headers: NonNullable<HeaderBag>
+  /** What the login's own answer held beyond `headers`, such as a refresh token (`[]`: nothing, or already registered). */
+  loginObserved: readonly NamedSecret[]
   mintedAt?: number; expiresAtMs?: number | null
 }
 export interface RegisterClonedPersonaInput {
@@ -50,6 +52,8 @@ interface CustodyInternals {
   readonly runId: string; readonly persistPath?: string | undefined
   readonly principals: Map<string, Principal>; readonly principalByHandle: Map<string, string>
   readonly scrubHistory: Map<string, ScrubRecord>
+  /** Secret lists in use that must hold every later login too (`keepCurrent`). */
+  readonly currentLists: Set<NamedSecret[]>
 }
 /**
  * Where a custodied value came from. The persona credential tiers (R4-H-2 primary floor vs R4-H-17 strict target
@@ -70,7 +74,7 @@ type ScrubSource =
 interface PersonaFieldExclusions { readonly declaredIdentity: ReadonlySet<string> }
 const NEEDLE_BUILDER: ScrubSource = { kind: 'needle_builder' }
 const HARVESTED_HEADER: ScrubSource = { kind: 'harvested_header' }
-const personaFieldExclusions = (p: ResolvedPersona): PersonaFieldExclusions => ({
+const personaFieldExclusions = (p: Pick<Principal, 'handle' | 'roleLabel'> & { tenantRef?: string | null }): PersonaFieldExclusions => ({
   declaredIdentity: new Set([p.handle, p.roleLabel, p.tenantRef].map(l => l?.trim()).filter((l): l is string => Boolean(l))),
 })
 /** Exact-scrub admission gate of one history entry: builder-admitted entries only re-check the scrub length floor. */
@@ -145,7 +149,9 @@ function recordScrubVariants(state: CustodyInternals, rawValue: string, placehol
     // First placeholder wins; a later builder sighting only upgrades the admission gate.
     if (prior && (prior.gate === 'builder_admitted' || gate === 'derived_shape')) return
     if (!isScrubbableByGate(v, gate, 6)) return
-    state.scrubHistory.set(v, { secret: prior?.secret ?? { value: v, placeholder }, gate })
+    const secret = prior?.secret ?? { value: v, placeholder }
+    state.scrubHistory.set(v, { secret, gate })
+    if (!prior) for (const list of state.currentLists) list.push(secret)
   }
   remember(trimmed)
   const bare = /^Bearer\s+(.+)$/i.exec(trimmed)?.[1]?.trim()
@@ -225,6 +231,7 @@ export class PrincipalCustodyStore {
     this.vault = vault
     custodyInternals.set(this, {
       runId: options.runId, persistPath, principals: new Map(), principalByHandle: new Map(), scrubHistory: new Map(),
+      currentLists: new Set(),
     })
   }
 
@@ -267,6 +274,8 @@ export class PrincipalCustodyStore {
     const state = getState(this), normOrigin = normalizeOriginSafe(input.origin)
     const principal = upsertClonePrincipal(state, `iso:${input.sessionKey}:${input.personaHandle}`, input.personaHandle, { originAllowlist: normOrigin ? [normOrigin] : [], expiresAtMs: input.expiresAtMs ?? null })
     indexHeaderMapForPrincipal(state, input.personaHandle, input.headers)
+    const observed: ScrubSource = { kind: 'persona_field', exclusions: personaFieldExclusions(principal) }
+    for (const { value, placeholder } of input.loginObserved) recordScrubVariants(state, value, placeholder, observed)
     return clonePrincipal(principal)
   }
   registerClonedPersona(input: RegisterClonedPersonaInput): Principal {
@@ -305,10 +314,21 @@ export class PrincipalCustodyStore {
     }
     return [...byValue.values()]
   }
+  /** A credential the app issued mid-run in place of `handle`'s own: a token, or the pairs of a cookie header. */
+  recordAdoptedCredential(handle: string, credential: string): void {
+    for (const part of credential.split(';'))
+      recordScrubVariants(getState(this), part, `[redacted:principal:${handle}:adopted]`, HARVESTED_HEADER)
+  }
+  /** Adds the secrets of every login recorded from now on to `list`, in place, until the returned stop is called. */
+  keepCurrent(list: NamedSecret[]): () => void {
+    const { currentLists } = getState(this)
+    currentLists.add(list)
+    return () => void currentLists.delete(list)
+  }
   dispose(): void {
     const state = getState(this)
     for (const meta of this.vault.list()) this.vault.revoke(meta.handle)
-    state.principals.clear(); state.principalByHandle.clear(); state.scrubHistory.clear()
+    state.principals.clear(); state.principalByHandle.clear(); state.scrubHistory.clear(); state.currentLists.clear()
     if (state.persistPath) removePersistedCustody(state.persistPath)
   }
   toJSON(): { runId: string; principalCount: number; principals: Principal[] } {

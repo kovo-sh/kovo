@@ -21,16 +21,17 @@ import { placeWorker } from './place-worker.ts'
 
 const GUARD = 'src/guard.ts'
 const UNPATCHED = 'export const allow = (a: string, b: string) => true\n'
-const AUTHOR_REPLY = JSON.stringify({
-  coverageInventory: [],
-  fixBefore: '=> true',
-  fixAfter: '=> a === b',
-  codeLocations: [{ file: GUARD, startLine: 1, endLine: 1 }],
-  rationale: 'Compare the caller tenant with the row tenant.',
-})
+const authorReply = (fixAfter: string) =>
+  JSON.stringify({
+    coverageInventory: [],
+    fixBefore: '=> true',
+    fixAfter,
+    codeLocations: [{ file: GUARD, startLine: 1, endLine: 1 }],
+    rationale: 'Compare the caller tenant with the row tenant.',
+  })
 
 /** A loopback chat-completions model that parks every request until `release()`. */
-async function parkedModel(t: TestContext) {
+async function parkedModel(t: TestContext, fixAfter: string) {
   const asked = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
   const { origin } = await listenDisposable(t, (request, response) => {
@@ -45,7 +46,7 @@ async function parkedModel(t: TestContext) {
         })}\n\n`
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.end(
-        `${chunk({ role: 'assistant', content: AUTHOR_REPLY }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
+        `${chunk({ role: 'assistant', content: authorReply(fixAfter) }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
       )
     })
   })
@@ -53,12 +54,16 @@ async function parkedModel(t: TestContext) {
 }
 
 /** A local-lab run in `state` with its lab up and one confirmed finding backed by a replay spec. */
-export async function patchRunWithLab(t: TestContext, state: Pick<Run, 'status' | 'phase'>) {
+export async function patchRunWithLab(
+  t: TestContext,
+  state: Pick<Run, 'status' | 'phase'>,
+  fixAfter = '=> a === b',
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
   t.after(() => env[Symbol.dispose]())
   const lab = await startScriptedPatchLab(t, { files: { [GUARD]: UNPATCHED } })
   const { origin } = lab
-  const model = await parkedModel(t)
+  const model = await parkedModel(t, fixAfter)
   const dir = mkdtempSync(join(tmpdir(), 'kovo-patch-inflight-'))
   const store = openPrimedStore(dir)
   const broker = lab.broker(url => {

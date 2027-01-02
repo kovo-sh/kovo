@@ -23,7 +23,7 @@ import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
-import { resolvePrivilegeClass } from '../custody/principal.ts'
+import { getPrincipalCustodyStore, resolvePrivilegeClass } from '../custody/principal.ts'
 import {
   BROKER_REAUTH_DEADLINE_MS, type IsolatedFreshMint, type IsolatedPersonaSession, type MintIsolatedSessionHandler,
   type MintIsolatedSessionInput,
@@ -734,7 +734,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         })
         return { status: res.status, respHeaders: res.respHeaders, captured: readCompleteBrokerBody(res) }
       },
-      registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
+      registerSecret: (label, value) => {
+        this.registerSecret(runKey, label, value, storage)
+        getPrincipalCustodyStore(runKey)?.recordAdoptedCredential(personaHandle, value)
+      },
       event: (kind, message, detail) => {
         this.personaAuthTally.noteCustodyEvent(runKey, kind, detail)
         storage?.event(runKey === 'default' ? null : runKey, kind, message, detail)

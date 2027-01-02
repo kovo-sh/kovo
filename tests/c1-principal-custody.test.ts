@@ -83,6 +83,7 @@ test('C1: isolated-session headers scrub every redaction-candidate header, Beare
       Authorization: `Bearer ${bearer}`, 'X-Custom-Auth': customAuth, 'X-Tenant-Session': tenantSession,
       Cookie: `sid=${sid}; csrf=${csrf}; short=abc`, 'X-Trace-Id': benign,
     },
+    loginObserved: [],
   })
   assert.equal(principal.kind, 'isolated_clone')
   assert.equal(principal.parentPrincipalId, 'persona:member_hdr')

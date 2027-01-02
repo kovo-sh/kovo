@@ -301,12 +301,21 @@ function bootstrapSessionPersonas(
       h => graph.personaAuth.sessions.session(h, scope),
       run.id,
     )
-    if (cloned) clones.push(cloned.clone)
+    if (cloned) {
+      clones.push(cloned.clone)
+      const renewed = graph.personaAuth.sessions.observeRotations(scope, rotation => {
+        if (rotation.handle === handle) custody.registerPersona(cloned.persona)
+      })
+      graph.scope.defer('persona-renewal-secrets', renewed)
+    }
     personas.set(handle, cloned ? cloned.persona : persona)
   }
+  // One list for the whole session, its reviews included: a login made later joins it in place.
+  const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
+  graph.scope.defer('run-secrets', custody.keepCurrent(secrets))
   return {
     personas,
-    secrets: mergeRunSecretsWithCustody([], personaSecrets(personas), custody),
+    secrets,
     disposeClones: () => {
       for (const c of clones) c.dispose()
     },
