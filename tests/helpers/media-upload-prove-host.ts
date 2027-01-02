@@ -340,5 +340,5 @@ export async function loopbackProveHost(
       })),
     ),
   })
-  return { host, counters }
+  return { host, counters, factLog }
 }

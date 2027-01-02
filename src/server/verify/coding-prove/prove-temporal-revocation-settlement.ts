@@ -490,6 +490,9 @@ function settleSameSurface(
         credentialAblation: credentials.kind,
         ...(boundary === null ? {} : { coldRestart: boundary.restart }),
       },
+      // The arm the script marked as its probe, else the revocation the round turns on.
+      decidingExchangeId: ([...arms.values()].find(a => a.roleTag === 'probe') ?? revocation)
+        .exchangeId,
       exchangeIds: [...new Set([...arms.values(), ...ablationArms, ...boundaryArms])].map(
         a => a.exchangeId,
       ),

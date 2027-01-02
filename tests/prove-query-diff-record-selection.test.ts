@@ -165,7 +165,7 @@ describe('coding-prove settlement relay primitive', () => {
   it('relays a custody verdict verbatim: rejection under custody_oracle_rejected, receipt led by the oracle', () => {
     const out = { oracle: 'compute_expr', reasonCode: 'no_eval_delta', reason: 'kernel says no' }
     assert.deepEqual(
-      relayCustodyOutcome({ ...out, confirmed: false }, '/p', { vulnClass: 'ssti' }),
+      relayCustodyOutcome({ ...out, confirmed: false }, '/p', null),
       {
         confirmed: false,
         pathTemplate: '/p',
@@ -177,7 +177,7 @@ describe('coding-prove settlement relay primitive', () => {
     const prose = relayCustodyOutcome(
       { ...out, confirmed: false, reasonCode: 'Not a code' },
       '/p',
-      {},
+      null,
       'fix',
     )
     assert.equal(prose.reasonCode, 'custody_oracle_rejected')
@@ -187,16 +187,21 @@ describe('coding-prove settlement relay primitive', () => {
       input: buildAlgebraicRound().round as AlgebraicEvalRound,
     })
     assert.ok(confirmed.confirmed, confirmed.reason)
-    const ok = relayCustodyOutcome(confirmed, '/p', { vulnClass: 'ssti' })
+    const ok = relayCustodyOutcome(confirmed, '/p', {
+      vulnClass: 'ssti',
+      decidingExchangeId: 'x1',
+    })
     assert.deepEqual(
       ok,
       confirmedSettlement(confirmed.witness, '/p', 'confirmed', {
         oracle: 'algebraic_eval',
         vulnClass: 'ssti',
+        decidingExchangeId: 'x1',
       }),
     )
     assert.equal(
-      confirmedSettlement(confirmed.witness, undefined, 'Prose reason.', {}).reasonCode,
+      confirmedSettlement(confirmed.witness, undefined, 'Prose reason.', { decidingExchangeId: 'x1' })
+        .reasonCode,
       'kernel_confirmed',
     )
   })

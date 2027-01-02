@@ -425,9 +425,10 @@ function compositeRoundResult(
   singleHop: RoundExecutionResult,
   settlement: ChainReceiptSettlement,
 ): RoundExecutionResult {
-  const { receipt } = settlement
+  const { receipt, verification } = settlement
+  if (!verification.confirmed) return singleHop
   const record = Object.freeze({
-    vulnClass: settlement.verification.terminalVulnClass,
+    vulnClass: verification.terminalVulnClass,
     chainId: receipt.chainId,
     exchangeIds: [
       ...new Set([
@@ -439,8 +440,7 @@ function compositeRoundResult(
   })
   CONFIRMED_COMPOSITE_OF_ROUND.set(record, settlement)
   return {
-    // Relays the kernel's composite verdict (the caller reaches here only after `verification.confirmed === true`).
-    confirmed: settlement.verification.confirmed,
+    confirmed: verification.confirmed,
     reasonCode: CHAIN_COMPOSITE_CONFIRMED,
     ...(singleHop.pathTemplate !== undefined ? { pathTemplate: singleHop.pathTemplate } : {}),
     receipt: record,

@@ -261,12 +261,17 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
   if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count(`confirmed.${armer.mode}`)
+  // Both pairs send one operation: the one the script marked as its probe, else the first.
+  const marked = pairs.find(p =>
+    state.exchanges.some(e => e.exchangeId === p.exchangeId && e.roleTag === 'probe'),
+  )
   if (custody.kind === 'host_exec_observer') count('confirmed.host_exec_observer')
   return confirmedSettlement(last.result.verdict, path, armer.mode, {
     oracle: STAGE,
     mode: armer.mode,
     vulnClass: 'rce',
     causalFamily: last.result.family,
+    decidingExchangeId: (marked ?? pairs[0]).exchangeId,
     exchangeIds: [literal.exchangeId, ...pairs.map(p => p.exchangeId)],
   })
 }

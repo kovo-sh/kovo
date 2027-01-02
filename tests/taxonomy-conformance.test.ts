@@ -14,8 +14,7 @@
  *   2. `CWE-(?:...)` regex alternation sites across `src/` are strictly non-increasing.
  *   3. Every deterministic floor spec projects to a canonical OWASP coverage category.
  *   5. `injectionFamilyFromTyped` reads typed signals only (CWE, vulnClass, category); there is no prose input.
- *   6. `bindConfirmedFindingIdentity` derives consistent class severity bands (`open_redirect`
- *      -> `'medium'`).
+ *   6. Every known receipt class resolves to its own CWE, never to the CWE-200 fallthrough.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'

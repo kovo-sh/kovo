@@ -267,7 +267,10 @@ export async function settleCanarylessCausalWrite(
         }
         port.onCounter?.('coding_prove.causal_write.confirmed')
         const { verdict: witness, family } = verdict
-        const receipt = { oracle: 'tenancy_canary', mode, causalFamily: family, exchangeIds }
+        const receipt = {
+          ...{ oracle: 'tenancy_canary', mode, causalFamily: family },
+          ...{ decidingExchangeId: probe.exchangeId, exchangeIds },
+        }
         return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
       })
       return { kind: 'settled', result, dbMiss }
@@ -407,7 +410,7 @@ export async function settleBracketedDbRowDiff(
   const request = { ...arming.request, dbRowDiff }
   const { exchangeIds } = arming
   const result = buffer.settle(port =>
-    relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
+    relayDbRowDiff(port, request, { probe: probe.exchangeId, all: exchangeIds }, pathTemplate, mode),
   )
   const s0 = readRowsOf(dbRowDiff.s0PreControl)
   steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, s0)
@@ -418,7 +421,7 @@ export async function settleBracketedDbRowDiff(
 function relayDbRowDiff(
   port: JudgePort,
   request: Parameters<typeof evaluateCausalProofWithKis>[1],
-  exchangeIds: readonly string[],
+  cited: { readonly probe: string; readonly all: readonly string[] },
   pathTemplate: string | undefined,
   mode: CanarylessWriteMode,
 ): RoundExecutionResult {
@@ -433,7 +436,8 @@ function relayDbRowDiff(
     mode,
     causalFamily: verdict.family,
     plane: 'db_row_diff',
-    exchangeIds,
+    decidingExchangeId: cited.probe,
+    exchangeIds: cited.all,
   }
   const { verdict: witness } = verdict
   return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)

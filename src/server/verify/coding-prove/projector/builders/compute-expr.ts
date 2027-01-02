@@ -430,6 +430,7 @@ function settleTwinned(
     vulnClass,
     witnessId: out.witnessId,
     actorPrivilege: actorBoundary.actorPrivilege,
+    decidingExchangeId: requestOf(last.delivery).exchangeId,
     exchangeIds: round.ledger.map(a => a.exchangeId),
   }
   return withRejectFacts(

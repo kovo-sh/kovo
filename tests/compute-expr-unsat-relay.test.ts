@@ -64,7 +64,7 @@ describe('P2-2D-4a1: compute_expr relays the algebraic_eval round verdict', () =
     assert.equal(out.witnessId, null)
     assert.deepEqual(out.missingEvidence, ['redraw_host_entropy'])
     assert.ok(!('obligationUnsat' in out))
-    const relayed = relayCustodyOutcome(out, '/api/v1/preview', {}, 'hint')
+    const relayed = relayCustodyOutcome(out, '/api/v1/preview', null, 'hint')
     assert.equal(relayed.confirmed, false)
     assert.ok(!relayed.confirmed && relayed.reasonCode === 'causal_effect_unwitnessed')
     assert.ok(!('obligationUnsat' in relayed))

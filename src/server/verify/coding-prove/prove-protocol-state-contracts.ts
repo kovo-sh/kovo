@@ -300,6 +300,8 @@ export const protocolCustodyRequest = (r: ProtocolStateOracleRequest): ProtocolC
 export interface ShapedRequest {
   readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
+  /** The cited request a confirmation names (`undefined`: no such arm, so the kernel refuses the round). */
+  readonly probe: RecordedRoundExchange | undefined
   readonly vulnClass: string
   /** The unfilled restricted-field premise, rendered on a kernel `restricted_premise_missing` (the kernel still decides). */
   readonly premiseGap?: UnresolvedRestrictedPremise
@@ -326,6 +328,7 @@ export interface ShapeGap {
 export interface CausalSettled {
   readonly causal: CausalProofFacadeResult
   readonly cited: readonly RecordedRoundExchange[]
+  readonly probe: RecordedRoundExchange
   readonly vulnClass: string
 }
 
@@ -354,7 +357,7 @@ export const NO_CONFIRMED_VETO: ProtocolVariant['vetoConfirmed'] = () => null
 export function raceOutcome(r: RaceShape): ShapeOutcome {
   switch (r.kind) {
     case 'shaped':
-      return { request: r.request, cited: r.cited, vulnClass: 'race_condition' }
+      return { request: r.request, cited: r.cited, probe: r.probe, vulnClass: 'race_condition' }
     case 'no_custody':
       return null
     case 'burst_missing':

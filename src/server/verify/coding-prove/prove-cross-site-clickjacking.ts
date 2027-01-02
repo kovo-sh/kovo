@@ -28,6 +28,8 @@ import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
 import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import { assertNever } from '../../run-status.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import { navigatedTargetOf } from './prove-cross-site-record-assembly.ts'
 import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
@@ -55,6 +57,8 @@ export type CrossSiteClickjackingJudgement = KernelWitnessRelay & {
   readonly reason: string
   /** URL of the framed target document the owner clicked into (`null`: none sealed). */
   readonly framedUrl: string | null
+  /** The request that loaded that document: what a finding names (`null`: none sealed). */
+  readonly framedRequest: ProofNavigatedTarget | null
   /** The owner click's embedder document, point and action-transcript digest the twin was bound to (`null`: none). */
   readonly actionSite: {
     readonly embedderUrl: string
@@ -100,6 +104,12 @@ const MISSING_READBACK: ProtectedStateReadback = {
 const hitFrameOf = (click: CrossSiteDispatchedClick | undefined): string | null =>
   click?.hitTest.kind === 'hit' ? click.hitTest.top.contentFrameId : null
 
+/** A framed document and the request that loaded it. */
+interface FramedDocument {
+  readonly document: SealedFramedDocument
+  readonly request: ProofNavigatedTarget
+}
+
 /**
  * The ONE target-origin document load into `frameId` that completed before `click` was sent (redirect hops excluded).
  * Zero or several such loads return `null` (fail closed: the displayed document is never guessed), and so does a log
@@ -111,7 +121,7 @@ function framedDocumentBefore(
   targetOrigin: string,
   frameId: string,
   click: CrossSiteDispatchedClick,
-): SealedFramedDocument | null {
+): FramedDocument | null {
   const log = session.wireLog()
   if (!(unseenSinceOf(log) > click.hostSpan.sent)) return null
   const loads = witnessedExchangesOf(log).filter(({ exchange: ex }) => {
@@ -123,7 +133,7 @@ function framedDocumentBefore(
   })
   if (loads.length !== 1) return null
   const ex = loads[0]!.exchange
-  return {
+  const document = {
     sealed: ex.sealed && !ex.loadFailed,
     browserContextId: ex.browserContextId,
     frameId,
@@ -133,6 +143,7 @@ function framedDocumentBefore(
     responseHeaders: ex.responseHeaders,
     hostSpan: ex.hostSpan,
   }
+  return { document, request: navigatedTargetOf({ session }, ex) }
 }
 
 /**
@@ -145,12 +156,13 @@ function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
   const clicks = session.witness.dispatchedClicks()
   const click = clicks[0]
   const frameId = hitFrameOf(click)
-  const framedDoc =
+  const framed =
     click !== undefined && frameId !== null
       ? framedDocumentBefore(session, targetOrigin, frameId, click)
       : null
   const inputsInContext = Math.max(clicks.length, session.dispatchedInputs())
-  return { click, frameId, framedDoc, inputsInContext }
+  const framedDoc = framed?.document ?? null
+  return { click, frameId, framedDoc, framedRequest: framed?.request ?? null, inputsInContext }
 }
 
 /** The click's sealed activation, in the browser context whose own CDP witness recorded it. */
@@ -251,7 +263,10 @@ export function judgeCrossSiteClickjacking(
   judge: CrossSiteKernelJudge,
 ): CrossSiteClickjackingJudgement {
   const { session } = record.victim
-  const { click, frameId, framedDoc, inputsInContext } = armFacts(session, record.targetOrigin)
+  const { click, frameId, framedDoc, framedRequest, inputsInContext } = armFacts(
+    session,
+    record.targetOrigin,
+  )
   const actionSite = actionSiteOf(click, record.victim.actions())
   const hit = click?.hitTest
   const hitTest: OopifHitTest =
@@ -306,6 +321,7 @@ export function judgeCrossSiteClickjacking(
     reasonCode: v.reasonCode,
     reason: `${v.reason}${unread}`,
     framedUrl: framedDoc?.url ?? null,
+    framedRequest,
     actionSite: actionSite.sealed
       ? {
           embedderUrl: actionSite.embedderUrl,

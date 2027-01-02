@@ -55,7 +55,7 @@ function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] 
 function receiptOnFactLog(
   { result: { receipt }, attempt }: ConfirmedRound,
   factLog: HostFactLog | undefined,
-): RoundExecutionResult['receipt'] | null {
+): Readonly<Record<string, unknown>> | null {
   if (receipt === undefined) return null
   if (factLog === undefined || confirmedChainCompositeOf(receipt) !== null) return receipt
   const cited = receiptExchangeIdsOf(receipt)
@@ -66,7 +66,13 @@ function receiptOnFactLog(
   const facts = new Map(
     signInHops.map(e => [e.exchangeId, sealedRoundFactOf(e, factLog)?.exchangeId]),
   )
-  return { ...receipt, exchangeIds: [...cited].map(id => facts.get(id) ?? id) }
+  const onLog = (id: string): string => facts.get(id) ?? id
+  const exchangeIds = [...cited].map(onLog)
+  const named = (['probeExchangeId', 'decidingExchangeId'] as const).flatMap(field => {
+    const id = receipt[field]
+    return typeof id === 'string' ? [[field, onLog(id)] as const] : []
+  })
+  return { ...receipt, exchangeIds, ...Object.fromEntries(named) }
 }
 
 /** The oracles a confirmed round stands under: the settled ones, else the declared one. */
@@ -100,8 +106,10 @@ export function confirmedClaimsOf(
     const resolvedPath = result.pathTemplate ?? r1.result.pathTemplate
     const rounds = in2 === null ? [r1.result] : [r1.result, result]
     const cited = rounds.flatMap(r => [...receiptExchangeIdsOf(r.receipt)])
+    const isSignIn = probe?.roleTag === HANDSHAKE_HOP_ROLE && factLog !== undefined
+    const onLog = isSignIn ? sealedRoundFactOf(probe, factLog)?.exchangeId : undefined
     return {
-      probeExchangeId,
+      probeExchangeId: onLog ?? probeExchangeId,
       outcome: {
         confirmed: rounds.every(r => r.confirmed),
         oracle: deciding.claim?.oracle ?? declared,

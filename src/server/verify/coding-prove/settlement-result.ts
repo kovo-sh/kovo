@@ -9,17 +9,42 @@ import {
   type KernelReasonToken,
   isRejectReasonCode,
 } from '../../core/ports/reject-reason-codes.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
 import type { KernelWitness } from '../inline/kernel-witness-relay.ts'
 import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
 
-export interface TerminalSettlementResult {
-  readonly confirmed: boolean
+/**
+ * Which request proved a confirmed round: an exchange the receipt cites, or, where no recorded exchange is it, the page the
+ * mint ran on, the socket, the request Chromium sent, or the composite chain. `probeExchangeId` is a probe the settlement
+ * chose itself: a universal proof also tells two claims apart by it, so a claim on the round's marked probe (or a host
+ * replay of it) names its request as `decidingExchangeId`, which only gives the finding its address.
+ */
+export type DecidingRequest =
+  | { readonly probeExchangeId: string }
+  | { readonly decidingExchangeId: string }
+  | { readonly executingPage: Readonly<Record<'navigationId' | 'origin' | 'path', string>> }
+  | {
+      readonly websocketEndpoint: Readonly<
+        Record<'socketHandle' | 'origin' | 'path' | 'wsUrl', string>
+      >
+    }
+  | { readonly navigatedTarget: ProofNavigatedTarget }
+  | { readonly chainId: string }
+
+/** The host receipt of a confirmed round. It always names its deciding request: the finding's address is read off it. */
+export type ConfirmedRoundReceipt = Readonly<Record<string, unknown>> & DecidingRequest
+
+/** A round's verdict: a confirmation holds its receipt, a rejection holds none. */
+export type RoundVerdict =
+  | { readonly confirmed: true; readonly receipt: ConfirmedRoundReceipt }
+  | { readonly confirmed: false; readonly receipt?: undefined }
+
+export type TerminalSettlementResult = RoundVerdict & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: MachineReasonCode
   readonly hint?: string | undefined
-  readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
 
 /** Shape every `reasonCode` / `failedStage` must satisfy: a stable machine token, never a prose sentence. */
@@ -66,7 +91,7 @@ export interface SettlementConfirmation {
   readonly confirmed: true
   readonly pathTemplate: string | undefined
   readonly reasonCode: MachineReasonCode
-  readonly receipt: Readonly<Record<string, unknown>>
+  readonly receipt: ConfirmedRoundReceipt
 }
 
 /**
@@ -91,7 +116,7 @@ export const confirmedSettlement = (
   witness: KernelWitness,
   pathTemplate: string | undefined,
   kernelReasonCode: unknown,
-  receipt: Readonly<Record<string, unknown>>,
+  receipt: ConfirmedRoundReceipt,
 ): SettlementConfirmation => ({
   confirmed: witness.confirmed,
   pathTemplate,

@@ -298,6 +298,7 @@ function relayHandleSquat(
     oracle: verdict.oracleId,
     mode: verdict.witness,
     evidence: verdict.evidence,
+    decidingExchangeId: probe.exchangeId,
     exchangeIds: exchanges.map(e => e.exchangeId),
   })
 }

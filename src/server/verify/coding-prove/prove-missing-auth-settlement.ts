@@ -183,13 +183,14 @@ export function settleAnonymousCreate(
   prepared: PreparedAnonymousCreate,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
-  const { differential, resolvedPath, exchangeIds, bracket } = prepared
+  const { differential, probe, resolvedPath, exchangeIds, bracket } = prepared
   const res = assessMissingAuthenticationDifferential(differential)
-  if (res.confirmed)
+  if (res.confirmed && probe !== undefined)
     return confirmedSettlement(res, resolvedPath, 'confirmed', {
       oracle: 'missing_authentication',
       vulnClass: 'missing_authentication',
       evidence: res.evidence,
+      decidingExchangeId: probe.exchangeId,
       exchangeIds: [...exchangeIds],
     })
   if (bracket.kind === 'armed') {
@@ -200,6 +201,8 @@ export function settleAnonymousCreate(
       vulnClass: 'missing_authentication',
       causalFamily: v.family,
       plane: 'db_row_insert',
+      // The host's own replay of the anonymous write inside the bracket, never a readback after it.
+      decidingExchangeId: bracket.request.probe,
       exchangeIds: bracket.exchangeIds,
     })
   }

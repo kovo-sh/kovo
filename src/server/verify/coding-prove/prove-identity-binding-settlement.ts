@@ -253,6 +253,7 @@ function settleIdentityBindingArms(
     mechanism: verdict.mechanism,
     vulnClass: 'auth_bypass',
     evidence: verdict.evidence,
+    decidingExchangeId: probe.exchangeId,
     exchangeIds: [premise.mint.mintExchangeId, probe.exchangeId, afterRead.exchangeId],
   })
 }

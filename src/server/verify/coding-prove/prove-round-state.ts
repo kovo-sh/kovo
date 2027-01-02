@@ -59,7 +59,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ProveOobMint } from './prove-host-ports.ts'
 import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { machineCode } from './settlement-result.ts'
+import { machineCode, type RoundVerdict } from './settlement-result.ts'
 import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
@@ -638,8 +638,7 @@ export interface PeerTenancyRetarget {
   readonly peerOwner: string
 }
 
-export interface RoundExecutionResult {
-  readonly confirmed: boolean
+export type RoundExecutionResult = RoundVerdict & {
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
   readonly reasonCode: string
@@ -659,7 +658,6 @@ export interface RoundExecutionResult {
   readonly obligationUnsat?: ObligationUnsat<string> | undefined
   /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
-  readonly receipt?: Readonly<Record<string, unknown>> | undefined
   /** `browser_csrf` rejections only: the cross-site request the round judged (a confirmation's receipt holds its own). */
   readonly navigatedTarget?: ProofNavigatedTarget | undefined
   /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
@@ -782,10 +780,10 @@ export function scrubMintedSecretsFromBody(
 /** A tenancy kernel verdict as a round result (rejections carry the kernel's machine code + reason). */
 export function tenancyVerdictResult(
   verdict: TenancyCanaryVerdict,
-  probePath: string,
+  probe: Pick<RecordedRoundExchange, 'path' | 'exchangeId'>,
   exchanges: readonly RecordedRoundExchange[],
 ): RoundExecutionResult {
-  const pathTemplate = normalizePathTemplate(probePath)
+  const pathTemplate = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('tenancy_canary_rejected', verdict.rejectedBy)
     return {
@@ -808,6 +806,7 @@ export function tenancyVerdictResult(
       mode: verdict.mode,
       operationKey: verdict.operationKey,
       evidence: verdict.evidence,
+      probeExchangeId: probe.exchangeId,
       exchangeIds: exchanges.map(e => e.exchangeId),
     },
   }

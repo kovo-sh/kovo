@@ -48,6 +48,7 @@ import { provesCredentialFree } from '../../verify/fact-credential-custody.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { confirmedPairingOf } from '../../verify/coding-prove/oracle-spec-compile.ts'
+import { spec as BROWSER_CLICKJACKING_ROUTE } from '../../verify/coding-prove/oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
 import { spec as BROWSER_SSO_ROUTE } from '../../verify/coding-prove/oracles/browser_sso.route.ts'
 import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
@@ -120,9 +121,9 @@ export interface HostReceiptWebSocketEndpoint {
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
  * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
  * names the socket's endpoint (never an `observe` readback hop); `browser_csrf` confirms on a cross-site page's request, so
- * its finding names that request (never a readback hop either), as does `browser_sso` on a page-minted callback; every
- * other route names its decisive probe exchange, else
- * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
+ * its finding names that request (never a readback hop either), as do `browser_sso` on a page-minted callback and
+ * `browser_clickjacking` with the document it framed; every other route names its decisive probe exchange.
+ * `unattributed`: the round names a page or socket the host cannot read, or no request at all (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
  * `sentinel_probe`: a decisive probe exchange whose round crossed to a file or directory the host planted.
  */
@@ -136,7 +137,6 @@ export type HostReceiptTarget =
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
   | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
   | { readonly kind: 'navigated_request'; readonly target: ProofNavigatedTarget }
-  | { readonly kind: 'last_cited_exchange' }
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
 
@@ -189,9 +189,9 @@ function recordedIdsOf(
 
 /**
  * The attribution target of a 2-round proof: the confirming round's host-minted confirmed composite chain, else its
- * host-recorded executing page, WebSocket endpoint or navigated cross-site request when its settlement named one, else the host's decisive probe
- * exchange, else the last cited exchange. A page whose navigation (or an endpoint whose socket) the round never recorded
- * is `unattributed` (fails closed), never a page the host did not navigate or a socket it did not seal.
+ * host-recorded executing page, WebSocket endpoint or navigated cross-site request when its settlement named one, else the
+ * host's decisive probe exchange (`ConfirmedRoundReceipt` requires one of them). A page whose navigation (or an endpoint
+ * whose socket) the round never recorded is `unattributed` (fails closed), never a page the host did not navigate or a socket it did not seal.
  */
 export function hostReceiptTargetOf(
   confirmingRound: Readonly<Record<string, unknown>> | null,
@@ -215,7 +215,7 @@ export function hostReceiptTargetOf(
     const target = navigatedTargetIn(confirmingRound['navigatedTarget'])
     return target ? { kind: 'navigated_request', target } : { kind: 'unattributed' }
   }
-  if (!probeExchangeId) return { kind: 'last_cited_exchange' }
+  if (!probeExchangeId) return { kind: 'unattributed' }
   const sentinel = plantedSentinelOf(confirmingRound?.['sentinelPath'])
   return sentinel
     ? { kind: 'sentinel_probe', exchangeId: probeExchangeId, sentinel }
@@ -341,14 +341,14 @@ function resolveReceiptTarget(
   recorded: readonly Readonly<HostExchangeFact>[],
 ): ResolvedReceiptTarget | null {
   const browserExec = resolveOracleRoute(r.oracle)?.settlement === 'browser_exec'
-  const ofExchange = (fact: Readonly<HostExchangeFact> | undefined, decisiveProbe: boolean) =>
+  const ofExchange = (fact: Readonly<HostExchangeFact> | undefined) =>
     fact && !browserExec
       ? {
           origin: fact.origin,
           pathAndQuery: fact.pathAndQuery,
           method: fact.method,
           actor: custodyActorOf(fact),
-          probeTenant: decisiveProbe ? fact.actorTenant : null,
+          probeTenant: fact.actorTenant,
           operationKey: fact.operation.operationKey,
         }
       : null
@@ -356,9 +356,7 @@ function resolveReceiptTarget(
   switch (t.kind) {
     case 'probe_exchange':
     case 'sentinel_probe':
-      return ofExchange(factLog.getExchange(t.exchangeId), true)
-    case 'last_cited_exchange':
-      return ofExchange(recorded.at(-1), false)
+      return ofExchange(factLog.getExchange(t.exchangeId))
     case 'executing_page':
       // The executing page is a GET navigation; its actor is the planting write's (the cited exchange), if any.
       return browserExec
@@ -426,10 +424,12 @@ function resolveReceiptTarget(
   }
 }
 
-/** Only these settle on a request Chromium sent: `browser_csrf`, and `browser_sso` on a page-minted callback. */
+/** Only these settle on a request Chromium sent (`browser_sso`: on a page-minted callback). */
 const settlesOnNavigatedRequest = (r: HostConfirmedProofReceipt): boolean => {
   const canonical = resolveOracleRoute(r.oracle)?.canonical
-  return canonical === BROWSER_CSRF_ROUTE.route[0] || canonical === BROWSER_SSO_ROUTE.route[0]
+  return [BROWSER_CSRF_ROUTE, BROWSER_SSO_ROUTE, BROWSER_CLICKJACKING_ROUTE].some(
+    ({ route }) => route[0] === canonical,
+  )
 }
 
 /** Only `browser_cswsh` settles on a host-sealed WebSocket: its endpoint never attributes another oracle's receipt. */
@@ -450,7 +450,6 @@ function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
     case 'probe_exchange':
     case 'sentinel_probe':
     case 'navigated_request':
-    case 'last_cited_exchange':
     case 'unattributed':
     case 'chain_composite':
       return false

@@ -110,10 +110,8 @@ const kernelRejected = (out: NonAuthzCustodyOutcome, code: string): boolean =>
 function relayCausal(
   oracle: ProtocolSubOracle,
   shaped: CausalSettled,
-  pathTemplate: string | undefined,
 ): RoundExecutionResult {
-  const probe = roundProbeOf(unadjudicated(shaped.cited))
-  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  const resolvedPath = normalizePathTemplate(shaped.probe.path)
   const v = shaped.causal
   if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')
   return confirmedSettlement(v.verdict, resolvedPath, oracle, {
@@ -121,6 +119,7 @@ function relayCausal(
     mode: oracle,
     vulnClass: shaped.vulnClass,
     causalFamily: v.family,
+    decidingExchangeId: shaped.probe.exchangeId,
     exchangeIds: [...new Set(shaped.cited.map(e => e.exchangeId))],
   })
 }
@@ -172,10 +171,11 @@ export function settleProtocolState(
     // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
-  if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
+  if ('causal' in shaped) return relayCausal(oracle, shaped)
   const { input: request } = shaped.request
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
-  const probe = decisive ?? roundProbeOf(unadjudicated(cited))
+  // A round with no probe arm is only ever refused: its refusal names the last arm it holds.
+  const probe = shaped.probe ?? cited.at(-1)
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   const judged = judgeKernelWithKis(core, {
     family: 'protocol_state',
@@ -193,9 +193,10 @@ export function settleProtocolState(
       `${shaped.writerRoleGap}. ${armHintOf(oracle)}`,
       null,
     )
-  const receipt = {
+  const receipt = shaped.probe && {
     mode: oracle,
     vulnClass: shaped.vulnClass,
+    decidingExchangeId: shaped.probe.exchangeId,
     exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
   }
   const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
@@ -215,7 +216,7 @@ export function settleProtocolState(
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
   return withRejectFacts(
-    relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
+    relayCustodyOutcome(out, resolvedPath, receipt ?? null, rejectionHint),
     custody(premiseGap?.subGap ?? targetFacts ?? armGap()),
   )
 }

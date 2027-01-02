@@ -100,7 +100,7 @@ async function harness(t: TestContext) {
     const ref = persist({
       ...{ oracle: 'query_differential', vulnClass: 'sqli_boolean', confirmed: true },
       ...{ reasonCode: 'kernel_confirmed', exchangeIds, oobEventIds: [] },
-      target: { kind: 'last_cited_exchange' },
+      target: { kind: 'probe_exchange', exchangeId: exchangeIds.at(-1)! },
       settlement: 'two_round',
     })
     assert.ok(ref)

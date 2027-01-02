@@ -571,6 +571,7 @@ async function settleSelfGrantSlots(
       principal: probe.actorPersona,
       gate: deniedBefore.path,
       premise: obs.premise.kind,
+      decidingExchangeId: probe.exchangeId,
       exchangeIds,
     })
   })

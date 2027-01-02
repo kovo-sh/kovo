@@ -342,7 +342,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
   const confirmedBy = (exchangeIds: readonly string[]): RoundExecutionResult => ({
     confirmed: true,
     reasonCode: 'kernel_confirmed',
-    receipt: { exchangeIds },
+    receipt: { decidingExchangeId: exchangeIds.at(-1)!, exchangeIds },
   })
 
   it('set combinator: a tenancy and a same-tenant claim of one probe reject premise_conflict with each raw citation', async () => {
