@@ -1511,18 +1511,19 @@
               "tenant": null
             },
             "restrictedFieldPremise": {
+              "kind": "schema_read_only",
               "hostVerified": true,
-              "kind": "whitebox_declared_restriction",
-              "file": "src/drafts.ts",
-              "line": 12,
-              "restriction": "state is set by the review workflow",
               "target": {
                 "method": "PATCH",
                 "pathTemplate": "/api/drafts/{id}"
               },
               "fieldPath": [
                 "state"
-              ]
+              ],
+              "declaration": "closed_input_omission",
+              "schemaRef": "#/components/schemas/DraftPatch/properties/state",
+              "file": "https://app.example.test/openapi.json",
+              "line": 42
             }
           }
         },
