@@ -46,12 +46,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
   /** The run whose end does not wait for its files ({@link endBeforeForcing}). */
   private endsFirst: string | null = null
 
-  writeArtifactFile(
-    runId: string,
-    id: string,
-    content: string,
-    group?: string,
-  ): void {
+  writeArtifactFile(runId: string, id: string, content: string, group?: string): void {
     writeArtifactFileOnDisk(this.directory, runId, id, content, group)
   }
 

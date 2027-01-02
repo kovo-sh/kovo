@@ -12,7 +12,7 @@ import type { FindingProvenance, FindingVerificationClass } from '../../report-s
 import type { RunEventDto } from '../../shared/run-events.ts'
 import type { Result } from '../core/fx/result.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { FilesToRemove } from './files-to-remove.ts'
+import type { FilesToRemove } from './store-files-to-remove.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
@@ -472,12 +472,7 @@ export interface DbSession {
   onRunEvent(runId: string, fn: (event: RunEventDto) => void): () => void
   onWake(fn: () => void): () => void
   emitWake(): void
-  writeArtifactFile(
-    runId: string,
-    id: string,
-    content: string,
-    group?: string,
-  ): void
+  writeArtifactFile(runId: string, id: string, content: string, group?: string): void
   readArtifactFile(runId: string, id: string, group?: string): string | null
   writeBlob(
     content: string,

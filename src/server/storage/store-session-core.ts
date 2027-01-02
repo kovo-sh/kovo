@@ -12,7 +12,7 @@ import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { DbContext, type DbWriteOptions } from './db-context.ts'
-import { FilesToRemove } from './files-to-remove.ts'
+import { FilesToRemove } from './store-files-to-remove.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
 import type {

@@ -8,7 +8,7 @@
  *  - Evidence review shapes and `checkCoverage` (`evidence-checks.ts` re-exports them; storage
  *    synthesizes untested coverage and restricts retained access verifications with them).
  *  - Persona credential-file cleanup for the data-directory custody layout
- *    (`boundary/custody/vault.ts` re-exports it; `storage/files-to-remove.ts` calls it for
+ *    (`boundary/custody/vault.ts` re-exports it; `storage/store-files-to-remove.ts` calls it for
  *    the credentials on its list).
  */
 import { join } from 'node:path'

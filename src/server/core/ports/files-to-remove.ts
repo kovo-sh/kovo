@@ -1,4 +1,4 @@
-/** What a caller may put on the one list of files that have to go (`storage/files-to-remove.ts`). Every path is below the data folder. */
+/** What a caller may put on the one list of files that have to go (`storage/store-files-to-remove.ts`). Every path is below the data folder. */
 export interface FileToRemove {
   /** `path`: that file or folder. `credential`: the credential file with all files that stand beside it under its name. */
   readonly kind: 'path' | 'credential'

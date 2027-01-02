@@ -215,7 +215,10 @@ export function listPublicProjectFiles(session: DbSession): void {
       }),
       ...files.credentialIds
         .filter(id => isSafePathSegment(id) && !inUse.has(id))
-        .map(id => ({ kind: 'credential' as const, path: join(kovoCredentialsDir(directory), id) })),
+        .map(id => ({
+          kind: 'credential' as const,
+          path: join(kovoCredentialsDir(directory), id),
+        })),
       ...files.projectIds
         .filter(isSafePathSegment)
         .map(id => ({ kind: 'path' as const, path: join(directory, 'repos', id) })),

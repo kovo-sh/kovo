@@ -38,7 +38,10 @@ function setup(t: TestContext) {
   const projectId = store.createProject({ requestId: randomUUID(), name: 'A', seeds: [APP] }).id
   const upkeep = (now = Date.now()) => {
     const options = { store, ttlRetention: { kind: 'from_env' }, env: {} } as const
-    assert.deepEqual(new StorageMaintenanceController(options).runMaintenanceCycle({ now }).errors, [])
+    assert.deepEqual(
+      new StorageMaintenanceController(options).runMaintenanceCycle({ now }).errors,
+      [],
+    )
   }
   const listed = () =>
     store.client

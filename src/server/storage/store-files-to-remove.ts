@@ -66,9 +66,7 @@ export class FilesToRemove implements FilesToRemovePort {
       this.takeOff(gone)
     } catch (error) {
       // The files are gone and the caller's rows are committed: the next round finds nothing there and clears the list.
-      console.warn(
-        JSON.stringify({ type: 'storage.files.list_not_cleared', error: String(error) }),
-      )
+      console.warn(JSON.stringify({ type: 'storage.files.list_not_cleared', error: String(error) }))
     }
     return left
   }
@@ -111,9 +109,7 @@ export class FilesToRemove implements FilesToRemovePort {
 
   private listed(): Listed[] {
     return this.db.client
-      .prepare(
-        'SELECT key, value FROM store_settings WHERE substr(key, 1, ?) = ? ORDER BY rowid',
-      )
+      .prepare('SELECT key, value FROM store_settings WHERE substr(key, 1, ?) = ? ORDER BY rowid')
       .all(LISTED.length, LISTED)
       .map(row => ({ name: String(row.key).slice(LISTED.length), kind: String(row.value) }))
   }

@@ -131,6 +131,8 @@ async function cutsOf(
   let runId = ''
   try {
     runId = scan(storage)
+    for (const file of filesIn(artifacts).filter(file => !file.includes('/blobs/')))
+      assert.ok(forced.has(file), 'the bytes of a proof are forced as it is written')
     isEnding = true
     await end(storage, runId)
   } finally {
