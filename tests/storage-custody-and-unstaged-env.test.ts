@@ -3,7 +3,7 @@
  *
  * - `assertConfinedRepoPath` mints every repo read through the single `ScopedRepoPath` jail, so a plain (unstaged)
  *   repo directory refuses `.env`-class secret files and traversal exactly like a staged snapshot.
- * - `sweepOrphansWithSnapshot` parses liveness into separate typed `RunId` / `SessionId` / `BlobRef` sets: session
+ * - `sweepOrphansWithSnapshot` parses liveness into separate typed `RunFolder` / `SessionId` / `BlobRef` sets: session
  *   liveness never protects a run custody dir, referenced blobs survive, unparsed on-disk names are never deleted,
  *   and a protective set holding a non-custody token aborts the sweep before any deletion.
  * - The brand anti-cast gate stays green.
@@ -87,7 +87,7 @@ function host(dataDir: string) {
   }
 }
 
-describe('orphan sweep keeps RunId and SessionId liveness disjoint', () => {
+describe('orphan sweep keeps RunFolder and SessionId liveness disjoint', () => {
   beforeEach(() => {
     for (const dir of [
       'scratch/run_active',

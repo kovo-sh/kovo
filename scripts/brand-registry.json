@@ -4,7 +4,7 @@
   "brandsFile": "src/shared/brands.ts",
   "files": [],
   "brands": {
-    "RunId": {
+    "RunFolder": {
       "ownerFile": "src/server/core/ids/custody-ids.ts"
     },
     "SessionId": {

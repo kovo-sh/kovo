@@ -19,7 +19,7 @@ import {
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
-import type { BlobRef, RunId } from '../../../shared/brands.ts'
+import type { BlobRef, RunFolder } from '../../../shared/brands.ts'
 import { mintScopedArtifactPath } from '../../core/fs/scoped-path.ts'
 import { parseBlobRef, parseRunId } from '../../core/ids/custody-ids.ts'
 import * as tables from '../schema.ts'
@@ -242,7 +242,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
    * minted by the single filesystem jail (`ScopedArtifactPath`) under `artifacts/` (no symlink component).
    */
   private deleteBlobIfUnreferenced(
-    runId: RunId,
+    runId: RunFolder,
     blobId: BlobRef,
   ): { deleted: boolean; bytes: number } {
     const tenantId = this.session.effectiveRunTenant(runId) ?? 'default'
