@@ -291,7 +291,8 @@ export function evaluateAuthzEffectWitness(input: AuthzEffectInput): AuthzEffect
   const [probe, plant] = [hopOf(round, round.probeRef), hopOf(round, round.ownerPlantRef)]
   if (probe && plant && probe.principal !== null && probe.principal === plant.principal)
     return refuse('owner_is_probe_principal')
-  const isolation = evaluateUniverseIsolation({ ...round, effect: claim.effect })
+  const writeCanary = claim.kind === 'wire_readback_delta' ? claim.writeCanary : null
+  const isolation = evaluateUniverseIsolation({ ...round, effect: claim.effect }, writeCanary)
   if (isolation.kind === 'refused') return refuse(isolation.code)
   const locator = hopOf(round, round.ownerLocatorRef)
   if (!probe || !plant || !locator) return refuse('round_arms_unbound')

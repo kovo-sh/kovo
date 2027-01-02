@@ -15,7 +15,11 @@ import type {
 } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
-import { addressSwaps, redirectsWrite } from '../../../kernel/authz/universe-isolation.ts'
+import {
+  addressSwaps,
+  isWriteCanarySwap,
+  redirectsWrite,
+} from '../../../kernel/authz/universe-isolation.ts'
 import type { DbRowDiffBracket, HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
 import { typedEnvelopeDenial } from '../../../kernel/support/anti-abuse-envelope.ts'
@@ -64,9 +68,27 @@ const slotsOf = ({ at }: SealedSighting): readonly string[] => {
   const surface = extractRequestAddressSurface(at.request)
   return surface.kind === 'decoded' ? surface.slots.map(s => s.exact) : []
 }
-/** Of the prober's requests `serves` picks, the one that differs from the probe in the fewest values, then in spelling. */
-function nearestOwn({ hops, probe }: AttestedRound, serves: (h: SealedSighting) => boolean) {
+/** The first canary the prober was the first to send and the probe sends (`undefined`: the probe writes none). */
+const writtenBy = ({ hops, probe, canaries }: AttestedRound): HostCanary | undefined =>
+  canaries.find(c => {
+    const first = hops.find(h => sends(h, c))
+    return first !== undefined && sameActor(first, probe) && sends(probe, c)
+  })
+/** The whole minted value around the draw `canary`, as a body slot holds it. */
+const leafOf = ({ canaryLeaves }: AttestedRound, canary: HostCanary): HostCanary =>
+  canaryLeaves.find(leaf => leaf.includes(canary)) ?? canary
+
+/**
+ * Of the prober's requests `serves` picks, the one that differs from the probe in the fewest values, then in spelling.
+ * `atoms` are the values that address: a control may write a canary of its own (`ownCanary`) where the probe writes `written`.
+ */
+function nearestOwn(
+  { hops, probe }: AttestedRound,
+  written: HostCanary | null,
+  serves: (h: SealedSighting) => boolean,
+) {
   const wanted = slotsOf(probe)
+  const isWriteValue = isWriteCanarySwap(probe.at.request, written)
   const swapped = hops.flatMap(own => {
     const slots = slotsOf(own)
     const alike =
@@ -74,26 +96,30 @@ function nearestOwn({ hops, probe }: AttestedRound, serves: (h: SealedSighting) 
       own.ex.method === probe.ex.method &&
       slots.length === wanted.length &&
       serves(own)
-    const atoms = alike ? wanted.filter((v, i) => v !== slots[i]) : []
-    return atoms.length > 0 ? [{ own, atoms }] : []
+    const swaps = alike
+      ? wanted.map((v, i) => [slots[i]!, v] as const).filter(([a, b]) => a !== b)
+      : []
+    const atoms = swaps.filter(swap => !isWriteValue(swap)).map(([, atom]) => atom)
+    const ownCanary = atoms.length < swaps.length
+    return atoms.length > 0 ? [{ own, atoms, ownCanary, differs: swaps.length }] : []
   })
   const spelled = (c: (typeof swapped)[number]): number => sharedSpelling(c.own, probe)
-  return swapped.sort((a, b) => a.atoms.length - b.atoms.length || spelled(b) - spelled(a))[0]
+  return swapped.sort((a, b) => a.differs - b.differs || spelled(b) - spelled(a))[0]
 }
 /**
  * The prober's own-object request in the probe's framing: a granted one. A write's own redirect (`redirectsWrite`) fills
  * in only where the isolation core would refuse the granted one, so it never displaces a control that proves the round.
  * No other arm is ever a redirect: the scope core takes a whole `2xx` alone.
  */
-function ownControlOf(round: AttestedRound) {
+function ownControlOf(round: AttestedRound, written: HostCanary | null) {
   const { view, probe, isRead } = round
   const isSwap = (h: SealedSighting): boolean =>
     addressSwaps(h.at.request, probe.at.request) !== null
-  const own = nearestOwn(round, h => granted(round, h))
+  const own = nearestOwn(round, written, h => granted(round, h))
   if (isRead(probe) || (own && isSwap(own.own))) return own
   const redirected = (h: SealedSighting): boolean =>
     isSwap(h) && redirectsWrite(view, h.at.ref, h.at.request.target)
-  return nearestOwn(round, redirected) ?? own
+  return nearestOwn(round, written, redirected) ?? own
 }
 
 function framingOf({ view }: AttestedRound, plain: SealedSighting, framed: SealedSighting) {
@@ -195,7 +221,7 @@ function readEffect(round: AttestedRound, identity: ProberIdentityAttestation): 
   const { plant, canary } = first
   const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && shows(h, canary))
   const locator = seen.before ?? seen.after
-  const control = ownControlOf(round)
+  const control = ownControlOf(round, null)
   const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
   if (!locator || !control || !anon) return none('effect_controls_incomplete')
   const arms = { plant, locator, control }
@@ -221,13 +247,13 @@ const birthOf = (
  * the prober's canary, then the credential-free copy of the probe under a canary of its own and that read once more. The
  * read may be of the object, or of what hangs off it (a secondary-FK write files a child under the owner's parent).
  */
-function readbackArmsOf(round: AttestedRound, plant: SealedSighting) {
+function readbackArmsOf(
+  round: AttestedRound,
+  plant: SealedSighting,
+  written: HostCanary | undefined,
+) {
   const { hops, probe, canaries, isRead } = round
   const at = hops.indexOf(probe)
-  const written = canaries.find(c => {
-    const first = hops.find(h => sends(h, c))
-    return first !== undefined && sameActor(first, probe) && sends(probe, c)
-  })
   if (written === undefined) return null
   const isOwnerRead = (h: SealedSighting): boolean => sameActor(h, plant) && isRead(h) && served(h)
   const after = hops.slice(at + 1).find(h => isOwnerRead(h) && shows(h, written))
@@ -250,7 +276,7 @@ function readbackArmsOf(round: AttestedRound, plant: SealedSighting) {
     return replay && last ? [{ canary, replay, last }] : []
   })
   const [anon] = replays
-  return before && anon ? { written, before, after, anon } : null
+  return before && anon ? { before, after, anon } : null
 }
 
 /** The probe changed the owner's object: seen in the owner's own read, else in the host's signed DB bracket. */
@@ -258,15 +284,18 @@ function writeEffect(round: AttestedRound, identity: ProberIdentityAttestation):
   const { hops, probe, isRead, dbWrite } = round
   // A form write may answer with a redirect: the readback, not the reply, shows the effect.
   if (!served(probe) && !isRedirect(probe)) return none('probe_not_served')
-  const control = ownControlOf(round)
+  const written = writtenBy(round)
+  const control = ownControlOf(round, written === undefined ? null : leafOf(round, written))
   // Only beside the prober's own request does the probe show which of its values name the object.
   if (!control) return none('no_comparable_own_control')
   const plant = birthOf(round, control.atoms)
   if (!plant) return none('no_owner_object_in_probe')
   const plants = plantsOf(round, null).filter(p => sameActor(p.plant, plant))
-  const wire = readbackArmsOf(round, plant)
-  if (wire !== null) {
-    const { written, before, after, anon } = wire
+  const wire = readbackArmsOf(round, plant, written)
+  if (written !== undefined && wire !== null) {
+    const { before, after, anon } = wire
+    // The isolation core tells a control's own canary from an address atom by the whole value the body holds.
+    const attested = (c: HostCanary): HostCanary => (control.ownCanary ? leafOf(round, c) : c)
     const refs = { beforeRef: before.at.ref, probeRef: probe.at.ref, afterRef: after.at.ref }
     return inputOf(
       round,
@@ -276,16 +305,17 @@ function writeEffect(round: AttestedRound, identity: ProberIdentityAttestation):
       {
         kind: 'wire_readback_delta',
         effect: { kind: 'wire_readback_delta', ...refs, churn: { kind: 'exact' } },
-        writeCanary: written,
+        writeCanary: attested(written),
         anon: {
-          canary: anon.canary,
+          canary: attested(anon.canary),
           replayRef: anon.replay.at.ref,
           readbackRef: anon.last.at.ref,
         },
       },
     )
   }
-  if (dbWrite === null) return none('no_write_readback_or_db_bracket')
+  // A DB bracket attests no write canary, so a control that wrote another one proves nothing beside it.
+  if (dbWrite === null || control.ownCanary) return none('no_write_readback_or_db_bracket')
   const { bracket, stage } = dbWrite
   const names = (h: SealedSighting): boolean => control.atoms.every(v => slotsOf(h).includes(v))
   const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && served(h) && names(h))
