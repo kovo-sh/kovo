@@ -199,13 +199,7 @@ export function witnessOrderMiss(
 export function boundaryMiss(reject: NegControlReject): Fail {
   if (reject.reason === 'obligation_unsat')
     return fail('causal_boundary_uncontrolled', reject.unsat)
-  if (reject.reason === 'policy_toggle' && reject.toggle.reason === 'obligation_unsat')
-    return fail('causal_boundary_uncontrolled', reject.toggle.unsat)
   const reason =
-    reject.reason === 'policy_toggle'
-      ? `policy_toggle:${reject.toggle.reason}`
-      : reject.reason === 'control_not_denied'
-        ? `control_not_denied:${reject.gap}`
-        : reject.reason
+    reject.reason === 'control_not_denied' ? `control_not_denied:${reject.gap}` : reject.reason
   return primitiveMiss('causal_boundary_uncontrolled', 'neg_control', reason)
 }

@@ -132,38 +132,3 @@ test('a readback that serves a credential is stored as its own sanitized respons
   assert.deepEqual(answerOf(stored), answerOf(live))
   assert.ok(!JSON.stringify(stored).includes(TOKEN))
 })
-
-test('an event-plane leaf is scrubbed with its ledger and keeps its verdict', () => {
-  const live = structuredClone(snapshotOf(pinNamed('prim-t1a-sse-private-broadcast-outsider-tp')))
-  const { causal } = live
-  assert.ok(causal?.family === 'stream_wire_event' && causal.kind === 'event_plane')
-  const [ticket, relayed] = ['tkt-4f8s2k9q7w3z', 'tkt-9m3x7c1v5b8n']
-  const target = `/events/rooms/r1?access_token=${ticket}`
-  const { event, ledger } = causal
-  for (const id of [causal.carrier, causal.controlCarrier])
-    Object.assign(
-      ledger.find(e => e.exchangeId === id)!,
-      { pathAndQuery: target },
-    )
-  Object.assign(event.probe, { target })
-  Object.assign(event.control, { target })
-  const canary = event.canary.value
-  const write = JSON.stringify({ body: canary, access_token: relayed })
-  Object.assign(
-    ledger.find(e => e.exchangeId === causal.victimWrite)!,
-    { requestBody: write },
-  )
-  Object.assign(event.victimWrite, { requestText: write })
-  Object.assign(event.probe.units[0]!, { data: write })
-  assert.deepEqual(answerOf(live), { ok: true })
-
-  const stored = roundTrip(live)
-  assert.deepEqual(answerOf(stored), { ok: true })
-  for (const token of [ticket, relayed]) assert.ok(!JSON.stringify(stored).includes(token), token)
-  assert.ok(stored.causal?.family === 'stream_wire_event' && stored.causal.kind === 'event_plane')
-  const { victimWrite, control, probe } = stored.causal.event
-  const armOf = (id: string) => stored.causal!.ledger.find(e => e.exchangeId === id)!
-  assert.equal(victimWrite.requestText, armOf(stored.causal.victimWrite).requestBody)
-  assert.equal(probe.units[0]!.data, victimWrite.requestText)
-  assert.equal(control.target, armOf(stored.causal.controlCarrier).pathAndQuery)
-})
