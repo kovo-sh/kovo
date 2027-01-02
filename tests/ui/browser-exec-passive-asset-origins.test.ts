@@ -164,7 +164,7 @@ async function visit(
 ): Promise<BrowserVisitResult> {
   return browser.visitPage(
     {
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: target,
       pathAndQuery: path,
       attestationNonce: n,
@@ -254,7 +254,7 @@ describe('document-referenced passive subresources', () => {
         // An unarmed (non-attested) visit never admits document-referenced third-party code.
         const unarmed = await browser.visitPage(
           {
-            requestGuard: UNGUARDED_REQUESTS,
+            runId: null, requestGuard: UNGUARDED_REQUESTS,
             origin: target,
             pathAndQuery: '/unarmed',
             waitAfterLoadMs: 50,
