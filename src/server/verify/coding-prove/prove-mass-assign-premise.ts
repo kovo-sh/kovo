@@ -6,7 +6,8 @@
  * decides whether the document positively restricts the probe operation's field; the kernel stays the only verdict
  * authority (no premise = its fail-closed `restricted_premise_missing`).
  * A cited source line (`restrictionAnchor` + `restriction`) is no premise (FP-04): a line that names the field does not
- * show that writing it is restricted, so the round stays unresolved and its gap says so.
+ * show that writing it is restricted, so the round stays unresolved and its gap says so. A schema file of the mounted
+ * repo is no premise here either: nothing attests that the running target enforces, or even serves, that file.
  */
 import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
@@ -16,6 +17,7 @@ import {
   type HostOrderArm,
 } from '../../kernel/support/host-order.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import { effectiveProveArgs, type ProveRoundBindings } from './prove-explicit-bindings.ts'
 import {
   resolveFieldRestrictionPremise,
@@ -29,6 +31,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   carriesAuthoredBytes,
   preWriteReadsOf,
+  runWriteStateOf,
   schemaRunCustodyOf,
 } from './prove-schema-run-custody.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
@@ -156,12 +159,60 @@ function schemaCustodyOf(ex: RecordedProveExchange, input: MassAssignPremiseInpu
   return run.kind === 'unattested' ? broken(redact(run.detail)) : { kind: 'held' }
 }
 
-const NO_SCHEMA_GAP =
-  "no host-verified restricted-field premise: fetch the target's OpenAPI / Swagger document in this round (a " +
+const NO_PREMISE = 'no host-verified restricted-field premise'
+
+const FETCH_SCHEMA_GAP =
+  `${NO_PREMISE}: fetch the target's OpenAPI / Swagger document in this round (a ` +
   'payload-free, query-free GET on the probe origin, before the probe, and first read before any write of the run ' +
   'carrying a body) whose ' +
   'request schema for the probe operation declares the probe Content-Type and, under every media type it declares, ' +
   'marks the field readOnly or closes the object with additionalProperties: false'
+
+/** The run already holds a restricting pre-write read: the exact `GET` whose repeat fills the slot. */
+function knownSchemaGap(
+  known: Readonly<HostExchangeFact>,
+  exchanges: readonly RecordedProveExchange[],
+): string {
+  const request = `${known.method.toUpperCase()} ${redact(known.pathAndQuery)}`
+  const isReread = exchanges.some(
+    e =>
+      e.method.toUpperCase() === known.method.toUpperCase() &&
+      e.origin === known.origin &&
+      e.pathAndQuery === known.pathAndQuery,
+  )
+  const next = isReread
+    ? "this round's own read of it did not fill the slot: only a response byte-identical to the earlier one does"
+    : 'send that exact request again at any point of this round: a byte-identical response fills the slot'
+  return (
+    `${NO_PREMISE} in this round, but the run read a document that restricts the field before its first write: ` +
+    `${request} (as ${known.actor ?? 'anonymous'}); ${next}`
+  )
+}
+
+/**
+ * Why no recorded document fills the slot, and whether a fetch still can: repeat the run's own pre-write read, fetch one
+ * before the first write, or (the run has written and read none before) nothing in this run.
+ */
+function missingSchemaGap(input: MassAssignPremiseInput): string {
+  const { core, probe, fieldPath, opId, exchanges } = input
+  const known = knownRestrictingSchemaOf(core, probe, fieldPath, opId)
+  if (known !== null) return knownSchemaGap(known, exchanges)
+  const run = runWriteStateOf(core.evidence)
+  switch (run.kind) {
+    case 'unattested':
+    case 'unwritten':
+      return FETCH_SCHEMA_GAP
+    case 'written':
+      return (
+        `${NO_PREMISE}, and no schema fetch can supply one in this run: its first write carrying script-authored ` +
+        `bytes (${redact(run.boundBy)}) is already sent, and no OpenAPI / Swagger document read before it restricts ` +
+        'this field for this operation and Content-Type. A document first read after that write is not proof of the ' +
+        "target's own schema, so repeating this round is refused the same way"
+      )
+    default:
+      return assertNever(run, 'run write state')
+  }
+}
 
 /**
  * Resolve the probe's restricted-field premise from the round's host-recorded schema documents: the first document
@@ -211,13 +262,12 @@ export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssi
     schemaDocument = 'not_restricting'
     rejections.push(`${ex.method.toUpperCase()} ${redact(ex.path)}: ${r.reason} (${r.detail})`)
   }
+  const gap = missingSchemaGap(input)
   return {
     kind: 'unresolved',
     schemaDocument,
     gap:
-      rejections.length > 0
-        ? `${NO_SCHEMA_GAP}; recorded schema documents: ${rejections.join('; ')}`
-        : NO_SCHEMA_GAP,
+      rejections.length > 0 ? `${gap}; recorded schema documents: ${rejections.join('; ')}` : gap,
   }
 }
 

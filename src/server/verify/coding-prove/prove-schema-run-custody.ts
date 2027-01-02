@@ -55,14 +55,14 @@ interface RunWriteFrontier {
   readonly boundBy: string
 }
 
-/** Never past the probe itself: a schema read must precede the write it restricts. */
-function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier {
+/** The run's earliest request that may have authored content (`null`: the run sent none). */
+function firstAuthoringBoundOf(factLog: HostFactLog): RunWriteFrontier | null {
   const ledger = originDispatchLedgerOf(factLog)
-  const label = (f: Fact): string => `${f.method.toUpperCase()} ${f.pathAndQuery.split('?', 1)[0]}`
-  let best: RunWriteFrontier = { seq: ledger.dispatchedAfterSeq(probe), boundBy: label(probe) }
+  let best: RunWriteFrontier | null = null
   for (const f of factLog.orderedExchanges()) {
     const seq = ledger.dispatchedAfterSeq(f)
-    if (seq < best.seq && mayAuthorContent(f)) best = { seq, boundBy: label(f) }
+    if ((best === null || seq < best.seq) && mayAuthorContent(f))
+      best = { seq, boundBy: labelOf(f) }
   }
   // A sign-in of the host is no authoring request: it sends the account's own credentials, nothing of the script.
   const lost = ledger.unansweredRequestsInWindow(
@@ -70,9 +70,34 @@ function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier
     ANY_UNIVERSE,
   )
   for (const d of lost.spans)
-    if (d.dispatchedAfterSeq < best.seq && !isReplaySafeReadMethod(d.method))
+    if ((best === null || d.dispatchedAfterSeq < best.seq) && !isReplaySafeReadMethod(d.method))
       best = { seq: d.dispatchedAfterSeq, boundBy: `an unanswered ${d.method}` }
   return lost.abandonedOverflowed ? { seq: -1, boundBy: 'an evicted unanswered request' } : best
+}
+
+const labelOf = (f: Fact): string => `${f.method.toUpperCase()} ${f.pathAndQuery.split('?', 1)[0]}`
+
+/** Never past the probe itself: a schema read must precede the write it restricts. */
+function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier {
+  const seq = originDispatchLedgerOf(factLog).dispatchedAfterSeq(probe)
+  const authored = firstAuthoringBoundOf(factLog)
+  return authored !== null && authored.seq < seq ? authored : { seq, boundBy: labelOf(probe) }
+}
+
+/**
+ * Whether a schema document first read from now on can still hold run-wide custody: `written` = no, the run already sent
+ * the authoring request `boundBy` (only a byte-identical read from before it still counts); `unattested` = no run fact
+ * log says. A diagnostic for the script, never custody itself ({@link schemaRunCustodyOf}).
+ */
+export type RunWriteState =
+  | { readonly kind: 'unattested' | 'unwritten' }
+  | { readonly kind: 'written'; readonly boundBy: string }
+
+export function runWriteStateOf(evidence: ProveEvidenceBinding): RunWriteState {
+  const factLog = evidenceFactLog(evidence)
+  if (!factLog) return { kind: 'unattested' }
+  const bound = firstAuthoringBoundOf(factLog)
+  return bound === null ? { kind: 'unwritten' } : { kind: 'written', boundBy: bound.boundBy }
 }
 
 /** A body-free, query-free `GET` the target served 2xx on `origin`. */
