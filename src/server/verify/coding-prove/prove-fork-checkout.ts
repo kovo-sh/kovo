@@ -300,6 +300,7 @@ function refusalPersistenceOf(
     case 'fork_primary_drifted':
     case 'template_retargeting':
     case 'fork_volume_clone_failed':
+    case 'fork_helper_image_missing':
     case 'db_discovery_incomplete':
     case 'db_sibling_discovery_gap':
     case 'not_started':

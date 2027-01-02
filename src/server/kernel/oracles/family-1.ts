@@ -1,6 +1,14 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { isReadMethod, routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import {
+  clockArmOf,
+  hostInstantOf,
+  hostSpanOf,
+  legacyClockBefore,
+  strictlyBeforeByHostOrder,
+  type ClockArm,
+} from '../support/host-order.ts'
 import { SENSITIVE_DATA_KEY_RE, SESSION_TOK_RE } from './effect-typing.ts'
 import { evaluateOriginParity, type OriginBearing } from '../support/v8-family-evidence.ts'
 import {
@@ -21,7 +29,7 @@ import {
   tryDecodeSeg,
   uwords,
 } from '../support/hydrated-entry-primitives.ts'
-import { readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
+import { literalWireValues, readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   leafVisitor,
@@ -85,6 +93,9 @@ export interface HostSignedRecord {
    */
   startedAt?: number
   endedAt?: number
+  /** The exchange's raw run-wide host order (`HydratableEntry.runSentOrder`); absent when its writer stamped none. */
+  runSentOrder?: number
+  runDoneOrder?: number
   status?: number | null
   method?: string
   route?: string
@@ -102,6 +113,33 @@ export interface HostSignedRecord {
   artifactDigest?: string | null
   derivedFromCapabilityId?: string | null
   origin?: string
+}
+
+/**
+ * `x` provably completed before `y` was sent: host order (`host-order.ts`), never a raw stamp comparison.
+ * - Both carry a run-wide order: `x` landed on an earlier step than `y` was sent on, and the host clock agrees up to a
+ *   shared millisecond (a loopback hop that took 0 ms). A straddle on either axis orders nothing.
+ * - Otherwise the host clock alone decides, strictly: spanned records by `x.done < y.sent`, a wholly untimed pair by its
+ *   distinct host instants.
+ * A malformed stamp on either axis, or a spanned record against an untimed one, fails closed.
+ */
+export function recordPrecedes(x: HostSignedRecord, y: HostSignedRecord): boolean {
+  const clockOf = (r: HostSignedRecord): ClockArm =>
+    clockArmOf({ ...r, exchangeId: r.id, step: { method: '' } })
+  const runOf = (r: HostSignedRecord) => hostSpanOf(r.runSentOrder, r.runDoneOrder)
+  const [cx, cy, rx, ry] = [clockOf(x), clockOf(y), runOf(x), runOf(y)]
+  if (rx === 'malformed' || ry === 'malformed') return false
+  const isUntimed = cx.span === 'unstamped' && cy.span === 'unstamped'
+  if (rx === 'unstamped' || ry === 'unstamped') {
+    const at = (r: HostSignedRecord, c: ClockArm): ClockArm =>
+      isUntimed ? { ...c, span: hostInstantOf(r.timestampMs) } : c
+    return strictlyBeforeByHostOrder(at(x, cx), at(y, cy), legacyClockBefore)
+  }
+  if (cx.span === 'malformed' || cy.span === 'malformed') return false
+  if (!isUntimed && (cx.span === 'unstamped' || cy.span === 'unstamped')) return false
+  const landed: ClockArm = { span: rx, timestampMs: x.endedAt ?? x.timestampMs },
+    sent: ClockArm = { span: ry, timestampMs: y.startedAt ?? y.timestampMs }
+  return strictlyBeforeByHostOrder(landed, sent, legacyClockBefore)
 }
 
 export interface WithVerifier {
@@ -376,7 +414,7 @@ export function findNonErrorBatchRecord(
 }
 /**
  * `walk` tells an own-tenant-only veto whether the markers are all of them (`budget_exhausted`: some may be unseen, a
- * text marker past the body / line ceilings included).
+ * text marker past the body / line ceilings or any marker an `unread` body may hold included).
  */
 export interface TenantMarkerScan {
   readonly markers: Set<string>
@@ -402,7 +440,8 @@ export function scanTenantMarkers(
   skipDenied = false,
   known?: ReadonlySet<string>,
 ): TenantMarkerScan {
-  // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below.
+  // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below. Its markers
+  // are unseen, never absent, so its walk is exhausted unless its whole literal text spells no tenant key at all.
   const out = new Set<string>(),
     reading = readBodyJson({ json, body }),
     val = reading.kind === 'parsed' ? reading.value : undefined
@@ -419,6 +458,9 @@ export function scanTenantMarkers(
       },
     }),
   )
+  const spelled = reading.kind === 'unread' ? literalWireValues({ body }) : []
+  if (spelled === null || spelled.some(v => TENANT_MARKER_KEYS.has(v.toLowerCase())))
+    walk = { kind: 'budget_exhausted', nodesVisited: walk.nodesVisited, ceiling: 'nodes' }
   if (reading.kind === 'absent' && known?.size && typeof body === 'string') {
     const kn = new Set([...known].map(normKey)),
       cand = new Set<string>()

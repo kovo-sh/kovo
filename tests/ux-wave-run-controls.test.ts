@@ -204,7 +204,7 @@ test('RPS-only raise_budget succeeds near budget cap, and budget_paused resume p
 test('Operator board_post defaults sourceOrigins to approved origins and refuses specialist mentions', t => {
   const store = makeStore(t)
   const { runId } = setupApprovedRun(store, [
-    { origin: 'https://app.example.test' },
+    { origin: 'http://app.localhost:3000' },
     { origin: 'https://unapproved.example.test', thirdParty: true },
   ], 1)
 
@@ -218,7 +218,7 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
   const post = store.listBoardMessages(runId).at(-1)!
   assert.equal(post.authorHandle, 'operator')
   assert.deepEqual(post.mentions, ['verifier'])
-  assert.deepEqual(post.sourceOrigins, ['https://app.example.test'])
+  assert.deepEqual(post.sourceOrigins, ['http://app.localhost:3000'])
 
   // 2. No specialist roster exists to wake: a specialist mention is refused, never silently parked
   assert.throws(
@@ -237,7 +237,7 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
     body: '@coordinator inspect search filter',
     sourceOrigins: [],
   })
-  assert.deepEqual(emptyOrigPost.sourceOrigins, ['https://app.example.test'])
+  assert.deepEqual(emptyOrigPost.sourceOrigins, ['http://app.localhost:3000'])
 })
 
 // ---------------------------------------------------------------------------

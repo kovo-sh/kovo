@@ -45,7 +45,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { sourceRepoPort } from './helpers/source-repo.ts'
@@ -379,6 +379,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [
+      NO_PROVES_LINE,
       '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0]',
       '[host facts] unvisited_source_dirs=1 [src/]',
@@ -392,7 +393,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       / · left=\S+ \(\d+%\) \/ \S+ active_children=0 idle_worker_slots=0 route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
     const [line, ...changed] = progressOf(2)
-    assert.deepEqual(changed, [`${UNSENT}4 +[GET /api/d]`])
+    assert.deepEqual(changed, [NO_PROVES_LINE, `${UNSENT}4 +[GET /api/d]`])
     const coverage = line!.slice(line!.indexOf(`${openWork(4)} route_coverage=`))
     assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
     assertRootKvPrefix(seen)

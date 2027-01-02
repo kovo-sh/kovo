@@ -97,7 +97,7 @@ function lab(options: Lab = {}): { readonly exec: DbPlantExecutor; readonly sql:
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      if (argv[0] === 'ps') return `${WEB}\n${DB}\n`
+      if (argv[0] === 'ps') return `${WEB} web \n${DB} db \n`
       if (argv[0] === 'inspect') {
         const id = argv.at(-1) as keyof typeof env
         return JSON.stringify([`/${id}`, env[id], '/', [], {}])

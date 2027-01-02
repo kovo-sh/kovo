@@ -147,6 +147,8 @@
  * of its spec byte-identical.
  * The note naming the restricted-field premise and the optional restrictionAnchor / restriction params that cite it
  * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
+ * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
+ * browser_csrf and browser_cswsh.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -169,7 +171,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', '9c829082c8e3a9e6'],
   ['route:cross_tenant_write', '5fe0b6187e5b8730'],
   ['route:tenancy_handle_squat', '399bd909bc027352'],
-  ['route:intra_tenant_rbac', 'f288dd0ec6d91ff0'],
+  ['route:intra_tenant_rbac', 'dcf228d36f98908a'],
   ['route:field_scope_rls', 'bccda1b099421978'],
   ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
   ['route:query_differential', 'cb7596a3411791d2'],
@@ -184,7 +186,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
-  ['route:csrf_bypass', 'afbcb464ae2968a3'],
+  ['route:csrf_bypass', '7f47f7e5a26839af'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
   ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
@@ -198,19 +200,19 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
-  ['route:browser_csrf', '58a9f7c89d700d27'],
+  ['route:browser_csrf', 'e720e1f04a077147'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', '266a485fad08bdf7'],
+  ['route:browser_cswsh', '8eace95df7dbf64c'],
   ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
-  ['v8_family:temporal_revocation', '515850a051487161'],
+  ['v8_family:temporal_revocation', '988a65cc1b937601'],
   ['v8_family:cryptographic_scope_replay', '0d651e603feaef39'],
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '6b7f5dd113ebbc5275178ba5f989abca4a7ff8717ec696e8fa03c0d39292d276'
+const PRE_SPLIT_REGISTRY_SHA256 = '2bde524a0928e7e9989d1f9b605eadabc2ac361d0e72d2257db07c360b27f6ac'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

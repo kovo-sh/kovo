@@ -230,17 +230,16 @@ function sealedCase(hash: string): {
 const OFF_WIRE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 
 /**
- * R3-05 seals of `causal-role-control-commits`, `causal-policy-toggle-edge-403`, `causal-scope-twin-superseded` and
+ * R3-05 seals of `causal-role-control-commits`, `causal-scope-twin-superseded` and
  * `causal-in-round-off-wire-handle`: each sealed corpus witness replays through `createKernel().evaluateCausalProof`
  * (the request sealer, `settleCausalAuthz` and so the bridge's `settleCausalAuthzVetoes`: its last veto judges the
- * committed role control, the evaluator's `verifyPolicyToggle` the enforced media and, once the effect is witnessed,
+ * committed role control and, once the effect is witnessed,
  * `scopeTwinSupersededMiss` the re-served twin; the cross-tenant run-wide provenance `offWireHandleHop` the in-round
  * pre-create hop), is rejected by exactly its guard, and its paired positive still confirms; none of their pins is live.
  */
 describe('sealed causal pins', () => {
   for (const [hash, guard, live] of [
     ['0f5a425f0ed9', 'role_control_committed_before_probe', 'causal-role-control-commits'],
-    ['42584406d464', 'policy_toggle:edge_challenge_not_authz', 'causal-policy-toggle-edge-403'],
     ['4ca897f07553', 'actor_scope_twin_superseded', 'causal-scope-twin-superseded'],
     ['fef8b69a6a1a', OFF_WIRE, 'causal-in-round-off-wire-handle'],
   ] as const) {

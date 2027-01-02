@@ -44,8 +44,7 @@ import {
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
-import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
-import { settleChainReceipt, withChainHint } from './prove-chain-settlement.ts'
+import { settleRoundChain } from './prove-wire-chain.ts'
 import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
@@ -66,7 +65,7 @@ import { proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { ranOnCopiesOnly } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
-import { countHostSensors } from './prove-host-sensor-digest.ts'
+import { countDegradedSensors, countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
 import { sendDecoyHandleRead } from './prove-decoy-handle-replay.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
@@ -328,6 +327,7 @@ async function runIsolatedRound(
   // The round ALWAYS closes, even when its judging threw (a bug of ours, thrown on below).
   // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
   settleRoundIsolation(core, state.session)
+  countDegradedSensors(core, state)
   // Cleanups run under their own async-context signal.
   await runDeferredCleanups(state.deferred, timeoutMs, core.onCounter, {
     realm: vmContext,
@@ -407,7 +407,7 @@ async function judgeRound(
   state.scriptPhase = { kind: 'ended', lastTick: state.hostClock.tick }
   // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
   // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
-  // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
+  // A chain the round's wire shows is then settled as a kernel composite judged under the caller's oracle class
   // (settles the round only as that class; never un-confirms the single-hop result).
   // C93 M1: bounded by `min(timeoutMs, barrierHoldRemainingMs)` and linked to the run's cancellation.
   const holds = roundSettlementHoldsOf(core, state.session)
@@ -420,9 +420,7 @@ async function judgeRound(
     const closed = closeSettledRound(core, state, input, result)
     hostGap = closed.hostGap
     await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
-    const baseline = await withSettlementPacing(() => sendChainOwnBaseline(core, state))
-    if (baseline.kind === 'incomplete') return withChainHint(closed.result, baseline.hint)
-    return settleChainReceipt(core, state, closed.result, input.oracle)
+    return settleRoundChain(core, state, closed.result, input.oracle)
   }
   const settled = await runHostSettlementPhase(clock, () =>
     tapSettlement(settlementTap, async () => {

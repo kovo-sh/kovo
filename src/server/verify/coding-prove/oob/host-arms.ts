@@ -18,6 +18,7 @@ import {
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { STORED_SINK_COUNTER } from '../projector/stored-sink-adopt.ts'
 import {
+  asksForPrincipalBTrigger,
   hasCallerAuthHeaders,
   planStoredSinkArm,
   type StoredSinkPersona,
@@ -292,13 +293,18 @@ async function escalateBlindWebhook(
  * creating actor (`trigger_is_actor`) or whose control ran no trigger (`oob_control_trigger_missing`) is re-sequenced
  * control-first (`inert -> live`), each create sent as its recorded actor (`principal_a`) and every trigger hop as
  * `principal_b`, then re-attested inside the round's ONE drain window. A re-attested rejection moves on to the next
- * planned principal; the last one stands when none confirms. Any other rejection is relayed verbatim.
+ * planned principal; the last one stands when none confirms. Only those two rejections reach this arm.
  */
 async function retriggerAsPrincipalB(
   port: OobHostArmPort,
   rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
 ): Promise<ProveOobRoundAttestation> {
   const c = probeCarriage(port)
+  // The trigger addresses the original created object by its id, and a replayed create would return another one.
+  if (c.kind === 'create_bound_trigger') {
+    port.onCounter(`${STORED_SINK_COUNTER}.declined.${c.kind}`)
+    return rejected
+  }
   // A committed create: `2xx`, or the kernel's same-origin `302` / `303` Post-Redirect-Get (as a browser planting write).
   const committed = c.kind === 'stored_flow' && plantingWriteCommitOf(c.exchange) !== null
   const write = committed ? c.exchange : null
@@ -409,7 +415,8 @@ export async function attestOobRoundWithHostArms(
     const control = await brokerInertControl(port, RECORDED_TRIGGER)
     if (control.kind === 'brokered') out = await port.attest({ kind: 'minted', mint: control.mint })
   }
-  if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)
+  if (out.kind === 'rejected' && asksForPrincipalBTrigger(out.reasonCode))
+    out = await retriggerAsPrincipalB(port, out)
   if (out.kind === 'rejected' && out.reasonCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY)
     return escalateBlindWebhook(port, out)
   return out

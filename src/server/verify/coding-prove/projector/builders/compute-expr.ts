@@ -36,6 +36,7 @@ import {
 } from '../../prove-reject-facts-types.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from '../../prove-stored-created-id-remap.ts'
 import type { RecordedStoredStep } from '../../prove-stored-render-replay.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
@@ -356,7 +357,11 @@ const requestOf = (d: HostEvalDelivery): RecordedRoundExchange =>
   d.kind === 'stored' ? d.store : d.arm
 
 export const settle: ProjectorSettle<ComputeExprEvidence> = ctx => {
-  const { prepared: replay } = ctx
+  const { prepared: replay, state } = ctx
+  // The request that carried the expression: a gap judges nothing later, a twinned round names its last challenge below.
+  const sent = state.mathChallenges.map(mc => mc.exprHandle)
+  const carrier = state.exchanges.find(e => e.usedHandles.some(h => sent.includes(h)))
+  if (carrier !== undefined) adjudicateRoundProbe(state, carrier, state.exchanges)
   if (replay.kind === 'gap') {
     ctx.core.onCounter?.('coding_prove.compute_expr.gap_facts')
     return replay.result
@@ -390,6 +395,8 @@ function settleTwinned(
     const hint = twins.kind === 'separator_pending' ? TWIN_PENDING_HINT : TWIN_UNRESOLVED_HINT
     return rejectedSettlement(path, 'twin_unresolved', hint)
   }
+  // A stored challenge's operation is its store, the path the verdict names, never the render.
+  adjudicateRoundProbe(state, requestOf(last.delivery), state.exchanges)
   const probe = last.delivery.kind === 'stored' ? last.delivery.render : last.delivery.arm
   const p = produceAlgebraicEvalRound(core, state, {
     control,

@@ -16,7 +16,7 @@
  *    sender, or a stranger not ranked below / equal to the actor) vetoes; so does any exchange whose wire mentions
  *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite). G1: the owner's ONE fresh create
  *    of the judged row (`ownerCreate`) is no grant: a served owner write of the round strictly before `s0` whose path /
- *    query / body carries the row's own fresh host draw (`rowCanaries`: the ONE cell of the frontier-walked first read
+ *    query / body carries the row's own fresh host draw (`rowCanaries`: every cell of the frontier-walked first read
  *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
  *    `crossMentions` (it names no other party). An owner write that is the probe's own request re-addressed to another
  *    row key is never exempt: the wire cannot tell a sibling data row from the actor's own membership row (a role grant).
@@ -32,7 +32,11 @@ import type {
 import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
 import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
 import { isCreditedAnonDenial } from './cross-tenant-control.ts'
@@ -349,7 +353,7 @@ export interface OwnerCreateExemption {
 
 /**
  * The candidates that are the judged row's own host draw in the bracket's first read (G1): a >= 127-bit draw sitting in
- * exactly ONE cell of the whole read (rows and grant frontier), a cell of the present judged row, and inside no row's
+ * cells of exactly ONE row of the whole read (rows and grant frontier), the present judged row, and inside no row's
  * or frontier row's key. A read that never walked the frontier credits none: only the walked ancestor chain shows a
  * parent key spelled in a cell (an FK) to be another object's id, never the row's draw.
  */
@@ -359,10 +363,8 @@ function rowCanaries(frame: DbRowFrame, e: OwnerCreateExemption): readonly strin
   const all = [...capture.rows, ...capture.links]
   return [...new Set(e.targetCanaries)].filter(c => {
     if (uniformCanaryBits(c) === null || all.some(r => foldedId(r.pk).includes(c))) return false
-    const hits = all.flatMap(r =>
-      r.cells.flatMap(({ value: v }) =>
-        v.kind === 'text' && foldedId(v.spelling).includes(c) ? [r] : [],
-      ),
+    const hits = all.filter(r =>
+      r.cells.some(({ value: v }) => v.kind === 'text' && foldedId(v.spelling).includes(c)),
     )
     const [hit] = hits
     return (
@@ -443,9 +445,34 @@ function ownerCreate(
   return found.length === 1 ? found[0]!.fact.exchangeId : null
 }
 
-/** A refusal that mutated nothing: a clean client rejection, or (4D-03) a credited anonymous denial (`302 /login`). */
+/**
+ * A cited control's denial: a clean client rejection, or (4D-03) a credited anonymous denial (`302 /login`). The redirect
+ * alone never shows that the request changed nothing.
+ */
 export const cleanlyRefused = (p: FactEvidenceProjection, x: CustodyArm): boolean =>
   isCleanClientRejection(p, x) || isCreditedAnonDenial(p, x)
+
+const SAME_REQUEST = ['origin', 'object', 'operation', 'requestPlane'] as const
+
+/**
+ * A refusal the run may skip: one by status (`401` / `403` or another clean `4xx`). A redirect to sign-in may follow a
+ * committed write, so it counts only for a decoded read (the sign-in wall of a page) or for a cited control's own request,
+ * which the bracket shows to change nothing.
+ */
+export function refusedUnchanged(
+  p: FactEvidenceProjection,
+  x: CustodyArm,
+  controls: readonly CustodyArm[],
+): boolean {
+  if (!cleanlyRefused(p, x)) return false
+  const o = foldSealedOutcome(p.view, x.ref)
+  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect' || isDecodedRead(p, x)) return true
+  return controls.some(
+    c =>
+      isCreditedAnonDenial(p, c) &&
+      (c.ref === x.ref || !('kind' in p.view.bind(c.ref, x.ref, SAME_REQUEST, { baseline: null }))),
+  )
+}
 
 /**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
@@ -486,7 +513,7 @@ export function runQuietVeto(
     const round = roundIds.has(id)
     if (round && before(atProbe, at) && before(atPeerOwn, at)) continue
     const s = senderOf(x, parties)
-    const [refused, writes] = [cleanlyRefused(p, x), poisons(p, x)]
+    const [refused, writes] = [refusedUnchanged(p, x, frame.controls), poisons(p, x)]
     if (round && !before(at, s0)) {
       if (!before(at, s1) && !before(s2, at)) return 'db_row_diff_window_intruded'
       if (writes && !cited.has(id) && !before(s3, at)) return 'db_row_diff_window_intruded'

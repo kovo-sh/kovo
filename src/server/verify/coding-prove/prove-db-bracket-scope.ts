@@ -42,10 +42,11 @@ import {
   type FactEvidenceProjection,
 } from '../../kernel/support/typed-outcome.ts'
 import { canaryTokenOf } from '../../runtime/lab/db-row-canary-locate.ts'
-import type {
-  DbRowTarget,
-  DbSnapshotOwnershipContext,
-  DbSnapshotReadOutcome,
+import {
+  LAB_DB_NONE_REACHABLE,
+  type DbRowTarget,
+  type DbSnapshotOwnershipContext,
+  type DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
@@ -78,6 +79,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { recordProveNote } from './prove-sandbox-api.ts'
+import { countDegradedSensor, dbPlaneNameOf } from './prove-sensor-readiness.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
 const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
@@ -323,8 +325,7 @@ export function filterCanariesInResponse(
  * live scope and the probe's addressing judge always see every located row, never only the disclosed ones).
  *   - `fresh_only` (a write bracket): only the round's freshly HTTP-created canaries are located. Every planted row
  *     already rides the live scope by its sealed `(table, pk)` (`plantedTargetsOf`) and is read live in every capture
- *     (a deleted row reads `absent`), so a planted locate adds no target; no fresh canary reads nothing DB-wide. ONE
- *     row may hold its canary in several cells (`any_in_one_row`); every other gate is a read's, exactly one cell;
+ *     (a deleted row reads `absent`), so a planted locate adds no target; no fresh canary reads nothing DB-wide;
  *   - `when_addressed` (a read bracket's pre-window): with no fresh canary, the only rows a locate can name are the
  *     planted canaries' sealed rows, so when `addresses` names none of their keys no bracket target can exist and
  *     nothing is read; otherwise every round canary is located as `every_round` (DB-wide uniqueness still checked).
@@ -368,7 +369,6 @@ export async function locatedTargetsOf(
     canaries.map(c => ({ owner: c.owner.id, plaintext: c.plaintext })),
     ownership,
     signal,
-    gate.kind === 'fresh_only' ? 'any_in_one_row' : 'one',
   )
   return canaries.flatMap((c, i): LocatedTarget[] => {
     const at = locs[i]
@@ -382,8 +382,15 @@ export async function locatedTargetsOf(
       if (at?.kind === 'refused' && at.reason === 'row_ambiguous')
         core.onCounter?.(`coding_prove.db_canary_locate.row_ambiguous.${at.cause}`)
       // The unverified cause (failed candidates, discovery or read error) rides the round's host notes.
-      if (at?.kind === 'refused' && at.reason === 'database_unverified')
+      if (at?.kind === 'refused' && at.reason === 'database_unverified') {
         recordProveNote(state.notes, 'db_canary_locate.database_unverified', at.detail)
+        // No bracket opens over a database the host could not read: without this the round's silence has no cause.
+        if (at.detail !== LAB_DB_NONE_REACHABLE)
+          countDegradedSensor(core.onCounter, {
+            ...{ sensor: 'db_diff', plane: dbPlaneNameOf(roundDbUniverseOf(state.fork)) },
+            reason: 'locate_database_unverified',
+          })
+      }
       return []
     }
     if (c.planted !== null && (c.planted.table !== at.table || c.planted.pk !== at.pk)) {

@@ -80,14 +80,9 @@ describe('one snapshot transaction per database', () => {
     const lab = await labOf(`INSERT INTO notes VALUES (2, 102, '${canary}');
       INSERT INTO note_revs VALUES (1, 2, 102, '${canary}');`)
     const locate = () =>
-      locateDbCanaries(
-        [lab.plant],
-        [{ owner: 'bob', plaintext: canary }],
-        OWNERSHIP,
-        live(),
-        'one',
-        [lab.at.graph],
-      )
+      locateDbCanaries([lab.plant], [{ owner: 'bob', plaintext: canary }], OWNERSHIP, live(), [
+        lab.at.graph,
+      ])
     lab.writeMidSnapshot('DELETE FROM note_revs; DELETE FROM notes WHERE id = 2;')
     assert.deepEqual(await locate(), [{ kind: 'row', table: 'notes', pk: '2', plantIndex: 0 }])
     assertOneTransaction(lab)
@@ -101,7 +96,6 @@ describe('one snapshot transaction per database', () => {
       [{ owner: 'bob', plaintext: canary }],
       OWNERSHIP,
       live(),
-      'any_in_one_row',
       labs.map(l => l.at.graph),
     )
 
@@ -160,10 +154,9 @@ describe('discovery gaps', () => {
     const files = [dbFile(`INSERT INTO notes VALUES (2, 102, '${canary}');`)]
     const port = portOf(files, [GAP])
     assert.equal((await keyed(port, 'notes')).kind, 'complete')
-    assert.deepEqual(
-      await port.locate([{ owner: 'bob', plaintext: canary }], OWNERSHIP, live(), 'one'),
-      [{ kind: 'row', table: 'notes', pk: '2', plantIndex: 0 }],
-    )
+    assert.deepEqual(await port.locate([{ owner: 'bob', plaintext: canary }], OWNERSHIP, live()), [
+      { kind: 'row', table: 'notes', pk: '2', plantIndex: 0 },
+    ])
     const refused = { kind: 'refused', reason: NAMED }
     assert.deepEqual(await keyed(port, 'invoices'), refused)
     assert.deepEqual(await port.captureScope(live()), refused)
@@ -184,7 +177,7 @@ describe('discovery gaps', () => {
     assert.deepEqual(await keyed(port, 'notes'), refused)
     assert.deepEqual(await port.captureScope(live()), refused)
     const bob = { owner: 'bob', plaintext: canary }
-    assert.deepEqual(await port.locate([bob], OWNERSHIP, live(), 'one'), [
+    assert.deepEqual(await port.locate([bob], OWNERSHIP, live()), [
       { kind: 'refused', reason: 'database_unverified', detail: `${GAP.reason}: ${GAP.detail}` },
     ])
   })

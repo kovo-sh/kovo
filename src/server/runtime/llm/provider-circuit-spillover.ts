@@ -82,16 +82,16 @@ export function saturatedPinShift(
   }
 }
 
-/** Lead with the first healthy unsaturated same-model sibling when the lead is saturated; priority order stays when there is none. */
+/** The first healthy unsaturated same-model sibling of a saturated `lead`; `lead` itself when there is none. */
 export function spillSaturatedLead<T extends SpillCandidate>(
+  lead: T,
   routable: readonly T[],
   isSaturated: ProviderSaturationCheck,
   isHealthy: (profileId: string) => boolean,
-): T[] {
-  const [lead, ...siblings] = routable
-  if (lead === undefined || !isSaturated(lead.id)) return [...routable]
-  const target = siblings.find(
-    c => mayServeSameModel(c, lead) && isHealthy(c.id) && !isSaturated(c.id),
+): T {
+  if (!isSaturated(lead.id)) return lead
+  const target = routable.find(
+    c => c !== lead && mayServeSameModel(c, lead) && isHealthy(c.id) && !isSaturated(c.id),
   )
-  return target === undefined ? [...routable] : [target, ...routable.filter(c => c !== target)]
+  return target ?? lead
 }

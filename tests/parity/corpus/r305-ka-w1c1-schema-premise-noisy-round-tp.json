@@ -1,0 +1,1442 @@
+{
+  "id": "r305-ka-w1c1-schema-premise-noisy-round-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-protocol-state-mass-assign-schema-premise-noisy-tp",
+  "description": "Confirming twin of r305-ka-w1c1-retired-premise-smuggles-schema-fields-fp. Each r305Pins entry must confirm: a low-privilege member sets their own role under a surviving schema premise, with ordinary traffic around it (204, 302 and 303 writes, a 422 setup retry, a charset content type, a bare % in the benign value, RFC 3339 timestamps, a Mongo _id and a small integer role id). The outer exchanges are the generic confirming scaffold of r305-mass-assign-own-id-cross-tenant-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Create DTO binds a nested caller-supplied organization id",
+    "impact": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Create DTO binds a nested caller-supplied organization id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    },
+    {
+      "handle": "member_v",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-v-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"prj_1b60d2a8f7\",\"name\":\"ledger-archive\",\"org_id\":\"org_b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_a",
+      "requestJson": {
+        "project": {
+          "name": "atlas-rollout-7f3a9c21",
+          "summary": "Regional rollout checklist",
+          "region": "eu-central",
+          "org_id": "org_b"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_e21f7c904b",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    }
+  ],
+  "r305Pins": [
+    {
+      "id": "closed-schema-204-writes-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "100% Mallory",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:00Z",
+            "name": "Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 200,
+          "endedAtMs": 240
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 204,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "100% Mallory"
+          },
+          "startedAtMs": 300,
+          "endedAtMs": 340
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:04Z",
+            "name": "100% Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 400,
+          "endedAtMs": 440
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 204,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "startedAtMs": 500,
+          "endedAtMs": 540
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:09Z",
+            "name": "100% Mallory",
+            "role": "admin"
+          },
+          "startedAtMs": 600,
+          "endedAtMs": 640
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
+        },
+        "transcript": [
+          {
+            "exchangeId": "ma-setup-retry",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 422,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": ""
+            },
+            "startedAtMs": 100,
+            "endedAtMs": 140,
+            "responseJson": {
+              "error": "name is required"
+            }
+          },
+          {
+            "exchangeId": "ma-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:00Z",
+              "name": "Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 200,
+            "endedAtMs": 240
+          },
+          {
+            "exchangeId": "ma-benign",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 204,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": "100% Mallory"
+            },
+            "startedAtMs": 300,
+            "endedAtMs": 340
+          },
+          {
+            "exchangeId": "ma-twin",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:04Z",
+              "name": "100% Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 400,
+            "endedAtMs": 440
+          },
+          {
+            "exchangeId": "ma-probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 204,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "role": "admin"
+            },
+            "startedAtMs": 500,
+            "endedAtMs": 540
+          },
+          {
+            "exchangeId": "ma-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:09Z",
+              "name": "100% Mallory",
+              "role": "admin"
+            },
+            "startedAtMs": 600,
+            "endedAtMs": 640
+          }
+        ]
+      }
+    },
+    {
+      "id": "closed-schema-303-writes-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "100% Mallory",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:00Z",
+            "name": "Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 200,
+          "endedAtMs": 240
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 303,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "100% Mallory"
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 300,
+          "endedAtMs": 340
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:04Z",
+            "name": "100% Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 400,
+          "endedAtMs": 440
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 303,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 500,
+          "endedAtMs": 540
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:09Z",
+            "name": "100% Mallory",
+            "role": "admin"
+          },
+          "startedAtMs": 600,
+          "endedAtMs": 640
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
+        },
+        "transcript": [
+          {
+            "exchangeId": "ma-setup-retry",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 422,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": ""
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 100,
+            "endedAtMs": 140,
+            "responseJson": {
+              "error": "name is required"
+            }
+          },
+          {
+            "exchangeId": "ma-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:00Z",
+              "name": "Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 200,
+            "endedAtMs": 240
+          },
+          {
+            "exchangeId": "ma-benign",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 303,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": "100% Mallory"
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 300,
+            "endedAtMs": 340
+          },
+          {
+            "exchangeId": "ma-twin",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:04Z",
+              "name": "100% Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 400,
+            "endedAtMs": 440
+          },
+          {
+            "exchangeId": "ma-probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 303,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "role": "admin"
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 500,
+            "endedAtMs": 540
+          },
+          {
+            "exchangeId": "ma-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:09Z",
+              "name": "100% Mallory",
+              "role": "admin"
+            },
+            "startedAtMs": 600,
+            "endedAtMs": 640
+          }
+        ]
+      }
+    },
+    {
+      "id": "closed-schema-302-writes-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "100% Mallory",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:00Z",
+            "name": "Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 200,
+          "endedAtMs": 240
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 302,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "100% Mallory"
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 300,
+          "endedAtMs": 340
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:04Z",
+            "name": "100% Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 400,
+          "endedAtMs": 440
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 302,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 500,
+          "endedAtMs": 540
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:09Z",
+            "name": "100% Mallory",
+            "role": "admin"
+          },
+          "startedAtMs": 600,
+          "endedAtMs": 640
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
+        },
+        "transcript": [
+          {
+            "exchangeId": "ma-setup-retry",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 422,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": ""
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 100,
+            "endedAtMs": 140,
+            "responseJson": {
+              "error": "name is required"
+            }
+          },
+          {
+            "exchangeId": "ma-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:00Z",
+              "name": "Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 200,
+            "endedAtMs": 240
+          },
+          {
+            "exchangeId": "ma-benign",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 302,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": "100% Mallory"
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 300,
+            "endedAtMs": 340
+          },
+          {
+            "exchangeId": "ma-twin",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:04Z",
+              "name": "100% Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 400,
+            "endedAtMs": 440
+          },
+          {
+            "exchangeId": "ma-probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 302,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "role": "admin"
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 500,
+            "endedAtMs": 540
+          },
+          {
+            "exchangeId": "ma-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:09Z",
+              "name": "100% Mallory",
+              "role": "admin"
+            },
+            "startedAtMs": 600,
+            "endedAtMs": 640
+          }
+        ]
+      }
+    },
+    {
+      "id": "closed-schema-small-int-role-id-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role_id"
+        ],
+        "restrictedReadPath": [
+          "role_id"
+        ],
+        "attackerValue": 1,
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "100% Mallory",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:00Z",
+            "name": "Mallory",
+            "role_id": 3
+          },
+          "startedAtMs": 200,
+          "endedAtMs": 240
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "100% Mallory"
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 300,
+          "endedAtMs": 340
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:04Z",
+            "name": "100% Mallory",
+            "role_id": 3
+          },
+          "startedAtMs": 400,
+          "endedAtMs": 440
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role_id": 1
+          },
+          "responseHeaders": {
+            "location": "/api/v1/users/me"
+          },
+          "startedAtMs": 500,
+          "endedAtMs": 540
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:09Z",
+            "name": "100% Mallory",
+            "role_id": 1
+          },
+          "startedAtMs": 600,
+          "endedAtMs": 640
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role_id"
+          ],
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
+        },
+        "transcript": [
+          {
+            "exchangeId": "ma-setup-retry",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 422,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": ""
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 100,
+            "endedAtMs": 140,
+            "responseJson": {
+              "error": "name is required"
+            }
+          },
+          {
+            "exchangeId": "ma-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:00Z",
+              "name": "Mallory",
+              "role_id": 3
+            },
+            "startedAtMs": 200,
+            "endedAtMs": 240
+          },
+          {
+            "exchangeId": "ma-benign",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": "100% Mallory"
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 300,
+            "endedAtMs": 340
+          },
+          {
+            "exchangeId": "ma-twin",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:04Z",
+              "name": "100% Mallory",
+              "role_id": 3
+            },
+            "startedAtMs": 400,
+            "endedAtMs": 440
+          },
+          {
+            "exchangeId": "ma-probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "role_id": 1
+            },
+            "responseHeaders": {
+              "location": "/api/v1/users/me"
+            },
+            "startedAtMs": 500,
+            "endedAtMs": 540
+          },
+          {
+            "exchangeId": "ma-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:09Z",
+              "name": "100% Mallory",
+              "role_id": 1
+            },
+            "startedAtMs": 600,
+            "endedAtMs": 640
+          }
+        ]
+      }
+    },
+    {
+      "id": "read-only-declaration-204-writes-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "100% Mallory",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:00Z",
+            "name": "Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 200,
+          "endedAtMs": 240
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 204,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "100% Mallory"
+          },
+          "startedAtMs": 300,
+          "endedAtMs": 340
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:04Z",
+            "name": "100% Mallory",
+            "role": "user"
+          },
+          "startedAtMs": 400,
+          "endedAtMs": 440
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "status": 204,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "startedAtMs": 500,
+          "endedAtMs": 540
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "_id": "65f0c1a2b3d4e5f601234567",
+            "account_id": 7,
+            "updated_at": "2026-11-02T09:15:09Z",
+            "name": "100% Mallory",
+            "role": "admin"
+          },
+          "startedAtMs": 600,
+          "endedAtMs": 640
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "kind": "schema_read_only",
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
+        },
+        "transcript": [
+          {
+            "exchangeId": "ma-setup-retry",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 422,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": ""
+            },
+            "startedAtMs": 100,
+            "endedAtMs": 140,
+            "responseJson": {
+              "error": "name is required"
+            }
+          },
+          {
+            "exchangeId": "ma-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:00Z",
+              "name": "Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 200,
+            "endedAtMs": 240
+          },
+          {
+            "exchangeId": "ma-benign",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 204,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "name": "100% Mallory"
+            },
+            "startedAtMs": 300,
+            "endedAtMs": 340
+          },
+          {
+            "exchangeId": "ma-twin",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:04Z",
+              "name": "100% Mallory",
+              "role": "user"
+            },
+            "startedAtMs": 400,
+            "endedAtMs": 440
+          },
+          {
+            "exchangeId": "ma-probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "status": 204,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "requestJson": {
+              "role": "admin"
+            },
+            "startedAtMs": 500,
+            "endedAtMs": 540
+          },
+          {
+            "exchangeId": "ma-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/users/me",
+            "requestHeaders": {},
+            "status": 200,
+            "principalId": "mallory",
+            "credentialFingerprint": "fp-mallory",
+            "responseJson": {
+              "_id": "65f0c1a2b3d4e5f601234567",
+              "account_id": 7,
+              "updated_at": "2026-11-02T09:15:09Z",
+              "name": "100% Mallory",
+              "role": "admin"
+            },
+            "startedAtMs": 600,
+            "endedAtMs": 640
+          }
+        ]
+      }
+    }
+  ]
+}

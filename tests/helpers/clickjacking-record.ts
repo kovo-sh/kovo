@@ -160,7 +160,7 @@ export function record(
       contextId: 'bctx_twin',
       frameId: 'F-TWIN-1',
       authenticated: false,
-      base: 2000,
+      base: 500,
       after: 'sha256:share-off',
       inputs: twinInputs,
       loadFailed: failed === 'twin',

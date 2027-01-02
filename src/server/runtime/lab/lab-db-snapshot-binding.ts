@@ -39,6 +39,7 @@ import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeWithKeyless,
+  LAB_DB_NONE_REACHABLE,
   scopeRowsOf,
   type AddressedRows,
   type CanaryLocation,
@@ -473,18 +474,12 @@ function bindSnapshotPort({
       if (here.length === 0) return refusedRead(tables, 'lab_db_tables_unmatched')
       return captureDbRowSnapshot(at.plant, here, ownership, signal, at.graph)
     },
-    locate: async (canaries, ownership, signal, cells): Promise<readonly CanaryLocation[]> => {
+    locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       const isAbsent = (at: CanaryLocation): boolean =>
         at.kind === 'refused' && at.reason === 'row_absent'
       // What the databases verified so far hold: a later failure takes back none of it. Over no database yet, only a
       // plaintext with no token to search for (`canary_untokened`) is settled; when all are, no database is discovered.
-      let found: readonly CanaryLocation[] = await locateDbCanaries(
-        [],
-        canaries,
-        ownership,
-        signal,
-        cells,
-      )
+      let found: readonly CanaryLocation[] = await locateDbCanaries([], canaries, ownership, signal)
       if (!found.some(isAbsent)) return found
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
       const all = (detail: string) =>
@@ -501,7 +496,6 @@ function bindSnapshotPort({
           canaries,
           ownership,
           signal,
-          cells,
           plants.map(p => p.graph),
         )
       // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the
@@ -526,7 +520,7 @@ function bindSnapshotPort({
       }
       if (resolved.plants.length === 0)
         return all(
-          resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable',
+          resolved.skipped.length > 0 ? resolved.skipped.join('; ') : LAB_DB_NONE_REACHABLE,
         )
       // Databases are only ever appended: as many as before are the same ones, already read.
       if (resolved.plants.length === last?.plants.length) return found

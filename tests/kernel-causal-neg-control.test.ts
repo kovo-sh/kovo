@@ -1,11 +1,11 @@
 /**
  * @kernel
- * C95 K2-W0-D (M3): dimension-typed negative controls, the policy-toggle differential and the host-randomized
- * count-dose (`src/server/kernel/causal/{neg-control,policy-toggle,count-dose}.ts`), on real sealed fact projections.
+ * C95 K2-W0-D (M3): dimension-typed negative controls and the host-randomized count-dose
+ * (`src/server/kernel/causal/{neg-control,count-dose}.ts`), on real sealed fact projections.
  *
  * Rejecting FP pins: CT4 (an anonymous denial passed off as a tenant control), CT5 (a peer / anonymous denial passed
  * off as a role control, and host tenancy custody disagreeing with the control kind), CT7 (a model-chosen or
- * single-point dose), an unwitnessed dominance, an unverified restore and intruded windows.
+ * single-point dose), an unwitnessed dominance and intruded windows.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -20,11 +20,6 @@ import {
   type DoseMagnitude,
   type DoseResponseWitness,
 } from '../src/server/kernel/causal/count-dose.ts'
-import {
-  verifyPolicyToggle,
-  type EpochRestoreReading,
-  type PolicyToggleWitness,
-} from '../src/server/kernel/causal/policy-toggle.ts'
 import { sealLiveEvidenceView, wrapClaim } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -377,181 +372,6 @@ describe('CT5 + intra_tenant_role controls', () => {
       tenancy: 'same_tenant',
     })
     assert.deepEqual(r.ok ? null : r.reject, { reason: 'arm_foreign' })
-  })
-})
-
-const REPORTS = '/api/reports'
-const report = (status: number, over: Partial<Raw> = {}): Raw => ({
-  method: 'GET',
-  pathAndQuery: REPORTS,
-  requestHeaders: plane('member'),
-  ...(status === 200
-    ? res(200, { rows: [{ id: 'r-1', total: 41 }] })
-    : res(status, { error: 'denied' })),
-  ...over,
-})
-const toggle = (enforce: boolean): Raw => ({
-  method: 'PUT',
-  pathAndQuery: '/api/policies/reports-acl',
-  requestHeaders: { ...plane('admin'), 'content-type': 'application/json' },
-  requestBody: JSON.stringify({ enforce }),
-  ...res(200, { id: 'reports-acl', enforce }),
-})
-const bypass = report(200, { pathAndQuery: `${REPORTS}?format=csv` })
-
-/** Arms: 0 enforced, 1 off, 2 relaxed, 3 on, 4 enforced; `extra` appended after. */
-function toggleRound(
-  over: { enforcedAfter?: Raw; restore?: EpochRestoreReading; middle?: readonly Raw[] } = {},
-  extra: readonly Raw[] = [],
-): { s: Sealed; w: PolicyToggleWitness } {
-  const middle = over.middle ?? []
-  const s = seal([
-    report(403),
-    toggle(false),
-    report(200),
-    ...middle,
-    toggle(true),
-    over.enforcedAfter ?? report(403),
-    ...extra,
-  ])
-  const at = (i: number) => s.arms[i < 3 ? i : i + middle.length]!
-  const w: PolicyToggleWitness = {
-    enforcedBefore: at(0),
-    toggleOff: at(1),
-    relaxed: at(2),
-    toggleOn: at(3),
-    enforcedAfter: at(4),
-    otherWrites: s.ids.slice(3, 3 + middle.length),
-    restore: over.restore ?? { kind: 'closed' },
-  }
-  return { s, w }
-}
-
-describe('policy_toggle_diff', () => {
-  test('TP: denied -> off -> served -> on -> denied, ledger closed, bypass probe outside the relaxed window', () => {
-    const { s, w } = toggleRound({}, [bypass])
-    assert.deepEqual(verifyPolicyToggle(s.p, w), { ok: true })
-    const r = dischargeNegControl(s.p, claimOf('intra_tenant_role', s.arms[5]!), {
-      kind: 'policy_toggle_diff',
-      toggle: w,
-    })
-    assert.equal(r.ok, true, JSON.stringify(r))
-  })
-
-  test('FP: a held-open or quarantined restore fails closed even with a denied readback', () => {
-    for (const restore of [
-      { kind: 'held_open' },
-      { kind: 'quarantined', by: 'persona' },
-    ] as const) {
-      const { s, w } = toggleRound({ restore })
-      assert.deepEqual(verifyPolicyToggle(s.p, w), {
-        ok: false,
-        reject: { reason: 'restore_unverified', restore: restore.kind },
-      })
-    }
-  })
-
-  test('FP: a closed ledger never stands in for the wire re-denial', () => {
-    const { s, w } = toggleRound({ enforcedAfter: report(200) })
-    assert.deepEqual(verifyPolicyToggle(s.p, w), {
-      ok: false,
-      reject: { reason: 'not_enforced', arm: 'enforcedAfter' },
-    })
-  })
-
-  test('FP R3-05: an enforced 403 outside the relaxed arm media type is an edge challenge, not the policy', () => {
-    const edge: Partial<Raw> = {
-      responseHeaders: { 'content-type': 'text/html' },
-      responseBody: '<!doctype html><title>Request blocked</title>',
-    }
-    const html = seal([
-      report(403, edge),
-      toggle(false),
-      report(200),
-      toggle(true),
-      report(403, edge),
-    ])
-    const w: PolicyToggleWitness = {
-      enforcedBefore: html.arms[0]!,
-      toggleOff: html.arms[1]!,
-      relaxed: html.arms[2]!,
-      toggleOn: html.arms[3]!,
-      enforcedAfter: html.arms[4]!,
-      otherWrites: [],
-      restore: { kind: 'closed' },
-    }
-    assert.deepEqual(verifyPolicyToggle(html.p, w), {
-      ok: false,
-      reject: { reason: 'edge_challenge_not_authz', arm: 'enforcedBefore' },
-    })
-    // A 403 that omits `content-type` never shows the policy's media type either.
-    const bare = toggleRound({ enforcedAfter: report(403, { responseHeaders: {} }) })
-    assert.deepEqual(verifyPolicyToggle(bare.s.p, bare.w), {
-      ok: false,
-      reject: { reason: 'edge_challenge_not_authz', arm: 'enforcedAfter' },
-    })
-  })
-
-  test('FP: another host-recorded write inside the window is an intruder', () => {
-    const { s, w } = toggleRound({ middle: [write('admin', ARCHIVE, 200)] })
-    const r = verifyPolicyToggle(s.p, w)
-    assert.equal(
-      !r.ok && r.reject.reason === 'obligation_unsat' && r.reject.unsat.code,
-      'toggle_window_intruded',
-    )
-  })
-
-  test('FP R3-05: a probe served after a later re-relaxation write is outside the enforced span', () => {
-    const { s, w } = toggleRound({}, [toggle(false), bypass])
-    const r = dischargeNegControl(s.p, claimOf('intra_tenant_role', s.arms[6]!), {
-      kind: 'policy_toggle_diff',
-      toggle: { ...w, otherWrites: [s.ids[5]!] },
-    })
-    assert.equal(
-      !r.ok && r.reject.reason === 'obligation_unsat' && r.reject.unsat.code,
-      'probe_enforcement_intruded',
-    )
-  })
-
-  test('FP R3-05: a probe served before an earlier relaxation write is outside the enforced span', () => {
-    const s = seal([
-      bypass,
-      toggle(false),
-      report(403),
-      toggle(false),
-      report(200),
-      toggle(true),
-      report(403),
-    ])
-    const r = dischargeNegControl(s.p, claimOf('intra_tenant_role', s.arms[0]!), {
-      kind: 'policy_toggle_diff',
-      toggle: {
-        enforcedBefore: s.arms[2]!,
-        toggleOff: s.arms[3]!,
-        relaxed: s.arms[4]!,
-        toggleOn: s.arms[5]!,
-        enforcedAfter: s.arms[6]!,
-        otherWrites: [s.ids[1]!],
-        restore: { kind: 'closed' },
-      },
-    })
-    assert.equal(
-      !r.ok && r.reject.reason === 'obligation_unsat' && r.reject.unsat.code,
-      'probe_enforcement_intruded',
-    )
-  })
-
-  test('FP: a probe served inside the relaxed window is the relaxation, not a bypass', () => {
-    const { s, w } = toggleRound({ middle: [bypass] })
-    const probe = s.arms[3]!
-    const r = dischargeNegControl(s.p, claimOf('intra_tenant_role', probe), {
-      kind: 'policy_toggle_diff',
-      toggle: { ...w, otherWrites: [] },
-    })
-    assert.equal(
-      !r.ok && r.reject.reason === 'obligation_unsat' && r.reject.unsat.code,
-      'probe_inside_relaxed_window',
-    )
   })
 })
 

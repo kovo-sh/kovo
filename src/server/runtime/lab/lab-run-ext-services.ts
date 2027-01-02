@@ -286,8 +286,7 @@ export class LabRunExtServices {
     if (bound === undefined) return { kind: 'unbound', reason: 'no_ext_services_bound' }
     const scope = bound.clones.get(containerId)
     if (scope === undefined) return { kind: 'unbound', reason: 'vm_clone_not_bound' }
-    const { smtp, http, sensors } = scope
-    const { oidc } = bound.planeCaptures
+    const { smtp, http, sensors, oidc } = scope
     const execObserver = CLONE_EXEC_OBSERVER
     return { kind: 'bound', port: { smtp, http, sensors, oidc, execObserver } }
   }

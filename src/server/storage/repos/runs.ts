@@ -527,9 +527,6 @@ export class RunsRepository extends RunsScopeRepository {
         case 'inject_hint':
           injectHintCommand(this.host, run, input, canUseModel)
           break
-        case 'set_approval_policy':
-          this.setApprovalPolicy(run, input.approvalPolicy)
-          break
         case 'rename_run':
           this.renameRun(run, input.label)
           break

@@ -12,7 +12,7 @@
  *   d. Request budget & rate-limit admission hooks.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import type { ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -43,8 +43,6 @@ export type {
   AdmissionScopeHopValidator,
   AdmissionTier,
   BrokerAuthMutation,
-  GrantApprovalContext,
-  GrantApprovalDegradation,
   JsonRpcInspection,
   RequestAdmissionEngineOptions,
   RequestMutationClassification,
@@ -75,7 +73,6 @@ export {
   isSafeAdmissionUrl,
   matchesSandboxWriteAllowlist,
   operatorApprovedPorts,
-  resolveGrantApprovalContext,
 } from './request-admission-scope.ts'
 
 // Facade-resident by design (path-keyed ratchets): `AdmissionGrant` (security-optional baseline),
@@ -97,7 +94,6 @@ export interface AdmissionGrant {
   confirmedGraphqlEndpoints?: readonly string[]
   canRead: (origin: string) => boolean
   scopePolicy?: ScopePolicy
-  approvalPolicy?: ApprovalPolicy
   tenantId?: string
   storage?: unknown
   isStateChangeApproved?: (
@@ -128,7 +124,7 @@ export type StateChangeDecision =
 
 export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 'approved' })
 
-/** Fail-closed Tier-3 denial: the request needs an operator approval (single-use grant or yolo policy). */
+/** Fail-closed Tier-3 denial: the request needs an operator approval (single-use grant). */
 export function tier3ApprovalRequired(
   origin: CanonicalOrigin,
   method: string,

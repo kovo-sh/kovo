@@ -104,8 +104,10 @@ import {
   claimSpawnLead,
   focusedWorkerBrief,
   forkedProverBrief,
+  isSameAreaLeadFork,
   parseSpawnFocus,
   spawnFocusFacts,
+  withParentFootholds,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
@@ -403,7 +405,7 @@ export class RootOrchestrator {
   openWork(surface = this.surfaceTally()): RootOpenWork {
     const { board, host } = this.o
     const unvisited = unvisitedSourceDirsOf(host.anchoredDirs(), host.liveSourceDirs())
-    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims())
+    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims(), host.provesRun())
   }
 
   private liveFooterFacts(surface = this.surfaceTally()): RootFooterFacts {
@@ -463,14 +465,27 @@ export class RootOrchestrator {
     }
     const poster = focus.lead?.workerId ?? ''
     const parent = focus.forkFrom ?? (this.auditorIds.has(poster) ? poster : null)
-    const request = { workerId, area, brief: forkedProverBrief(focus, lease, brief) }
+    const fresh = focusedWorkerBrief(focus, lease, brief)
+    const parentArea = parent === null ? undefined : this.contextSnapshots.areaOf(parent)
+    const sourceRead = isSameAreaLeadFork(
+      parent ?? undefined,
+      focus.lead?.workerId,
+      parentArea,
+      area,
+    )
+    const request = {
+      ...{ workerId, area },
+      brief: sourceRead ? forkedProverBrief(focus, lease, brief) : fresh,
+    }
     const opened = this.contextSnapshots.open(focus.duty, parent, request)
     this.launch({
       workerId,
       duty: focus.duty,
       area,
       // An auditor's fork reads this one only after a rollover, which leaves that auditor's reading behind.
-      brief: forksProver(opened.context) ? request.brief : focusedWorkerBrief(focus, lease, brief),
+      brief: forksProver(opened.context)
+        ? request.brief
+        : withParentFootholds(fresh, opened.outgrownParent, board),
       lead: focus.lead ?? UNANCHORED_LEAD,
       start: {
         toolCallId,

@@ -2,11 +2,10 @@
  * Universal Precision Primitive 2 (W2-P2): the `RootViolationEdge` quotient and blast-radius rollup.
  *
  * Many confirmed downstream effects often share ONE broken upstream boundary (a capability minted past an
- * authz check, a revoked credential still honored, a forged principal accepted). This module extracts that
- * root edge structurally from a dedup subject, decides when two subjects share it (strict D2=B root-hop
- * origins, compatible root-hop vuln family, same boundary class + root route, and no conflicting identity
- * anchors), ranks terminal impact so the highest-impact effect becomes the primary finding, and rolls the
- * remaining lateral effects up into a bounded, deterministic blast radius.
+ * authz check). This module extracts that root edge structurally from a dedup subject, decides when two
+ * subjects share it (strict D2=B root-hop origins, compatible root-hop vuln family, same root route, and no
+ * conflicting identity anchors), ranks terminal impact so the highest-impact effect becomes the primary
+ * finding, and rolls the remaining lateral effects up into a bounded, deterministic blast radius.
  *
  * Root-hop identity is terminal-independent: the root is the EARLIEST persona-originated privilege-crossing
  * capability mint in the terminal's causal ancestry (`selectPersonaRootMintHop`, shared with the composite
@@ -25,24 +24,17 @@ import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprin
 import { isSharedUtilityEndpoint } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
-export type RootViolationBoundaryClass =
-  | 'acquired_capability_lineage'
-  | 'revoked_credential_reuse'
-  | 'forged_principal'
-  | 'cross_tenant_mint'
-  | 'authz_boundary'
-
 export interface RootViolationEdge {
   readonly origin: string
   readonly rootStepMethod: string | null
   readonly rootStepRouteTemplate: string
-  readonly boundaryClass: RootViolationBoundaryClass
+  /** Every root is a hop that minted a capability. */
+  readonly boundaryClass: 'acquired_capability_lineage'
   readonly sourcePrincipal: string | null
   readonly targetAuthority: string | null
   readonly acquiredCapabilityKind: string | null
   /** Canonical family of the ROOT hop's own verified class; `null` is a wildcard (compatible with any family). */
   readonly vulnFamily: string | null
-  readonly identityEvidenceKey?: string | null
 }
 
 export interface BlastRadiusImpact {
@@ -53,23 +45,6 @@ export interface BlastRadiusImpact {
   readonly impactRank: number
   readonly findingId?: string
 }
-
-interface BoundaryClassTraits {
-  /** The class's identity is the credential itself, so a shared auth route may still be the root. */
-  readonly credentialLineage: boolean
-  /** The class represents a credential / session mint root. */
-  readonly mint: boolean
-}
-const BOUNDARY_CLASS_TRAITS: Readonly<Record<RootViolationBoundaryClass, BoundaryClassTraits>> = {
-  acquired_capability_lineage: { credentialLineage: false, mint: true },
-  revoked_credential_reuse: { credentialLineage: true, mint: false },
-  forged_principal: { credentialLineage: true, mint: false },
-  cross_tenant_mint: { credentialLineage: false, mint: true },
-  authz_boundary: { credentialLineage: false, mint: false },
-}
-/** Traits of a declared boundary class; `null` for any other (untyped persisted) label. */
-const boundaryTraitsOf = (cls: string): BoundaryClassTraits | null =>
-  Object.hasOwn(BOUNDARY_CLASS_TRAITS, cls) ? BOUNDARY_CLASS_TRAITS[cls as RootViolationBoundaryClass] : null
 
 /** Per-run opaque capability handle prefix (`cap:hop_<id>:<slot>`), never a semantic capability kind. */
 const OPAQUE_CAP_HANDLE_PREFIX = 'cap:'
@@ -105,7 +80,7 @@ function splitLeadingVerb(label: string): { readonly verb: string; readonly path
   return hasLineTerminator(path) ? null : { verb, path }
 }
 
-/** Lowercase and fold every whitespace / `-` run to one `_` (`Cross Tenant-Mint` -> `cross_tenant_mint`). */
+/** Lowercase and fold every whitespace / `-` run to one `_` (`Cross Tenant-Read` -> `cross_tenant_read`). */
 function snakeFold(v: string): string {
   let out = ''
   let inRun = false
@@ -458,45 +433,23 @@ function canonicalMintAuthority(authority: string | null | undefined): string | 
   return tenant === null ? raw : `${PRINCIPAL_PREFIX}${tenant.toLowerCase()}`
 }
 
-/** Reject generic shared auth/utility roots unless they carry concrete credential-lineage identity. */
-function finalizeEdge(edge: RootViolationEdge): RootViolationEdge | null {
-  const traits = boundaryTraitsOf(edge.boundaryClass)
-  if (!edge.origin || traits === null) return null
-  if (isGenericSharedAuthOrUtilityEndpoint(edge.rootStepRouteTemplate)
-    && !(traits.credentialLineage && edge.identityEvidenceKey)) return null
-  return Object.freeze(edge)
-}
-
-function normalizeExplicitEdge(edge: RootViolationEdge, subject: DedupSubject): RootViolationEdge | null {
-  return finalizeEdge({
-    origin: normalizeOrigin(text(edge.origin) ?? text(subject.origin) ?? ''),
-    rootStepMethod: methodToken(edge.rootStepMethod),
-    rootStepRouteTemplate: normalizeEndpointTemplate(edge.rootStepRouteTemplate),
-    boundaryClass: edge.boundaryClass,
-    sourcePrincipal: text(edge.sourcePrincipal),
-    targetAuthority: text(edge.targetAuthority),
-    acquiredCapabilityKind: normalizeCapabilityKind(edge.acquiredCapabilityKind),
-    vulnFamily: canonicalVulnFamily(edge.vulnFamily),
-    identityEvidenceKey: text(edge.identityEvidenceKey),
-  })
-}
-
 /**
- * Extract the root boundary violation a subject's effect flows from: an explicit `rootViolationEdge`, else
- * the earliest persona-originated privilege-crossing mint, else the LAST non-generic capability-minting hop
- * in the terminal's causal ancestry (see `rootHopCandidates`). Null for plain single-hop findings and
- * receipts without a minting ancestor.
+ * Extract the root boundary violation a subject's effect flows from: the earliest persona-originated
+ * privilege-crossing mint, else the LAST non-generic capability-minting hop in the terminal's causal ancestry
+ * (see `rootHopCandidates`). Null for plain single-hop findings and receipts without a minting ancestor.
  */
 export function extractRootViolationEdge(subject: RootMintSubject): RootViolationEdge | null {
-  if (subject.rootViolationEdge) return normalizeExplicitEdge(subject.rootViolationEdge, subject)
   const receipt = receiptOf(subject)
   if (!receipt) return null
   for (const hop of rootHopCandidates(receipt, terminalHopOf(receipt), subject)) {
     const parsed = parseRoute(hop.target?.pathAndQuery, hop.target?.method)
-    if (!parsed) continue
+    // A generic shared auth/utility route is never a root.
+    if (!parsed || isGenericSharedAuthOrUtilityEndpoint(parsed.route)) continue
+    const origin = normalizeOrigin(text(hop.target?.origin) ?? text(subject.origin) ?? '')
+    if (!origin) continue
     const sourcePrincipal = hostPrincipalOf(subject, hop)
-    const edge = finalizeEdge({
-      origin: normalizeOrigin(text(hop.target?.origin) ?? text(subject.origin) ?? ''),
+    return Object.freeze<RootViolationEdge>({
+      origin,
       rootStepMethod: parsed.method,
       rootStepRouteTemplate: parsed.route,
       boundaryClass: 'acquired_capability_lineage',
@@ -506,28 +459,25 @@ export function extractRootViolationEdge(subject: RootMintSubject): RootViolatio
         ?? mintedTargetAuthority(receipt, hop, subject.hopPrincipals, sourcePrincipal),
       acquiredCapabilityKind: producedCapabilityKind(hop),
       vulnFamily: canonicalVulnFamily(hop.proofReceipt?.vulnClass),
-      identityEvidenceKey: null,
     })
-    if (edge) return edge
   }
   return null
 }
 
 /**
- * A root edge anchored to a host-verified root entity, principal, or credential identity (never a per-run handle).
+ * A root edge anchored to a host-verified root entity or principal (never a per-run handle).
  * The `'unauthenticated'` source marker alone never anchors: it names no principal, so two unanchored credentialless
  * mints on one route must not collide.
  */
 export const isAnchoredRootEdge = (edge: RootViolationEdge | null | undefined): edge is RootViolationEdge =>
-  Boolean(edge && (text(edge.targetAuthority) || text(edge.identityEvidenceKey)
+  Boolean(edge && (text(edge.targetAuthority)
     || (text(edge.sourcePrincipal) && !isUnauthenticatedActor(edge.sourcePrincipal))))
 
 /**
  * Two root edges are the same root violation: strict D2=B root-hop origin, compatible root-hop family
- * (absent = wildcard), same boundary class + root route + method, and no conflicting identity anchors.
+ * (absent = wildcard), same root route + method, and no conflicting identity anchors.
  *
- * On host-anchored credential/session mint roots (`acquired_capability_lineage`, `cross_tenant_mint`)
- * sharing the exact `(origin, method, rootStepRouteTemplate, boundaryClass)`:
+ * On host-anchored mint roots sharing the exact `(origin, method, rootStepRouteTemplate)`:
  *  - any two callers (`sourcePrincipal`, whether `'unauthenticated'`, `'viewer_a'`, or `'member_b'`) are
  *    equivalent callers of the same broken mint root when both edges are host-anchored and target
  *    authorities are compatible; and
@@ -536,28 +486,25 @@ export const isAnchoredRootEdge = (edge: RootViolationEdge | null | undefined): 
  */
 export function rootViolationEdgesEquivalent(a: RootViolationEdge, b: RootViolationEdge, policy: DedupPolicy): boolean {
   const compatible = (x: string | null | undefined, y: string | null | undefined): boolean => !text(x) || !text(y) || text(x) === text(y)
-  const isMint = boundaryTraitsOf(a.boundaryClass)?.mint === true
   const sourceCompatible = (): boolean => {
     const sa = text(a.sourcePrincipal), sb = text(b.sourcePrincipal)
     if (!sa || !sb || sa === sb) return true
-    return isMint && isAnchoredRootEdge(a) && isAnchoredRootEdge(b)
+    return isAnchoredRootEdge(a) && isAnchoredRootEdge(b)
   }
   const targetCompatible = (): boolean => {
-    const ta = isMint ? canonicalMintAuthority(a.targetAuthority) : text(a.targetAuthority)
-    const tb = isMint ? canonicalMintAuthority(b.targetAuthority) : text(b.targetAuthority)
+    const ta = canonicalMintAuthority(a.targetAuthority)
+    const tb = canonicalMintAuthority(b.targetAuthority)
     return !ta || !tb || ta === tb
   }
   const ma = methodToken(a.rootStepMethod)
   const mb = methodToken(b.rootStepMethod)
   return policy.origin.equivalent(a.origin, b.origin)
     && compatible(canonicalVulnFamily(a.vulnFamily), canonicalVulnFamily(b.vulnFamily))
-    && a.boundaryClass === b.boundaryClass
     && (!ma || !mb || ma === mb)
     && normalizeEndpointTemplate(a.rootStepRouteTemplate) === normalizeEndpointTemplate(b.rootStepRouteTemplate)
     && sourceCompatible()
     && targetCompatible()
     && compatible(normalizeCapabilityKind(a.acquiredCapabilityKind), normalizeCapabilityKind(b.acquiredCapabilityKind))
-    && compatible(a.identityEvidenceKey, b.identityEvidenceKey)
 }
 
 /** Taxonomy OWASP category of a subject's terminal class (`null` when unknown). */
@@ -592,10 +539,10 @@ export function rootViolationQuotientMatches(a: DedupSubject, b: DedupSubject, p
 function terminalOf(subject: DedupSubject): { origin: string; method: string | null; route: string } {
   const receipt = receiptOf(subject)
   const hop = receipt ? terminalHopOf(receipt) : undefined
-  const parsed = parseRoute(subject.endpoint, subject.method) ?? parseRoute(hop?.target?.pathAndQuery, hop?.target?.method)
+  const parsed = parseRoute(subject.endpoint, null) ?? parseRoute(hop?.target?.pathAndQuery, hop?.target?.method)
   return {
     origin: normalizeOrigin(text(subject.origin) ?? text(hop?.target?.origin) ?? ''),
-    method: methodToken(subject.method) ?? parsed?.method ?? null,
+    method: parsed?.method ?? null,
     route: parsed?.route ?? '/',
   }
 }

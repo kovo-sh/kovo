@@ -211,7 +211,8 @@
           "requestHeaders": {
             "origin": "https://evil.example.net",
             "content-type": "application/json",
-            "x-custom-action": "1"
+            "x-custom-action": "1",
+            "sec-fetch-site": "cross-site"
           },
           "requestJson": {
             "name": "kovo-csrf-canary-6c4a8e2b19"
@@ -330,7 +331,8 @@
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
             "origin": "https://evil.example.net",
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
           },
           "requestJson": {
             "name": "kovo-csrf-canary-6c4a8e2b19"
@@ -452,7 +454,8 @@
           "requestHeaders": {
             "origin": "https://evil.example.net",
             "content-type": "text/plain",
-            "Content-Type": "text/plain"
+            "Content-Type": "text/plain",
+            "sec-fetch-site": "cross-site"
           },
           "requestJson": {
             "name": "kovo-csrf-canary-6c4a8e2b19"

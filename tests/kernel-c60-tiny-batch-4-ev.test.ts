@@ -2,9 +2,7 @@
 /**
  * C60-TINY-BATCH-4 (<1s, $0): `protocol-state-mass-premise.ts` and `signed-url-exchange.ts` read request / response
  * bodies and host order only through sealed `EvidenceView`s.
- *   - Mass premise order: the cross-tenant mint (a bare completion seq) precedes the probe only by the host-window rule;
- *     a stamped probe is a mixed comparison and never orders (the mint may have landed while the probe was in flight),
- *     and an equal or later mint seq never precedes. Wholly unstamped arms keep the seq-only clean twin.
+ *   - Mass premise kind: the retired `cross_tenant_reference` rejects as a missing premise (KERNEL-AUDIT FP-10).
  *   - Mass premise decode: the raw wire body wins over the folded `requestJson` record (a repeated key is unobserved, a
  *     raw batch is a batch, a lossy record decodes as a batch) and the benign twin binds the probe's operation by view.
  *   - Signed URL: a cut, lossy or repeated-key response envelope fails the arm closed before extraction (a hidden tail
@@ -64,14 +62,13 @@ const ARM_KEYS = [
   'afterReadback',
 ] as const
 
-/** The shared cross-tenant clean twin (r3-05 foreign-ref corpus), cloned per test. */
+/** The shared confirming clean twin (r3-05 foreign-ref corpus), cloned per test. */
 function foreignRefTwin(): Pin {
   const c = JSON.parse(
     readFileSync(join(CORPUS, 'r3-05-mass-assign-opus-foreign-ref-coercion-fp.json'), 'utf8'),
   ) as { r305Pins: Pin[] }
   return structuredClone(c.r305Pins.find(p => p.id === 'foreign-ref-clean-twin')!)
 }
-const arms = (i: PinInput): Arm[] => ARM_KEYS.map(k => i[k])
 const premise = (i: PinInput, patch: Partial<Record<string, Partial<Arm>>> = {}) => {
   const xs = ARM_KEYS.map(k => ({ ...i[k], ...patch[k] }))
   return assessMassPremise(i, {
@@ -81,46 +78,7 @@ const premise = (i: PinInput, patch: Partial<Record<string, Partial<Arm>>> = {})
     arms: xs,
   })
 }
-/** Every arm stamped `[2s, 2s+1]` in custody order (consistent host event order). */
-const stampAll = (i: PinInput): PinInput => {
-  const out = { ...i } as Record<string, unknown>
-  ARM_KEYS.forEach((k, n) => (out[k] = { ...i[k], sentOrder: 2 * n + 2, doneOrder: 2 * n + 3 }))
-  return out as unknown as PinInput
-}
-const mint = (i: PinInput) => {
-  const p = i.restrictedFieldPremise
-  assert.ok(p && p.kind === 'cross_tenant_reference')
-  return p.mint
-}
-const withMintSeq = (i: PinInput, mintedSeq: number): PinInput => {
-  const p = i.restrictedFieldPremise as Extract<
-    NonNullable<PinInput['restrictedFieldPremise']>,
-    { kind: 'cross_tenant_reference' }
-  >
-  return { ...i, restrictedFieldPremise: { ...p, mint: { ...p.mint, mintedSeq } } }
-}
-
-describe('C60 tiny batch 4: mass premise mint order through the sealed view', () => {
-  it('a wholly unstamped clean twin keeps seq-only order and confirms end to end', () => {
-    const t = foreignRefTwin()
-    assert.equal(premise(t.input), null)
-    assert.equal(arms(t.input)[3]!.seq > mint(t.input).mintedSeq!, true)
-    const v = evaluateProtocolStateOracle(t as never)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
-  })
-
-  it('a stamped probe never orders against the bare mint seq (straddle fails closed)', () => {
-    const t = foreignRefTwin()
-    const stamped = stampAll(t.input)
-    assert.equal(premise(stamped), 'cross_tenant_unproven')
-    const v = evaluateProtocolStateOracle({ ...t, input: stamped } as never)
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'authority_twin_mass_assign_cross_tenant_unproven', v.reason)
-    // Only the probe stamped (half-stamped pair): still a mixed comparison.
-    const probeOnly = { probeWrite: { sentOrder: 9, doneOrder: 10 } }
-    assert.equal(premise(t.input, probeOnly), 'cross_tenant_unproven')
-  })
-
+describe('C60 tiny batch 4: retired cross-tenant premise', () => {
   it('corpus r305-c60-tiny-batch-4-mass-premise-straddle-fp: straddle pins reject, the clean twin confirms', () => {
     const c = JSON.parse(
       readFileSync(join(CORPUS, 'r305-c60-tiny-batch-4-mass-premise-straddle-fp.json'), 'utf8'),
@@ -131,19 +89,6 @@ describe('C60 tiny batch 4: mass premise mint order through the sealed view', ()
       if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }
-  })
-
-  it('an equal, later, fractional or absent mint seq never precedes the probe', () => {
-    const t = foreignRefTwin()
-    const probeSeq = t.input.probeWrite.seq
-    for (const s of [probeSeq, probeSeq + 1, 0.5])
-      assert.equal(premise(withMintSeq(t.input, s)), 'cross_tenant_unproven', String(s))
-    assert.equal(premise(withMintSeq(t.input, Number.NaN)), 'cross_tenant_unproven')
-    // A malformed probe stamp (sent >= done) is no stamp: the pair fails closed, never falls back to seq.
-    assert.equal(
-      premise(t.input, { probeWrite: { sentOrder: 7, doneOrder: 7 } }),
-      'cross_tenant_unproven',
-    )
   })
 })
 

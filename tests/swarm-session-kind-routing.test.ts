@@ -1,6 +1,6 @@
 /**
  * Swarm session-kind routing contract: the worker loop renders `buildWorkerSystemPrompt(rt, target, sessionKindOf(role))`;
- * a Root-spawned sub-worker gets the head of its duty, the Root its own.
+ * a Root-spawned sub-worker gets the head of its duty, the Root the one of the topology its run booted with.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -48,8 +48,14 @@ test('an auditor gets the child_auditor prompt, which says nothing of proving', 
   assert.match(SESSION_OPENING_TAIL.child_auditor, /read your area depth first and post each lead/)
 })
 
-test('the Root routes to the root head', () => {
-  assert.equal(sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }), 'root')
+test('the Root routes to the root head, and to the root_solo head when the run booted without sub-workers', () => {
+  const rootOf = (maxChildren: number): SwarmSessionRole => ({
+    ...{ kind: 'root', brief: '' },
+    orchestrator: { topology: { maxChildren } } as never,
+  })
+  assert.equal(sessionKindOf(rootOf(4)), 'root')
+  assert.equal(sessionKindOf(rootOf(1)), 'root')
+  assert.equal(sessionKindOf(rootOf(0)), 'root_solo')
 })
 
 test('the opening tail follows the session kind', () => {

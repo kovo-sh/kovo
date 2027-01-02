@@ -67,6 +67,7 @@ const UNSPANNED = { sent: Number.NaN, done: Number.NaN }
 
 const UNSEALED_DOC: SealedFramedDocument = {
   sealed: false,
+  browserContextId: '',
   frameId: '',
   url: '',
   status: 0,
@@ -77,6 +78,7 @@ const UNSEALED_DOC: SealedFramedDocument = {
 
 const UNSEALED_CLICK_ACTION: SealedClickAction = {
   sealed: false,
+  browserContextId: '',
   hasUserGesture: false,
   frameId: '',
   hostSpan: UNSPANNED,
@@ -123,6 +125,7 @@ function framedDocumentBefore(
   const ex = loads[0]!.exchange
   return {
     sealed: ex.sealed && !ex.loadFailed,
+    browserContextId: ex.browserContextId,
     frameId,
     url: ex.url,
     status: ex.status,
@@ -148,6 +151,17 @@ function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
       : null
   const inputsInContext = Math.max(clicks.length, session.dispatchedInputs())
   return { click, frameId, framedDoc, inputsInContext }
+}
+
+/** The click's sealed activation, in the browser context whose own CDP witness recorded it. */
+const clickActionOf = (
+  session: CrossSiteOriginPageSession,
+  click: CrossSiteDispatchedClick | undefined,
+): SealedClickAction => {
+  const action = click?.clickAction() ?? null
+  return action === null
+    ? UNSEALED_CLICK_ACTION
+    : { ...action, browserContextId: session.browserContextId }
 }
 
 /** The arm's click site: the dispatched click's CDP embedder URL and point plus the page's action transcript. */
@@ -183,6 +197,7 @@ function refusedDocumentOf(
   if (only.status < 300 || only.status >= 500) return null
   return {
     sealed: only.sealed,
+    browserContextId: only.browserContextId,
     frameId: only.frameId,
     url: only.url,
     status: only.status,
@@ -214,7 +229,7 @@ function unauthFramedTwinOf(
     ...context,
     actionSite: actionSiteOf(click, arm.actions()),
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
-    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    clickActionCdp: clickActionOf(arm.session, click),
   }
 }
 
@@ -255,13 +270,14 @@ export function judgeCrossSiteClickjacking(
     targetOrigin: record.targetOrigin,
     embedderOrigin: record.embedderOrigin,
     browserContextId: session.browserContextId,
+    targetAuthenticated: session.authenticated,
     childFrameId: frameId ?? '',
     beforeReadback: record.victim.beforeReadback,
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
     preClickStabilityReadback: record.preClickStabilityReadback ?? MISSING_READBACK,
     hitTest,
     click: { dispatchedClicksInContext: inputsInContext, hostSpan: click?.hostSpan ?? UNSPANNED },
-    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    clickActionCdp: clickActionOf(session, click),
     actionSite,
     afterReadback: record.victim.afterReadback,
     dialogEventsCount: session.witness.dialogEventsCount(),

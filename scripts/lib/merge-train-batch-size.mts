@@ -29,15 +29,17 @@
  *
  * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is not grouped:
  * `isolateUnverified` claims it alone when it leads, else leaves it queued. The exception is a check that never ran for
- * want of a node (`checkNeverRan`): ONE such ticket may share a batch, as a rider that leaves first if the gate is red
- * (15 of 16 landed without a gate failure while a full pool made each gate alone, 2026-12-29). A `containers_left` ticket
+ * want of a node (`checkNeverRan`): such tickets share batches of their own, also while their re-check is still to come
+ * (on 2027-01-02 twenty of them waited 47 minutes behind re-checks that found no node again), and never one with checked
+ * tickets: that day 5 of 16 broke their batch, and no checked one of 9 did. A `containers_left` ticket
  * (every part of its check passed but the container suites, which gave way to a landing's) is not `unverified`: any number
  * of them group like `verified` ones, since the landing check runs the group's container suites. With a failure on the
  * branch's record it is admitted as `unverified` instead. An unverified one never holds the train: while it gates,
  * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
  * discarded if it fails. A ticket whose
- * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
- * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
+ * check ran to no verdict and re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never
+ * claimed while its owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides
+ * what it becomes.
  *
  * A ticket re-armed after two gate failures in a row (`gateFailureStanding`: GATE_FAILED / FAIL verdicts with no flake
  * between them; a conflict or an infra retry is no verdict) is isolated exactly like an unverified
@@ -59,13 +61,7 @@ import {
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { sameGateLane } from './merge-train-lane-hint.mts'
-import {
-  entryPriority,
-  isKernelTicket,
-  isPiggybackLead,
-  type LaneSelection,
-  type QueuedTicket,
-} from './merge-train-priority.mts'
+import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
 /** Rolling window the first-try pass rate is measured over. */
@@ -597,13 +593,12 @@ function lastGateHadNoVerdict(t: { readonly requeues?: unknown }): boolean {
 /** Why a claim isolates a ticket (closed). */
 type SoloReason =
   | { readonly kind: 'pre_enqueue_no_verdict' }
-  | { readonly kind: 'second_never_checked' }
   | { readonly kind: 'critical_gate_no_verdict' }
   | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
 
 /**
  * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, or it was
- * re-armed after a failure. One ticket whose check never ran groups (`isolateUnverified` leaves a second one queued).
+ * re-armed after a failure. A ticket whose check never ran groups with its like (`isolateUnverified`).
  */
 function soloReason(t: {
   readonly preEnqueue?: unknown
@@ -631,8 +626,6 @@ function soloDetail(r: SoloReason): string {
   switch (r.kind) {
     case 'pre_enqueue_no_verdict':
       return 'reason=pre_enqueue_no_verdict (pre-enqueue check reached no verdict)'
-    case 'second_never_checked':
-      return 'reason=second_never_checked (one ticket no node checked per batch)'
     case 'critical_gate_no_verdict':
       return 'reason=critical_gate_no_verdict (its last gate reached no verdict)'
     case 'rearmed_after_failure':
@@ -657,6 +650,7 @@ export function mayJoinRetest(
     entryPriority(e) !== 'critical' &&
     soloReason(e) === null &&
     !isUnverifiedTicket(e) &&
+    !checkNeverRan(e) &&
     kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
     sameGateLane([...kept, e]).includes(e)
   )
@@ -668,11 +662,13 @@ type JoinClassified = {
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
- * an unverified ticket (but the first whose check never ran), or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
+ * an unverified ticket (but one whose check never ran), or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
  * no verdict (`leadSoloReason`). A critical ticket left queued keeps every non-critical one queued with it: none gates
  * ahead of it. Two isolated leads never gate in a row while others wait (`lastWasSolo`; recorded 2027-01-02: three in a
  * row kept twelve checked branches waiting for 18 minutes): the second stays queued for one claim. A critical one never waits.
+ * The first groupable ticket decides whether the batch takes checked tickets or ones whose check never ran; the others
+ * stay queued for the next claim, which stacks on this one. Critical tickets ride with either.
  */
 export function isolateUnverified<
   T extends {
@@ -705,18 +701,17 @@ export function isolateUnverified<
           ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} ${soloDetail(why)}`
           : null,
     }
-  const shared = tickets.find(t => checkNeverRan(t) && soloReason(t) === null)
-  const reasons = tickets.map(t => {
-    const why: SoloReason | null = soloReason(t)
-    const second = why === null && t !== shared && checkNeverRan(t)
-    return { t, why: second ? ({ kind: 'second_never_checked' } as const) : why }
-  })
+  const reasons = tickets.map(t => ({ t, why: soloReason(t) }))
   const left = reasons.filter(r => r.why !== null)
   const criticalLeft = left.some(r => entryPriority(r.t) === 'critical')
-  const grouped = reasons.filter(r => r.why === null).map(r => r.t)
+  const groupable = reasons.filter(r => r.why === null).map(r => r.t)
+  const isUnchecked = groupable[0] !== undefined && checkNeverRan(groupable[0])
+  const grouped = groupable.filter(
+    t => entryPriority(t) === 'critical' || (!criticalLeft && checkNeverRan(t) === isUnchecked),
+  )
   return {
     isSolo: false,
-    tickets: criticalLeft ? grouped.filter(t => entryPriority(t) === 'critical') : grouped,
+    tickets: grouped,
     line: left.length
       ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.map(r => r.t.branch).join(',')} ` +
         `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)` +
@@ -726,23 +721,8 @@ export function isolateUnverified<
 }
 
 /**
- * The claimed tickets that lead ahead of the riders merge-batch ejects first on a red gate (`isPiggybackLead`). The
- * one ticket no node checked never leads a non-P0 batch: it is the likeliest culprit, so the checked ones re-gate
- * without it. A P0 batch's leads are its `critical` tickets (never flagged here).
- */
-export function batchLeads<T extends QueuedTicket & { readonly preEnqueue?: unknown }>(
-  ready: readonly T[],
-  sel: LaneSelection<T>,
-): ReadonlySet<T> {
-  const leads = ready.filter(e => isPiggybackLead(sel, e))
-  const rider = ready.find(e => checkNeverRan(e))
-  if (rider === undefined || ready.some(e => entryPriority(e) === 'critical')) return new Set(leads)
-  const others = (leads.length > 0 ? leads : ready).filter(e => e !== rider)
-  return new Set(others)
-}
-
-/**
- * The queued tickets a claim leaves queued while their pre-enqueue re-check runs (`recheck_pending` owned by a live
+ * The queued tickets a claim leaves queued while their pre-enqueue re-check runs (`recheck_pending` after a check that
+ * reached no verdict; one that never ran holds nothing: `checkNeverRan`), owned by a live
  * pid whose recorded boot identity still matches: a PID reused after a crash is a dead owner). A pending fact whose owner died is reverted to `unverified` (it gates solo when it leads, as before the
  * re-check started), with one `PRE_ENQUEUE_RECHECK still_unverified` line each. Mutates `entries` (under the lock).
  */
@@ -763,7 +743,7 @@ export function recheckPendingHold<
     const fact = e.state === 'queued' ? recheckPendingFact(e) : null
     if (fact === null) continue
     if (alive(fact.pid, fact.owner)) {
-      pending.add(e.branch)
+      if (!checkNeverRan(e)) pending.add(e.branch)
       continue
     }
     e.preEnqueue = { kind: 'unverified', diagnostic: fact.diagnostic }

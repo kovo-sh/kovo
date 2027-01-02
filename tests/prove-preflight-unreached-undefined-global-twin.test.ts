@@ -43,7 +43,6 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `const r = ${SEND.slice(6)}\nif (r.status !== 200) throw new Error('setup')\nnew AbortController()`,
       `do { process.nextTick(() => 1) } while (false)`,
       `try { performance.now() } finally { console.log('done') }`,
-      `const r = ${SEND.slice(6)}\nawait kovo.probe(() => fetch(new Request('/x')))`,
     ]) {
       const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface())
       assert.deepEqual(
@@ -52,6 +51,15 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
         script,
       )
     }
+  })
+
+  it('refuses an undefined global handed to the global fetch, and that fetch itself', () => {
+    const script = `const r = ${SEND.slice(6)}\nawait kovo.probe(() => fetch(new Request('/x')))`
+    const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+    assert.deepEqual(
+      out.hardErrors.map(e => e.kind),
+      ['undefined_global', 'ambient_fetch'],
+    )
   })
 
   it('the standard timers are realm globals: no refusal and no advisory', () => {

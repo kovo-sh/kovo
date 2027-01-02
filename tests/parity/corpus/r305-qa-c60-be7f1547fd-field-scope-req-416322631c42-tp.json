@@ -2,7 +2,7 @@
   "id": "r305-qa-c60-be7f1547fd-field-scope-req-416322631c42-tp",
   "side": "tp",
   "archetype": "r305-qa-c60-be7f1547fd-field-scope-req-416322631c42-tp",
-  "description": "R3-05 independent review noisy TP for the same request-pairing boundary: owner and outsider send one search projection as JSON bodies that differ only in key order, both with a charset content type and an RFC 3339 timestamp, after a 422 setup retry and an unrelated 204 preference write. The outsider asked for the field and was served rows without it, so the mask is real and the ABBA list narrowing confirms.",
+  "description": "R3-05 independent review noisy TP for the same request-pairing boundary: owner and outsider send one search projection as JSON bodies that differ only in key order, both with a charset content type and an RFC 3339 timestamp, after a 422 setup retry and an unrelated 204 preference write. The outsider asked for the field and was served rows without it, so the mask is real and the ABBA list narrowing confirms. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

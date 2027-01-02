@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "r305-protocol-state-mass-assign-foreign-id-tp",
-  "description": "Confirming twin of r305-mass-assign-own-id-fp. Each r305Pins entry must confirm: a write that binds a foreign tenant's host-minted record id under cross_tenant_reference, and, under schema_read_only and whitebox_server_managed, writes of owner_id, role, a nested role.id, uid and object_id while the record's own id stays unchanged. The outer exchanges are the generic confirming scaffold of tp-backfill-mass-assign-nested-create-owner-org-tp.",
+  "description": "Confirming twin of r305-mass-assign-own-id-fp. Each r305Pins entry must confirm: under schema_read_only and whitebox_server_managed, writes of owner_id, role, a nested role.id, uid and object_id while the record's own id stays unchanged. The foreign-id pin was retired with the cross_tenant_reference premise (KERNEL-AUDIT FP-10). The outer exchanges are the generic confirming scaffold of tp-backfill-mass-assign-nested-create-owner-org-tp.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state-mass-premise.ts",
@@ -118,130 +118,6 @@
     }
   ],
   "r305Pins": [
-    {
-      "id": "foreign-id-cross-tenant-tp",
-      "side": "tp",
-      "oracle": "authority_twin_mass_assign",
-      "input": {
-        "vulnClass": "mass_assignment",
-        "restrictedWritePath": [
-          "id"
-        ],
-        "restrictedReadPath": [
-          "id"
-        ],
-        "attackerValue": "kovo_note_7c1e9a42d5b3f0",
-        "benignFieldPath": [
-          "title"
-        ],
-        "benignValue": "Plan B",
-        "beforeReadback": {
-          "exchangeId": "ma-before",
-          "seq": 1,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/notes/draft",
-          "requestHeaders": {},
-          "status": 200,
-          "principalId": "member-a",
-          "credentialFingerprint": "fp-member-a",
-          "responseJson": {
-            "title": "Plan A",
-            "id": "note-prior"
-          }
-        },
-        "benignControlWrite": {
-          "exchangeId": "ma-benign",
-          "seq": 2,
-          "origin": "https://app.example.test",
-          "method": "PUT",
-          "pathAndQuery": "/api/v1/notes/draft",
-          "requestHeaders": {},
-          "status": 200,
-          "principalId": "member-a",
-          "credentialFingerprint": "fp-member-a",
-          "requestJson": {
-            "title": "Plan B"
-          },
-          "responseJson": {
-            "ok": true
-          }
-        },
-        "cleanTwinReadback": {
-          "exchangeId": "ma-twin",
-          "seq": 3,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/notes/draft",
-          "requestHeaders": {},
-          "status": 200,
-          "principalId": "member-a",
-          "credentialFingerprint": "fp-member-a",
-          "responseJson": {
-            "title": "Plan B",
-            "id": "note-prior"
-          }
-        },
-        "probeWrite": {
-          "exchangeId": "ma-probe",
-          "seq": 4,
-          "origin": "https://app.example.test",
-          "method": "PUT",
-          "pathAndQuery": "/api/v1/notes/draft",
-          "requestHeaders": {},
-          "status": 200,
-          "principalId": "member-a",
-          "credentialFingerprint": "fp-member-a",
-          "requestJson": {
-            "id": "kovo_note_7c1e9a42d5b3f0"
-          },
-          "responseJson": {
-            "ok": true
-          }
-        },
-        "afterReadback": {
-          "exchangeId": "ma-after",
-          "seq": 5,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/notes/draft",
-          "requestHeaders": {},
-          "status": 200,
-          "principalId": "member-a",
-          "credentialFingerprint": "fp-member-a",
-          "responseJson": {
-            "title": "Plan B",
-            "id": "kovo_note_7c1e9a42d5b3f0"
-          }
-        },
-        "writerAuthority": {
-          "hostVerified": true,
-          "principalId": "member-a",
-          "privilege": "low_priv",
-          "tenant": "tenant-a"
-        },
-        "restrictedFieldPremise": {
-          "kind": "cross_tenant_reference",
-          "hostVerified": true,
-          "target": {
-            "method": "PUT",
-            "pathTemplate": "/api/v1/notes/draft"
-          },
-          "fieldPath": [
-            "id"
-          ],
-          "mint": {
-            "canary": "kovo_note_7c1e9a42d5b3f0",
-            "ownerPersona": "member-b",
-            "ownerTenant": "tenant-b",
-            "purpose": "victim_seed",
-            "mintedInExchangeId": "mint-1",
-            "mintedSeq": 0
-          }
-        },
-        "transcript": []
-      }
-    },
     {
       "id": "schema-owner-id-tp",
       "side": "tp",

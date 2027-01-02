@@ -82,16 +82,8 @@ export interface PendingSoundnessFix {
   readonly summary: string
 }
 
-const pend = (id: string, variant: string, site: string, reasonCode: string, summary: string) =>
-  ({ id, variant, site: `src/server/kernel/oracles/${site}`, reasonCode, summary }) as const
-/**
- * Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane:
- * - FP-01: a one-Idempotency-Key singleflight burst (every reply replays ONE leader txn) vs a serial twin that
- *   committed each sequential send is read as `lost_update` (the unit-multiple path ignores the shared key).
- */
-export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([
-  pend('FP-01', 'singleflight-idempotency', 'conservation.ts:210', 'lost_update', 'one-key burst'),
-])
+/** Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane; none today. */
+export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([])
 
 type Ex = WitnessedWireExchange
 type Thunk = () => KernelOutcome
@@ -837,7 +829,7 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     [
       V(
         'singleflight-idempotency',
-        null,
+        'burst_insufficient_successes',
         fp01Twin(() => 'txn-b0', 90),
         ONE_COMMIT,
       ),

@@ -72,6 +72,7 @@ export function sharedOpeningHead(
   const current = planeSections(plane)
   switch (kind) {
     case 'root':
+    case 'root_solo':
       return { head: current.join('\n'), update: '' }
     case 'child_auditor':
     case 'child_prover': {

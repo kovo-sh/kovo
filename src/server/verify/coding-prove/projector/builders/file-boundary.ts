@@ -25,7 +25,6 @@ import {
   type ProveFsSentinelPort,
 } from '../../prove-host-ports.ts'
 import { isFsSentinelWriteMode } from '../../prove-fs-sentinel-site.ts'
-import { entryCarriesNonce } from '../../prove-fs-snapshot-poll.ts'
 import {
   FS_SENTINEL_MINT,
   fileBoundaryReadFacts,
@@ -40,6 +39,7 @@ import {
   type RoundState,
 } from '../../prove-round-state.ts'
 import { withSettledProbe } from '../../prove-receipt-probe.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
   oracleModeContractsOf,
@@ -51,6 +51,11 @@ import {
   type KernelWitnessedVerdict,
 } from '../../../../kernel/index.ts'
 import type { PreparedSettlementContext, TranscriptRound } from '../../oracle-module-contract.ts'
+import {
+  type DropListing,
+  singleArmSplitOf,
+  stageSplitOf,
+} from '../../prove-file-boundary-staged.ts'
 import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
@@ -164,7 +169,7 @@ type DropWatch = {
 type SealedFileBoundary = {
   readonly kind: 'sealed'
   readonly custody: FileBoundaryInput
-  /** The variant exchange the kernel judges, and the earlier write a confirmation is attributed to (if any). */
+  /** The last variant exchange the kernel judges, and the earlier request a confirmation is attributed to (if any). */
   readonly probeIds: readonly string[]
   readonly relay: (verdict: KernelWitnessedVerdict<FileBoundaryVerdict>) => RoundExecutionResult
   readonly blindRead: BlindRead
@@ -298,12 +303,20 @@ type FileBoundaryRoundContext = Omit<PreparedSettlementContext<FileBoundaryEvide
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {
-  const { prepared } = ctx
+  const { prepared, state, input } = ctx
+  const contracts = oracleModeContractsOf(input.oracle, input.mode)
+  const read = soleRoleArms(state.exchanges, contracts, ['variant'])
+  const variant = read.kind === 'sole' ? read.arms.variant : undefined
   if (prepared.kind === 'async_write_refused') {
-    const path = inferPathTemplate(ctx.input, ctx.state)
+    const path = inferPathTemplate(input, state)
+    if (variant !== undefined) adjudicateRoundProbe(state, variant, state.exchanges)
     return rejectedSettlement(path, prepared.code, prepared.why, 'file_boundary')
   }
   const built = fileBoundaryCustodyOf(ctx)
+  // The judged variant (a sensor-fenced re-run's own one), else the recorded one a host gap left unjudged.
+  if (built.kind === 'sealed')
+    adjudicateRoundProbe(state, { exchangeId: built.probeIds[0]! }, state.exchanges)
+  else if (variant !== undefined) adjudicateRoundProbe(state, variant, state.exchanges)
   if (built.kind === 'settled') return built.result
   const { verdict } = judgeKernelWithKis(ctx.core, {
     family: 'file_boundary',
@@ -500,48 +513,6 @@ function asyncReadbackOf(
   }
 }
 
-type DropListing = FsSentinelRecord['snapshots'][number]
-
-/**
- * Which listing of a window the kernel reads. `first_non_empty_else_last`: any entry ever listed counts, even one
- * cleaned up later (both veto windows: contamination must veto). `strongest_witness_else_last`: the latest listing of the
- * highest `witnessRank` (the probe window: an async write lands after the first listing, a partial file is complete only
- * once flushed, and a target may reap the file again before the last listing).
- */
-type WindowListingPick = 'first_non_empty_else_last' | 'strongest_witness_else_last'
-
-/** What one listing witnesses: 2 = an entry carrying the nonce, 1 = entries without it, 0 = an empty drop dir. */
-function witnessRank({ entries }: DropListing): 0 | 1 | 2 {
-  if (entries.some(entryCarriesNonce)) return 2
-  return entries.length > 0 ? 1 : 0
-}
-
-/** The recorded listing `pick` selects, unmodified, from one window in host seq order (`undefined`: it holds none). */
-function settledListing(
-  window: readonly DropListing[],
-  pick: WindowListingPick,
-): DropListing | undefined {
-  switch (pick) {
-    case 'first_non_empty_else_last':
-      return window.find(s => s.entries.length > 0) ?? window.at(-1)
-    case 'strongest_witness_else_last':
-      return window.reduce<DropListing | undefined>(
-        (best, s) => (best === undefined || witnessRank(s) >= witnessRank(best) ? s : best),
-        undefined,
-      )
-    default:
-      return assertNever(pick, 'WindowListingPick')
-  }
-}
-
-/** The chain a bound arm ends: every exchange recorded after the listing that opens its window, up to the arm itself. */
-const chainEndingAt = (
-  state: RoundState,
-  opening: { readonly seq: number },
-  arm: RecordedRoundExchange,
-): RecordedRoundExchange[] =>
-  state.exchanges.filter(x => x.seq > opening.seq && x.seq <= arm.seq).sort((a, b) => a.seq - b.seq)
-
 function writeModeCustody(
   core: ProveHostCore,
   state: RoundState,
@@ -550,19 +521,10 @@ function writeModeCustody(
   benignControl: RecordedRoundExchange,
   variant: RecordedRoundExchange,
 ): FileBoundaryCustody {
-  const beforeControl = rec.snapshots.filter(s => s.seq < benignControl.seq)
-  const snapBefore = settledListing(beforeControl, 'first_non_empty_else_last')
-  // The control chain opens at the last listing before the control, whichever listing the veto reads.
-  const controlOpening = beforeControl.at(-1)
-  const snapAfterCtl = settledListing(
-    rec.snapshots.filter(s => s.seq > benignControl.seq && s.seq < variant.seq),
-    'first_non_empty_else_last',
-  )
-  const snapAfterProbe = settledListing(
-    rec.snapshots.filter(s => s.seq > variant.seq),
-    'strongest_witness_else_last',
-  )
-  if (!snapBefore || !controlOpening || !snapAfterCtl || !snapAfterProbe) {
+  const split =
+    stageSplitOf(rec, state.exchanges, benignControl, variant) ??
+    singleArmSplitOf(rec, benignControl, variant)
+  if (split === null) {
     const why =
       'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'
     const path = normalizePathTemplate(variant.path)
@@ -571,12 +533,8 @@ function writeModeCustody(
       result: rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary'),
     }
   }
-  // Upload-then-process rounds: each bound arm is the last stage of its chain, opened by the listing before it. A request
-  // after a bound arm is no stage (the kernel admits only exact variant replicas there); unequal chains stay single.
-  const controlChain = chainEndingAt(state, controlOpening, benignControl)
-  const variantChain = chainEndingAt(state, snapAfterCtl, variant)
-  const staged = controlChain.length > 1 && controlChain.length === variantChain.length
-  const stages = staged ? [...controlChain, ...variantChain] : [benignControl, variant]
+  const stages = [...split.control, ...split.variant]
+  const [lastControl, lastVariant] = [split.control.at(-1)!, split.variant.at(-1)!]
   const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
   const { runId } = core
   const attestSnap = ({ seq, entries }: DropListing) =>
@@ -584,22 +542,30 @@ function writeModeCustody(
   const custody: FileBoundaryInput = {
     mode,
     sentinel: attestSentinel(core, rec, false, variant.origin),
-    snapshotBefore: attestSnap(snapBefore),
-    benignControl: seal(benignControl),
-    snapshotAfterControl: attestSnap(snapAfterCtl),
-    variant: seal(variant),
-    snapshotAfterProbe: attestSnap(snapAfterProbe),
-    ...(staged && {
+    snapshotBefore: attestSnap(split.before),
+    benignControl: seal(lastControl),
+    snapshotAfterControl: attestSnap(split.between),
+    variant: seal(lastVariant),
+    snapshotAfterProbe: attestSnap(split.after),
+    ...(split.control.length > 1 && {
       earlierStages: {
-        control: controlChain.slice(0, -1).map(seal),
-        variant: variantChain.slice(0, -1).map(seal),
+        control: split.control.slice(0, -1).map(seal),
+        variant: split.variant.slice(0, -1).map(seal),
       },
     }),
     roundExchanges: state.exchanges.filter(x => !stages.includes(x)).map(seal),
   }
-  const variantOpening = variantChain[0] ?? variant
-  const dropWatch = { rec, control: benignControl, variantOpening, variant }
-  return sealed(custody, variant, stages, null, null, dropWatch)
+  // The write may be queued from the first request after the control window on: an exact replay sent before a single
+  // variant counts, and a staged variant opens there by construction.
+  const variantOpening =
+    state.exchanges
+      .filter(x => x.seq > split.between.seq && x.seq <= lastVariant.seq)
+      .toSorted((a, b) => a.seq - b.seq)[0] ?? lastVariant
+  const dropWatch = { rec, control: lastControl, variantOpening, variant: lastVariant }
+  // A later trigger may end the chain; the finding stays on the request the script bound as its probe.
+  const probe = lastVariant === variant ? null : variant
+  const cited = stages.filter(x => x !== probe)
+  return sealed(custody, lastVariant, cited, null, null, dropWatch, probe)
 }
 
 /**

@@ -33,7 +33,7 @@
     "vulnClass": "csrf",
     "claimedDelta": "A cross-site top-level navigation changed the account email.",
     "targetMethod": "GET",
-    "targetPathAndQuery": "/account/email/confirm?to=canary-bcsrf-41"
+    "targetPathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e"
   },
   "personas": [],
   "exchanges": [
@@ -42,7 +42,7 @@
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41",
+      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
       "persona": null,
       "status": 200,
       "mediaType": "text/html",
@@ -56,7 +56,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41",
+      "pathAndQuery": "/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
       "persona": null,
       "status": 200,
       "mediaType": "text/html",
@@ -91,6 +91,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -107,7 +111,7 @@
           "browserContextId": "bctx_victim_csrf",
           "initiatorOrigin": "https://forger-site.invalid",
           "method": "GET",
-          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
           "requestHeaders": {
             "kind": "lossless",
             "lines": [
@@ -147,6 +151,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -155,6 +164,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -166,6 +179,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -182,7 +199,7 @@
             "browserContextId": "bctx_twin_csrf",
             "initiatorOrigin": "https://forger-site.invalid",
             "method": "GET",
-            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
             "requestHeaders": {
               "kind": "lossless",
               "lines": [
@@ -213,6 +230,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -221,8 +243,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -253,6 +288,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -302,7 +341,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryVictimAAAA1111",
-            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
+            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -321,6 +360,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -329,6 +373,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -340,6 +388,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -385,7 +437,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryTwinBBBB2222",
-              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
+              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -395,6 +447,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -403,8 +460,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -435,6 +505,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -484,7 +558,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -503,6 +577,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -511,6 +590,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -522,6 +605,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -575,7 +662,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -585,6 +672,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -593,8 +685,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -625,6 +730,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -674,7 +783,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryVictimAAAA1111",
-            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
+            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -693,6 +802,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -701,6 +815,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -712,6 +830,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -761,7 +883,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryTwinBBBB2222",
-              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
+              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -771,6 +893,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -779,8 +906,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -811,6 +951,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -827,7 +971,7 @@
           "browserContextId": "bctx_victim_csrf",
           "initiatorOrigin": "https://forger-site.invalid",
           "method": "GET",
-          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
           "requestHeaders": {
             "kind": "lossless",
             "lines": [
@@ -867,6 +1011,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -875,6 +1024,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -886,6 +1039,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -906,7 +1063,7 @@
             "browserContextId": "bctx_twin_csrf",
             "initiatorOrigin": "https://forger-site.invalid",
             "method": "GET",
-            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
             "requestHeaders": {
               "kind": "lossless",
               "lines": [
@@ -937,6 +1094,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -945,8 +1107,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -977,6 +1152,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -993,7 +1172,7 @@
           "browserContextId": "bctx_victim_csrf",
           "initiatorOrigin": "https://forger-site.invalid",
           "method": "GET",
-          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+          "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
           "requestHeaders": {
             "kind": "lossless",
             "lines": [
@@ -1033,6 +1212,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -1041,6 +1225,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -1052,6 +1240,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -1068,7 +1260,7 @@
             "browserContextId": "bctx_twin_csrf",
             "initiatorOrigin": "https://forger-site.invalid",
             "method": "GET",
-            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41",
+            "url": "https://app-a.example.test/account/email/confirm?id=42&at=2026-12-01T00:00:00Z&note=100%25&to=canary-bcsrf-41-7f3a9c2e",
             "requestHeaders": {
               "kind": "lossless",
               "lines": [
@@ -1099,6 +1291,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -1107,8 +1304,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -1139,6 +1349,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -1188,7 +1402,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryVictimAAAA1111",
-            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
+            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -1207,6 +1421,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -1215,6 +1434,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -1226,6 +1449,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -1271,7 +1498,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryTwinBBBB2222",
-              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
+              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -1281,6 +1508,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -1289,8 +1521,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -1321,6 +1566,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -1370,7 +1619,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryVictimAAAA1111",
-            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
+            "text": "------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryVictimAAAA1111\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryVictimAAAA1111--\r\n"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -1389,6 +1638,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -1397,6 +1651,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -1408,6 +1666,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -1453,7 +1715,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "multipart/form-data; boundary=----WebKitFormBoundaryTwinBBBB2222",
-              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
+              "text": "------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\ncanary-bcsrf-41-7f3a9c2e@example.invalid\r\n------WebKitFormBoundaryTwinBBBB2222\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n100% at 2026-12-01T00:00:00Z\r\n------WebKitFormBoundaryTwinBBBB2222--\r\n"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -1463,6 +1725,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -1471,8 +1738,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -1503,6 +1783,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -1552,7 +1836,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -1571,6 +1855,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -1579,6 +1868,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -1590,6 +1883,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -1639,7 +1936,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -1649,6 +1946,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -1657,8 +1959,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -1689,6 +2004,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -1738,7 +2057,7 @@
           "requestEntity": {
             "kind": "lossless",
             "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+            "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
           },
           "attachedCookies": {
             "kind": "lossless",
@@ -1757,6 +2076,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -1765,6 +2089,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -1776,6 +2104,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -1825,7 +2157,7 @@
             "requestEntity": {
               "kind": "lossless",
               "mediaType": "application/x-www-form-urlencoded; charset=utf-8",
-              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41%40example.invalid"
+              "text": "_id=507f1f77bcf86cd799439011&at=2026-12-01T00:00:00Z&email=canary-bcsrf-41-7f3a9c2e%40example.invalid"
             },
             "attachedCookies": {
               "kind": "lossless",
@@ -1835,6 +2167,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -1843,8 +2180,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {

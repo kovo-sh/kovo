@@ -122,8 +122,6 @@ function causalFlawShapeOf(c: KisCausalProofInput): FlawShape {
         defect: 'forged-credential',
         twins: ['signature-verification'],
       }
-    case 'stream_wire_event':
-      return { family: 'stream_wire_event', defect: 'foreign-event', twins: ['subscription-scope'] }
     case 'browser_exec':
       return {
         family: 'browser_exec',

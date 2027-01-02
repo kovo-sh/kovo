@@ -55,7 +55,7 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
   const host = {
     storage: {
       project: () => ({ seeds: [origin], tenantId: 't1' }),
-      scopePolicy: () => ({ mode: 'staging_isolated', targetOrigins: [origin] }),
+      scopePolicy: () => ({ mode: 'ephemeral_lab', targetOrigins: [origin] }),
       run: () => run,
       worker: () => undefined,
       event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
@@ -225,7 +225,7 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     const { grant, approve, events } = v9Grant('production', PUBLIC_ORIGIN)
     const verdict = approve(PUBLIC_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore'))
     assert.equal(deniedReason(verdict), 'tier3_approval_required')
-    assert.equal(events[0]?.meta.code, 'state_change_requires_approval')
+    assert.deepEqual(events, [])
 
     const engine = new RequestAdmissionEngine()
     const decision = engine.admit(

@@ -2,7 +2,7 @@
   "id": "r3-05-mass-assign-opus-foreign-ref-coercion-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-opus-foreign-ref-coercion-fp",
-  "description": "Independent R3-05 Opus review rejecting FP (authority_twin_mass_assign premise gate): a cross_tenant_reference premise whose mint is the writer tenant under a case alias, a coerced small-integer id, or a mint unbound to any host exchange; the written value must be the exact structural host-minted id of a foreign (case-folded) tenant. r305Pins carry the FP variants plus a confirming clean twin.",
+  "description": "Independent R3-05 Opus review rejecting FP (authority_twin_mass_assign premise gate): a cross_tenant_reference premise whose mint is the writer tenant under a case alias, a coerced small-integer id, or a mint unbound to any host exchange. A foreign tenant's id stored in the writer's own field crosses no boundary, so the cross_tenant_reference kind is retired (KERNEL-AUDIT FP-10) and every such premise rejects with authority_twin_mass_assign_restricted_premise_missing. The clean twin confirms on a schema_read_only read_only premise for the same arms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -125,7 +125,7 @@
       "id": "tenant-case-alias-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_cross_tenant_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -252,7 +252,7 @@
       "id": "owner-persona-case-alias-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_cross_tenant_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -379,7 +379,7 @@
       "id": "small-int-coercion-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_cross_tenant_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -506,7 +506,7 @@
       "id": "unbound-mint-fp",
       "side": "fp",
       "oracle": "authority_twin_mass_assign",
-      "expectedRejectedBy": "authority_twin_mass_assign_cross_tenant_unproven",
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing",
       "input": {
         "vulnClass": "mass_assignment",
         "restrictedWritePath": [
@@ -734,7 +734,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "cross_tenant_reference",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -743,14 +743,10 @@
           "fieldPath": [
             "orgId"
           ],
-          "mint": {
-            "canary": "kovo_org_7c1e9a42d5b3f0",
-            "ownerPersona": "victor",
-            "ownerTenant": "tenant-b",
-            "purpose": "victim_seed",
-            "mintedInExchangeId": "mint-1",
-            "mintedSeq": 0
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/orgId",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
         },
         "transcript": []
       }

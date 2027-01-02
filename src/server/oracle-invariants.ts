@@ -90,13 +90,9 @@ export type {
 export {
   assessReadDisclosure,
   assessCsrfImpact,
-  IMPACT_CLASS_CWES,
-  evidenceClassLabel,
-  alignClaimClass,
   knownOracleEvent,
   routeFamily,
 } from './kernel/invariants/oracle-invariants-5.ts'
-export type { EvidenceClassLabel } from './kernel/invariants/oracle-invariants-5.ts'
 export { assessBusinessLogicImpact } from './kernel/invariants/oracle-invariants-6.ts'
 export {
   assessStatusOnlyDivergence,

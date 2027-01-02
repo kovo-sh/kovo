@@ -8,8 +8,8 @@
  * kernel. Hydrators, receipt builders and host-fact-log signing stay inside R3-05 (D1=A).
  */
 import type { HostFactLog } from '../host-fact-log.ts'
-import { PublicnessReplayBudgetLedger } from '../proof-kernel/publicness.ts'
 import {
+  ALLOWED_EXTRA_ORACLE_KEYS,
   TerminalOracleRegistry,
   defaultTerminalOracleRegistry,
   type TerminalOracleExtensions,
@@ -190,7 +190,6 @@ export type {
   MixedOpRaceCausalRequest,
   OobCustodyCausalRequest,
   SensitiveDisclosureCausalRequest,
-  StreamWireEventCausalRequest,
   TemporalRevocationCausalRequest,
 } from './causal/adapters/causal-request-sealer.ts'
 export type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapter.ts'
@@ -413,8 +412,6 @@ export interface CausalProofFacade {
 /** The frozen kernel facade returned by `createKernel()`. */
 export type BoundKernel = Kernel<KernelVerdictBindings, TerminalOracleRegistry>
 
-const ALLOWED_EXTRA_ORACLE_KEYS: ReadonlySet<string> = new Set(['singleHopRules', 'v8Families'])
-
 function validateExtraTerminalOracles(
   extra: TerminalOracleExtensions | undefined,
 ): extra is TerminalOracleExtensions {
@@ -509,9 +506,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     registry,
     hasExtras ? opts.extraTerminalOracles : undefined,
   )
-  // Per-kernel-instance lazy budget ledger so independent `createKernel()` instances sharing
-  // `defaultTerminalOracleRegistry` never leak publicness replay counts across runs or tests.
-  let instancePublicnessBudget: PublicnessReplayBudgetLedger | undefined
   return Object.freeze({
     spiVersion: KERNEL_SPI_VERSION,
     env,
@@ -521,17 +515,8 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       pointerRef: TerminalOraclePointerRef,
       policyContext: TerminalOraclePolicyContext = {},
     ) => {
-      const isolatedPolicy =
-        policyContext.publicnessReplayBudget ||
-        (!policyContext.runId && !policyContext.publicnessReplayProbe)
-          ? policyContext
-          : {
-              ...policyContext,
-              publicnessReplayBudget: (instancePublicnessBudget ??=
-                new PublicnessReplayBudgetLedger()),
-            }
       return witnessKernelVerdict(
-        registry.evaluate(factLog, pointerRef, isolatedPolicy),
+        registry.evaluate(factLog, pointerRef, policyContext),
         'kernel.evaluateTerminalOracle',
       )
     },

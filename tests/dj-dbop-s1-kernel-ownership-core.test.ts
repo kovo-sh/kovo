@@ -295,7 +295,51 @@ describe('CE-11: a partner-domain ancestor carrying the actor mailbox domain', (
   })
 })
 
-describe('CE-12: the canary duplicated into a second cell', () => {
+describe('CE-12: the canary duplicated into a second row', () => {
+  /** The app mirrored the created value into a second column of the same row, as a title beside its slug. */
+  const mirrored = { ...recordCells(), note: ['text', `about ${CANARY}`] as const }
+  const MIRRORED = { target: { sPre: mirrored, sPost: mirrored } } as const
+
+  test('paired TP: the canary in two cells of the ONE row locates it', () => {
+    assertConfirmed(MIRRORED)
+    assertConfirmed({ ...MIRRORED, frontier: FRONTIER })
+  })
+
+  test('clean twin: a second row of the same owner holds the mirrored canary', () => {
+    const copy = [row('records', 'copy-7', owned(OWNER), { title: ['text', CANARY] })]
+    assert.equal(
+      reasonOf(settle({ ...MIRRORED, extra: { sPre: copy, sPost: copy } })),
+      'db_row_diff_canary_unlocated',
+    )
+  })
+
+  test('clean twin: a feed row (bracket rows or frontier) copied the mirrored canary', () => {
+    const feed = [
+      row('activity_feed', 'af-1', { kind: 'no_owner_fk' }, { text: ['text', `new: ${CANARY}`] }),
+    ]
+    for (const copy of [
+      { extra: { sPre: feed, sPost: feed } },
+      { frontier: [...FRONTIER, ...feed] },
+    ])
+      assert.equal(reasonOf(settle({ ...MIRRORED, ...copy })), 'db_row_diff_canary_unlocated')
+  })
+
+  test('clean twin: the mirrored row is served to an outsider, or links the actor', () => {
+    const served = wire(STRANGER, 'GET', TARGET, 200, { id: PK })
+    assert.equal(
+      reasonOf(settle({ ...MIRRORED, timeline: withBeforeProbe(['open', served]) })),
+      'db_row_diff_control_not_denied',
+    )
+    const member = row('project_members', 'pm-actor-2', owned(ACTOR), {
+      project_id: ['uuid', PROJECT_PK],
+      member: ['text', 'attacker'],
+    })
+    assert.equal(
+      reasonOf(settle({ ...MIRRORED, frontier: [...FRONTIER, member] })),
+      'db_row_diff_actor_linked',
+    )
+  })
+
   test('paired TP: an activity row without the canary never matters', () => {
     const feed = [
       row('activity_feed', 'af-1', { kind: 'no_owner_fk' }, { text: ['text', 'record viewed'] }),
@@ -317,12 +361,7 @@ describe('CE-12: the canary duplicated into a second cell', () => {
     )
   })
 
-  test('clean twin: the canary sits in two cells of the row, is weak, or is absent', () => {
-    const twice = { ...recordCells(), note: ['text', CANARY] as const }
-    assert.equal(
-      reasonOf(settle({ target: { sPre: twice, sPost: twice } })),
-      'db_row_diff_canary_unlocated',
-    )
+  test('clean twin: the canary is weak, or is absent', () => {
     // G1: 31 hex chars are 123 honest bits, below the 127-bit bar a 16-byte (32-hex) host draw meets.
     const weak = 'a3f19c0e7b5d42e8916c3d0a5f7b2e4'
     assert.equal(reasonOf(settle({ canary: weak })), 'db_row_diff_canary_unlocated')

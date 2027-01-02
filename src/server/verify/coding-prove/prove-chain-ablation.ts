@@ -1,56 +1,45 @@
 /**
- * Decoy-first chain value ablation (Council c82 W1-B, `layer: verify`). A hop whose request carries a `kovo.bindFromHop`
- * chain value handle is preceded on the wire by its ablation control: the SAME request with every chain value swapped
- * for a fresh host decoy (same length, same charset, unequal at every alphanumeric position), sent and answered
- * strictly before the real request is handed to the transport. The decoy is minted under its own opaque handle and
- * the raw request is rewritten handle-for-handle, then resolved by the one {@link resolveProveWire} the real hop
- * uses, so every other header / query / body leaf is byte-identical by construction. It keeps the hop's sign-in too: its
- * session, its `kovo.jar({ bearer })` token and its substituted `user.secret` values.
+ * The handle resolver every prove hop shares, and the decoy value of a chain's ablation control (`layer: verify`).
  *
- * The decoy claims no custody: its fact is stamped `replayAttempt: 'ablation_control'` (the kernel's control arm),
- * never a boolean / expression custody stamp, capability handle or injected request digest. Its recorded
- * `usedHandles` are the decoy handles only (no canary attribution) and it rides its own role tag, so no settlement
- * reads it as a probe / setup / anonymous arm. It shares the round's session jar, so it is never `cleanSession`; that jar
- * absorbs no cookie its answer sets (`discardResponseCookies`), so the real hop starts from the same cookies.
+ * A chain's ablation control is its terminal request with the handed-on value swapped for a fresh host decoy (same length,
+ * same charset, unequal at every alphanumeric position). The host sends it once the script and its settlement are over
+ * (`prove-wire-chain.ts`), never between two hops of the script. It claims no custody: its fact is stamped
+ * `replayAttempt: 'ablation_control'` (the kernel's control arm) and it rides its own role tag, so no settlement reads it as
+ * an arm. The round's jar absorbs no cookie its answer sets (`discardResponseCookies`), so the terminal sent after it
+ * starts from the same cookies. A decoy of an unauthenticated hop is recorded under {@link chainAblationActorOf}, so
+ * nothing that selects anonymous controls by persona reads it as one.
  *
- * A hop sent as an unauthenticated persona gets its decoy too (an anonymous chain consumer is ablated like any other),
- * strictly isolated from every anonymous control: the decoy rides the hop's own persona on the wire, but the round
- * records it under the ledger actor {@link chainAblationActorOf} (`chain_ablation:<persona>`), so no settlement that
- * selects anonymous controls by persona ever reads a decoy the target denied as one; only chain settlement pairs it.
+ * An opaque `__KOVO_MINT_<hex>__` handle resolves only against the mints of the round that dispatches it
+ * ({@link hopMintHandlesOf}). A well-formed handle this round never minted (kept from an earlier round or an explore run)
+ * would reach the target as literal text and fail far from its cause; the hop refuses it before any request is sent. A
+ * `kovo.mint('stepUpFactor')` handle lives in the round's secret custody instead of its mints (`factorHandles`): it is live
+ * and attributed to the hop like any mint handle, and its code is substituted after the mints.
  */
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
-import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
-import { assertNever } from '../../run-status.ts'
+import { err, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../../protocol/wire-target.ts'
-import {
-  swapHandles,
-  type AblationNotSentReason,
-  type ChainValueHandle,
-} from './prove-chain-types.ts'
 import {
   type NonceRecipient,
   replaceHandlesRaw,
   substituteBodyHandles,
   substituteUrlHandles,
 } from './prove-handle-subst.ts'
-import { mintHandle } from './prove-host-mints-nonauthz.ts'
-import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
-import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { extractHandles, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { noAnswer, type NoAnswer } from './prove-transport-error.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
-import { mapProveWireBodyText, proveWireBodyRequestText } from './prove-recorded-wire-body.ts'
+import {
+  mapProveWireBodyText,
+  proveWireBodyHandleCarrier,
+  proveWireBodyRequestText,
+} from './prove-recorded-wire-body.ts'
 
-/** Live counter: a decoy-first chain ablation control reached the wire before its real request. */
-const CHAIN_ABLATION_SENT_COUNTER = 'coding_prove.chain_ablation_sent'
-/** Live counter prefix: a chain hop went out without its ablation control (`.<AblationNotSentReason>`). */
-const CHAIN_ABLATION_NOT_SENT_COUNTER = 'coding_prove.chain_ablation_not_sent'
 /** Role tag of the decoy exchange: no oracle mode names it, so no settlement reads the decoy as one of its arms. */
-const CHAIN_ABLATION_ROLE = 'chain_ablation'
+export const CHAIN_ABLATION_ROLE = 'chain_ablation'
 
 /**
  * The round ledger actor of a chain ablation decoy of `persona`'s hop: the persona itself for an authenticated hop (its
@@ -103,7 +92,7 @@ function withoutOperationKey(
   return ok({ url: `${url.origin}${wire.path}`, headers: asRawCallerHeaders(wire.headers) })
 }
 
-/** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy, both sent as `recipient`. */
+/** The one handle resolver of a hop sent as `recipient`. */
 export function resolveProveWire(
   targetOrigin: string,
   mints: RoundState['mints'],
@@ -125,47 +114,6 @@ export function resolveProveWire(
     )
     return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody, recipient }
   })
-}
-
-/** The prepared-hop pieces a decoy is derived from. */
-interface ChainDecoySource {
-  readonly rawReq: ProveHttpRequest
-  readonly rawHeaders: Readonly<Record<string, string>>
-  readonly rawBody: string | undefined
-  readonly wireBody: ProveWireBody | undefined
-  readonly usedHandles: ReadonlySet<string>
-  readonly recipient: NonceRecipient
-}
-
-/**
- * The decoy hop: the source's raw pieces with chain handles swapped for decoy handles, resolved for the wire, and the
- * round ledger actor it is recorded under ({@link chainAblationActorOf}; the wire still rides the hop's persona).
- */
-interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {
-  readonly ledgerActor: string
-}
-
-/** No decoy answer: none came, or the host declined to send one in the hop's universe (`prove-host-dispatch.ts`). */
-type ChainDecoyFailure =
-  | NoAnswer
-  | { readonly kind: 'declined'; readonly reason: AblationNotSentReason }
-
-/** Sends and records the decoy hop (its value is not read: the recorded exchange is the decoy's record). */
-type ChainDecoySend = (decoy: ChainDecoyWire) => Promise<Result<unknown, ChainDecoyFailure>>
-
-/** Why a decoy without an answer counts as `not_sent`; the real request still goes out after it. */
-function decoyNotSentReasonOf(
-  failure: ChainDecoyFailure,
-  signal: RoundState['signal'],
-): AblationNotSentReason {
-  switch (failure.kind) {
-    case 'declined':
-      return failure.reason
-    case 'no_answer':
-      return effectiveRoundSignal(signal).aborted ? 'deadline_exceeded' : 'egress_refused'
-    default:
-      return assertNever(failure, 'ChainDecoyFailure')
-  }
 }
 
 const DIGITS = '0123456789'
@@ -206,57 +154,42 @@ export function synthesizeChainDecoy(value: string): string | null {
     .join('')
 }
 
-/**
- * Send the decoy-first ablation control of one proof hop before its real request (no-op for an explore round or a
- * hop carrying no chain value handle). The sent decoy's only record is its wire fact (`ablation_control` stamp, its
- * own exchange id, decoy `usedHandles`); an unsent one is counted by reason. No module-side outcome ledger is kept:
- * chain settlement reads ablation arms from the round's recorded exchanges, never from an unattested side table.
- * A {@link ChainDecoyFailure} is counted `not_sent`; the real request still goes out after it. A bug throws.
- */
-export async function sendChainDecoyFirst(
-  state: RoundState,
-  targetOrigin: string,
-  hop: ChainDecoySource & { readonly persona: string; readonly authenticated: boolean },
-  send: ChainDecoySend,
-  onCounter: (name: string, delta: number) => void,
-): Promise<void> {
-  if (state.explore) return
-  const handles = [...hop.usedHandles].filter(
-    (h): h is ChainValueHandle => state.mints.get(h)?.kind === 'chainValue',
-  )
-  if (handles.length === 0) return
-  const notSent = (reason: AblationNotSentReason): void => {
-    onCounter(`${CHAIN_ABLATION_NOT_SENT_COUNTER}.${reason}`, 1)
+const STALE_HANDLE_USAGE =
+  "const h = kovo.mint('victimCanary') // mint inside this script: every round re-runs it and mints fresh handles"
+
+/** A raw hop refused for carrying a mint handle this round never minted (zero hops sent). */
+const STALE_MINT_HANDLE_COUNTER = 'coding_prove.http.stale_mint_handle_refused'
+
+/** Every mint handle of the hop, and those its URL carries. */
+interface HopMintHandles {
+  readonly urlHandles: ReadonlySet<string>
+  readonly usedHandles: Set<string>
+}
+
+/** The hop's mint handles, each one a live mint of the dispatching round; a stale handle raises `sandbox_api_misuse`. */
+export function hopMintHandlesOf(
+  mints: RoundState['mints'],
+  factorHandles: ReadonlySet<string>,
+  hop: ProveRawWire,
+  onCounter: ((name: string) => void) | undefined,
+): HopMintHandles {
+  const carried = (field: string, text: string | undefined): string[] => {
+    const handles = extractHandles(text, mints)
+    const stale = handles.find(h => !mints.has(h) && !factorHandles.has(h))
+    if (stale === undefined) return handles
+    onCounter?.(STALE_MINT_HANDLE_COUNTER)
+    throw new ProveSandboxApiMisuseError(
+      `user.fetch: ${field} carries ${stale}, a mint handle this round never minted (a stale handle kept from an ` +
+        'earlier round or run); nothing was sent',
+      STALE_HANDLE_USAGE,
+    )
   }
-  const swaps = new Map<ChainValueHandle, ChainValueHandle>()
-  for (const handle of handles) {
-    const decoy = synthesizeChainDecoy(state.mints.get(handle)!.plaintext)
-    if (decoy === null) return notSent('handle_unresolved')
-    const decoyHandle = mintHandle(decoy) as ChainValueHandle
-    state.mints.set(decoyHandle, { handle: decoyHandle, kind: 'chainValue', plaintext: decoy })
-    swaps.set(handle, decoyHandle)
-  }
-  const rawHeaders = Object.fromEntries(
-    Object.entries(hop.rawHeaders).map(([k, v]) => [k, swapHandles(v, swaps)]),
-  )
-  const rawReq: ProveHttpRequest = {
-    ...hop.rawReq,
-    url: swapHandles(hop.rawReq.url, swaps),
-    role: CHAIN_ABLATION_ROLE,
-  }
-  const rawBody = hop.rawBody === undefined ? undefined : swapHandles(hop.rawBody, swaps)
-  const wireBody = hop.wireBody && mapProveWireBodyText(hop.wireBody, t => swapHandles(t, swaps))
-  const headers = asRawCallerHeaders(rawHeaders)
-  const method = (rawReq.method ?? 'GET').toUpperCase()
-  const raw = { method, url: rawReq.url, headers, wireBody, body: rawBody }
-  const wire = resolveProveWire(targetOrigin, state.mints, hop.recipient, raw)
-  const sent = isErr(wire)
-    ? wire
-    : await send({
-        ...wire.value,
-        ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
-        ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
-      })
-  if (isErr(sent)) return notSent(decoyNotSentReasonOf(sent.error, state.signal))
-  onCounter(CHAIN_ABLATION_SENT_COUNTER, 1)
+  const urlHandles = new Set(carried('the url', hop.url))
+  const usedHandles = new Set([
+    ...urlHandles,
+    ...carried('the body', hop.body),
+    ...(hop.wireBody ? carried('the body', proveWireBodyHandleCarrier(hop.wireBody)) : []),
+    ...Object.entries(hop.headers).flatMap(([name, v]) => carried(`header "${name}"`, v)),
+  ])
+  return { urlHandles, usedHandles }
 }

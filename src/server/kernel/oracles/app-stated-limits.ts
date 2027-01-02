@@ -21,25 +21,37 @@
  *     client-chosen header, never an entitlement-carrying or server-issued value (a scope selector, a shared secret);
  *  5. the varied input is not a credential: all three arms carry identical wire credential atoms (run-scoped broker
  *     HMACs) under one `persona` `HostPersonaBinding` and tenant, and no varied header is a principal-credential carrier
- *     (kernel credential floor + attested names).
+ *     (kernel credential floor + attested names);
+ *  6. the varied input can lift a limit only in a broken app: on a throttle leg it is never an idempotency key (a server
+ *     may answer a duplicate submission before it counts the request), and a varied client-address proxy header needs the
+ *     host-attested `egressIp` to be public. From a private or loopback socket the host looks like the app's own reverse
+ *     proxy, so there it never counts ({@link proxyHeaderGap}).
+ * Known gap (throttle leg): no follow arm shows that the varied value, not chance, lifted the limit. Several workers that
+ * each count in memory, or a sliding window that frees one slot, can answer `429 -> 200 -> 429` in a safe app too.
  * Every arm binds the baseline's operation and origin through `bindEvidence`, and its principal through broker custody.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import { isAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { FactExchange, MintedCanaryInput, RawFactExchangeInput } from '../fact-graph/types.ts'
+import { canonicalizeIp, isPrivateOrLocalIp } from '../support/client-ip.ts'
 import {
   bindEvidence,
   evidenceBindingRejectSuffix,
   operationRequirement,
   type EvidenceBindingRequirement,
 } from '../support/evidence-binding.ts'
+import {
+  ALLOWED_ANON_BYPASS_HEADERS,
+  URL_REWRITE_BYPASS_HEADERS,
+} from '../support/non-public-wire-stage.ts'
 import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
   repeatsHeaderName,
 } from '../support/request-credentials.ts'
+import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { sealFactCustodyView, type FactCustodyView } from '../support/shared-authz-bedrock.ts'
 import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
@@ -89,6 +101,8 @@ export interface AppStatedLimitsInput {
   readonly entitledControlId: string | null
   /** Host mints of the round (`mintExchangeId` = the arm that first sent the value; every varied value is one). */
   readonly mintedCanaries: readonly MintedCanaryInput[]
+  /** Broker-observed local socket address every arm left from (`null` = unattested, or the arms differ). */
+  readonly egressIp: string | null
 }
 export interface AppStatedLimitsVerdict {
   readonly confirmed: boolean
@@ -107,7 +121,10 @@ export type AppStatedLimit = 'throttle' | 'auth'
 type Fx = FactExchange
 type V = FactCustodyView
 const ORACLE_ID = 'app_stated_limits'
-const reject = (rejectedBy: AppStatedLimitsRejectCode): AppStatedLimitsVerdict =>
+const reject = (
+  rejectedBy: AppStatedLimitsRejectCode,
+  reason: string = rejectedBy,
+): AppStatedLimitsVerdict =>
   Object.freeze({
     confirmed: false,
     oracleId: ORACLE_ID,
@@ -115,7 +132,7 @@ const reject = (rejectedBy: AppStatedLimitsRejectCode): AppStatedLimitsVerdict =
     limit: null,
     variedHeaders: Object.freeze([]),
     rejectedBy,
-    reason: rejectedBy,
+    reason,
   })
 
 /**
@@ -198,6 +215,33 @@ function variedHeaders(a: Fx, b: Fx): readonly string[] | AppStatedLimitsRejectC
     ([k, val]) => isAuthA(k) || isAuthB(k) || REDACTED_PLACEHOLDER_RE.test(val),
   )
   return credential ? 'stated_limit_credential_swap' : varied.map(([k]) => k).sort()
+}
+/** A header that claims the client's network address (the kernel's one proxy-header table, less its URL rewrites). */
+const claimsClientAddress = (name: string): boolean =>
+  ALLOWED_ANON_BYPASS_HEADERS.has(name) && !URL_REWRITE_BYPASS_HEADERS.has(name)
+/**
+ * Could a varied client-address header come from a proxy the app rightly trusts? `null` = no: none varied, or the host's
+ * socket is public. From a private or loopback one, an app that trusts private peers correctly reads the address we wrote.
+ * Fixed public hops to its right do not help: the app may trust those too (a CDN's published ranges).
+ */
+function proxyHeaderGap(
+  egress: string | null,
+  varied: readonly string[],
+): AppStatedLimitsVerdict | null {
+  const claims = varied.filter(claimsClientAddress)
+  if (claims.length === 0) return null
+  const egressIp = canonicalizeIp(egress)
+  if (egressIp === null)
+    return reject(
+      'stated_limit_malformed_input',
+      `No single host-attested egress address, so varying ${claims.join(', ')} proves nothing.`,
+    )
+  if (!isPrivateOrLocalIp(egressIp)) return null
+  return reject(
+    'stated_limit_request_mismatch',
+    `The host connects from ${egressIp}, which the app may trust as its own proxy, so varying ${claims.join(', ')} ` +
+      'proves nothing here. For a rate limit use the xff_ratelimit_bypass oracle with three fixed public trailing hops.',
+  )
 }
 /** `null` when `f` is a substantive, readable success that is not `denied`'s body, else the failing reject code. */
 function allowedGap(v: V, f: Fx, denied: Fx): AppStatedLimitsRejectCode | null {
@@ -291,6 +335,14 @@ export function evaluateAppStatedLimits(input: AppStatedLimitsInput): AppStatedL
   // 3. the varied arm: the same request plus varied headers only, a substantive untruncated success.
   const varied = variedHeaders(d1, a2)
   if (typeof varied === 'string') return reject(varied)
+  // 6. never an idempotency key on a throttle, nor an address the app may rightly take from its own proxy.
+  if (denial === 'throttle' && varied.some(namesIdempotency))
+    return reject(
+      'stated_limit_no_variation',
+      'An idempotency key names a duplicate submission; it is no rate-limit bypass header.',
+    )
+  const proxyGap = proxyHeaderGap(input.egressIp, varied)
+  if (proxyGap !== null) return proxyGap
   const variedGap = requestGap(v, d1, a2, false)
   if (variedGap !== null) return reject(variedGap)
   const allowed = allowedGap(v, a2, d1)
