@@ -9,6 +9,7 @@ import {
   cweFamilyFromTaxonomy,
   type TaxonomyCategory,
 } from '../../../vuln-taxonomy.ts'
+import { sentHeaderFields } from '../../core/http/header-planes.ts'
 import { normalizeCwe } from '../../core/dedup/finding-fingerprint.ts'
 import { alignClaimClass } from '../../kernel/support/evidence-binding.ts'
 import type { ProtocolRequestInput } from '../../protocol/operation-ir.ts'
@@ -193,7 +194,7 @@ function confirmedRequestsFor(
             origin: exchange.origin,
             method: exchange.method,
             path: exchange.pathAndQuery,
-            headers: exchange.reqHeaders,
+            headers: sentHeaderFields(exchange.reqHeaders),
             body: exchange.reqBody.text,
           },
         ]
@@ -212,7 +213,8 @@ function replayedDispatchOf(
   )
   if (!hit) return ''
   const cited = exchanges.map(e => ({
-    ...{ origin: e.origin, method: e.method, pathAndQuery: e.pathAndQuery, headers: e.reqHeaders },
+    ...{ origin: e.origin, method: e.method, pathAndQuery: e.pathAndQuery },
+    headers: sentHeaderFields(e.reqHeaders),
     body: e.reqBody && !e.reqBody.truncated ? e.reqBody.text : null,
   }))
   return confirmedDispatchOf(hit, cited, { kind: 'unrecorded' }, UNDECLARED_OPERATIONS)

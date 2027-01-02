@@ -21,12 +21,7 @@ import {
   optionsOf,
   timeoutOf,
 } from './prove-playwright-page-call.ts'
-import {
-  PAGE_USAGE,
-  playwrightFilePayload,
-  stringArg,
-  type PageIo,
-} from './prove-playwright-page-io.ts'
+import { PAGE_USAGE, stringArg, type PageIo } from './prove-playwright-page-io.ts'
 import { requestOf, responseOf } from './prove-playwright-page-views.ts'
 import { waitForUrlPredicate } from './prove-playwright-page-wait-url.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
@@ -151,7 +146,7 @@ function loadStateOf(raw: unknown): LiveLoadState | undefined {
 /** `setInputFiles` payloads; the transcript records their digest, never a file's content. */
 function inputFiles(raw: unknown, io: PageIo): DecodedArg {
   const files = browserInputFilesOf(
-    (Array.isArray(raw) ? raw : [raw]).map(playwrightFilePayload),
+    Array.isArray(raw) ? raw : [raw],
     'setInputFiles files',
     problem => {
       throw new ProveSandboxApiMisuseError(problem, FILES_USAGE)

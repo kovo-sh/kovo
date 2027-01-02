@@ -66,7 +66,7 @@ import { proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { ranOnCopiesOnly } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
-import { countHostSensors } from './prove-host-sensor-digest.ts'
+import { countDegradedSensors, countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
 import { sendDecoyHandleRead } from './prove-decoy-handle-replay.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
@@ -328,6 +328,7 @@ async function runIsolatedRound(
   // The round ALWAYS closes, even when its judging threw (a bug of ours, thrown on below).
   // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
   settleRoundIsolation(core, state.session)
+  countDegradedSensors(core, state)
   // Cleanups run under their own async-context signal.
   await runDeferredCleanups(state.deferred, timeoutMs, core.onCounter, {
     realm: vmContext,

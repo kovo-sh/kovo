@@ -32,6 +32,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { placeWorker } from './helpers/place-worker.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const northstar = 'https://northstar.example'
 const apiOrigin = 'https://api.northstar.example'
@@ -397,7 +398,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     personaHandle: redirEx.personaHandle,
     status: redirEx.status,
     mediaType: redirEx.mediaType,
-    reqHeaders: redirEx.reqHeaders,
+    reqHeaders: sentHeaderFields(redirEx.reqHeaders),
     respHeaders: redirEx.respHeaders,
     body: redirEx.body,
     extent: 'whole',

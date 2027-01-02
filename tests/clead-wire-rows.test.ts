@@ -42,6 +42,7 @@ import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { reviewedWitness, sealRecordedRound } from './helpers/lead-witness.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -122,7 +123,7 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
         pathAndQuery: h.path,
         personaHandle: h.who,
         status: h.status,
-        reqHeaders: brokerHeaderFields(JSON_TYPE),
+        reqHeaders: sentHeadersOf(JSON_TYPE),
         respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: h.response,

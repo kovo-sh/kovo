@@ -350,7 +350,7 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
         const page = await kovo.users.owner.newPage()
         const res = await page.goto('/notes/' + c)
         await page.locator('#t').fill('note ' + c)
-        await page.locator('#f').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', content: c, encoding: 'utf8' })
+        await page.locator('#f').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(c) })
         let denied = ''
         try { await page.goto('https://elsewhere.invalid/x') } catch (e) { denied = e.message }
         return { c, url: page.url(), echo: res.headers()['x-echo'], text: await page.locator('#t').textContent(),

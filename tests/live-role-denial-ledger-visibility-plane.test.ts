@@ -16,6 +16,7 @@ import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-uni
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -43,7 +44,7 @@ function ledgerWith(
       credKey: h.who,
       tenant: TENANT,
       dispatchedAfter: n,
-      requestHeaders: { cookie: `sid=${h.who}`, accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ cookie: `sid=${h.who}`, accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(h.body),
       ...custodyStamps({ factLogSeq: (n += 1) }),

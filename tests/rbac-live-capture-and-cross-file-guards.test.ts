@@ -21,6 +21,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 const ENTITY = '/api/projects/prj-owner-77'
@@ -58,7 +59,7 @@ function settleScenario(sc: Scenario) {
       status: 200,
       credKey: who,
       tenant: tenant.toLowerCase(),
-      requestHeaders: { accept: 'application/json' },
+      requestHeaders: sentHeadersOf({ accept: 'application/json' }),
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],

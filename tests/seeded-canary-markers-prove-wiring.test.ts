@@ -32,6 +32,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { custodySeedRowsOf } from './helpers/planted-seed-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -166,7 +167,9 @@ function brokeredProveHost(origin: string, grant: Grant) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `seeded:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, { armIdentity: ex.armIdentity })
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), {
+        armIdentity: ex.armIdentity,
+      })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

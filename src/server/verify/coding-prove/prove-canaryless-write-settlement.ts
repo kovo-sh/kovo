@@ -326,7 +326,10 @@ function settleSetupFreeWrite(
   return { kind: 'settled', result, dbMiss: null }
 }
 
-/** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
+/**
+ * A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). The
+ * hint states the code's registered class (`structural_block`): the kernel judged nothing, so an unchanged retry misses again.
+ */
 function unarmedWrite(
   core: ProveHostCore,
   state: RoundState,
@@ -335,7 +338,10 @@ function unarmedWrite(
   reason: MintFreeUnarmedReason,
 ): RoundExecutionResult {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
-  const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
+  const hint =
+    'Host structural_block, not a verdict on the target. Retrying the same script shape will not arm the DB/entity ' +
+    'bracket: supply the arm the reason below names, or pivot to another route or oracle. ' +
+    `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return withRejectFacts(rejected, facts)

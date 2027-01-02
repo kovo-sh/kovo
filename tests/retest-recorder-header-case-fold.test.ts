@@ -19,6 +19,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 type Headers = Record<string, string>
 
@@ -192,7 +193,7 @@ async function proveAnonymousRead(t: TestContext, twin: 'leaky' | 'guarded') {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `fold:x${recordedIds.size + 1}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex))
       recordedIds.add(exchangeId)
       const headers = { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId }
       return { status: ex.status, headers, body: ex.body }

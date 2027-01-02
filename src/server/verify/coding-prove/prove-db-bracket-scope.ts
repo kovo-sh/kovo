@@ -42,10 +42,11 @@ import {
   type FactEvidenceProjection,
 } from '../../kernel/support/typed-outcome.ts'
 import { canaryTokenOf } from '../../runtime/lab/db-row-canary-locate.ts'
-import type {
-  DbRowTarget,
-  DbSnapshotOwnershipContext,
-  DbSnapshotReadOutcome,
+import {
+  LAB_DB_NONE_REACHABLE,
+  type DbRowTarget,
+  type DbSnapshotOwnershipContext,
+  type DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
@@ -78,6 +79,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { recordProveNote } from './prove-sandbox-api.ts'
+import { countDegradedSensor, dbPlaneNameOf } from './prove-sensor-readiness.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
 const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
@@ -382,8 +384,15 @@ export async function locatedTargetsOf(
       if (at?.kind === 'refused' && at.reason === 'row_ambiguous')
         core.onCounter?.(`coding_prove.db_canary_locate.row_ambiguous.${at.cause}`)
       // The unverified cause (failed candidates, discovery or read error) rides the round's host notes.
-      if (at?.kind === 'refused' && at.reason === 'database_unverified')
+      if (at?.kind === 'refused' && at.reason === 'database_unverified') {
         recordProveNote(state.notes, 'db_canary_locate.database_unverified', at.detail)
+        // No bracket opens over a database the host could not read: without this the round's silence has no cause.
+        if (at.detail !== LAB_DB_NONE_REACHABLE)
+          countDegradedSensor(core.onCounter, {
+            ...{ sensor: 'db_diff', plane: dbPlaneNameOf(roundDbUniverseOf(state.fork)) },
+            reason: 'locate_database_unverified',
+          })
+      }
       return []
     }
     if (c.planted !== null && (c.planted.table !== at.table || c.planted.pk !== at.pk)) {

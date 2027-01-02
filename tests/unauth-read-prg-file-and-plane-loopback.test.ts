@@ -29,6 +29,7 @@ import {
   boundKernelSnapshotTestPort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -203,7 +204,7 @@ async function prove(t: TestContext, app: App, keyed = false) {
       const custody = ex.wireAuth
         ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, provenance) }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), custody)
       recordedIds.add(exchangeId)
       const headers = { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId }
       return { status: ex.status, headers, body: ex.body }

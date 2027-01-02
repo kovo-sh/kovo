@@ -21,6 +21,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -129,7 +130,7 @@ function brokeredProveHost(origin: string) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `untagged-control-twin:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex))
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

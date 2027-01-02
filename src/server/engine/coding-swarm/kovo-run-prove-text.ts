@@ -15,11 +15,12 @@
  *     reads) and `example:` its worked script, printed whole on its first hit in the conversation, else `example: <id> is
  *     shown in p<N> above`; both precede every evidence block;
  *   - `kernel:` the kernel's typed miss: an obligation's fields (`code`, `cause.kind` + its `cause.<operand>=` fields,
- *     `unmet`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
+ *     `unmet`), every open contract slot (`gaps=`, `contractGapIdOf`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
+ *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line), ahead of
+ *     the longer timeline so a `head` preview shows the line to fix;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
  *     step marked with its raw `r1=` / `r2=` statuses, then ` | ` and the row's computed wire trace (persona, role tag,
  *     sent keys, seen shape);
- *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
  *   - `roles:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
  *     tags), on EVERY miss (never only the first) and persisted in `p<N>.json`;
  *   - `hint:` / `console:` / `escalation:` the outcome's own host lines, `recipe:` the session's first-miss registry
@@ -44,9 +45,10 @@ import {
   type PlainRejectHint,
   plainRejectHintOf,
 } from '../../verify/coding-prove/prove-reject-plain-text.ts'
-import type {
-  ProveRejectionFacts,
-  RejectRepeatCount,
+import {
+  contractGapIdOf,
+  type ProveRejectionFacts,
+  type RejectRepeatCount,
 } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { scriptCodeFrameOf } from '../../verify/coding-prove/prove-ts-typecheck.ts'
 import {
@@ -302,7 +304,8 @@ function kernelFieldsOf(
   text: (raw: string) => string,
 ): ProveKernelFields | null {
   if (facts === undefined) return null
-  const gaps = facts.contractGaps.map(g => g.slot)
+  // `core` erases a gap to its slot; the wire still carries the verify-owned union.
+  const gaps = (facts as ProveRejectionFacts).contractGaps.map(contractGapIdOf)
   const w: Readonly<Record<string, unknown>> | null = facts.witness
   if (w === null)
     return gaps.length === 0
@@ -341,7 +344,7 @@ function factLinesOf(facts: ProveRejectionFactsWire | undefined): string[] {
 export function rejectHintOf(o: ProofScriptOutcome): PlainRejectHint | null {
   if (o.confirmed) return null
   const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
-  if (witness === null || witness.kind === 'contract_slot') return null
+  if (witness === null || !('fact' in witness)) return null
   return witness.fact ? plainRejectHintOf(witness.fact) : null
 }
 
@@ -503,8 +506,8 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
-    ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
+    ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),
     ...(doc.escalation === null ? [] : [`escalation: ${JSON.stringify(doc.escalation)}`]),
     ...(doc.repeatCount === null || doc.repeatCount.crossRoute < 2

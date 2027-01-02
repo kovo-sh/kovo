@@ -53,6 +53,7 @@ import {
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
 const FIRST = 'Rk7mQ2xLp9Wz4Tb8'
@@ -468,13 +469,14 @@ describe('a server that renews the session on every answer', () => {
       const custody = hostWireAuthCustodyOf(res.wireAuth, res.wireCredentialProvenance ?? null)
       factLog.recordExchange({
         ...{ exchangeId: id, method, origin, pathAndQuery: path, status: res.status },
-        ...{ requestHeaders: res.reqHeaders, responseHeaders: res.respHeaders, actor: persona },
+        ...{ requestHeaders: sentHeaderFields(res.reqHeaders), actor: persona },
+        responseHeaders: res.respHeaders,
         ...{ rawRequestBody: body ?? null, rawResponseBody: res.body, actorTenant: 'team-a' },
         wireAuthCustody: custody,
       })
       facts.push({
         ...fact(id, facts.length + 1, persona, request),
-        ...{ origin, status: res.status, requestHeaders: { ...res.reqHeaders } },
+        ...{ origin, status: res.status, requestHeaders: sentHeaderFields(res.reqHeaders) },
         ...(body ? { requestBody: body } : {}),
         attestedAuthHeaders: res.wireCredentialProvenance?.vaultHeaderNames ?? [],
         ...{ responseHeaders: { ...res.respHeaders }, responseBody: res.body },
