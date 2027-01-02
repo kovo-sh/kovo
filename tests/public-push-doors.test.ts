@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import type { HealJob, HealTick } from '../scripts/lib/ci-heal-job.mts'
@@ -336,7 +336,7 @@ test('a heal the train could not check for private content is deferred, not a sp
   assert.deepEqual(finished, ['enqueued', 'enqueue_failed'], 'a refusal is a verdict')
 })
 
-test('what any branch of origin has is not new, for a new branch as for main', t => {
+test('what main and the release branches of origin have is not new, for a new branch as for main', t => {
   const r = doorRig(t, { 'docs/old.md': `The ${NAME} import and the ${COMMON}.\n` })
   const push = (branch: string) =>
     r.run(process.execPath, [
@@ -415,4 +415,82 @@ test('merge-stream.sh --push names private content when the state directory is n
   })
   assert.match(p.out, /private content/)
   assert.doesNotMatch(p.out, /not checked/)
+})
+
+/** `merge-train-queue.mjs enqueue` of the rig's branch. */
+const enqueueBranch = (r: ReturnType<typeof doorRig>) =>
+  r.run(process.execPath, [
+    ...[join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH, '--skip-check'],
+  ])
+
+test('a branch refused for the name of a model is let in by what the refusal says to list', t => {
+  const r = doorRig(t)
+  const model = 'maker-small-4-5-20251001'
+  r.secret({ 'keys/b.key': `API_KEY=${KEY}\nMODEL=${model}\n` })
+  r.addedAndDeleted({ 'src/a.ts': `export const MODEL = '${model}'\n` })
+  const refused = enqueueBranch(r)
+  assert.equal(refused.status, 1, refused.out)
+  const setting = /src\/a\.ts:1: key \(model key file 2, setting "(\w+)"\)/.exec(refused.out)?.[1]
+  assert.equal(setting, 'MODEL', refused.out)
+  assert.match(refused.out, /"keys" entry of its file: "notSecret": \{"<credential file>": \["<se/)
+  assert.ok(!refused.out.includes(model))
+
+  const notSecret = { 'keys/b.key': [setting] }
+  const keys = [{ ...r.sources.keys[0], notSecret }]
+  r.secret({ 'sources.json': JSON.stringify({ ...r.sources, keys }) })
+  const clean = enqueueBranch(r)
+  assert.equal(clean.status, 0, clean.out)
+  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  assert.equal(enqueueBranch(r).status, 1)
+})
+
+test('what a release branch has on origin is public text, for a fix on that branch', t => {
+  const r = doorRig(t)
+  r.git('checkout', '-q', '-b', 'release/v1.0')
+  const text = PARAGRAPH.join(' ')
+  r.commit({ 'docs/guide.md': `Hang the ${COMMON} by the dor.\n${text}\n` })
+  const push = () =>
+    r.run(process.execPath, [
+      ...[join(SCRIPTS, 'lib/public-push-cli.mts'), '--repo', r.repo, '--branch', 'release/v1.0'],
+    ])
+  const first = push()
+  assert.equal(first.status, 3, first.out)
+  r.git('push', '-q', 'origin', 'release/v1.0')
+  r.commit({ 'docs/guide.md': `Hang the ${COMMON} by the door.\n${text} Now.\n` })
+  const fixed = push()
+  assert.equal(fixed.status, 0, fixed.out)
+})
+
+test('only main and the release branches say what is public: no other tracking ref hides a leak or stops a branch', t => {
+  const r = doorRig(t)
+  r.addedAndDeleted({ 'src/a.ts': `// ${NAME}\n` })
+  // Pushed once and taken down on the web page: this clone never hears of it.
+  r.git('push', '-q', 'origin', BRANCH)
+  r.git('--git-dir', r.origin, 'update-ref', '-d', `refs/heads/${BRANCH}`)
+  r.git('fetch', '-q', 'origin', 'main')
+  const leak = enqueueBranch(r)
+  assert.equal(leak.status, 1, leak.out)
+  assert.match(leak.out, /src\/a\.ts:1: name/)
+
+  r.addedAndDeleted({ 'a.ts': 'export {}\n' })
+  const main = r.git('rev-parse', 'main')
+  const lost = r.git('commit-tree', 'main^{tree}', '-m', 'lost')
+  rmSync(join(r.repo, '.git/objects', lost.slice(0, 2), lost.slice(2)))
+  const refs = join(r.repo, '.git/refs/remotes/origin')
+  mkdirSync(join(refs, 'release'), { recursive: true })
+  for (const broken of [lost, 'no commit'])
+    for (const ref of ['main', 'release/v1.0']) {
+      writeFileSync(join(refs, ref), `${broken}\n`)
+      const p = enqueueBranch(r)
+      assert.equal(p.status, 75, `${ref}: ${p.out}`)
+      assert.match(p.out, /ENQUEUE_REFUSED_PRIVATE_UNCHECKED/)
+      assert.equal(queuedIn(r.state), 0)
+      if (ref === 'main') writeFileSync(join(refs, ref), `${main}\n`)
+      else rmSync(join(refs, ref))
+    }
+  for (const broken of [lost, 'no commit']) {
+    writeFileSync(join(refs, 'old'), `${broken}\n`)
+    const p = enqueueBranch(r)
+    assert.equal(p.status, 0, p.out)
+  }
 })

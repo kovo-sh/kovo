@@ -11,7 +11,7 @@
  *   node scripts/check-provider-secrets.mts [--base <ref>] [--head <ref>]
  *
  * Scans every commit of `base..head` (default `main..HEAD`) through the one reader of commits (lib/public-push-commits.mts):
- * its message, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
+ * its message, author and committer, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
  * clean, 1 finding or unreadable range (fail closed), 2 usage.
  */
 
@@ -143,7 +143,7 @@ const PEM_BODY_MIN = 40
 
 export interface ProviderSecretFinding {
   commit: string
-  /** The file, or `(commit message)`; a file name that holds the key itself is withheld. */
+  /** The file, or the place of a `CommitText`; a file name that holds the key itself is withheld. */
   file: string
   /** 0: the file name itself. */
   line: number
@@ -191,32 +191,30 @@ function newPemLines(text: string, isNew: (line: number) => boolean): number[] {
   return rows.flatMap((row, i) => (opensNew(row, i) ? [i + 1] : []))
 }
 
-/** Places that are no file; both start with `(`. */
-const MESSAGE = '(commit message)'
 const WITHHELD = '(file name withheld)'
 
-/** Findings in everything one commit makes public: its message, its new paths (line 0) and its new lines. */
-function commitFindings({ sha: commit, messages, files }: PublicCommit): ProviderSecretFinding[] {
+/** Findings in everything one commit makes public: its texts, its new paths (line 0) and its new lines. */
+function commitFindings({ sha: commit, texts, files }: PublicCommit): ProviderSecretFinding[] {
   const at = (file: string, line: number, providers: readonly string[]) =>
     providers.map(provider => ({ commit, file, line, provider }))
   const pem = (file: string, lines: readonly number[]) =>
     lines.flatMap(line => at(file, line, ['pem-private-key']))
   return [
-    ...messages.flatMap(message => [
-      ...message.split('\n').flatMap((text, i) => at(MESSAGE, i + 1, lineProviders(text))),
+    ...texts.flatMap(({ place, text }) => [
+      ...text.split('\n').flatMap((row, i) => at(place, i + 1, lineProviders(row))),
       ...pem(
-        MESSAGE,
-        newPemLines(message, () => true),
+        place,
+        newPemLines(text, () => true),
       ),
     ]),
     ...files.flatMap(({ path, created, content, added, lines }) => {
       const inPath = lineProviders(path)
       const file = inPath.length > 0 ? WITHHELD : path
-      const texts = added.toString().split('\n')
+      const rows = added.toString().split('\n')
       const fresh = new Set(lines)
       return [
         ...(created ? at(file, 0, inPath) : []),
-        ...lines.flatMap((line, i) => at(file, line, lineProviders(texts[i]!))),
+        ...lines.flatMap((line, i) => at(file, line, lineProviders(rows[i]!))),
         ...pem(
           file,
           newPemLines(content.toString(), line => fresh.has(line)),

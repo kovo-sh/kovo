@@ -1,6 +1,6 @@
 /**
  * The one `git push` to the public remote in scripts/** (static-invariants/one-public-push-door.mts). It first reads
- * every commit origin does not have yet (public-push-guard.mts) and pushes only when none holds private content; when
+ * every commit that is not public yet (public-push-guard.mts) and pushes only when none holds private content; when
  * the check cannot run, nothing is pushed either. Callers: the merge train's landing and catch-up push
  * (merge-batch-publish.mts), the CI healer (ci-heal-job.mts), and `merge-stream.sh --push` through the command line
  * (public-push-cli.mts). A caller that moves the local branch first asks `checkPublic` before it does, so that a refused

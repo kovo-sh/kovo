@@ -8,9 +8,9 @@
  * needs a usable file (public-push.mts). A file that is there and broken lets nothing in.
  */
 import { hasPrivateSources } from './private-sources.mts'
+import { PUBLIC_MAIN } from './public-push-commits.mts'
 import {
   PRIVATE_CONTENT_REMEDY,
-  PUBLIC_MAIN,
   formatPrivateFinding,
   guardPublicRange,
 } from './public-push-guard.mts'
