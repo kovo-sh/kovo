@@ -1,7 +1,7 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { ranBetweenReads, rbPair } from './econ-binding.ts'
+import { ctlRead, ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
@@ -16,7 +16,6 @@ import {
 } from '../../oracle-spec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
-  concreteTarget,
   evaluateJsonPathNumber,
   scanTenantMarkers,
   normalizeGuardPath,
@@ -539,10 +538,7 @@ function hydrateEconomicOperands(
       !strictlyBeforeByHostOrder(baseArm, finArm, clockStrictlyBefore)
     )
       return
-    const recPath = (r: HRec, p = cleanExactPath(r.route ?? r.pathAndQuery)): string =>
-        p && `${p} ${concreteTarget(r)}`, // raw path AND normalized target (no alias sibling)
-      basePath = recPath(c.baseRec),
-      baseAct = normLow(c.baseRec.actorId)
+    const baseAct = normLow(c.baseRec.actorId)
     if (
       cbE.step.arm !== 'control' ||
       cfE.step.arm !== 'control' ||
@@ -552,10 +548,9 @@ function hydrateEconomicOperands(
       !stepReadsState(cfE.step)
     )
       return
+    // c60-f214e4ad81: all four reads are one request (`ctlRead`): a header may select another account on the same path.
     if (
-      !basePath ||
-      recPath(cb) !== basePath ||
-      recPath(cf) !== basePath ||
+      ![cbE, cfE, baseE].every(r => ctlRead(r, finE)) ||
       (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
     )
       return
