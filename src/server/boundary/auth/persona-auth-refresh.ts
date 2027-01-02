@@ -245,13 +245,6 @@ export async function startPersonaRunRefreshers(
             })
             // A login that ignored abort and resolved after supersession must not register over the successor.
             if (runController.signal.aborted) throw abortError(runController.signal)
-            const seededSession = (): MintedPersonaSession | null => {
-              try {
-                return accountNow()?.session ?? null
-              } catch {
-                return null // the sign-in's own session is used instead
-              }
-            }
             /** What the renewal stored. No session is a failure, which the pool reports (`persona.refresh_failed`). */
             const renewedSession = (): MintedPersonaSession => {
               const session = accountNow()?.session
@@ -320,7 +313,7 @@ export async function startPersonaRunRefreshers(
               saidUnreachable = null
               return ok(renewedSession())
             }
-            const seeded = seededSession() ?? result.session ?? null
+            const seeded = accountNow()?.session ?? result.session ?? null
             if (seeded) {
               // H-23: PersonaSessionPool is the SOLE single-flight refresh owner (shared by both
               // periodic timers and on-demand 401/403/login-redirect reauths), keyed by `${runId}:${handle}`.
