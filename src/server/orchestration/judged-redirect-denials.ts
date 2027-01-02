@@ -78,7 +78,8 @@ export function redirectDenialIndexOf({
     const { personaHandle, pathAndQuery, status, reading } = row
     if (row.method.toUpperCase() !== 'GET' || row.opId !== '' || !row.isReadOperation) continue
     const isRedirect = isRefusingRedirectStatus(status)
-    if (!isRedirect && reading !== 'served') continue
+    // `redirectRefusalOf` judges the served answer itself, a cut one included.
+    if (!isRedirect && reading !== 'served' && reading !== 'served_unread') continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue

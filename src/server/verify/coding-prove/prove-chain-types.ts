@@ -1,18 +1,15 @@
 /**
- * Multi-step proof-chain ADTs (Council c82 Wave 0 W0-Y, `layer: verify`), and the few pure helpers every chain module shares.
+ * Multi-step proof-chain ADTs (`layer: verify`), and the few pure helpers every chain module shares.
  *
- * A proof chain is a sequence of host-recorded exchanges where an earlier response mints a value that a later request
- * carries forward (create → reference, issue → redeem). Each declared edge must be proven causal by an ablation
- * control: the host re-sends the consumer request with the chain value swapped for a fresh unrelated handle. These
- * types make the illegal states compile errors instead of runtime fallbacks:
- *   - chain values are opaque host mint handles (`ChainValueHandle`), never raw `string`s the model typed;
- *   - an ablation that never reached the wire (`not_sent`) carries no exchange id, so it cannot stand in for a sent
- *     control, and `BuildableChainEdge` accepts only the `sent` arm (`chain_ablation_unsent` otherwise).
+ * A proof chain is read off the round's recorded exchanges: an earlier answer (or a mail / webhook it caused) handed out a
+ * value, and a later request carried it. The script declares nothing. The types keep the illegal states out:
+ *   - a {@link ChainHandoff} is only what the wire shows, and no receipt is built from one;
+ *   - a {@link ChainEdge} needs the exchange of its ablation control, so an edge whose control was never sent has no spelling.
  *
- * Contract tests: `tests/type-contracts/chain-ledger.typecheck.ts` (`@ts-expect-error` negatives beside positive
- * controls, checked by `tsconfig.json` and `tsconfig.strict.json`).
+ * Contract tests: `tests/type-contracts/wire-chain.typecheck.ts`.
  */
 import type { ExchangeId } from '../../../shared/brands.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 // kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
 export const MAX_CHAIN_HOPS = 8
@@ -22,80 +19,31 @@ export function hopIdOf(step: number): string {
   return `hop${step}`
 }
 
-/** The text of a scalar a chain value may be read from (`''`: no string or finite number). */
-export function chainScalarOf(leaf: unknown): string {
-  if (typeof leaf === 'string') return leaf
-  return typeof leaf === 'number' && Number.isFinite(leaf) ? String(leaf) : ''
+/** One value an earlier step of the round handed out and a later request sent. */
+export interface ChainHandoff {
+  /** The exchange that answered the value, or caused the delivery that carried it. */
+  readonly producer: RecordedProveExchange
+  readonly value: string
+  readonly source: ChainValueSource
 }
 
-/** `text` with every handle of `swaps` replaced by its counterpart (chain handle <-> decoy handle). */
-export function swapHandles(text: string, swaps: ReadonlyMap<string, string>): string {
-  return [...swaps].reduce((acc, [from, to]) => acc.replaceAll(from, to), text)
+/** A handoff whose ablation control was sent: the only edge a composite receipt is built from. */
+export interface ChainEdge extends ChainHandoff {
+  /** The hop that carried the value. */
+  readonly consumer: RecordedProveExchange
+  /** The same request with an unrelated value of the same shape, answered before `consumer` was sent. */
+  readonly ablation: ExchangeId
 }
 
-declare const chainValueHandleTag: unique symbol
-
-/**
- * Opaque host mint handle `__KOVO_MINT_<16+ lowercase hex>__` (byte-length-matched to its plaintext) naming a chain value the host substitutes on egress.
- * The unexported tag makes the brand unforgeable from a raw `string`.
- */
-export type ChainValueHandle = string & { readonly [chainValueHandleTag]: true }
-
-/** A model-declared chain edge: the value minted by `producer` that the consumer step carries forward. */
-export interface ChainEdgeIntent {
-  /** Host exchange whose response first carried the chain value. */
-  readonly producer: ExchangeId
-  /** Zero-based script step index of the consumer request. */
-  readonly consumerStep: number
-  /** The chain value, as the host mint handle the script sent (never its plaintext). */
-  readonly value: ChainValueHandle
+/** A round's chain, ready to settle: its hops in host order (the last one is the terminal) and its value edges. */
+export interface WireChain {
+  readonly hops: readonly [RecordedProveExchange, ...RecordedProveExchange[]]
+  readonly edges: readonly ChainEdge[]
 }
 
-/** Why the host did not put an ablation control on the wire. */
-export type AblationNotSentReason =
-  | 'egress_refused'
-  | 'deadline_exceeded'
-  | 'handle_unresolved'
-  /** P5C: a chain value consumer inside a `kovo.prove({ twins })` twin on a fork (a decoy is no arm of that twin). */
-  | 'fork_scope_unsupported'
-
-/** Ablation control that reached the wire: the consumer request re-sent with `ablatedWith` in place of the value. */
-export interface SentAblation {
-  readonly kind: 'sent'
-  readonly exchange: ExchangeId
-  readonly ablatedWith: ChainValueHandle
-}
-
-/** Ablation control that never reached the wire: no exchange exists to cite. */
-export interface NotSentAblation {
-  readonly kind: 'not_sent'
-  readonly reason: AblationNotSentReason
-}
-
-export type AblationOutcome = SentAblation | NotSentAblation
-
-/** A declared edge after host choreography, parameterised by its ablation arm. */
-export interface ChainEdge<A extends AblationOutcome> {
-  readonly intent: ChainEdgeIntent
-  /** Host exchange of the consumer request that carried the chain value. */
-  readonly consumer: ExchangeId
-  readonly ablation: A
-}
-
-/** Any observed edge, whichever ablation arm it took. */
-export type ObservedChainEdge = ChainEdge<AblationOutcome>
-
-/** The only edge shape a composite chain may be built from: its ablation control was sent. */
-export type BuildableChainEdge = ChainEdge<SentAblation>
-
-/** Outcome of settling a declared chain: every edge buildable, or a refusal naming the first failing edge. */
-export type ChainSettlementOutcome =
-  | { readonly kind: 'buildable'; readonly edges: readonly BuildableChainEdge[] }
-  | {
-      readonly kind: 'refused'
-      readonly code: 'chain_ablation_unsent'
-      readonly edge: ChainEdge<NotSentAblation>
-    }
+/** The step of `hop` in `chain` (`-1`: no hop of it). */
+export const stepOf = (chain: Pick<WireChain, 'hops'>, hop: RecordedProveExchange): number =>
+  chain.hops.findIndex(h => h.exchangeId === hop.exchangeId)
 
 /**
  * Who may act a chain hop (`prove-chain-archetypes.ts` `chainActorAdmissionOf`): a declared anonymous or low persona,
@@ -119,16 +67,10 @@ export interface ResolvedBrowserPivot {
   readonly traceIds: readonly string[]
 }
 
-/** The host-sealed lab capture plane a cross-plane chain value surfaced on (`prove-chain-plane-capture.ts`). */
+/** The host-sealed lab capture plane `kovo.delivery` reads (`prove-chain-plane-capture.ts`). */
 export type ChainPlane = 'smtp' | 'webhook'
 
-/**
- * Where a `kovo.bindFromHop` chain value was read (illegal mixes are unrepresentable: an HTTP read names no delivery):
- *   - `http_response`: the producing hop's own 2xx JSON body or created-object `Location`;
- *   - `plane_delivery`: a live `smtp_delivery` / `webhook_delivery` the run's physical-sensor journal recorded strictly
- *     after the producing hop in process host order, digest-verified against the inbox / sink bytes, addressed to a
- *     host-minted actor mailbox / `/sink/*` path (`correlationId`) the producing hop's request carried.
- */
+/** Where a chain value was read: the producer's own answer, or a sealed delivery it caused. */
 export type ChainValueSource =
   | { readonly kind: 'http_response'; readonly from: 'body' | 'location' }
   | PlaneDeliverySource

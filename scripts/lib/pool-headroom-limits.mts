@@ -58,7 +58,7 @@ export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb:
 export const SHARD_GATE_MIN_HEADROOM = 0.05
 /** A static check on a `gateDisabled` node where a scan asked for quiet: the check would skew the scan's timings. */
 export const SCAN_RUNNING_REASON = 'scan_running'
-/** A gate class skips this node for now: quarantined or drained by gate-worker-health.mts until it is healthy again. */
+/** A gate class skips this node for now: quarantined by gate-worker-health.mts until its faults age out. */
 export const GATE_HOST_UNHEALTHY_REASON = 'gate_host_unhealthy'
 /** This pick gave the node up to a waiting `critical` job (pool-scheduler-priority `yieldToCritical`). */
 export const HELD_FOR_CRITICAL_REASON = 'held_for_critical'

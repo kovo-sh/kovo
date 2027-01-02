@@ -1,7 +1,7 @@
 /**
  * pool-node-select: the placement decision of one job (`selectNode`) and the job-kind admission tiers, split from
  * scripts/pool-scheduler.mjs, which re-exports the public symbols. Pure over the probed state and in-flight load,
- * except the gate-host drain, which reads the gate-worker-health ledger. Placement rules: pool-scheduler.mjs's header.
+ * except the gate-host quarantine, which reads the gate-worker-health ledger. Placement rules: pool-scheduler.mjs's header.
  */
 import { scoreGatePlacement } from './pool-coordinator-reserve.mts'
 import type { PlaceScore } from './pool-coordinator-reserve.mts'
@@ -143,7 +143,7 @@ export function gateHostNodes<N extends PlacementNode>(
 }
 
 /**
- * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined / drained hosts for a gate class. Every
+ * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined hosts for a gate class. Every
  * placement path that skips `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
  * filters its candidates through this first.
  */

@@ -1,5 +1,5 @@
 /**
- * The own-tenant reads of a declared chain (`layer: verify`). When the chain's terminal read names another tenant in its
+ * The own-tenant reads of a chain (`layer: verify`). When the chain's terminal read names another tenant in its
  * path and answers that name above the caller's own records, a total or a link beside them has the same shape whether it
  * is the page's or the other tenant's. After the terminal (a single-use value it carried is spent by then, never before)
  * the host asks, as the same sender on the same session:
@@ -18,6 +18,7 @@ import { tenantNamesOf } from '../../kernel/invariants/baseline-disclosure.ts'
 import { readBodyJson } from '../../kernel/support/json-leaves.ts'
 import { ownRecordsReadingOf } from '../../kernel/support/own-tenant-baseline.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
+import type { WireChain } from './prove-chain-types.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   dispatchPreparedExchange,
@@ -69,11 +70,9 @@ function ownTenantUrlOf(
 /** The own-tenant URL of the chain's terminal read, when its answer leaves open whose a value is. */
 function baselineDueOf(
   core: ProveHostCore,
-  state: RoundState,
+  chain: WireChain,
 ): { readonly terminal: RecordedProveExchange; readonly ownUrl: string } | null {
-  if (state.explore || state.chain.kind === 'undeclared') return null
-  const terminalId = state.chain.hops.at(-1)
-  const terminal = state.exchanges.find(e => e.exchangeId === terminalId)
+  const terminal = chain.hops.at(-1)
   if (!terminal || !isBodilessReadMethod(terminal.method) || !isHttp2xx(terminal.status))
     return null
   const tenant = liveTenantOf(core.personaMap, terminal.actorPersona)
@@ -203,12 +202,13 @@ async function sendRecordedRead(
   }
 }
 
-/** Sends the own-tenant reads of the round's declared chain, when its terminal answer needs them. */
+/** Sends the own-tenant reads of the round's `chain`, when its terminal answer needs them. */
 export async function sendChainOwnBaseline(
   core: ProveHostCore,
   state: RoundState,
+  chain: WireChain,
 ): Promise<ChainOwnBaseline> {
-  const due = baselineDueOf(core, state)
+  const due = baselineDueOf(core, chain)
   if (due === null) return { kind: 'complete' }
   const { terminal, ownUrl } = due
   const request = { ...replayRequestOf(terminal, []), role: CHAIN_OWN_BASELINE_ROLE }

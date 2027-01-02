@@ -166,7 +166,7 @@ const send = (who: string | null, method: string, path: string, request?: unknow
     ...(request === undefined ? {} : { body: JSON.stringify(request) }),
   })
 
-type Wire = RecordedHit & { readonly id: string }
+type Wire = RecordedHit & { readonly id: string; readonly isCut?: boolean }
 
 /** What `app-a` answers to `steps`, sent in order on one fork. */
 async function wireOf(steps: readonly Step[], forkId: string | null = 'fork-a'): Promise<Wire[]> {
@@ -222,10 +222,12 @@ const capsuleOf = (
 /** The run that recorded `wire`, as `readRunEvidence` reads it. */
 function runOf(wire: readonly Wire[]): RunAuthority {
   const rows = wireSummariesOf(
-    wire.map(({ id, who, method, path, status, request, response, forkId = null }) => ({
+    wire.map(({ id, who, method, path, status, request, response, forkId = null, isCut }) => ({
       ...{ id, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status, forkId },
       ...{ requestHeaders: JSON_TYPE, requestBody: request },
-      ...{ responseHeaders: JSON_TYPE, responseBody: response },
+      ...(isCut === true
+        ? { responseHeaders: { ...JSON_TYPE, 'x-kovo-truncated': '1' } }
+        : { responseHeaders: JSON_TYPE, responseBody: response }),
     })),
   )
   return {
@@ -543,6 +545,29 @@ describe('3b. one answer before a write nested under what it opens, neither nami
     assert.deepEqual(await changeOf(steps), {
       ...{ admitted: 'authority_gain', change: 'read_withdrawn' },
     })
+  })
+
+  test('TP: a cut answer to the other principal, or to the live session, still shows a serve', async () => {
+    const opened = reading(join(CREW))
+    const withdrawn: Step[] = [
+      ['joined', 'member', 'POST', CREW, { role: 'operator' }],
+      ['anon', null, 'GET', THEME],
+      ['before', 'member', 'GET', TEAM],
+      ['w', 'guest', 'POST', CREW, { role: 'none' }],
+      ['after', 'member', 'GET', TEAM],
+      ['superior', 'admin', 'GET', TEAM],
+      ['alive', 'member', 'GET', THEME],
+    ]
+    for (const [steps, change] of [
+      [opened, 'read_opened'],
+      [withdrawn, 'read_withdrawn'],
+    ] as const) {
+      const wire = await wireOf(steps)
+      const cut = wire.map(w => ({ ...w, isCut: w.id === 'superior' || w.id === 'alive' }))
+      const { wire: settled } = settleWitnessEffect(capsuleOf(wire), WIRE_ONLY, runOf(cut))
+      assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain')
+      assert.equal(settled.effect.change, change)
+    }
   })
 
   test('CLEAN: an address that only starts with the same letters, beside a job that moved the line', async () => {

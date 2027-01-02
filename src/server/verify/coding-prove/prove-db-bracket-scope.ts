@@ -325,8 +325,7 @@ export function filterCanariesInResponse(
  * live scope and the probe's addressing judge always see every located row, never only the disclosed ones).
  *   - `fresh_only` (a write bracket): only the round's freshly HTTP-created canaries are located. Every planted row
  *     already rides the live scope by its sealed `(table, pk)` (`plantedTargetsOf`) and is read live in every capture
- *     (a deleted row reads `absent`), so a planted locate adds no target; no fresh canary reads nothing DB-wide. ONE
- *     row may hold its canary in several cells (`any_in_one_row`); every other gate is a read's, exactly one cell;
+ *     (a deleted row reads `absent`), so a planted locate adds no target; no fresh canary reads nothing DB-wide;
  *   - `when_addressed` (a read bracket's pre-window): with no fresh canary, the only rows a locate can name are the
  *     planted canaries' sealed rows, so when `addresses` names none of their keys no bracket target can exist and
  *     nothing is read; otherwise every round canary is located as `every_round` (DB-wide uniqueness still checked).
@@ -370,7 +369,6 @@ export async function locatedTargetsOf(
     canaries.map(c => ({ owner: c.owner.id, plaintext: c.plaintext })),
     ownership,
     signal,
-    gate.kind === 'fresh_only' ? 'any_in_one_row' : 'one',
   )
   return canaries.flatMap((c, i): LocatedTarget[] => {
     const at = locs[i]

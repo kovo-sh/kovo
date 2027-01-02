@@ -1,7 +1,7 @@
 /**
  * @kernel Does a broken escape in a path parameter (`org%2Da;v=%zz`) hide that the request is for the caller's own tenant?
  *
- * An ordinary `kovo.chain()` script runs on a REAL proof host over a 127.0.0.1 app. `requestCitesOwnTenantToken`
+ * An ordinary multi-step script runs on a REAL proof host over a 127.0.0.1 app. `requestCitesOwnTenantToken`
  * (`kernel/oracles/family-3.ts`, decoding through `tryDecodeSeg` in `kernel/support/hydrated-entry-primitives.ts`) must
  * read the caller's tenant from the path: an answer that only repeats a tenant name from the request is then no finding.
  *
@@ -48,11 +48,9 @@ async function prove(t: TestContext, segment: string, foreign: string | null) {
   const out = await rt.kernel.runProofScript({
     oracle: 'bfla',
     script: `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/orgs/${segment}/settings?view=org-b&token=' + token))`,
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/orgs/${segment}/settings?view=org-b&token=' + token)`,
   })
   const brief = JSON.stringify({ c: out.confirmed, rc: out.reasonCode, h: out.hint, targets })
   return { confirmed: out.confirmed, hint: String(out.hint ?? ''), targets, brief }

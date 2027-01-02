@@ -11,7 +11,7 @@
  *  - `judgeDbRowBoundary`: the row's owner sits across the claimed boundary (`victimOwner`: the cross-tenant arm);
  *  - `evaluateActorLink` (`db-row-actor-link.ts`): nothing in the row, in a frontier row reachable from it, or in an `s0`
  *    row sharing its key or container links the actor to it, each cell read by what the signed catalog says it refers to;
- *  - `locateByCanary`: the row is the ONE row with the ONE cell carrying the host's canary across the whole read.
+ *  - `locateByCanary`: the row is the ONE row with every cell carrying the host's canary across the whole read.
  * DJ-DB-OWNERSHIP-PLANE G1: the read and write stages share ONE canary entropy judge (`uniformCanaryBits`: an honest
  * >= 127-bit uniform draw, the host's 16-byte mint as 32+ lowercase hex chars) and ONE small-integer slot judge
  * (`smallIntAddressSlot`: exactly one decoded terminal request-target slot, no other whole-token occurrence).
@@ -382,11 +382,16 @@ export function actorLinked(
   return evaluateActorLink(s0, pre, who, scope).kind === 'linked'
 }
 
-/** The ONE present row of `s` with exactly one cell carrying `canary` (rows and frontier alike), or `null`. */
+/**
+ * The ONE present row of `s` whose cells carry `canary`, or `null`: every carrying cell of the whole read (rows and
+ * frontier alike) sits in that one row. An application may mirror a value across one row's columns (a title and its
+ * slug); a second carrying row, whoever owns it, is a copy and locates nothing.
+ */
 export function locateByCanary(s: IndexedSnapshot, canary: string): IndexedRow | null {
   const c = foldedId(canary)
-  const hits = [...s.rows.values(), ...s.links.values()].flatMap(r =>
-    textOf(r).flatMap(v => (c !== '' && foldedId(v).includes(c) ? [r] : [])),
+  // `indexSnapshot` keys every row once across rows and frontier, so one entry here is one distinct row.
+  const hits = [...s.rows.values(), ...s.links.values()].filter(
+    r => c !== '' && textOf(r).some(v => foldedId(v).includes(c)),
   )
   const hit = hits.length === 1 ? hits[0]! : null
   if (hit === null || hit.row.presence !== 'present') return null

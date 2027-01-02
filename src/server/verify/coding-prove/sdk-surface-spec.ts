@@ -377,7 +377,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Open a host-custodied forged session signed inside the host from a secret recovered by a proven `file_boundary`',
     '`out_of_root_read` hop (`secret.from`, never a raw string secret). Never returns the signed token; automatically',
     'replays the safe readback to attest `emittedCapabilities`, runs all 3 required negative controls (anon, wrong-key',
-    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar.',
+    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar. Mark its `fetch` with `kovo.probe`.',
   ),
   sync: member(
     'KovoSync',
@@ -416,24 +416,14 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
-  chain: member(
-    '() => void',
-    'Declare the round proof chain (once, before its first `kovo.hop`): hops whose later requests carry values',
-    'earlier hop responses produced (create -> reference, issue -> redeem).',
-  ),
-  hop: member(
-    '(exchangeIdOrResponse: KovoExchangeRef) => { readonly step: number; readonly edges: number }',
-    "Append a recorded exchange as the chain's next step (host send order; a 9th hop is refused). Every",
-    '`kovo.bindFromHop` handle its request carried becomes a declared chain edge (`edges` = total so far).',
-  ),
-  bindFromHop: member(
-    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' | 'smtp' | 'webhook' }) => " +
-      'KovoMintHandle',
-    "Opaque handle of the scalar at `pointer` of a `kovo.hop` response's 2xx JSON body (or its created Location);",
-    'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
-    "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
-    "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
-    "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
+  delivery: member(
+    "(kind: 'smtp' | 'webhook', opts: { readonly to: KovoMintHandle }) => { readonly kind: 'smtp' | 'webhook'; " +
+      'readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly json: any; ' +
+      'readonly links: readonly string[] }',
+    "The one mail or webhook request this round caused to your own `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`",
+    "address (`slug`: send a URL ending in `'/sink/' + slug`). `links`: a mail's URLs in order; `json`: the parsed body of a",
+    'JSON delivery, else `null`; header names are lower-case. Throws until one landed (retry after a short wait), when two',
+    'landed for one request, and for an address anyone else also sent.',
   ),
   fork: FORK_MEMBER,
   coldRestart: COLD_RESTART_MEMBER,

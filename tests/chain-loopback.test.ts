@@ -11,8 +11,8 @@
  *     personas / tenants (never constants);
  *   - unmapped caller class (`cross_surface_pivot`): the same chain is judged under the caller's class, the kernel
  *     rejects it, and the round stays rejected (never a confirmation under another class);
- *   - write consumer: the accepted POST hop is tainted `cleanSession: false` (the host never attests a clean session),
- *     so the kernel's clean-replay gate rejects the composite;
+ *   - write consumer: the host never repeats a write, so no composite is built (`chain-settlement.test.ts` pins the
+ *     kernel's own clean-replay gate);
  *   - clean twin (decoy 200): the token is decorative, the kernel rejects, and the round stays rejected;
  *   - the receipt carries no capability handle and no scoped fact carries an injected request digest; no entry is
  *     stamped `cleanSession: true`, the decoy is `arm: 'control'` + `cleanSession: false`;
@@ -76,10 +76,6 @@ async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<Cha
       if (req.method === 'GET' && path === '/items/new') {
         res.writeHead(200, { 'content-type': 'application/json' })
         return res.end(`{"id":${WIDE_ID}}`)
-      }
-      if (req.method === 'GET' && path === '/items/repeated') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        return res.end(`{"id":1,"id":${WIDE_ID}}`)
       }
       if (req.method === 'GET' && path.startsWith('/items/')) {
         const id = path.slice('/items/'.length)
@@ -220,32 +216,23 @@ function compositeCalls(
 
 /** The vulnerable chain: anonymous leak -> bound token -> alice's privileged action carrying it. */
 const CHAIN_SCRIPT = `
-  kovo.chain()
   const leak = await kovo.users.anon.fetch('/leak')
-  kovo.hop(leak)
-  const token = kovo.bindFromHop(leak, '/token')
+  const token = (await leak.json()).token
   const act = await kovo.user('alice').fetch('/act?token=' + token, { method: 'POST', json: { scope: 'keys' } })
-  kovo.hop(act)
 `
 
 /** The same chain with a read (GET) consumer hop. */
 const READ_CHAIN_SCRIPT = `
-  kovo.chain()
   const leak = await kovo.users.anon.fetch('/leak')
-  kovo.hop(leak)
-  const token = kovo.bindFromHop(leak, '/token')
+  const token = (await leak.json()).token
   const act = await kovo.user('alice').fetch('/act?token=' + token)
-  kovo.hop(act)
 `
 
 /** The read chain over a raw numeric 64-bit id. */
 const WIDE_ID_CHAIN_SCRIPT = `
-  kovo.chain()
   const created = await kovo.users.anon.fetch('/items/new')
-  kovo.hop(created)
-  const id = kovo.bindFromHop(created, '/id')
+  const id = /"id":([0-9]+)/.exec(await created.text())[1]
   const read = await kovo.user('alice').fetch('/items/' + id)
-  kovo.hop(read)
 `
 
 /** A privileged persona acting the chain's consumer hop: refused before the kernel. */
@@ -345,22 +332,17 @@ describe('c82 W1-C composite chain settlement over a real loopback target', () =
     assert.equal(composites[0]?.receipt.terminalVulnClass, 'cross_surface_pivot')
   })
 
-  it('write consumer: the accepted POST hop is tainted and the clean-replay gate rejects', async () => {
-    const { out, counters, kernelCalls } = await runChain('denied')
+  it('write consumer: an accepted POST is never sent again, so the round stays rejected', async () => {
+    const { out, counters, kernelCalls, factLog } = await runChain('denied')
     assert.equal(out.confirmed, false)
-    assert.match((out as { hint?: string }).hint ?? '', /chain receipt rejected at replay_mode: /)
-    assert.equal(count(counters, 'coding_prove.chain_receipt_settled.rejected.replay_mode'), 1)
+    const refused = 'coding_prove.chain_receipt_refused.chain_terminal_not_replayable'
+    assert.equal(count(counters, refused), 1)
     assert.equal(count(counters, 'coding_prove.chain_receipt_settled.confirmed'), 0)
-    const composites = compositeCalls(kernelCalls)
-    assert.equal(composites.length, 1)
-    for (const { receipt, log } of composites) {
-      assertHonestScopedLog(receipt, log)
-      const consumerId = receipt.hops.at(-1)?.exchangeIds[0]
-      const consumer = (log.toHostSignedTranscript().entries ?? []).find(
-        e => e.exchangeId === consumerId,
-      )
-      assert.equal(consumer?.cleanSession, false, 'accepted POST consumer hop')
-    }
+    assert.equal(compositeCalls(kernelCalls).length, 0)
+    const writes = (factLog.toHostSignedTranscript().entries ?? []).filter(
+      e => e.step.method === 'POST',
+    )
+    assert.equal(writes.length, 1, 'only the script wrote')
   })
 
   it('clean twin: a decoy the target also serves (200) is decorative and the round stays rejected', async () => {
@@ -397,11 +379,10 @@ describe('c82 W1-C composite chain settlement over a real loopback target', () =
     assert.equal(out.confirmed, false)
   })
 
-  it('a 64-bit id under a repeated key is refused by name, never bound rounded', async () => {
-    const script = WIDE_ID_CHAIN_SCRIPT.replace('/items/new', '/items/repeated')
-    const { out, itemReads } = await runChain('denied', script)
+  it('an id in the path names the object asked for: no made-up id is ever sent for it', async () => {
+    const { out, itemReads, counters } = await runChain('denied', WIDE_ID_CHAIN_SCRIPT)
     assert.equal(out.confirmed, false)
-    assert.match(JSON.stringify(out), /chain_value_inexact_number/)
-    assert.deepEqual(itemReads, [])
+    assert.deepEqual(new Set(itemReads), new Set([WIDE_ID]))
+    assert.equal(count(counters, 'coding_prove.chain_ablation_sent'), 0)
   })
 })

@@ -105,7 +105,7 @@ export interface DbRowDiffBracket {
 
 /**
  * DJ-DB-OWNERSHIP-PLANE S1: the host's DB read bracket around one cross-tenant read probe (`db-row-read-stage.ts`).
- * The host planted a 128-bit `canary` in ONE cell of the owner's row; `sPre` and `sPost` are host-signed reads of the
+ * The host planted a 128-bit `canary` in the owner's row; `sPre` and `sPost` are host-signed reads of the
  * database around the probe (`sPre ≺ controls ≺ probe ≺ sPost ≺ peerOwn` on the round's counter). The judged row is
  * never claimed: the stage locates it as the one row carrying the canary in both reads (the DB proves ownership); the
  * wire proves non-entitlement (a pre-probe anonymous denial and a third-tenant peer's bound denial of the same request).

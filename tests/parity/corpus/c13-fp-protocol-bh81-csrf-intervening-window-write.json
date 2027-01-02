@@ -889,7 +889,9 @@
           "startedAtMs": 220,
           "endedAtMs": 230,
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           }
         },
         "afterReadback": {
@@ -973,7 +975,10 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/profile",
-            "requestHeaders": {},
+            "requestHeaders": {
+              "origin": "https://evil.example.net",
+              "sec-fetch-site": "cross-site"
+            },
             "status": 200,
             "principalId": "victim",
             "credentialFingerprint": "fp-victim",
@@ -1094,7 +1099,9 @@
           "startedAtMs": 220,
           "endedAtMs": 230,
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           }
         },
         "afterReadback": {
@@ -1178,7 +1185,10 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/profile",
-            "requestHeaders": {},
+            "requestHeaders": {
+              "origin": "https://evil.example.net",
+              "sec-fetch-site": "cross-site"
+            },
             "status": 200,
             "principalId": "victim",
             "credentialFingerprint": "fp-victim",
