@@ -166,12 +166,12 @@ type Refused<R extends Refusal> = { readonly kind: 'refused' } & R & {
   }
 
 /** One located row's ownership answer: the attested custody row, or why it is not proven the owner's. */
-type OwnershipVerdict =
+type OwnershipAdoption =
   | { readonly kind: 'row'; readonly row: AdoptedRow; readonly match: MarkerMatch }
   | Refused<OwnershipRefusal>
 
 /** One database's verdict for one request: the attested custody row, absent here, or a typed refusal. */
-export type DbAdoption = OwnershipVerdict | { readonly kind: 'absent' } | Refused<Refusal>
+export type DbAdoption = OwnershipAdoption | { readonly kind: 'absent' } | Refused<Refusal>
 
 const ABSENT: DbAdoption = { kind: 'absent' }
 const refused = <R extends Refusal>(refusal: R, table: string | null): Refused<R> => ({
@@ -234,7 +234,7 @@ interface PendingWalk {
 function walkedVerdict(
   pending: PendingWalk,
   walked: readonly OwnershipWalkOutcome[],
-): OwnershipVerdict {
+): OwnershipAdoption {
   const table = pending.table
   const w = combineWalks(
     pending.inputs.map(i => i.start),
