@@ -132,6 +132,21 @@ export async function answering<T>(
   }
 }
 
+/**
+ * {@link answering} for a server, which `ask` runs every command in the container of. The engine runs none in a container that
+ * is stopped or paused (409) or gone (404): that server does not answer either.
+ */
+export async function serverAnswering<T>(
+  ...[ask, reason, log, signal]: Parameters<typeof answering<T>>
+): Promise<Result<T, Undone>> {
+  const end = await answering(ask, reason, log, signal)
+  if (!isErr(end)) return end
+  const { error } = end
+  if (error.kind !== 'missing' && !(error.kind === 'said_no' && error.status === 409)) return end
+  log('database_not_answering', error.said)
+  return refused('database_not_answering', reason)
+}
+
 /** A login name or database name that a database client takes as just that, never as a connection string. */
 function plainName(name: string): Result<string, Refused> {
   const printable = [...name].every(char => char >= ' ' && char !== '\u007f')

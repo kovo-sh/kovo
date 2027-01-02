@@ -8,12 +8,12 @@
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { isErr, mapResult, ok } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
 import {
   answering,
   seesEveryDatabase,
+  serverAnswering,
   serverDigest,
   serverRows,
   sqliteRows,
@@ -153,13 +153,9 @@ export async function startCopy(
   if (isErr(disk)) return disk
   const owner: Owner = { lab: frozen.owner.lab, id }
 
-  const volumes: string[] = []
-  for (const at of trees.keys()) {
-    const volume = await shop.volume(owner, `data${at}`)
-    if (isErr(volume)) return volume
-    volumes.push(volume.value)
-  }
-  const filled = await shop.keeper(owner, volumes)
+  const volumes = await shop.volumes(owner, trees.length)
+  if (isErr(volumes)) return volumes
+  const filled = await shop.keeper(owner, volumes.value)
   if (isErr(filled)) return filled
   const filling = await settled(
     trees.map(async ({ base, sha256 }, at): Promise<Result<void, Undone>> => {
@@ -192,7 +188,7 @@ export async function startCopy(
   }: FrozenPart): Promise<Result<string, EngineFault>> => {
     signal.throwIfAborted()
     const own = mounts.map(({ tree, target, readOnly }) => ({
-      ...{ Type: 'volume', Source: volumes[tree], Target: target, ReadOnly: readOnly },
+      ...{ Type: 'volume', Source: volumes.value[tree], Target: target, ReadOnly: readOnly },
       VolumeOptions: { NoCopy: true, Subpath: trees[tree]?.base },
     }))
     const { hostConfig } = original
@@ -224,18 +220,8 @@ export async function startCopy(
           held = read.value
           return ok(null)
         }
-        switch (read.error.kind) {
-          case 'refused':
-            // It answered, and asking again would get the same answer.
-            return read
-          case 'said_no':
-          case 'missing':
-          case 'unanswered':
-            // A container that stops or goes ends the wait by itself.
-            return ok(read.error.said)
-          default:
-            return assertNever(read.error)
-        }
+        // A refusal is an answer, and asking again would get the same. A container that stops or goes ends the wait by itself.
+        return read.error.kind === 'refused' ? read : ok(read.error.said)
       } catch (err) {
         waiting.throwIfAborted()
         return ok(withoutRows(err))
@@ -285,7 +271,7 @@ export async function readCopy(
     const { container, login } = database
     const read = (within: AbortSignal) => serverRows(engine, container, login, send, within)
     const ask = () => unlessLocked(engine, container, login, signal, read)
-    return answering(ask, OF_THE_COPY, log, signal)
+    return serverAnswering(ask, OF_THE_COPY, log, signal)
   }
   const read = await inReader(
     shop,

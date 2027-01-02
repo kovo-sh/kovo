@@ -12,7 +12,6 @@ import http from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { assertNever } from '../../../shared/run-status.ts'
 import { err, isErr, mapResult, ok } from '../../core/fx/result.ts'
 import type { Err, Result } from '../../core/fx/result.ts'
 
@@ -21,7 +20,7 @@ const API = '/v1.45'
 
 /** Why the engine did not do what it was asked. `said` may hold text of the lab: for the gate's own log only. */
 export type EngineFault =
-  | { readonly kind: 'said_no'; readonly said: string }
+  | { readonly kind: 'said_no'; readonly status: number; readonly said: string }
   /** It has no such thing. */
   | { readonly kind: 'missing'; readonly said: string }
   /** No whole answer came: what it was asked may be done or not. */
@@ -32,16 +31,7 @@ export const engineError = ({ said }: EngineFault): Error => new Error(said)
 
 /** What the engine gave, null when it has no such thing. */
 export function ifThere<T>(given: Result<T, EngineFault>): Result<T | null, EngineFault> {
-  if (!isErr(given)) return given
-  switch (given.error.kind) {
-    case 'missing':
-      return ok(null)
-    case 'said_no':
-    case 'unanswered':
-      return given
-    default:
-      return assertNever(given.error)
-  }
+  return isErr(given) && given.error.kind === 'missing' ? ok(null) : given
 }
 
 /** The fault of a call that `cause` cut off. Throws when it was the caller who hung up. */
@@ -149,7 +139,7 @@ export class Engine {
       if (status >= 200 && status < 400) return ok(response)
       const detail = (await bodyOf(response)).toString('utf8').trim()
       const said = `${method} ${path}: ${status} ${detail}`
-      return err({ kind: status === 404 ? 'missing' : 'said_no', said })
+      return err(status === 404 ? { kind: 'missing', said } : { kind: 'said_no', status, said })
     } catch (cause) {
       return unanswered(`${method} ${path}`, cause, signal)
     }

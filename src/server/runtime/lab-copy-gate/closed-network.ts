@@ -5,7 +5,6 @@
  */
 import { randomInt } from 'node:crypto'
 import { LAB_BRIDGE_POOL_CIDR, parseDottedQuad } from '../lab/sandbox-rule-dns.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { isErr, mapResult, ok } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
 import type { Engine, EngineFault } from './engine.ts'
@@ -77,15 +76,7 @@ export async function makeClosedNetwork(
       IPAM: { Config: [{ Subnet }] },
     })
     if (!isErr(made)) return ok(undefined)
-    switch (made.error.kind) {
-      case 'unanswered':
-        return made
-      case 'said_no':
-      case 'missing':
-        break
-      default:
-        return assertNever(made.error)
-    }
+    if (made.error.kind === 'unanswered') return made
     const freeAgain = await freeNow()
     if (isErr(freeAgain)) return freeAgain
     // Another network may have taken the block meanwhile; anything else would happen again.

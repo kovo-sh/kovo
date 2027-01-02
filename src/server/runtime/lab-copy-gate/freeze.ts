@@ -11,13 +11,12 @@
  */
 import { posix } from 'node:path'
 import type { FrozenId, LabCopyAnswer, LabName } from '../../../domain/lab-copies.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { flatMapResult, isErr, mapResult, ok } from '../../core/fx/result.ts'
 import type { Err, Result } from '../../core/fx/result.ts'
 import {
-  answering,
   flushServer,
   seesEveryDatabase,
+  serverAnswering,
   serverDataFolder,
   serverDigest,
   serverEngineOf,
@@ -199,18 +198,10 @@ async function opening(
   signal: AbortSignal,
 ): Promise<Result<{ readonly as: ServerLogin; readonly folder: string }, Undone>> {
   const ask = () => serverDataFolder(shop.engine, container, as, signal)
-  const folder = await answering(ask, OF_THE_LAB, shop.log, signal)
+  const folder = await serverAnswering(ask, OF_THE_LAB, shop.log, signal)
   if (!isErr(folder)) return ok({ as, folder: posix.normalize(folder.value) })
-  switch (folder.error.kind) {
-    case 'refused':
-      return next === undefined ? folder : opening(shop, container, [next, ...rest], signal)
-    case 'said_no':
-    case 'missing':
-    case 'unanswered':
-      return folder
-    default:
-      return assertNever(folder.error)
-  }
+  if (folder.error.kind !== 'refused' || next === undefined) return folder
+  return opening(shop, container, [next, ...rest], signal)
 }
 
 /** `turns`: called when the lab begins to stand still, and when it goes on. */
@@ -313,13 +304,9 @@ export async function freeze(
   const disk = demandDisk(room, diskBytes)
   if (isErr(disk)) return disk
 
-  const volumes: string[] = []
-  for (const at of [...trees.keys()].keys()) {
-    const volume = await shop.volume(owner, `data${at}`)
-    if (isErr(volume)) return volume
-    volumes.push(volume.value)
-  }
-  const kept = await shop.keeper(owner, volumes)
+  const volumes = await shop.volumes(owner, trees.size)
+  if (isErr(volumes)) return volumes
+  const kept = await shop.keeper(owner, volumes.value)
   if (isErr(kept)) return kept
   const keeper = kept.value
   signal.throwIfAborted()
@@ -332,7 +319,7 @@ export async function freeze(
     let digest = ''
     if (login !== null) {
       const { server: from, as } = login
-      const counted = await answering(
+      const counted = await serverAnswering(
         () =>
           unlessLocked(engine, from.id, as, signal, async within => {
             const flushed = await flushServer(engine, from.id, as, within)

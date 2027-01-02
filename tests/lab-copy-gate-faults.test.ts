@@ -9,13 +9,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { isLabName } from '../src/domain/lab-copies.ts'
+import { isCopyId, isLabName } from '../src/domain/lab-copies.ts'
 import { ok } from '../src/server/core/fx/result.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { readCopy } from '../src/server/runtime/lab-copy-gate/copy.ts'
+import type { Copy } from '../src/server/runtime/lab-copy-gate/copy.ts'
 import { Engine, ifThere } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
+import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
+import type { Original } from '../src/server/runtime/lab-copy-gate/original.ts'
+import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
-import { assertFault } from './helpers/lab-copy-ends.ts'
+import { assertFault, assertRefused } from './helpers/lab-copy-ends.ts'
 
 const never = new AbortController().signal
 const [APP, DB] = ['a', 'b'].map(char => char.repeat(64)) as [string, string]
@@ -108,24 +113,97 @@ async function frozenOn(
   return { kind: (JSON.parse(String(said)) as { kind: string }).kind, logged }
 }
 
+/** Reads a copy whose app has one SQLite file, on an engine that says no where `no` has a status and words for it. */
+async function readOn(
+  t: TestContext,
+  database: Copy['database'],
+  no: (call: string) => readonly [number, string] | null,
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'copy-faults-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const socketPath = join(dir, 'engine.sock')
+  const answer: RequestListener = (request, response) => {
+    const url = new URL(request.url ?? '', 'http://engine')
+    const call = `${request.method} ${url.pathname.slice('/v1.45/'.length)}`
+    request.resume()
+    const refusal = no(call)
+    if (refusal !== null) return response.writeHead(refusal[0]).end(refusal[1])
+    if (call.endsWith('/start') && call.includes(' exec/')) return response.end()
+    if (call.endsWith('/export')) return response.end(tarOf('data/app.db'))
+    if (call.startsWith('GET ') && call.endsWith('/archive')) return response.end(tarOf('app.db'))
+    response.end('{"Id":"one","ExitCode":0,"State":{"Running":true}}')
+  }
+  await listenDisposable(fromTest(t), answer, { socketPath })
+  const shop = new Workshop(new Engine(socketPath), new Journal(dir), {
+    ...{ gate: 'reach', helperImage: 'helper', log: () => {}, stopping: never },
+  })
+  const id = 'ab'.repeat(16)
+  if (!isCopyId(id) || !isLabName(lab)) throw new Error('no ids of the gate')
+  const original: Original = {
+    ...{ part: 'app', id: APP, run: '1', config: {}, hostConfig: {}, aliases: [], mounts: [] },
+    ...{ env: new Map([['DB', '/data/app.db']]), inMemory: [] },
+  }
+  const startedAs = { original, image: 'image', mounts: [] }
+  return readCopy(shop, { owner: { lab, id }, app: APP, startedAs, database }, async () => {}, never)
+}
+
 for (const [env, client] of [
   [['POSTGRES_PASSWORD=p'], 'psql'],
   [['MYSQL_ROOT_PASSWORD=r', 'MYSQL_DATABASE=app', 'MYSQL_USER=u', 'MYSQL_PASSWORD=p'], 'mysql'],
 ] as const)
-  for (const fault of ['says no', 'does not answer', 'has no such container'] as const)
+  for (const fault of ['says no', 'does not answer'] as const)
     test(`an engine that ${fault} is not taken for a database that does not answer (${client})`, async t => {
       let asked = 0
       const { kind, logged } = await frozenOn(t, env, (call, _request, response) => {
         if (call !== `POST containers/${DB}/exec`) return false
         asked += 1
         if (fault === 'does not answer') response.destroy()
-        else response.writeHead(fault === 'says no' ? 500 : 404).end('of the engine')
+        else response.writeHead(500).end('of the engine')
         return true
       })
       assert.equal(kind, 'engine_error')
       assert.ok(asked <= 2, 'no other login is tried on an engine that fails')
       assert.match(logged.join('\n'), /^request_failed: .*(of the engine|hang up)/)
     })
+
+/** What Docker 29 answers to a command for a container that does not run. */
+const DEAD = [
+  ['stopped', 409, '{"message":"container b is not running"}'],
+  ['is gone', 404, '{"message":"No such container: b"}'],
+] as const
+
+for (const [how, status, said] of DEAD) {
+  test(`a lab whose database container ${how} has a database that does not answer`, async t => {
+    const { kind, logged } = await frozenOn(t, ['POSTGRES_PASSWORD=p'], (call, _request, response) => {
+      if (call !== `POST containers/${DB}/exec`) return false
+      response.writeHead(status).end(said)
+      return true
+    })
+    assert.equal(kind, 'database_not_answering')
+    assert.match(logged.join('\n'), new RegExp(`^database_not_answering: .*: ${status} `))
+  })
+
+  test(`a copy whose database container ${how} has a database that does not answer`, async t => {
+    const login = { engine: 'postgres', user: 'app', database: 'app', password: null } as const
+    const database = { kind: 'server', container: DB, login } as const
+    const end = await readOn(t, database, call =>
+      call === `POST containers/${DB}/exec` ? [status, said] : null,
+    )
+    assertRefused(end, 'database_not_answering')
+  })
+
+  test(`a reader of the gate that ${how} says nothing about the SQLite file of a copy`, async t => {
+    let asked = 0
+    const end = await readOn(t, { kind: 'sqlite' }, call => {
+      if (!call.endsWith('-reader/exec')) return null
+      asked += 1
+      // The first one makes its folders.
+      return asked > 1 ? [status, said] : null
+    })
+    assert.equal(asked, 2)
+    assertFault(end, status === 404 ? 'missing' : 'said_no', new RegExp(`: ${status} `))
+  })
+}
 
 test('a database client that fails is still a database that does not answer', async t => {
   const { kind } = await frozenOn(t, ['POSTGRES_PASSWORD=p'], (call, _request, response) => {

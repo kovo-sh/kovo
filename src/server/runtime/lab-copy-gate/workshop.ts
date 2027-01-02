@@ -104,11 +104,17 @@ export class Workshop {
     return { [COPY_LABEL]: lab, [GATE_LABEL]: this.#gate }
   }
 
-  async volume(owner: Owner, suffix: string): Promise<Result<string, EngineFault>> {
-    const Name = this.#claim('volume', owner, suffix)
-    const body = { Name, Labels: this.#labels(owner) }
-    const made = await this.engine.post(['volumes', 'create'], body)
-    return isErr(made) ? made : ok(Name)
+  /** So many volumes, by number. */
+  async volumes(owner: Owner, count: number): Promise<Result<string[], EngineFault>> {
+    const names: string[] = []
+    for (let at = 0; at < count; at += 1) {
+      const Name = this.#claim('volume', owner, `data${at}`)
+      const body = { Name, Labels: this.#labels(owner) }
+      const made = await this.engine.post(['volumes', 'create'], body)
+      if (isErr(made)) return made
+      names.push(Name)
+    }
+    return ok(names)
   }
 
   /** A network with no way out, by the engine's own word. */

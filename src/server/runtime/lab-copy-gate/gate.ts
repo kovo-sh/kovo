@@ -181,16 +181,7 @@ export class LabCopyGate {
       signal.throwIfAborted()
       const done = await this.#do(request, signal, send, interim)
       if (!isErr(done)) return done.value
-      switch (done.error.kind) {
-        case 'refused':
-          return done.error.refusal
-        case 'said_no':
-        case 'missing':
-        case 'unanswered':
-          return failed(done.error.said)
-        default:
-          return assertNever(done.error)
-      }
+      return done.error.kind === 'refused' ? done.error.refusal : failed(done.error.said)
     } catch (err) {
       return failed(err)
     }

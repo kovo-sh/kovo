@@ -79,10 +79,10 @@ test('every kind of piece the gate makes is found by its lab and removed, withou
   const makeAll = async (lab: string, id: string): Promise<void> => {
     assert.ok(isLabName(lab) && isCopyId(id))
     const owner = { lab, id }
-    const volume = done(await shop.volume(owner, 'data0'))
+    const volumes = done(await shop.volumes(owner, 1))
     done(await shop.closedNetwork(owner))
     done(await shop.imageOf(owner, 'app', 'original'))
-    done(await shop.keeper(owner, [volume]))
+    done(await shop.keeper(owner, volumes))
     // The labels of the original come emptied, and one of the lab's own must not hide whose the copy is.
     done(await shop.container(owner, 'app', { Labels: { own: '', [LAB_COPY_LABEL]: '' } }))
   }
