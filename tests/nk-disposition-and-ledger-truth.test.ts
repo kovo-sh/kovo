@@ -5,6 +5,7 @@
  *   (b) a model-authored `--op` never re-keys a verdict away from the operation the host attests;
  *   (c) a denial code whose timeline shows nobody refused (a `302` write) is a gap, never an enforced control.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -32,9 +33,11 @@ const TARGET = toCanonicalOrigin('http://app-a.test')!
 const OTHER = toCanonicalOrigin('http://svc-b.test')!
 
 const inapplicable = (oracle: string) =>
-  proveDispositionOf({ oracle, opId: OP }, { confirmed: false, reasonCode: 'not_applicable' })
-const confirmed = (oracle: string) =>
-  proveDispositionOf({ oracle, opId: OP }, { confirmed: true, receiptId: 'rc-1' })
+  proveDispositionOf(
+    { oracle },
+    { confirmed: false, reasonCode: 'not_applicable', ...decisiveOn(OP) },
+  )
+const confirmed = (oracle: string) => proveDispositionOf({ oracle }, confirmedOn(OP))
 
 describe('(a) a single-oracle not_applicable leaves the other oracles open', () => {
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {
@@ -57,7 +60,7 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
     const route = operationKey(OP)
     s.admit('principal_split', { origin: OTHER, route }, ['x1'])
-    s.settle(confirmed(RBAC)) // attests no origin: the bare --op names the target
+    s.settle(confirmed(RBAC)) // attests no origin: the run's target stands in
     s.settle({ ...confirmed(RBAC), origin: TARGET })
     assert.deepEqual(counters, [])
     s.settle({ ...confirmed(RBAC), origin: OTHER })
@@ -179,13 +182,15 @@ describe('(b) the attested operation beats a named --op', () => {
       }
   })
 
-  test('the named --op still keys a verdict whose round attests no operation', () => {
+  test('a named --op never keys a verdict whose round attests no operation', () => {
     const unanchored = {
       ...rejected,
       decisive: { probe: { ...probe, probeAnchor: 'none' } },
     } as const
-    const d = proveDispositionOf({ oracle: TENANCY, opId: 'GET /api/docs/7' }, unanchored)
-    assert.equal(dispositionKeyOf(d), `GET /api/docs/:id ${TENANCY}`)
+    const named = { oracle: TENANCY, opId: 'GET /api/docs/7' }
+    const d = proveDispositionOf(named, unanchored)
+    assert.equal(dispositionKeyOf(d), null)
+    assert.equal(settlesOperation(d), false)
   })
 })
 
@@ -201,8 +206,9 @@ describe('(c) enforced_control needs a refusal on the recorded timeline', () => 
   })
   const denied = (timeline?: readonly ProofScriptTimelineExchange[]) =>
     proveDispositionOf(
-      { oracle: 'cross_tenant_write', opId: 'POST /projects/7/archive' },
+      { oracle: 'cross_tenant_write' },
       {
+        ...decisiveOn('POST /projects/7/archive'),
         confirmed: false,
         reasonCode: 'probe_not_2xx',
         ...(timeline === undefined ? {} : { timeline }),

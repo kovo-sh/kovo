@@ -8,6 +8,7 @@
  * The judges are SYNTHETIC claims (labelled per case), each deciding through the kernel's own `evaluateObligationTree`
  * over the sealed round transcript, so every open goal is an UNSAT the kernel evaluator minted.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { proveGapKindOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
@@ -565,8 +566,8 @@ describe('(2) a universal round discharges several distinct tactics', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('(3) no_round | host_unarmed | kernel_open', () => {
-  const op = { oracle: 'cross_tenant_write', opId: 'PATCH /api/records/7' }
-  const reject = { confirmed: false } as const
+  const op = { oracle: 'cross_tenant_write' }
+  const reject = { confirmed: false, ...decisiveOn('PATCH /api/records/7') } as const
   const cases = [
     [
       'no_round',
@@ -584,7 +585,7 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
         failedStage: 'self_role_grant.premise_unbound',
       },
     ],
-    ['host_unarmed', { confirmed: true }],
+    ['host_unarmed', { ...confirmedOn('PATCH /api/records/7'), receiptId: undefined }],
     ['kernel_open', { ...reject, reasonCode: 'victim_object_binding_missing' }],
     ['kernel_open', { ...reject, reasonCode: 'causal_write_unarmed' }],
     ['kernel_open', { ...reject, reasonCode: 'a_code_no_table_names' }],

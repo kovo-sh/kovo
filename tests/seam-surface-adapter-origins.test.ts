@@ -3,6 +3,7 @@
  *   (a) an operation is its origin AND its route: the same path on two origins is two rows, two leads and two settlements;
  *   (b) a round still open when the workers settle is drained before the last coverage spill and the host summary.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,15 +99,12 @@ describe('(a) an operation is its origin and its route', () => {
       'a tapped hop attests its universe',
     )
 
-    const confirmedOn = (probeOrigin: string) =>
-      proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: OP },
-        { confirmed: true, receiptId: 'rc-1', probeOrigin },
-      )
+    const confirmedAt = (probeOrigin: string) =>
+      proveDispositionOf({ oracle: 'cross_tenant_read' }, { ...confirmedOn(OP), probeOrigin })
     const retired = () => counters.filter(c => c === 'wire_lead.retired.principal_split').length
-    adapter.settleProve(confirmedOn(OTHER))
+    adapter.settleProve(confirmedAt(OTHER))
     assert.equal(retired(), 1, "the target's own split stands")
-    adapter.settleProve(confirmedOn(TARGET))
+    adapter.settleProve(confirmedAt(TARGET))
     assert.equal(retired(), 2)
   })
 

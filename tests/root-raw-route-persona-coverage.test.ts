@@ -5,6 +5,7 @@
  *   - the footer carries the live route count and the `route-coverage.json` path;
  *   - `finish_scan` is accepted on the first call with every list open (zero forced continue, zero turn/phase gate).
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -70,7 +71,7 @@ const ex = (
   foreignCanaryHits: [],
 })
 const confirm = (opId: string, oracle = 'cross_tenant_read') =>
-  proveDispositionOf({ oracle, opId }, { confirmed: true, receiptId: 'rc' })
+  proveDispositionOf({ oracle }, confirmedOn(opId))
 
 describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
   it('lists every discovered and sent route with its raw answers; a prove retires none', () => {
