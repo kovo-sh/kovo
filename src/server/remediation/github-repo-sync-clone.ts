@@ -98,7 +98,7 @@ interface RepoCloneTarget {
 /** Result of the `--no-checkout` clone + pre-checkout quota inspection + bounded materialization. */
 interface StagedRepoCheckout {
   defaultBranch: string
-  commitSha: string | undefined
+  commitSha: string | null
   gitDirPath: string
   gitDirUsage: Awaited<ReturnType<typeof measureDirectoryUsage>>
 }
@@ -208,7 +208,8 @@ function openCloneRun(
     (Boolean(options.apiBaseUrl) || limits.gitBaseUrl.hostname === 'github.com')
   const apiBase = githubBaseUrl(options.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL)
   const fetchFn = githubRepoSyncHost().resolveFetch(options.fetchImpl)
-  return { ...limits, resolvedRoot, shouldPreflightSize, apiBase, fetchFn, options, signal }
+  const shared = { ...limits, resolvedRoot, shouldPreflightSize, apiBase, fetchFn, options }
+  return signal ? { ...shared, signal } : shared
 }
 
 async function cloneOneRepo(
@@ -222,7 +223,7 @@ async function cloneOneRepo(
     resolvedRoot,
     fullName,
     () => cloneSingleRepoLocked(ctx, fullName, owner, repo),
-    { signal },
+    signal ? { signal } : {},
   )
 }
 
@@ -285,11 +286,11 @@ async function resolveRepoCloneAuth(
   const { options, signal, gitBaseUrl } = ctx
   // Resolve fresh credentials per repo so long multi-repo batches pick up rotated tokens.
   const cred = await resolveFreshGithubCredential({
-    dataDir: options.dataDir,
-    patPath: options.patPath,
-    githubBaseUrl: options.githubBaseUrl,
-    fetchImpl: options.fetchImpl,
-    signal,
+    ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+    ...(options.patPath !== undefined ? { patPath: options.patPath } : {}),
+    ...(options.githubBaseUrl !== undefined ? { githubBaseUrl: options.githubBaseUrl } : {}),
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+    ...(signal !== undefined ? { signal } : {}),
   })
   const pat = cred.accessToken
   const basicAuth = Buffer.from(`x-access-token:${pat}`, 'utf8').toString('base64')
@@ -306,7 +307,7 @@ async function resolveRepoCloneAuth(
       apiBase: ctx.apiBase,
       fetchFn: ctx.fetchFn,
       maxRepoDiskBytes: ctx.maxRepoDiskBytes,
-      signal,
+      ...(signal !== undefined ? { signal } : {}),
     })
   }
 
@@ -383,7 +384,7 @@ async function cloneSingleRepoLocked(
  */
 async function resolveClonedHead(
   git: (args: string[]) => Promise<{ stdout: string }>,
-): Promise<{ defaultBranch: string; commitSha: string | undefined; hasHead: boolean }> {
+): Promise<{ defaultBranch: string; commitSha: string | null }> {
   let headRef: string
   try {
     headRef = (await git(['symbolic-ref', '-q', 'HEAD'])).stdout.trim()
@@ -391,19 +392,19 @@ async function resolveClonedHead(
     // Detached HEAD (`symbolic-ref` exit 1) always names a commit: it must resolve, or the whole sync fails closed.
     const sha = (await git(['rev-parse', '--verify', '--short', 'HEAD^{commit}'])).stdout.trim()
     if (!sha) throw new Error('git rev-parse returned no commit for a detached HEAD.')
-    return { defaultBranch: 'main', commitSha: sha, hasHead: true }
+    return { defaultBranch: 'main', commitSha: sha }
   }
   if (!headRef.startsWith('refs/heads/'))
     throw new Error(`Cloned HEAD is not a branch ref (${headRef || 'empty'}).`)
   const defaultBranch = headRef.slice('refs/heads/'.length)
   const sha = (await git(['for-each-ref', '--format=%(objectname:short)', headRef])).stdout.trim()
-  if (sha) return { defaultBranch, commitSha: sha, hasHead: true }
+  if (sha) return { defaultBranch, commitSha: sha }
   const anyRef = (await git(['for-each-ref', '--count=1', '--format=%(refname)'])).stdout.trim()
   if (anyRef)
     throw new Error(
       `Cloned HEAD ${headRef} is unborn but the repo has refs (${anyRef}); refusing an empty sync.`,
     )
-  return { defaultBranch, commitSha: undefined, hasHead: false }
+  return { defaultBranch, commitSha: null }
 }
 
 /**
@@ -453,7 +454,7 @@ async function stageRepoCheckout(
     '-c',
     'submodule.recurse=false',
   ]
-  const { defaultBranch, commitSha, hasHead } = await resolveClonedHead(args =>
+  const { defaultBranch, commitSha } = await resolveClonedHead(args =>
     runGit([...revParsePrefix, ...args], gitEnv, secrets, signal, 10_000),
   )
 
@@ -466,7 +467,7 @@ async function stageRepoCheckout(
     excludeRepo: fullName,
     maxDepth: maxRepoDepth,
     maxFiles: ctx.maxProjectFiles,
-    signal,
+    ...(signal !== undefined ? { signal } : {}),
   })
   const gitDirUsage = await measureDirectoryUsage(gitDirPath, {
     maxDepth: Math.max(maxRepoDepth, 16),
@@ -474,7 +475,7 @@ async function stageRepoCheckout(
     maxBytes: ctx.stripGitMetadata ? Math.max(maxRepoDiskBytes, 1024 * 1024) : maxRepoDiskBytes,
     scope: 'repo',
     targetLabel: fullName,
-    signal,
+    ...(signal !== undefined ? { signal } : {}),
   })
   const baseGitBytes = ctx.stripGitMetadata ? 0 : gitDirUsage.bytes
   if (baseGitBytes > maxRepoDiskBytes) {
@@ -491,22 +492,23 @@ async function stageRepoCheckout(
 
   // 4. Stream `git ls-tree -r -t -l -z HEAD` to enforce uncompressed blob bytes, file/inode cap,
   //    and max directory depth BEFORE writing any working-tree file to disk.
-  const treeSummary: BoundedTreeSummary = hasHead
-    ? await inspectGitTreeBeforeCheckout({
-        stagingDir,
-        fullName,
-        gitEnv,
-        secrets,
-        maxRepoDiskBytes,
-        maxProjectDiskBytes,
-        existingProjectBytes: existingOtherBytesPre,
-        baseGitBytes,
-        maxRepoFiles,
-        maxRepoDepth,
-        signal,
-        timeoutMs: cloneTimeoutMs,
-      })
-    : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [] }
+  const treeSummary: BoundedTreeSummary =
+    commitSha !== null
+      ? await inspectGitTreeBeforeCheckout({
+          stagingDir,
+          fullName,
+          gitEnv,
+          secrets,
+          maxRepoDiskBytes,
+          maxProjectDiskBytes,
+          existingProjectBytes: existingOtherBytesPre,
+          baseGitBytes,
+          maxRepoFiles,
+          maxRepoDepth,
+          ...(signal !== undefined ? { signal } : {}),
+          timeoutMs: cloneTimeoutMs,
+        })
+      : { blobBytes: 0, fileCount: 0, inodeCount: 0, maxDepth: 0, blobs: [] }
 
   ctx.options.onBeforeCheckout?.({
     stagingDir,
@@ -518,7 +520,7 @@ async function stageRepoCheckout(
 
   // 5. Materialize working tree via ONE attribute-neutralized, streaming byte-accounted primitive
   //    (raw `cat-file --batch` bytes, so repo `.gitattributes` transforms never apply) after tree checks pass.
-  if (hasHead) {
+  if (commitSha !== null) {
     await materializeGitTreeBounded({
       stagingDir,
       fullName,
@@ -529,7 +531,7 @@ async function stageRepoCheckout(
       maxProjectDiskBytes,
       existingProjectBytes: existingOtherBytesPre,
       baseGitBytes,
-      signal,
+      ...(signal !== undefined ? { signal } : {}),
       timeoutMs: cloneTimeoutMs,
     })
   }
@@ -608,7 +610,7 @@ async function finalizeStagedRepo(
     maxBytes: maxRepoDiskBytes,
     scope: 'repo',
     targetLabel: fullName,
-    signal,
+    ...(signal !== undefined ? { signal } : {}),
   })
   if (stagedUsage.bytes > maxRepoDiskBytes) {
     throw new RepoDiskQuotaExceededError('repo', fullName, stagedUsage.bytes, maxRepoDiskBytes)
@@ -619,7 +621,7 @@ async function finalizeStagedRepo(
       excludeRepo: fullName,
       maxDepth: maxRepoDepth,
       maxFiles: ctx.maxProjectFiles,
-      signal,
+      ...(signal !== undefined ? { signal } : {}),
     })
     if (existingOtherBytes + stagedUsage.bytes > maxProjectDiskBytes) {
       throw new RepoDiskQuotaExceededError(

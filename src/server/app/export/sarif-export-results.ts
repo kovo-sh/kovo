@@ -104,6 +104,7 @@ function ensureFindingRule(
 
   // Keep rule security-severity at the highest observed severity for this CWE.
   const ruleObj = rules[ruleIndex]
+  if (!ruleObj) throw new Error(`SARIF rule ${ruleMeta.id} is not at its index ${ruleIndex}.`)
   if (
     ruleObj.properties['security-severity'] &&
     Number(secScore) > Number(ruleObj.properties['security-severity'])
@@ -347,7 +348,7 @@ export function buildFindingSarifResult(
     computeFindingFingerprint({
       origin: finding.origin,
       cwe: ruleMeta.id,
-      category: finding.category,
+      ...(finding.category !== undefined ? { category: finding.category } : {}),
       endpoint,
     }).hash
 

@@ -44,7 +44,7 @@ export function appendFindingMarkdown(
   const { evidenceLinks } = evidence
   const links = evidenceLinks(finding.origin, finding.evidenceIds, finding.exchangeIds ?? [])
   const specRow = finding.replaySpecId ? runSpecs.get(finding.replaySpecId) : undefined
-  const retests = retestsByFinding.get(finding.id) ?? []
+  const latestRetest = retestsByFinding.get(finding.id)?.[0]
   const tier = findingVerificationTier(finding)
   lines.push(
     `### ${inline(finding.title, policy)}`,
@@ -88,9 +88,10 @@ export function appendFindingMarkdown(
     ...(specRow
       ? [`- **Replay spec** \`${specRow.spec.kind}\` · SHA-256 \`${specRow.specSha256}\``]
       : []),
-    ...(retests.length
+    ...(latestRetest
       ? [
-          `- **Latest Verify Fix retest** ${inline(retestVerdictLabels[retests[0].verdict], policy)} (${new Date(retests[0].createdAt).toISOString()}) — ${inline(retests[0].summary, policy)}`,
+          `- **Latest Verify Fix retest** ${inline(retestVerdictLabels[latestRetest.verdict], policy)} ` +
+            `(${new Date(latestRetest.createdAt).toISOString()}) — ${inline(latestRetest.summary, policy)}`,
         ]
       : []),
     `- **${finding.status === 'confirmed' || finding.status === 'static_verified' ? 'Remediation' : 'Follow-up'}** ${inline(finding.remediation, policy)}`,
@@ -144,10 +145,12 @@ function appendChainTimeline(
           `${stepNum++}. **[Replay · control]** \`${specRow.spec.controlStep.request.method}\` ${inline(specRow.spec.controlStep.request.origin + specRow.spec.controlStep.request.pathAndQuery, policy)} — ${inline(specRow.spec.controlStep.description, policy)}`,
         )
       }
-      const firstReq = specRow.spec.burst[0]
-      lines.push(
-        `${stepNum++}. **[Replay · race_burst (${specRow.spec.burst.length}x concurrent)]** \`${firstReq.method}\` ${inline(firstReq.origin + firstReq.pathAndQuery, policy)}`,
-      )
+      const [firstReq] = specRow.spec.burst
+      if (firstReq)
+        lines.push(
+          `${stepNum++}. **[Replay · race_burst (${specRow.spec.burst.length}x concurrent)]** ` +
+            `\`${firstReq.method}\` ${inline(firstReq.origin + firstReq.pathAndQuery, policy)}`,
+        )
       if (specRow.spec.postCheckStep) {
         lines.push(
           `${stepNum++}. **[Replay · post-check]** \`${specRow.spec.postCheckStep.request.method}\` ${inline(specRow.spec.postCheckStep.request.origin + specRow.spec.postCheckStep.request.pathAndQuery, policy)} — ${inline(specRow.spec.postCheckStep.description, policy)}`,

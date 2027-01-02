@@ -279,7 +279,7 @@ async function syncLinkedReposUnguarded(
 
   const syncOptions = options.syncOptions ?? {}
   const hasCredential = options.hasCredential
-    ?? (() => hasGithubPat({ dataDir: store.directory, patPath: syncOptions.patPath }))
+    ?? (() => hasGithubPat({ dataDir: store.directory, ...(syncOptions.patPath !== undefined ? { patPath: syncOptions.patPath } : {}) }))
   if (!hasCredential()) {
     const cached: ScanStartRepoRecord[] = []
     for (const repo of linked) {
@@ -296,7 +296,10 @@ async function syncLinkedReposUnguarded(
   const perRepoMs = resolveBoundedBudgetCap(options.perRepoTimeoutMs, 'KOVO_SCAN_REPO_SYNC_PER_REPO_TIMEOUT_MS', PER_REPO_TIMEOUT_DEFAULT, TIMEOUT_HARD_CEILING, env)
   const totalMs = resolveBoundedBudgetCap(options.totalTimeoutMs, 'KOVO_SCAN_REPO_SYNC_TOTAL_TIMEOUT_MS', TOTAL_TIMEOUT_DEFAULT, TIMEOUT_HARD_CEILING, env)
   const deadline = startedAt + totalMs
-  const concurrency = resolveStartupConcurrency('repoSyncConcurrency', { explicit: options.concurrency, env })
+  const concurrency = resolveStartupConcurrency('repoSyncConcurrency', {
+    ...(options.concurrency !== undefined ? { explicit: options.concurrency } : {}),
+    env,
+  })
 
   // Bounded parallel fan-out (SPEEDUP-DYAD d): each repo is independent (own clone dir + repo
   // operation lock; the project disk-quota commit is serialized inside the GitHub sync), and
@@ -358,7 +361,7 @@ async function syncLinkedReposUnguarded(
         { ...warning })
       return { record: { fullName: repo.fullName, ...fallback, warningsCount: 0, source: 'cached' }, warning }
     }
-  }, { signal: options.signal })
+  }, options.signal ? { signal: options.signal } : {})
   options.signal?.throwIfAborted()
   // Only an abort escapes a per-repo task (every other failure falls back to the cached clone).
   const perRepo = settledValuesOrThrow(settled)

@@ -5,7 +5,8 @@ import { type RedactionPolicy, redactExportText } from '../../redact.ts'
 export type Attachment = {
   number: number
   origin: string
-  kind?: EvidenceSummary['kind']
+  /** `null`: the record could not be read, so its kind is not known. */
+  kind: EvidenceSummary['kind'] | null
   label?: string
   json?: string
   sources?: Attachment[]

@@ -210,7 +210,7 @@ export const authorOutputSchema = z.object({
     .array(
       z.object({
         file: z.string().min(1),
-        line: z.number().int().positive().optional(),
+        line: z.number().int().positive().exactOptional(),
         symbol: z.string().min(1),
         role: z.enum(['primary_sink', 'sibling_route', 'sibling_writer', 'middleware', 'helper']),
         coveredByPatch: z.boolean(),
@@ -228,8 +228,8 @@ export const authorOutputSchema = z.object({
         file: z.string().min(1),
         startLine: z.number().int().positive(),
         endLine: z.number().int().positive(),
-        snippet: z.string().optional(),
-        label: z.string().optional(),
+        snippet: z.string().exactOptional(),
+        label: z.string().exactOptional(),
       }),
     )
     .min(1),
@@ -258,10 +258,7 @@ export interface Gate6BaselineCallerParams {
   explicitBaselineCaller?: BrokerHttpRequest
   explicitExpectStatus?: number[]
   replaySpec: DeclarativeReplaySpec
-  finding?: Finding
-  storage?: Store
-  runId?: string
-  grant?: Grant
+  grant: Grant
 }
 
 let boundHostPort: PatchWorkflowHostPort | null = null
