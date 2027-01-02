@@ -1086,6 +1086,11 @@ test('a login that is JSON itself is replaced inside a saved text', () => {
   const login = '{"id":"planted-json","pin":"73915"}'
   const cleaner = { ...NO_LOGINS, secrets: [{ value: login, placeholder: '[login]' }] }
   assert.equal(cleanText(JSON.stringify({ said: login }), cleaner), '{"said":"[login]"}')
+  // The names inside a header pair's value are cleaned too, though everything they name is hidden.
+  assert.equal(
+    cleanText(JSON.stringify({ name: 'Cookie', value: { [login]: { a: 1 } } }), cleaner),
+    '{"name":"Cookie","value":{"[login]":{"a":"[redacted]"}}}',
+  )
 })
 
 const DEPTH = 50_000
