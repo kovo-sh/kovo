@@ -39,22 +39,35 @@ export type WriteAcceptance =
   | { readonly kind: 'ws_conversation' }
 
 /**
+ * How the request text of a hop was kept: as written, with secrets at most as handles a send turns back (`can_be_sent`),
+ * or with text masked for good: a sign-in's credentials, or the expected answer a page's request held. Masked text is
+ * never sent again (`prove-sendable-request.ts`).
+ */
+export type KeptRequestText = 'can_be_sent' | 'credentials_masked' | 'answer_masked'
+
+/**
  * One hop's host facts, each write-once: the commit stamps the acceptance of a hop a persona sent; the jar snapshot and
  * the two `kovo.*` call facts land after it.
  */
 export class HostHop {
   readonly #span: HostHopSpan
+  readonly #keptText: KeptRequestText
   #acceptance: WriteAcceptance | null = null
   #callSpan: CrossSiteHostSpan | null = null
   #callsite: ScriptCallCapture | null = null
   #jarSnapshot: RuntimeJarSnapshotHandle | null = null
 
-  constructor(span: HostHopSpan) {
+  constructor(span: HostHopSpan, keptText: KeptRequestText) {
     this.#span = span
+    this.#keptText = keptText
   }
 
   get span(): HostHopSpan {
     return this.#span
+  }
+
+  get keptText(): KeptRequestText {
+    return this.#keptText
   }
 
   /** Whether the target accepted what the hop carried (`null`: no script persona sent it). */

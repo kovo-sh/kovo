@@ -20,6 +20,7 @@ import { replayDifferentialArm } from '../src/server/verify/coding-prove/prove-c
 import type { ProveOobMint } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { committedRow } from './helpers/committed-row.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -197,11 +198,13 @@ describe('out-of-band host arms', () => {
 describe('differential replays', () => {
   const HANDLE = '__KOVO_MINT_0123456789abcdef__'
   const src = (wireBase64: string): RecordedProveExchange =>
-    recorded({
-      usedHandles: [HANDLE],
-      wireRequestBody: { bodyBase64: wireBase64 },
-      wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' },
-    })
+    committedRow(
+      recorded({
+        usedHandles: [HANDLE],
+        wireRequestBody: { bodyBase64: wireBase64 },
+        wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' },
+      }),
+    )
 
   it('a sequence with one arm that cannot be built sends none and says so', async () => {
     const counters: string[] = []

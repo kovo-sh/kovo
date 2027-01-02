@@ -16,7 +16,7 @@ import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
 } from '../../core/http/decoded-param-plane.ts'
-import { isOk } from '../../core/fx/result.ts'
+import { isErr, isOk } from '../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { sendCounted } from './choreography/public-page-twins.ts'
@@ -25,6 +25,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { type SendableRequest, sendableOf } from './prove-sendable-request.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 
 const COUNTER = 'coding_prove.neg_control.open_redirect.benign_twin'
@@ -80,16 +81,17 @@ function planeTexts(raw: string, decode: typeof parseDecodedQueryPlane): string[
     : [raw, ...plane.entries.flatMap(([k, v]) => [k, v])]
 }
 
-/** The benign twin of `variant` against `canaryOrigin` (pure; see the module doc). */
+/** The benign twin of `source` against `canaryOrigin` (pure; see the module doc). */
 export function planRedirectBenignTwin(
-  variant: RecordedProveExchange,
+  source: SendableRequest,
   canaryOrigin: string,
 ): RedirectTwinPlan {
+  const variant = source.exchange
   if (!URL.canParse(canaryOrigin)) return skipped('canary_origin_invalid')
   const host = new URL(canaryOrigin).host.toLowerCase()
   if (host === '') return skipped('canary_origin_invalid')
   const carries = (value: string): boolean => value.toLowerCase().includes(host)
-  const verbatim = replayRequestOf(variant)
+  const verbatim = replayRequestOf(source)
   if (verbatim.multipartParts !== undefined || verbatim.bodyBase64 !== undefined)
     return skipped('structured_body')
   const at = variant.pathAndQuery.indexOf('?')
@@ -139,7 +141,12 @@ export async function armRedirectBenignTwin(
   variant: RecordedProveExchange,
   canaryOrigin: string,
 ): Promise<void> {
-  const twin = planRedirectBenignTwin(variant, canaryOrigin)
+  const source = sendableOf(variant)
+  if (isErr(source)) {
+    await sendCounted(core, () => Promise.resolve(source), `${COUNTER}.failed`)
+    return
+  }
+  const twin = planRedirectBenignTwin(source.value, canaryOrigin)
   if (twin.kind === 'skipped') {
     core.onCounter?.(`${COUNTER}.skipped.${twin.reason}`)
     return
