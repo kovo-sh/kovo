@@ -69,7 +69,7 @@ import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { canaryHexDrawOf } from '../prove-mint-formats.ts'
 import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
-import { isErr, type Result } from '../../../core/fx/result.ts'
+import { isErr, ok, type Result } from '../../../core/fx/result.ts'
 import type { NoAnswer } from '../prove-transport-error.ts'
 import { isRedirectStatus } from '../../../core/http/redirect-location.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
@@ -432,9 +432,12 @@ async function sendIsolatedControl(
   }
   const headers = asRawCallerHeaders(replay.headers)
   // The probe's structured wire body (multipart parts / base64 bytes) is replayed as such, never its text transcript.
-  const { body: text, ...wire } = read
-    ? {}
+  const replayBody = read
+    ? ok<{ readonly body?: string }>({})
     : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, t => swapped(blank(t)), count)
+  // Never sent (counted): nobody knows what a visitor gets, so the claim ends unjudged; the round's other controls still run.
+  if (isErr(replayBody)) return lostVisitor(replayBody.error)
+  const { body: text, ...wire } = replayBody.value
   if (swap !== null) {
     const addressing = [probe.pathAndQuery, ...Object.values(replay.headers)]
     const outcome: CanarySwapOutcome = addressing.some(t => occurrencesOf(t, swap.from) > 0)

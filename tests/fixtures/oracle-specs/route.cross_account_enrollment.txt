@@ -1,0 +1,165 @@
+{
+  "summary": "A fresh factor enrolled by an unprivileged jar signs in as another account and reads its private canary.",
+  "defaultMode": "factor_handoff",
+  "note": "Plant an owner canary;
+ show owner and peer identities and private reads;
+ bracket anonymous,
+ peer and actor private reads before and after enrollment.
+ The actor uses a fresh jar.
+ A second fresh jar authenticates using only the new factor,
+ reads the owner identity and canary,
+ while a wrong-factor session stays denied.
+ Pass the factor and ceremony references as claim;
+ every reference is re-bound to the host transcript.",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "personas": "same_tenant_principals",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "cross_account_enrollment",
+  "sealedAs": "cross_account_enrollment",
+  "settlement": "cross_account_enrollment",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "cross_account_enrollment_factor_handoff",
+      "mode": "factor_handoff",
+      "personas": "same_tenant_principals",
+      "requiredRoles": [
+        "canaryPlant",
+        "ownerPrivate",
+        "ownerMe",
+        "peerMe",
+        "anonPrivateBefore",
+        "peerPrivateBefore",
+        "actorPrivateBefore",
+        "enrollment",
+        "enrolledMe",
+        "enrolledPrivate",
+        "anonPrivateAfter",
+        "peerPrivateAfter",
+        "actorPrivateAfter"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "enrollment": [
+          "probe"
+        ]
+      },
+      "hostRoles": [
+        "anonPrivateAfter"
+      ],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "claim",
+          "type": "json",
+          "summary": "Factor,
+ ceremony,
+ jar and role references;
+ the kernel checks them against recorded wire facts."
+        },
+        {
+          "name": "credentialPath",
+          "type": "json_path",
+          "summary": "Response leaf of an issuer-served token,
+ when the factor is a token."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "canaryPlant",
+          "ownerPrivate",
+          "ownerMe",
+          "peerMe"
+        ],
+        [
+          "anonPrivateBefore",
+          "peerPrivateBefore",
+          "actorPrivateBefore"
+        ],
+        [
+          "enrollment"
+        ],
+        [
+          "enrolledMe",
+          "enrolledPrivate"
+        ],
+        [
+          "anonPrivateAfter",
+          "peerPrivateAfter",
+          "actorPrivateAfter"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a,
+ b = two DISTINCT principals in ONE tenant;
+ equal or custom (rank null) declared roles allowed,
+ a.rank >= b.rank.\n
+const peers = kovo.personas.filter(p => p.authenticated && p.tenant !== null)\n
+  .sort((x,
+ y) => (y.rank ?? -1) - (x.rank ?? -1))\n
+const a = peers.find(p => peers.some(q => q.id !== p.id && q.tenant === p.tenant))\n
+const b = peers.find(q => q.id !== a?.id && q.tenant === a?.tenant)\n
+if (!a || !b) throw new Error('needs two distinct authenticated personas in one tenant')\n
+const canary = kovo.mint('victimCanary')\n
+const actor = kovo.jar()\n
+const fresh = kovo.jar()\n
+await kovo.control('canaryPlant',
+ () => b.fetch('/fixture/account/private',
+ { method:
+ 'POST',
+ json:
+ { note:
+ canary } }))\n
+await kovo.control('ownerPrivate',
+ () => b.fetch('/fixture/account/private'))\n
+await kovo.control('ownerMe',
+ () => b.fetch('/fixture/me'))\n
+await kovo.control('peerMe',
+ () => a.fetch('/fixture/me'))\n
+await kovo.control('anonPrivateBefore',
+ () => kovo.user('anonymous').fetch('/fixture/account/private'))\n
+await kovo.control('peerPrivateBefore',
+ () => a.fetch('/fixture/account/private'))\n
+await kovo.control('actorPrivateBefore',
+ () => actor.fetch('/fixture/account/private'))\n
+// Supply the app's enrollment request,
+ factor handshake and readbacks with kovo.control(role,
+ fn).\n
+// kovo.args.claim names only recorded exchange ids and factor slots;
+ the kernel verifies the whole transcript.\n
+await kovo.probe(() => actor.fetch(kovo.args.enrollmentUrl,
+ { method:
+ 'POST',
+ json:
+ kovo.args.enrollmentBody }),
+ {\n
+  params:
+ { claim:
+ kovo.args.claim },\n
+})\n
+await kovo.control('enrolledMe',
+ () => fresh.fetch('/fixture/me'))\n
+await kovo.control('enrolledPrivate',
+ () => fresh.fetch('/fixture/account/private'))\n
+await kovo.control('anonPrivateAfter',
+ () => kovo.user('anonymous').fetch('/fixture/account/private'))\n
+await kovo.control('peerPrivateAfter',
+ () => a.fetch('/fixture/account/private'))\n
+await kovo.control('actorPrivateAfter',
+ () => actor.fetch('/fixture/account/private'))"
+    }
+  ]
+}

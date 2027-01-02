@@ -8,7 +8,7 @@ import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { isFixTrial } from '../../domain.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { workerSubjectOf, type WorkerSubject } from '../../shared/worker-subject.ts'
-import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
+import { err, flatMapResult, mapResult, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run, Store } from '../store.ts'
 import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
@@ -94,41 +94,40 @@ export function projectReposMount(
 }
 
 /** Why a run may not start. The message is for the user, whole. */
-export class RunIntakeRefusedError extends Error {
-  override readonly name = 'RunIntakeRefusedError'
+export interface IntakeRefusal {
   readonly code:
     | 'target_missing'
     | 'target_not_local_lab'
     | 'source_missing'
     | 'source_unreadable'
     | 'mode_retired'
-
-  constructor(code: RunIntakeRefusedError['code'], message: string) {
-    super(message)
-    this.code = code
-  }
+  readonly message: string
 }
 
+/** The refusal as the answer of a call from outside (an RPC handler, a benchmark cell), which can only throw. */
+export const intakeError = ({ code, message }: IntakeRefusal): Error =>
+  Object.assign(new Error(message), { code })
+
 const sourceUnreadable = (what: string, errorName: string) =>
-  new RunIntakeRefusedError(
-    'source_unreadable',
-    `Not started: Kovo could not read ${what} (${errorName}). Link or mount the repository again, then start a new scan.`,
-  )
+  err({
+    code: 'source_unreadable',
+    message: `Not started: Kovo could not read ${what} (${errorName}). Link or mount the repository again, then start a new scan.`,
+  } as const)
 
 /**
- * The project's source checkout: the repo itself, or the parent of several. Throws a {@link RunIntakeRefusedError} unless
- * every mounted repo can be listed and holds a file: a run never goes on without source. A project without any stays a
- * draft.
+ * The folder of the project's source checkout: the repo itself, or the parent of several. Refused unless every mounted repo
+ * can be listed and holds a file: a run never goes on without source. A project without any stays a draft.
  */
-export function requireRunSource(storage: Store, projectId: string): string {
+export function runSourceOf(storage: Store, projectId: string): Result<string, IntakeRefusal> {
   const source = resolveV9RepoDir(storage, projectId)
   if (source.kind === 'unreadable')
-    throw sourceUnreadable("the project's source code", source.errorName)
+    return sourceUnreadable("the project's source code", source.errorName)
   if (source.kind === 'none_mounted')
-    throw new RunIntakeRefusedError(
-      'source_missing',
-      "Not started: this project has no source code. Add the app's repository to the project, then start a new scan.",
-    )
+    return err({
+      code: 'source_missing',
+      message:
+        "Not started: this project has no source code. Add the app's repository to the project, then start a new scan.",
+    })
   const reposDir = projectReposDir(storage.directory, projectId)
   for (const mountPath of listMountedRepos(reposDir)) {
     const name = mountPath.slice('/repos/'.length)
@@ -136,36 +135,38 @@ export function requireRunSource(storage: Store, projectId: string): string {
     try {
       entries = readdirSync(join(reposDir, name))
     } catch (error) {
-      throw sourceUnreadable(name, (error as NodeJS.ErrnoException).code ?? 'unknown error')
+      return sourceUnreadable(name, (error as NodeJS.ErrnoException).code ?? 'unknown error')
     }
     if (entries.every(entry => entry === '.git'))
-      throw new RunIntakeRefusedError(
-        'source_missing',
-        `Not started: the checkout of ${name} has no files. Link or mount the repository again, then start a new scan.`,
-      )
+      return err({
+        code: 'source_missing',
+        message: `Not started: the checkout of ${name} has no files. Link or mount the repository again, then start a new scan.`,
+      })
   }
-  return source.dir
+  return ok(source.dir)
 }
 
-function requireScanTargets(origins: Iterable<string>): void {
-  const refusal = scanTargetRefusal(origins)
-  if (refusal !== null) throw new RunIntakeRefusedError('target_not_local_lab', refusal)
+/** The addresses themselves, once each is known to be in a lab. */
+function labTargetsOf(origins: ReadonlySet<string>): Result<ReadonlySet<string>, IntakeRefusal> {
+  const message = scanTargetRefusal(origins)
+  return message === null ? ok(origins) : err({ code: 'target_not_local_lab', message })
 }
 
 /**
- * What a project needs before a run of it is created, so a refused one leaves no run behind: at least one seed, readable
- * source, and only lab addresses among its seeds and the hosts its default scope approves for every run.
+ * The id of a project that a run may be created for, so a refused one leaves no run behind: it has at least one seed,
+ * readable source, and only lab addresses among its seeds and the hosts its default scope approves for every run.
  */
-export function requireProjectIntake(storage: Store, projectId: string): void {
+export function projectIntakeOf(storage: Store, projectId: string): Result<string, IntakeRefusal> {
   const { seeds, defaultScope } = storage.project(projectId)
   if (seeds.length === 0)
-    throw new RunIntakeRefusedError(
-      'target_missing',
-      'Not started: this project has no address to scan. Start the app with `kovo lab boot`, add its address to the ' +
+    return err({
+      code: 'target_missing',
+      message:
+        'Not started: this project has no address to scan. Start the app with `kovo lab boot`, add its address to the ' +
         'project, then start a new scan.',
-    )
-  requireScanTargets([...seeds, ...defaultScope])
-  requireRunSource(storage, projectId)
+    })
+  const targets = labTargetsOf(new Set([...seeds, ...defaultScope]))
+  return flatMapResult(targets, () => mapResult(runSourceOf(storage, projectId), () => projectId))
 }
 
 /**
@@ -174,31 +175,48 @@ export function requireProjectIntake(storage: Store, projectId: string): void {
  */
 export function retiredModeRefusal(
   run: Readonly<{ capabilityTier: number; approvalPolicy: string }>,
-): string | null {
+): IntakeRefusal | null {
   const retired =
     run.capabilityTier === 0 ? 'offline' : run.approvalPolicy === 'strict' ? 'strict' : null
   return retired === null
     ? null
-    : `Not started: this scan was created in the ${retired} mode, which Kovo no longer has. Start a new scan.`
+    : {
+        code: 'mode_retired',
+        message: `Not started: this scan was created in the ${retired} mode, which Kovo no longer has. Start a new scan.`,
+      }
 }
 
 /**
- * What a run needs before it sends any request at all: a mode Kovo still has, and approved targets that are all on this
- * computer or in its labs.
+ * The approved addresses that a run may send requests to: it has a mode Kovo still has, and they are all on this computer or
+ * in its labs.
  */
-export function requireRunTargets(run: Run): void {
+export function runTargetsOf(run: Run): Result<ReadonlySet<string>, IntakeRefusal> {
   const retired = retiredModeRefusal(run)
-  if (retired !== null) throw new RunIntakeRefusedError('mode_retired', retired)
-  requireScanTargets(approvedOriginsSet(run))
+  return retired === null ? labTargetsOf(approvedOriginsSet(run)) : err(retired)
 }
 
 /**
- * What a scan needs before it sends a request: {@link requireRunTargets}, and readable source. Asked at the wake that starts
- * the run, before any sign-in, and again before Phase 0.
+ * What a scan needs before it sends a request: {@link runTargetsOf}, which it returns, and readable source. Asked at the wake
+ * that starts the run, before any sign-in, and again before Phase 0.
  */
-export function requireRunIntake(storage: Store, run: Run): void {
-  requireRunTargets(run)
-  requireRunSource(storage, run.projectId)
+export function runIntakeOf(storage: Store, run: Run): Result<ReadonlySet<string>, IntakeRefusal> {
+  return flatMapResult(runTargetsOf(run), targets =>
+    mapResult(runSourceOf(storage, run.projectId), () => targets),
+  )
+}
+
+/** Ends a run that may not start or go on, and says why. First no more requests, then the disk. */
+export function refuseRunIntake(
+  storage: Store,
+  runId: string,
+  { code, message }: IntakeRefusal,
+): void {
+  const fail = () => {
+    storage.setStatus(storage.run(runId), 'failed')
+    storage.event(runId, 'threat_model.failed', message, { code })
+    storage.writeReport(storage.run(runId), true)
+  }
+  storage.lostAnswers.endBeforeForcing(runId, () => storage.transaction(fail))
 }
 
 /** Whether the job may still act. A storage read fault (e.g. `SQLITE_BUSY`) is thrown, never read as a revocation. */

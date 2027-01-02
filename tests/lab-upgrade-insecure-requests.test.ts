@@ -330,7 +330,12 @@ describe("a lab app's page that needs its script, in a real Chromium", () => {
     const app = await scriptedApp(t, ['upgrade-insecure-requests'])
     const { runtime, recorded } = scanOf(t, app.origin)
     const visit = await runtime.visitPage('anonymous', `${app.origin}/login`, {
-      ...{ requestGuard: UNGUARDED_REQUESTS, timeoutMs: 15_000, signal: undefined },
+      ...{
+        universe: CANONICAL_LOGIN,
+        requestGuard: UNGUARDED_REQUESTS,
+        timeoutMs: 15_000,
+        signal: undefined,
+      },
     })
     assert.match(visit.domHtml, /name="username"/, 'the script drew the form')
     assert.ok(app.seen.includes('GET /app.js'))

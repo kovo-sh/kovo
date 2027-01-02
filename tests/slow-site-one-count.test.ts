@@ -32,6 +32,7 @@ import { realGrant } from './helpers/real-grant.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -248,7 +249,7 @@ test('a site found dead before the session stays closed, and that is said once',
         },
         run,
       )
-      openRunSession(graph, run, createLlmTurnSource())
+      openRunSession(graph, run, createLlmTurnSource(), sourceDirOf(graph.storage, run.id))
       assert.equal(graph.originBudgetBreaker.isQuarantined(ORIGIN), true)
       s.storage.flushNow()
       const said = s.storage.eventsAfter(s.runId, 0).filter(e => e.kind === 'host.quarantined')

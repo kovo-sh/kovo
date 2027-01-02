@@ -1,0 +1,130 @@
+{
+  "summary": "A non-elevated actor's request ends another principal's live session;
+ a bystander session survives.",
+  "defaultMode": "isolated_generation_target",
+  "note": "C104a session lifecycle:
+ a third persona's `controlAliveBefore` read,
+ the victim's `victimAliveBefore` read (2xx),
+ the actor's `probe` (any non-elevated persona or anonymous;
+ never the victim's credential),
+ the victim's byte-identical `victimAfter` replay 401/403,
+ then the bystander's `controlAfter` replay 2xx.
+ Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).
+ The bystander read must need a session:
+ the same request sent as anonymous (`anonControl`) answers 401/403.
+ The host sends it for a GET/HEAD read;
+ for a POST GraphQL read send it yourself after `controlAfter`.
+ Pick a bystander page that repeats:
+ every value it served before the probe must come back in `controlAfter` (a JSON list may only gain items shaped like the ones it had).
+ A page with a field that changes on every read (a clock,
+ a request id,
+ a countdown) is refused,
+ since that field may depend on the session too:
+ read another page.
+ Name the bystander read `controlAliveBefore`:
+ the host then repeats a GET/HEAD read at once (`controlAliveBeforeSecond`),
+ and `controlAfter` must repeat both reads.",
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "publicServe": {
+    "temporal_revocation": "immaterial"
+  },
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "forced_session_invalidation",
+  "sealedAs": "forced_session_invalidation",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "forced_session_invalidation",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "forced_session_invalidation_isolated_generation_target",
+      "mode": "isolated_generation_target",
+      "personas": "any",
+      "requiredRoles": [
+        "controlAliveBefore",
+        "victimAliveBefore",
+        "probe",
+        "victimAfter",
+        "controlAfter"
+      ],
+      "optionalRoles": [
+        "controlAliveBeforeSecond",
+        "actorBaselineDenied",
+        "anonControl"
+      ],
+      "roleAliases": {
+        "controlAliveBefore": [
+          "control"
+        ],
+        "victimAliveBefore": [
+          "beforeRead"
+        ],
+        "victimAfter": [
+          "afterRead"
+        ]
+      },
+      "hostRoles": [
+        "controlAliveBeforeSecond",
+        "controlAfter",
+        "anonControl"
+      ],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "controlAliveBefore"
+        ],
+        [
+          "victimAliveBefore"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "victimAfter"
+        ],
+        [
+          "controlAfter"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)\n
+const bystander = () => c.fetch('/fixture-a/me')\n
+await kovo.control('controlAliveBefore',
+ bystander)\n
+await kovo.control('actorBaselineDenied',
+ () => b.fetch('/fixture-a/logout'))\n
+// The observe reads are the victim's:
+ alive right before the probe,
+ refused right after it.\n
+await kovo.probe(() => b.fetch('/fixture-a/logout',
+ { query:
+ { hint:
+ 'r-7c1a9e2' } }),
+ {\n
+  observe:
+ () => a.fetch('/fixture-a/me'),\n
+})\n
+await kovo.control('controlAfter',
+ bystander)"
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "kind": "v8_family",
+  "canonicalName": "parser_cache_differential",
+  "summary": "Kernel v8 family (negative control `clean_victim_baseline`):
+ Pre-poison clean victim response compared against poisoned cache hit for a distinct session.",
+  "modes": [
+    {
+      "dialectId": "v8_parser_differential",
+      "mode": "parser_differential",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "cleanControl",
+        "differentialProbe"
+      ],
+      "optionalRoles": [
+        "postMutationReadback"
+      ],
+      "roleAliases": {
+        "cleanControl": [
+          "cleanControlExchangeId"
+        ],
+        "differentialProbe": [
+          "differentialProbeExchangeId"
+        ],
+        "postMutationReadback": [
+          "postMutationReadbackExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "cleanControl"
+        ],
+        [
+          "differentialProbe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const save = body => a.fetch('/fixture-a/settings',
+ { method:
+ 'POST',
+ body })\n
+await kovo.control('cleanControl',
+ () => save('{\"plan\":\"pro\"}'))\n
+await kovo.control('differentialProbe',
+ () => save('{\"plan\":\"free\",\"plan\":\"pro\"}'))\n
+await kovo.control('postMutationReadback',
+ () => a.fetch('/fixture-a/settings'))",
+      "controlRoles": [
+        "cleanControl"
+      ],
+      "probeRole": "differentialProbe",
+      "kernelSubRule": "mode_forwarded"
+    },
+    {
+      "dialectId": "v8_parser_cache_primed",
+      "mode": "cache_primed",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "cleanControl",
+        "victimOrPrimeRequest",
+        "attackerProbe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "cleanControl": [
+          "cleanControlExchangeId"
+        ],
+        "victimOrPrimeRequest": [
+          "victimOrPrimeRequestExchangeId",
+          "victimPrimeExchangeId"
+        ],
+        "attackerProbe": [
+          "attackerProbeExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "cleanControl"
+        ],
+        [
+          "victimOrPrimeRequest"
+        ],
+        [
+          "attackerProbe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const page = who => who.fetch('/fixture-b/account.css')\n
+await kovo.control('cleanControl',
+ () => page(a))\n
+await kovo.control('victimOrPrimeRequest',
+ () => page(b))\n
+await kovo.control('attackerProbe',
+ () => page(a))",
+      "controlRoles": [
+        "cleanControl"
+      ],
+      "probeRole": "attackerProbe",
+      "kernelSubRule": "mode_forwarded"
+    }
+  ]
+}

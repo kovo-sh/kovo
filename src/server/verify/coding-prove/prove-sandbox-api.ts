@@ -10,7 +10,8 @@ import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
 import { type FetchRedirectMode, KOVO_HTTP_USAGE, normalizeFetchInit } from './prove-fetch-init.ts'
@@ -22,7 +23,11 @@ import {
   realmBodyCarrierOf,
 } from './prove-form-carriers.ts'
 import { snapshotRealmInput } from './prove-realm-snapshot.ts'
-import { proveWireBodyHandleCarrier, proveWireBodyTranscript } from './prove-recorded-wire-body.ts'
+import {
+  bodyMisuse,
+  proveWireBodyHandleCarrier,
+  proveWireBodyTranscript,
+} from './prove-recorded-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { SdkMintKind } from './oracle-spec-registry.ts'
@@ -93,19 +98,12 @@ function optionalString(raw: Record<string, unknown>, key: string): string | und
   return val
 }
 
-/** Shared-encoder / byte-body refusals surface as `sandbox_api_misuse` (or the byte refusal's own reason). */
+/** Shared-encoder refusals surface as `sandbox_api_misuse`. */
 export function asMisuse<T>(fn: () => T): T {
   try {
     return fn()
   } catch (err) {
     if (err instanceof RequestCarrierError) throw misuse(err.problem)
-    if (err instanceof ProveHttpBodyError) {
-      throw new ProveSandboxApiMisuseError(
-        `user.fetch: ${err.message}`,
-        KOVO_HTTP_USAGE,
-        err.reasonCode,
-      )
-    }
     throw err
   }
 }
@@ -131,11 +129,11 @@ function normalizeBody(
   headers: Record<string, string>,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
   return asMisuse(() => {
-    const carrier = realmBodyCarrierOf(raw)
+    const carrier = unwrapOrThrow(realmBodyCarrierOf(raw), bodyMisuse)
     if (carrier.kind === 'typed_bytes' && headerKeyOf(headers, 'content-type') === undefined)
       headers['content-type'] = carrier.contentType
     return encodeRequestBody(carrier.raw, headers, {
-      binary: binaryCarrierBodyOf,
+      binary: r => unwrapOrThrow(binaryCarrierBodyOf(r), bodyMisuse),
       searchParams: carrierSearchParamsOf,
       serializeJson: false,
     })

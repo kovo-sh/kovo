@@ -4,12 +4,13 @@
  * `Reviewed-by` trailers, corpus cases). A refusal seen on top of siblings is blamed on the
  * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE, uncharged), since
  * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
- * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
+ * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo, unless one of its
+ * files is a kernel file only on the tip it would land with (`alsoKernel`), which its siblings decide.
  */
 import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
 import { git } from './merge-batch-git.mts'
 import { preflightMergeStep } from './merge-batch-git-verdict.mts'
-import type { KernelReview } from './merge-batch-run-state.mts'
+import type { MemberRange, MemberReviews } from './merge-batch-member-reviews.mts'
 import {
   assertNever,
   type InfraFault,
@@ -25,22 +26,12 @@ type Member = { readonly name: string; readonly sha: string }
  * The R3-05 reviews of one composition, each of its member's merge commit: no check needs a worktree of its own here.
  * `end` stops every check that has not answered and returns when none runs.
  */
-export function createPreflightChecks(o: {
-  readonly repo: string
-  readonly kernelReview: KernelReview
-}) {
+export function createPreflightChecks(reviews: MemberReviews) {
   const stop = new AbortController()
   const ended: Promise<unknown>[] = []
-  const review = async (base: string, commit: string, branch: string) =>
-    o.kernelReview({ kind: 'commit', repo: o.repo, commit, base, branch, stop: stop.signal })
   return {
-    /** Review `base..head`, the range `branch`'s merge made. */
-    start(r: {
-      readonly branch: string
-      readonly base: string
-      readonly head: string
-    }): Promise<TrainKernelReview> {
-      const answer = review(r.base, r.head, r.branch)
+    start(range: MemberRange): Promise<TrainKernelReview> {
+      const answer = reviews.member(range, stop.signal)
       ended.push(Promise.allSettled([answer])) // also keeps an unread rejection from ending the process
       return answer
     },
@@ -63,13 +54,14 @@ export type PreflightViolationDecision =
 
 /**
  * Settle a preflight review `violation` (`note`) of `member`, reviewed on `pre` in `worktree` (HEAD = `pre` on entry
- * and on return). When `pre` != `startBase`, the member is re-merged and re-reviewed solo on `startBase`.
+ * and on return). Unless it was solo there, the member is re-merged and re-reviewed solo on `startBase`.
  */
 export async function settlePreflightViolation(o: {
   readonly repo: string
   readonly worktree: string
   readonly startBase: string
   readonly pre: string
+  readonly alsoKernel: readonly string[]
   readonly member: Member
   readonly env: Record<string, string | undefined>
   readonly note: string
@@ -79,10 +71,12 @@ export async function settlePreflightViolation(o: {
     readonly commit: string
     readonly base: string
     readonly branch: string
+    readonly alsoKernel: readonly string[]
     readonly stop: null
   }) => KernelReviewResult | Promise<KernelReviewResult>
 }): Promise<PreflightViolationDecision> {
-  if (o.pre === o.startBase) return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
+  if (o.pre === o.startBase && !o.alsoKernel.length)
+    return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
   const requeue = (fault: InfraFault, why: string): PreflightViolationDecision => ({
     kind: 'requeue',
     fault,
@@ -122,6 +116,7 @@ export async function settlePreflightViolation(o: {
         commit: git(worktree, ['rev-parse', 'HEAD']).out,
         base: startBase,
         branch: member.name,
+        alsoKernel: [],
         stop: null,
       }),
     )

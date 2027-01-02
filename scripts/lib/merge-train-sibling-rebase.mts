@@ -36,7 +36,7 @@
  * Log lines (stderr):
  * `TRAIN_SIBLING_REBASE branch=<b> outcome=<rebased|failed|infra_fault|batch_mate|kept> from=<sha> [to=<sha>] reason=..`.
  */
-import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
+import { kernelMembers } from './merge-batch-kernel-isolation.mts'
 import { identityEnv } from './merge-batch-landing.mts'
 import {
   mainConflictMessage,
@@ -102,8 +102,7 @@ const noVerdict = (outcome: InfraOutcome): Rebase => ({
 
 /** True unless the branch provably touches no kernel-lane path (unreadable manifest / diff = kernel). */
 const isKernelBranch = (repo: string, mainSha: string, sha: string) =>
-  partitionKernelMembers({ repo, baseSha: mainSha, tip: mainSha, members: [{ sha }] }).kernel
-    .length > 0
+  kernelMembers({ repo, baseSha: mainSha, tip: mainSha, members: [{ sha }] }).length > 0
 
 /** Worktree path that has `branch` checked out, else ''; the infra fault when the listing named no verdict. */
 function checkedOutAt(repo: string, branch: string, env: Env): string | InfraOutcome {

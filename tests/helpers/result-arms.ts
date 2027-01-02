@@ -9,8 +9,8 @@ interface Failure {
 }
 
 /** The value of a `Result` that must not have failed. */
-export const valueOf = <T>(result: Result<T, Failure>): T =>
-  unwrapOrThrow(result, failure => new Error(`unexpected ${failure.kind}: ${failure.message}`))
+export const valueOf = <T>(result: Result<T, { readonly kind: string }>): T =>
+  unwrapOrThrow(result, failure => new Error(`unexpected ${JSON.stringify(failure)}`))
 
 /** The failure of a `Result` that must have failed. */
 export function failureOf<E>(result: Result<unknown, E>): E {

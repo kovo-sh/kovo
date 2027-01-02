@@ -33,8 +33,12 @@ import {
 } from '../src/server/boundary/transport/transport-h2.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-misuse.ts'
+import {
+  mapProveWireBodyText,
+  swapWireBodyText,
+} from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { findHandleSpans } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
 import { mintHandle } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { assertNoForgedMintHandle } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -232,23 +236,32 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
     const handle = '__KOVO_MINT_0123456789abcdef__'
     const body = Buffer.concat([PNG, Buffer.from(handle, 'latin1'), PNG])
     const same = 'X'.repeat(handle.length)
-    const mapped = mapProveWireBodyText({ bodyBase64: body.toString('base64') }, t =>
-      t.replaceAll(handle, same),
+    const mapped = valueOf(
+      swapWireBodyText({ bodyBase64: body.toString('base64') }, t => t.replaceAll(handle, same)),
     )
     const out = Buffer.from(mapped.bodyBase64 ?? '', 'base64')
     assert.ok(out.equals(Buffer.concat([PNG, Buffer.from(same), PNG])))
+    const longer = swapWireBodyText({ bodyBase64: body.toString('base64') }, t =>
+      t.replaceAll(handle, `kovo_tc_${'a'.repeat(32)}`),
+    )
+    assert.equal(failureOf(longer).reasonCode, 'binary_substitution_length_mismatch')
+    // The request a script wrote: the same failure, thrown into the script with its code, text and usage.
+    const { message } = failureOf(longer)
     assert.throws(
       () =>
         mapProveWireBodyText({ bodyBase64: body.toString('base64') }, t =>
           t.replaceAll(handle, `kovo_tc_${'a'.repeat(32)}`),
         ),
       (e: unknown) =>
-        e instanceof ProveHttpBodyError && e.reasonCode === 'binary_substitution_length_mismatch',
+        e instanceof ProveSandboxApiMisuseError &&
+        e.reasonCode === 'binary_substitution_length_mismatch' &&
+        e.message.startsWith(`user.fetch: ${message}. Usage: user.fetch(`),
     )
     // A UTF-8 body re-encodes freely (no byte layout to preserve).
-    const text = mapProveWireBodyText(
-      { bodyBase64: Buffer.from(`id=${handle}`).toString('base64') },
-      t => t.replaceAll(handle, 'v'),
+    const text = valueOf(
+      swapWireBodyText({ bodyBase64: Buffer.from(`id=${handle}`).toString('base64') }, t =>
+        t.replaceAll(handle, 'v'),
+      ),
     )
     assert.equal(Buffer.from(text.bodyBase64 ?? '', 'base64').toString('utf8'), 'id=v')
   })

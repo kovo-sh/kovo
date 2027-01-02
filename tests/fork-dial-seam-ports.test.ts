@@ -31,6 +31,7 @@ import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -166,7 +167,7 @@ describe('kovo.ws dials the universe its round is on', () => {
     for (const e of h.state.exchanges) assert.equal(e.origin, h.live.origin)
     const dialed = h.counters.filter(c => c === 'coding_prove.fork.ws_hop_dialed')
     assert.equal(dialed.length, 2)
-    assert.equal(h.broker.releaseQuiesceLease(h.runId, held).foreignMutationsInWindow, 0)
+    assert.equal(valueOf(h.broker.releaseQuiesceLease(h.runId, held)).foreignMutationsInWindow, 0)
   })
 
   it('a round pinned live: the same conversation stays on the live target and its lane', async t => {

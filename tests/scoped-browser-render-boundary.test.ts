@@ -39,6 +39,7 @@ import {
   bindRecordedExchangeId,
   documentLoadOf,
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { realGrant } from './helpers/real-grant.ts'
@@ -275,6 +276,7 @@ describe('scoped-browser grant projection', () => {
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     const r = await runtime.visitPage('owner', `${APP}/q`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       scratch: {
         dir: join(root, 'browser'),
@@ -302,6 +304,7 @@ describe('scoped-browser grant projection', () => {
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     const r = await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       scratch: {
         dir: join(root, 'browser'),
@@ -328,6 +331,7 @@ describe('scoped-browser grant projection', () => {
     const counters: Array<[string, number | undefined]> = []
     const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
     await grantRuntime(t, { attestation }).visitPage('owner', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       scratch: {
         dir: join(root, 'browser'),
@@ -443,7 +447,11 @@ describe('scoped-browser grant projection', () => {
         status: 200,
         hops: [{ url: secretUrl, status: 200, exchangeId: 'ex_42' }],
       },
-    }).visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    }).visitPage('owner', `${APP}/doc/x`, {
+      universe: CANONICAL_LOGIN,
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.deepEqual(r.documentLoad?.hops, [
       { url: `${APP}/doc/[tok]`, status: 200, exchangeId: 'ex_42' },
     ])
@@ -460,6 +468,7 @@ describe('scoped-browser grant projection', () => {
       },
     })
     const r = await runtime.visitPage('owner', `${APP}/doc/x`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -471,6 +480,7 @@ describe('scoped-browser grant projection', () => {
       hops: [{ url: scrubbed, status: 200 }],
     })
     const none = await grantRuntime(t, { documentLoad: null }).visitPage('owner', `${APP}/a`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

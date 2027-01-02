@@ -35,6 +35,7 @@ import {
   statePlaneDomainOrigins,
 } from '../src/server/verify/coding-prove/prove-state-plane-domain.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const SHARED_PLANE = { kind: 'unattested_shared_plane', reason: 'no_state_plane_attested' } as const
 
@@ -230,16 +231,19 @@ describe('round lease: the plane domain is held as one key', () => {
         signal,
         mode: 'EXPLORE_MUTATION',
       })
+      .then(valueOf)
       .then(async hop => {
         foreignLanded = true
         await wire(log, B, 'POST', 'f1', 'foreign-row')
         hop.release()
         barrier.releaseLease(foreignLease)
       })
-    const hop = await barrier.enterHop({
-      ...{ origin: A, leaseToken, workerId: 'w0', signal },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    })
+    const hop = valueOf(
+      await barrier.enterHop({
+        ...{ origin: A, leaseToken, workerId: 'w0', signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     const w1 = await wire(log, A, 'POST', 'w1', 'owner-row')
     hop.release()
     const r1 = await wire(log, A, 'GET', 'r1')

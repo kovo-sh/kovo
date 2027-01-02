@@ -52,6 +52,7 @@ import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledg
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-denial-ledger.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -387,6 +388,7 @@ async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {
     },
   })
   const result = await runtime.visitPage('anonymous', `${APP}/page`, {
+    universe: CANONICAL_LOGIN,
     requestGuard: UNGUARDED_REQUESTS,
     attestationNonce: 'raw_custody_gate_nonce_0123456789abcdef',
     signal: undefined,

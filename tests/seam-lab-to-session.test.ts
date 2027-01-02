@@ -45,7 +45,7 @@ import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loo
 import { dnsQueryMessage } from './helpers/lab-dns-sinkhole.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { realRunStore, type RealRunStore } from './helpers/real-run-store.ts'
-import { mountSourceRepo } from './helpers/source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 type Hook = Pick<TestContext, 'after'>
@@ -140,13 +140,18 @@ async function scan<R>(
   const sensorJournal = { ...binding.sensorJournal, socketPath: daemon.socketPath }
   await runner.bindExternalServices(runId, { ...binding, sensorJournal }, { kind: 'lab' }, signal)
   try {
-    const out = await runRunSession(graph, run, {
-      ...{ kind, worker: { title: 'Scan', objective: 'Scan the lab' }, prepare: () => run },
-      drive: async session => {
-        const at = boundSession(session, daemon)
-        return drive(at).finally(() => at.bridge.close())
+    const out = await runRunSession(
+      graph,
+      run,
+      {
+        ...{ kind, worker: { title: 'Scan', objective: 'Scan the lab' }, prepare: () => run },
+        drive: async session => {
+          const at = boundSession(session, daemon)
+          return drive(at).finally(() => at.bridge.close())
+        },
       },
-    })
+      sourceDirOf(graph.storage, run.id),
+    )
     return { out, events: stored.events() }
   } finally {
     await runner.releaseExternalServices(runId)

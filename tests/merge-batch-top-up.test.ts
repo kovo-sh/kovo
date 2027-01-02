@@ -2,7 +2,8 @@
  * Top-up of a red batch's retest, train side (merge-train-speculative.mts `topUp` port, merge-train-queue.mjs `joins`):
  *   - waiting tickets join the kept members up to the batch size, settle with the head and count as no batch of their
  *     own in the measured batch pass rate;
- *   - a critical ticket, another kernel class, gate lane or Docker side, a re-armed failure and a member of this cycle never join;
+ *   - a kernel or full-suite ticket joins like any other; a critical one, a re-armed failure and a member of this cycle
+ *     never do;
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
  *   - a later retest tops up again, into the same batch;
  *   - a waiting fast lane does not stop it (the retest runs anyway), but no further batch starts in this cycle;
@@ -235,27 +236,28 @@ test('a second retest tops up again, still as the same batch', async t => {
   assert.deepEqual(batchPassRate(r.entries as never, Date.now()), { p: 0, samples: 1 })
 })
 
-test('only tickets the claim would have grouped with the kept members join', async t => {
-  const r = await redHead(t, {
-    head: ['a', 'bad'],
-    waiting: {
-      crit: { priority: 'critical', criticalReason: 'main-red' },
-      kernel: { nonKernel: false },
-      full: { gateLane: 'full' },
-      rearmed: {
-        requeues: ['e', 'f'].map(prevSha => ({
-          cause: { kind: 'repair' },
-          prevState: 'failed',
-          prevStatus: 'GATE_FAILED',
-          prevSha,
-        })),
+for (const nonKernel of [true, false])
+  test(`waiting tickets of either kind join a red head (nonKernel=${nonKernel}), but none that gates alone`, async t => {
+    const r = await redHead(t, {
+      head: ['a', 'bad'],
+      waiting: {
+        crit: { priority: 'critical', criticalReason: 'main-red' },
+        kernel: { nonKernel: false },
+        full: { gateLane: 'full' },
+        rearmed: {
+          requeues: ['e', 'f'].map(prevSha => ({
+            cause: { kind: 'repair' },
+            prevState: 'failed',
+            prevStatus: 'GATE_FAILED',
+            prevSha,
+          })),
+        },
+        fits: {},
       },
-      fits: {},
-    },
-    headExtra: { gateLane: 'scoped' },
+      headExtra: { nonKernel, gateLane: 'scoped' },
+    })
+    assert.deepEqual(r.asks[0], ['kernel', 'full', 'fits'], r.text)
   })
-  assert.deepEqual(r.asks[0], ['fits'], r.text)
-})
 
 test('a candidate stacked on the red tip is released at once and its tickets join', async t => {
   const r = await redHead(t, { head: ['a', 'bad'], waiting: { w1: {}, w2: {} }, stacked: true })

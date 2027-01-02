@@ -1,0 +1,77 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "summary": "Distinct invalid guesses meet no lockout or throttle;
+ a valid login then succeeds.",
+  "personas": "any",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_burst"
+  },
+  "kind": "route",
+  "canonicalName": "anti_abuse_parity",
+  "sealedAs": "anti_abuse_parity",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "anti_abuse_credential_burst",
+      "mode": "credential_burst",
+      "personas": "any",
+      "requiredRoles": [
+        "invalidGuess",
+        "validControl"
+      ],
+      "optionalRoles": [
+        "tokenReadback"
+      ],
+      "roleAliases": {
+        "validControl": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "invalidGuess"
+        ],
+        [
+          "validControl"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { anon } = kovo.users\n
+const login = password => anon.fetch('/fixture-a/login',
+ { method:
+ 'POST',
+ json:
+ { email:
+ 'a@fixture-a.test',
+ password } })\n
+// One request per call:
+ each repeat of a named slot adds its own guess.\n
+for (let i = 0;
+ i < 15;
+ i++) await kovo.control('invalidGuess',
+ () => login('wrong-' + i))\n
+await kovo.probe(() => login('fixture-a-seed-pass'))"
+    }
+  ]
+}

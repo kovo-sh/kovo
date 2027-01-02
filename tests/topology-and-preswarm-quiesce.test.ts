@@ -35,6 +35,7 @@ import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
@@ -214,7 +215,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   await tick()
   assert.equal(wire.filter(w => w.startsWith('PATCH')).length, 0, 'foreign mutation held')
 
-  const window = quiesce.release(leaseToken, 'round_end')
+  const window = valueOf(quiesce.release(leaseToken, 'round_end'))
   assert.equal(window.ownMutatingExchanges, 2)
   assert.equal(window.uncertainEpoch, false, 'a drained round retires nothing')
   rounds.endSession('r1:1')

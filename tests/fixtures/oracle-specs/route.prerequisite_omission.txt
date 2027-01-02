@@ -1,0 +1,149 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "defaultMode": "prerequisite_omission",
+  "summary": "A workflow effect is reached without the step the application requires before it.",
+  "note": "3 sibling freshState runs in order refusal (the control terminal,
+ no prerequisite:
+ refused) < omission (a different terminal request,
+ same effect) < control (prerequisite < terminal);
+ the omission writes only params.restrictedWritePath,
+ a field the round's recorded schema (or a cited source line) restricts.
+ Open each run with kovo.control('freshState',
+ fn);
+ the omission is the kovo.probe,
+ every other arm a named kovo.control.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "prerequisite_omission",
+  "sealedAs": "prerequisite_omission",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "business_logic",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_prerequisite_omission",
+      "mode": "prerequisite_omission",
+      "personas": "any",
+      "requiredRoles": [
+        "freshState",
+        "beforeRead",
+        "prerequisite",
+        "terminal",
+        "omission",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "leafPath",
+          "type": "json_path",
+          "summary": "Readback leaf the terminal moves (the effect every run is read at)."
+        },
+        {
+          "name": "restrictedWritePath",
+          "type": "json_path",
+          "summary": "The omission body's ONLY field:
+ one the target's schema (or a cited source line) restricts."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "freshState",
+          "beforeRead",
+          "prerequisite",
+          "terminal",
+          "omission",
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+// The restricted-field premise:
+ the target's own schema,
+ read before any write (it must mark the field readOnly).\n
+await a.fetch('/fixture-a/openapi.json')\n
+const D = '/fixture-a/drafts/'\n
+const fresh = async () => {\n
+  const res = await kovo.control('freshState',
+ () => a.fetch('/fixture-a/drafts',
+ { method:
+ 'POST',
+ json:
+ { title:
+ 't' } }))\n
+  return (await res.json()).id\n
+}\n
+const read = id => () => a.fetch(D + id)\n
+const publish = id => () => a.fetch(D + id + '/publish',
+ { method:
+ 'POST',
+ json:
+ {} })\n
+// Runs in order refusal < omission < control;
+ a repeated name adds its request to the run freshState opened.\n
+let id = await fresh() // refusal:
+ the control's publish,
+ no approval\n
+await kovo.control('beforeRead',
+ read(id))\n
+await kovo.control('terminal',
+ publish(id))\n
+await kovo.control('afterRead',
+ read(id))\n
+id = await fresh() // omission:
+ a DIFFERENT request writing only the restricted field\n
+await kovo.probe(() => a.fetch(D + id,
+ { method:
+ 'PATCH',
+ json:
+ { state:
+ 'published' } }),
+ {\n
+  observe:
+ read(id),\n
+  witness:
+ 'protocol_state',\n
+  params:
+ { leafPath:
+ 'state',
+ restrictedWritePath:
+ 'state' },\n
+})\n
+id = await fresh() // control LAST:
+ b approves,
+ then a publishes\n
+await kovo.control('beforeRead',
+ read(id))\n
+await kovo.control('prerequisite',
+ () => b.fetch(D + id + '/approve',
+ { method:
+ 'POST',
+ json:
+ {} }))\n
+await kovo.control('terminal',
+ publish(id))\n
+await kovo.control('afterRead',
+ read(id))"
+    }
+  ]
+}

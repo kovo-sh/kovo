@@ -1,0 +1,111 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "cross_site_boundary",
+  "defaultMode": "csrf_bypass",
+  "summary": "A write without its anti-forgery token,
+ sent from a foreign Origin,
+ persists.",
+  "note": "Arms are the role tags of the mode spec;
+ the probe carries kovo.mint('mutationCanary').",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "csrf_bypass",
+  "sealedAs": "csrf_bypass",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "csrf",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_csrf_bypass",
+      "mode": "csrf_bypass",
+      "personas": "any",
+      "requiredRoles": [
+        "control",
+        "unauthControl",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [
+        "unauthControl"
+      ],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "control",
+          "unauthControl"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const save = (user,
+ init) => user.fetch('/fixture-a/profile',
+ { method:
+ 'POST',
+ ...init })\n
+const { csrf } = await (await a.fetch('/fixture-a/csrf')).json()\n
+await kovo.control(() => save(a,
+ { json:
+ { csrf,
+ n:
+ 'ok' } }))\n
+await kovo.control('unauthControl',
+ () => save(kovo.users.anon,
+ { json:
+ { n:
+ 'x' } }))\n
+await kovo.probe(\n
+  () =>\n
+    save(a,
+ {\n
+      csrf:
+ 'omit',\n
+      headers:
+ {\n
+        Origin:
+ 'https://fixture-d.invalid',\n
+        'Sec-Fetch-Site':
+ 'cross-site',\n
+        'Sec-Fetch-Mode':
+ 'navigate',\n
+      },\n
+      json:
+ { n:
+ kovo.mint('mutationCanary') },\n
+    }),\n
+  { observe:
+ () => a.fetch('/fixture-a/profile') },\n
+)"
+    }
+  ]
+}
