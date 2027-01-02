@@ -429,6 +429,15 @@ export type ProvePlaneCapturePort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** The planes of one VM clone of the run's lab. A clone no plane observes reads `unavailable`, never the run's own. */
+export const clonePlaneCapturesOf = (
+  run: Extract<ProvePlaneCapturePort, { readonly kind: 'bound' }>,
+  cloneId: string,
+): ProvePlaneCapturePort =>
+  'ofClone' in run
+    ? run.ofClone(cloneId)
+    : { kind: 'unavailable', reason: 'vm_clone_planes_unserved' }
+
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
  * strict-scope prove host never imports the lab runtime (`lab-fork-coordinator.ts` and its container launch graph).
