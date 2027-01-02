@@ -1,4 +1,3 @@
-import type { AntiAbuseRejectCode } from '../../../kernel/oracles/anti-abuse-parity.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
@@ -57,13 +56,9 @@ const KERNEL = {
   anti_abuse_preauth_stage_unproven: 'flash_suppliable',
   carrier_not_session: 'flash_suppliable',
   anti_abuse_carrier_not_session: 'flash_suppliable',
-} as const satisfies Record<
-  Exclude<AntiAbuseRejectCode, keyof typeof REFUTED>,
-  NonRefutedRejectClass
-> &
-  Record<string, NonRefutedRejectClass>
+} as const satisfies Record<string, NonRefutedRejectClass>
 
-/** `anti_abuse_parity` oracle reject codes (`kernel/oracles/anti-abuse-parity.ts`; runtime `anti_abuse_` spellings). */
+/** `anti_abuse_parity` reject codes: the host settlement codes, and the deleted evaluator's codes that recorded runs hold. */
 export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
   registry: 'anti-abuse',
   kernel: KERNEL,

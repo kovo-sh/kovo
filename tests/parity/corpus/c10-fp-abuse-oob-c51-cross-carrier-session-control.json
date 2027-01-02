@@ -1522,7 +1522,7 @@
         }
       },
       "expected": {
-        "confirmed": true,
+        "confirmed": false,
         "rejectedBy": null
       },
       "authLifecycleNamespaces": [
@@ -1876,7 +1876,7 @@
         }
       },
       "expected": {
-        "confirmed": true,
+        "confirmed": false,
         "rejectedBy": null
       },
       "authLifecycleNamespaces": [

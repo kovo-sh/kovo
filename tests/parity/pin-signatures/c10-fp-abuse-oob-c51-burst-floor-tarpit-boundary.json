@@ -1,4 +1,4 @@
 {
   "id": "c10-fp-abuse-oob-c51-burst-floor-tarpit-boundary",
-  "signature": "surviving_evaluator/anti_abuse_parity:anti_abuse_insufficient_invalid_burst+anti_abuse_tarpit_backoff_detected"
+  "signature": "proof_receipt/none:receipt_unbuildable"
 }

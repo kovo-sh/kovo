@@ -2,25 +2,26 @@
  * `anti_abuse_parity` variant of the `missing_authentication` host preparation (`layer: verify`, CWE-307): a burst
  * of distinct invalid guesses (role:'invalidGuess') against one auth operation, then ONE valid control
  * (role:'validControl') at the same cadence. An optional single role:'tokenReadback' read, sent after the control
- * lands, carries a JSON-body token the control minted (C107): the kernel credits that token's liveness only from this host-recorded arm plus the host's own
+ * lands, carries a JSON-body token the control minted (C107), sealed beside the host's own
  * liveness bracket of it (R3-05, `prove-anti-abuse-readback-control.ts`): the readback replayed with only its token
  * slot swapped for an unissued shape-alike one (a token-bound route must refuse it), then replayed verbatim (it must
  * still answer the same principal).
  *
- * DJ-AFL S3b: when the kernel rejects the script's own arms only because its burst answered `2xx` or a redirect (a form
- * login re-rendering its page or bouncing back to it: `non_auth_failure_in_burst`, or a short template burst: `insufficient_invalid_burst`), the host
- * drives the form login itself (`prove-anti-abuse-form-login-drive.ts`: pre-control, session readback + cookie-ablation
- * bracket, then the burst and post-control on isolated jars) and the kernel judges THAT round with its broker wire
- * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the kernel's `tokenReadback`.
- * The drive's priming reads and the script's page reads ride along as `loginPageReads`: the kernel reads the login form's
- * hidden fields off them, since a redirect answer renders no form. A failed pre-flight readback stops before any guess; a drive transport failure stops the round (both inconclusive).
+ * DJ-AFL S3b: when every guess of the script's burst answered `2xx` or a redirect (a form login re-rendering its page or
+ * bouncing back to it), no token readback was sent and login custody is observed, the host drives
+ * the form login itself (`prove-anti-abuse-form-login-drive.ts`: pre-control, session readback + cookie-ablation
+ * bracket, then the burst and post-control on isolated jars) and seals THAT round with its broker wire
+ * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the `tokenReadback`.
+ * The drive's priming reads and the script's page reads ride along as `loginPageReads`: they show the login form's
+ * hidden fields, since a redirect answer renders no form. A failed pre-flight readback stops before any guess; a
+ * drive transport failure stops the round (both inconclusive).
  *
- * The kernel call here only plans that drive; the round's verdict is the builder's own evaluation of the sealed arms
+ * No kernel evaluator judges the sealed arms: the round is left open for the Tier-2 policy review
  * (`projector/anti-abuse-settlement.ts`).
  *
- * The kernel input is rebuilt solely from host-recorded HostFactLog facts (wire headers / bodies, host `seq`, host
+ * The sealed round is rebuilt solely from host-recorded HostFactLog facts (wire headers / bodies, host `seq`, host
  * timing window, broker-transcript witness) plus the fact log's bound auth custody; script return values and the
- * sandbox view of an exchange are never read. The host adds one structural guard the kernel cannot see: the burst ->
+ * sandbox view of an exchange are never read. The host adds one structural guard: the burst ->
  * control window holds no foreign exchange to the target origin (a counter reset slipped between the arms fails closed).
  */
 import { headerCI } from '../../../core/http/header-read.ts'
@@ -28,7 +29,6 @@ import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import {
   computeHostExchangeContentDigest,
   createHostVerifiedExchangeWitness,
-  evaluateAntiAbuseParity,
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../../../kernel/index.ts'
@@ -82,12 +82,8 @@ export async function prepareAntiAbuseParityVariant(
 export type FormLoginDrive = (
   input: Omit<FormLoginDriveInput, 'core' | 'state'>,
 ) => Promise<FormLoginDriveResult>
-/** Kernel rejections of the script's `2xx` / redirect burst that the host form-login drive resolves (module doc). */
-const formLoginDriveResolves = (rejectedBy: string | null): boolean =>
-  rejectedBy === 'anti_abuse_non_auth_failure_in_burst' ||
-  rejectedBy === 'anti_abuse_insufficient_invalid_burst'
 
-/** A host gap the round settles on before any kernel call. */
+/** A host gap the round settles on before its arms are sealed. */
 type HostGap = Extract<PreparedAntiAbuse, { readonly kind: 'settled' }>
 
 interface ArmPlacement {
@@ -108,7 +104,7 @@ const BURST_ROLE = 'invalidGuess'
 const CONTROL_ROLE = 'validControl'
 const READBACK_ROLE = 'tokenReadback'
 
-/** The kernel's `AntiAbuseParityInput` over host-recorded burst + control (+ readback pair) facts, or the host gap. */
+/** The round's `AntiAbuseParityInput` over host-recorded burst + control (+ readback pair) facts, or the host gap. */
 export async function prepareAntiAbuseParity(
   core: Pick<ProveHostCore, 'evidence' | 'onCounter' | 'bindWireValue'>,
   state: RoundState,
@@ -288,21 +284,13 @@ export async function prepareAntiAbuseParity(
     authCustody: custody.kind === 'observed' ? custody.facts : null,
     tokenReadback: tokenReadback && { readback: tokenReadback, negativeControl, livenessReplay },
   }
-  // Plans the drive only (a pure kernel call): the builder's own evaluation is the round's verdict.
-  const verdict = evaluateAntiAbuseParity(scripted)
   // A form login answers a guess with its page or a redirect; an auth-denial status needs no drive.
   const formBurst = burst.every(b => {
     const request = { origin: b.origin, path: b.pathAndQuery }
     const answer = burstAnswerOf(b.status, headerCI(b.responseHeaders, 'location'), request)
     return answer !== null && answer.kind !== 'auth_denied'
   })
-  if (
-    !verdict.confirmed &&
-    formLoginDriveResolves(verdict.rejectedBy) &&
-    formBurst &&
-    tokenReadback === null &&
-    custody.kind === 'observed'
-  ) {
+  if (formBurst && tokenReadback === null && custody.kind === 'observed') {
     const byId = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
     const [guessSrc, controlSrc] = [byId(burstIds[0]), byId(controlIds[0])]
     if (!guessSrc || !controlSrc)
@@ -333,7 +321,7 @@ export async function prepareAntiAbuseParity(
       case 'transport_failed':
         return reject(
           'anti_abuse_form_login_drive_transport_failed',
-          `A host form-login drive send failed in transport (${driven.reason}); the round was never judged.`,
+          `A host form-login drive send failed in transport (${driven.reason}); the round was never sealed.`,
         )
       default:
         return assertNever(driven, 'FormLoginDriveResult')
@@ -352,8 +340,8 @@ export async function prepareAntiAbuseParity(
     const postViews = post ? rest.splice(-3) : null
     const [readbackView, negativeView, livenessView] = rest.splice(-3)
     const postView = rest.pop()!
-    // The rendered login form: the drive's priming reads and the script's own page reads of the arms' universe. The kernel
-    // picks the ones that render it (a form may live on another path than the route it submits to).
+    // The rendered login form: the drive's priming reads and the script's own page reads of the
+    // arms' universe (a form may live on another path than the route it submits to).
     const scriptReads = state.exchanges.filter(
       e => e.method === 'GET' && e.origin === control.origin && dispatches.mayReach(e, universes),
     )
@@ -371,7 +359,7 @@ export async function prepareAntiAbuseParity(
       invalidBurst: rest,
       validControl: postView,
       authCustody: custody.facts,
-      // The post-burst session readback bracket: the kernel proves the post-control's fresh session live on it.
+      // The post-burst session readback bracket: it shows whether the post-control's fresh session is live.
       tokenReadback: postViews && {
         readback: postViews[0]!,
         negativeControl: postViews[1]!,

@@ -5,7 +5,7 @@
  *  - Renaming: a verdict never depends on a role name, a route word or the transport envelope. Twenty seeded opaque
  *    renamings keep every true positive confirmed and every clean twin rejected (capability lattice, golden RBAC and
  *    tenancy fixtures, REST / GraphQL / tRPC, and the four structural `self_role_grant` permutations).
- *  - Ablation: deleting the denial premise, the host-minted canary, a readback or the post-burst valid control, or adding
+ *  - Ablation: deleting the denial premise, the host-minted canary or a readback, or adding
  *    the victim's consent, flips every confirmed round to a coded rejection.
  *  - Facade parity: the direct oracle entry points agree with the `createKernel()` facade on every ablation baseline.
  */
@@ -14,7 +14,6 @@ import test from 'node:test'
 import { replayFixture, type GoldenFixture } from '../../scripts/lib/golden-kernel-corpus.ts'
 import {
   buildEvidenceFactGraph,
-  evaluateAntiAbuseParity,
   evaluateFieldScopeRls,
   evaluateIdentityBindingOracle,
   evaluateSelfRoleGrant,
@@ -40,7 +39,6 @@ import {
   type Verdict,
 } from '../helpers/premise-ablation/lattice-cases.ts'
 import {
-  antiAbuseCases,
   evalK2a,
   evalK4,
   insertAt,
@@ -200,7 +198,7 @@ test('gate 3b: K1 cross-transport invariance — REST ↔ GraphQL ↔ tRPC envel
   assert.equal(matrix.length, CROSS_TRANSPORT_PAIRS.length * 2 * 3 * 2)
 })
 
-test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, K2a, K3, K4 and AntiAbuse transcripts', () => {
+test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, K2a, K3 and K4 transcripts', () => {
   const ablations: Ablation[] = [...goldenAblations()]
   const k1 = anonymousReadAblations()
   ablations.push(...k1.ablations)
@@ -296,30 +294,6 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
     })
   }
 
-  for (const c of antiAbuseCases()) {
-    baselines.push({ id: c.id, verdict: verdictOf(evaluateAntiAbuseParity(c.input)) })
-    ablations.push({
-      family: 'AntiAbuse',
-      id: c.id,
-      ablation: 'c:post_burst_valid_control',
-      verdict: verdictOf(evaluateAntiAbuseParity({ ...c.input, validControl: null })),
-    })
-    ablations.push({
-      family: 'AntiAbuse',
-      id: c.id,
-      ablation: 'a:denial_burst_premise',
-      verdict: verdictOf(evaluateAntiAbuseParity({ ...c.input, invalidBurst: [] })),
-    })
-    ablations.push({
-      family: 'AntiAbuse',
-      id: c.id,
-      ablation: 'a:denial_burst_below_threshold',
-      verdict: verdictOf(
-        evaluateAntiAbuseParity({ ...c.input, invalidBurst: c.input.invalidBurst.slice(0, 14) }),
-      ),
-    })
-  }
-
   // Every un-ablated transcript is a confirmed TP (otherwise the ablation proves nothing).
   for (const b of baselines)
     assert.equal(
@@ -328,14 +302,14 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
       `${b.id}: baseline must confirm (${b.verdict.rejectedBy})`,
     )
   const families = new Set(ablations.map(a => a.family))
-  for (const fam of ['K1', 'K2a', 'K3', 'K4', 'AntiAbuse'])
+  for (const fam of ['K1', 'K2a', 'K3', 'K4'])
     assert.ok(families.has(fam), `ablation coverage for ${fam}`)
   for (const kind of ['a:', 'b:', 'c:'])
     assert.ok(
       ablations.some(a => a.ablation.startsWith(kind)),
       `ablation class ${kind}`,
     )
-  assert.ok(ablations.length >= 60, `expected >= 60 ablations, got ${ablations.length}`)
+  assert.ok(ablations.length >= 53, `expected >= 53 ablations, got ${ablations.length}`)
 
   const survivors = ablations
     .filter(a => a.verdict.confirmed)
@@ -350,8 +324,6 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
   // Consent is caught by the consent guard itself, not by an incidental structural break.
   for (const a of ablations.filter(x => x.ablation === 'c:add_victim_consent'))
     assert.equal(a.verdict.rejectedBy, 'victim_consent_present', a.id)
-  for (const a of ablations.filter(x => x.ablation === 'c:post_burst_valid_control'))
-    assert.equal(a.verdict.rejectedBy, 'anti_abuse_missing_valid_control', a.id)
 })
 
 test('gate 4b: the direct oracle entry points agree with the kernel facade on every ablation baseline', () => {

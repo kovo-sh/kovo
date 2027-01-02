@@ -1,20 +1,21 @@
 // @kernel
 /**
- * Body-token readback, nested spellings (@kernel, R3-05 provenance): a readback reaching the principal (or control
- * user id) only through a second percent-unescape or a decode of a decode (base64 of an escape, base64 of base64, hex
- * of base64), or keeping a malformed escape, is a token-ignoring route: it answers the host negative control alike, so
- * body-token liveness never credits. The shared decoder still vetoes the principal on a token-bound route (defense in
- * depth). A `/me` readback, or an opaque singly escaped value, confirms only when its route refuses the control.
+ * Body-token readback, nested spellings: a readback reaching the principal (or control user id) only through a second
+ * percent-unescape or a decode of a decode (base64 of an escape, base64 of base64, hex of base64). No Tier-1 evaluator
+ * judges them any more: each, and the `/me` readbacks that used to confirm, is left open for the Tier-2 policy review.
  */
-import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange } from '../src/server/kernel/index.ts'
-import { readbackPair, type ReadbackRoute } from './helpers/anti-abuse-negative-control.ts'
+import type { AntiAbuseExchange } from '../src/server/kernel/index.ts'
+import {
+  assertAntiAbuseUnconfirmable,
+  readbackPair,
+  type ReadbackRoute,
+} from './helpers/anti-abuse-negative-control.ts'
 
 const ORIGIN = 'https://auth.example.test'
 const LOGIN = '/api/v1/auth/login'
@@ -74,19 +75,18 @@ const readback = (over: Partial<AntiAbuseExchange>) =>
     ...over,
   })
 /** `route`: how the readback route answers the host negative control (default: a token-ignoring bypass route). */
-const verdict = (
+const unconfirmable = (
   ctrl: AntiAbuseExchange,
   rb: AntiAbuseExchange,
   route: ReadbackRoute = 'token_ignoring',
   token = TOKEN,
 ) =>
-  evaluateAntiAbuseParity({
+  assertAntiAbuseUnconfirmable({
     invalidBurst: burst,
     validControl: ctrl,
     authCustody,
     tokenReadback: readbackPair(rb, token, route),
   })
-const FAILED = 'anti_abuse_valid_control_failed'
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 const hex = (s: string) => Buffer.from(s).toString('hex')
 const postBody = (q: string): Partial<AntiAbuseExchange> => ({
@@ -96,12 +96,13 @@ const postBody = (q: string): Partial<AntiAbuseExchange> => ({
   requestBody: { q },
 })
 
-describe('body-token readback provenance over nested spellings (@kernel)', () => {
-  it('a /me readback, or one carrying an opaque singly escaped value, still confirms', () => {
-    assert.equal(verdict(accessToken, readback({}), 'token_bound').confirmed, true)
+const ROUTES = ['token_bound', 'token_ignoring'] as const
+
+describe('nested spellings of the principal are unconfirmable (@kernel)', () => {
+  it('the token-bound /me readbacks that used to confirm are left open', () => {
+    unconfirmable(accessToken, readback({}), 'token_bound')
     const opaque = readback({ pathAndQuery: '/api/v1/me?next=%2Fhome%2Fdash' })
-    assert.equal(verdict(accessToken, opaque, 'token_bound').confirmed, true)
-    assert.equal(verdict(accessToken, opaque).rejectedBy, FAILED) // token-ignoring: the control answers alike
+    for (const route of ROUTES) unconfirmable(accessToken, opaque, route)
   })
 
   const principalSpellings: [string, Partial<AntiAbuseExchange>][] = [
@@ -123,30 +124,11 @@ describe('body-token readback provenance over nested spellings (@kernel)', () =>
     ['hex of base64 in a path segment', { pathAndQuery: `/api/v1/users/${hex(b64(PRINCIPAL))}` }],
   ]
   for (const [name, over] of principalSpellings)
-    it(`rejects a readback addressing the principal: ${name}`, () => {
-      for (const route of ['token_ignoring', 'token_bound'] as const) {
-        const v = verdict(accessToken, readback(over), route)
-        assert.equal(v.confirmed, false, `${route}: ${v.rejectedBy} (${v.reason})`)
-        assert.equal(v.rejectedBy, FAILED)
-      }
+    it(`a readback addressing the principal: ${name}`, () => {
+      for (const route of ROUTES) unconfirmable(accessToken, readback(over), route)
     })
 
-  it('rejects a token-ignoring pending-MFA readback addressing the control user id (nested spelling)', () => {
-    for (const pathAndQuery of [
-      '/api/v1/users/%2537.json',
-      `/api/v1/node/${b64(b64('User:7'))}`,
-      `/api/v1/node/${b64('User%3A7')}`,
-    ]) {
-      const v = verdict(pendingMfa, readback({ pathAndQuery }))
-      assert.equal(v.rejectedBy, FAILED, pathAndQuery)
-    }
-  })
-
-  it('rejects a token-ignoring readback keeping a malformed escape exposed only after one unescape', () => {
-    const v = verdict(
-      accessToken,
-      readback({ pathAndQuery: '/api/v1/users/alice%2540example.test%25zz' }),
-    )
-    assert.equal(v.rejectedBy, FAILED)
+  it('a pending-MFA readback addressing the control user id', () => {
+    unconfirmable(pendingMfa, readback({ pathAndQuery: '/api/v1/users/%2537' }))
   })
 })

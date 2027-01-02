@@ -6,9 +6,9 @@
  * `tests/parity/golden-oss-transcripts/`, validates their invariants, and replays every fixture through the
  * real synchronous confirmation kernel (`createKernel()` public facade) — no LLM, no network, no I/O beyond
  * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, `intra_tenant_rbac` on the wire RBAC core, K4
- * `identity_binding`, M6b `anti_abuse_parity`) replay straight into their pure kernel oracles over the full
- * host-recorded fixture transcript (`replayV11Fixture`) — with zero dependency on the legacy (deleted) host claim
- * adjudicator or `verify/compiler/*` trace-proof compiler tree.
+ * `identity_binding`) replay straight into their pure kernel oracles, and M6b `anti_abuse_parity` (no Tier-1 evaluator)
+ * into its host settlement, over the full host-recorded fixture transcript (`replayV11Fixture`) — with zero dependency on
+ * the legacy (deleted) host claim adjudicator or `verify/compiler/*` trace-proof compiler tree.
  *
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.
@@ -18,7 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  assertSynchronousVerdict, buildEvidenceFactGraph, createKernel, evaluateAntiAbuseParity, type AntiAbuseExchange,
+  buildEvidenceFactGraph, createKernel, type AntiAbuseExchange,
   type BoundKernel, type EvidenceFactGraph, type HostCanaryMintRecord, type IntraTenantRbacExchange,
   type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange,
   type TenancyCanaryInput, type TenancyCanaryMode,
@@ -28,7 +28,9 @@ import {
   attestPrincipalValue, freezeObservedAuthCustodyFacts, type ObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
 import { parseJsonSafe } from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { settlePreparedAntiAbuse } from '../../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
 import type { KisPolicyPremise } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { testProveHostCore } from '../../tests/helpers/prove-host-test-ports.ts'
 import { judgeRecordedRoleRound } from '../../tests/helpers/recorded-role-round.ts'
 
 export const GOLDEN_CORPUS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tests', 'parity', 'golden-oss-transcripts')
@@ -432,7 +434,8 @@ export interface GoldenReplayOptions {
  * Replay one v11 fixture (K2a / K3 / K4 / M6b) straight into its pure synchronous kernel oracle over the host-recorded
  * transcript: actor / tenant / role come from the fixture personas, the K4 credential owner is the self-read actor, the
  * K2a / K4 mint object identity is host-derived from the mint response, and a role round is judged by the wire RBAC core
- * (its recorded premise is no evidence). Every exchange is in the transcript (never a binding-selected subset).
+ * (its recorded premise is no evidence). M6b has no kernel oracle: its sealed round settles as the prove
+ * host leaves it. Every exchange is in the transcript (never a binding-selected subset).
  */
 function replayV11Fixture(
   f: GoldenFixture, kernel: BoundKernel, opts: GoldenReplayOptions,
@@ -467,11 +470,15 @@ function replayV11Fixture(
       if (!e) throw new Error(`fixture ${f.id}: invalid-burst exchange ${id} missing`)
       return toAntiAbuseExchange(f, e)
     })
-    const control = b.validControl ? byId.get(b.validControl) : undefined
+    const control = byId.get(b.validControl ?? '')
+    if (!control) throw new Error(`fixture ${f.id}: valid-control exchange missing`)
+    const validControl = toAntiAbuseExchange(f, control)
     const authCustody = opts.authCustody !== undefined ? opts.authCustody : (fixtureAuthCustody(f) ?? null)
-    return assertSynchronousVerdict(evaluateAntiAbuseParity({
-      invalidBurst: burst, validControl: control ? toAntiAbuseExchange(f, control) : null, authCustody,
-    }), 'golden.evaluateAntiAbuseParity')
+    const out = settlePreparedAntiAbuse(testProveHostCore(), {
+      kind: 'sealed', input: { invalidBurst: burst, validControl, authCustody }, control: validControl,
+      exchangeIds: [...burst, validControl].map(e => e.exchangeId),
+    })
+    return { confirmed: out.confirmed, rejectedBy: out.reasonCode ?? null }
   }
   const role = judgeRecordedRoleRound({
     exchanges: all.map(e => toRbacExchange(f, e)), probeId: b.probe, proberIds: [], marker: b.readbackMarker ?? null,

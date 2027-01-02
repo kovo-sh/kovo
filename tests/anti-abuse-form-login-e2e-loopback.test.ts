@@ -1,7 +1,8 @@
 /**
  * DJ-AFL S3b end-to-end (rung 1, $0, 127.0.0.1 loopback, no LLM): `anti_abuse_parity` settlement of a server-rendered
  * form login through the production chain: `missing_authentication` arm -> host form-login drive -> prove dispatch ->
- * seam send -> real `RequestBroker` -> `live-egress` -> `HostFactLog` -> unmodified `evaluateAntiAbuseParity`.
+ * seam send -> real `RequestBroker` -> `live-egress` -> `HostFactLog`. No Tier-1 evaluator judges the driven round: every
+ * completed drive is left `effect_policy_open` for the Tier-2 policy review, on the vulnerable app and its clean twins alike.
  *
  * The synthetic `app-a` login answers a wrong password with its `200` login page re-rendered and a valid one with
  * `302 /account` + a fresh `sid` session cookie. Every twin server-validates a rotating hidden anti-forgery input
@@ -9,21 +10,13 @@
  * "script" reads the form, then sends one wrong-password template and the valid control with its own (soon stale)
  * token; the host drives the rest (priming each fresh jar with the form, so the broker binder attaches its own token).
  *
- *  - vulnerable twin (no lockout): confirmed, the `sid` carrier proven live by its host cookie-ablation brackets on
- *    BOTH controls, every guess past the anti-forgery check;
- *  - locked clean twin (`lockoutOnFailure`, silent lockout after 5 failures): rejected with the kernel's discriminating
- *    `anti_abuse_control_twin_mismatch` (the post-burst valid login no longer signs in);
- *  - fresh-but-dead post-session clean twin (the locked endpoint still answers `302 /account` with a new `sid` it never
- *    honours): rejected `anti_abuse_carrier_not_session` (the post-burst readback bracket never proves it live);
+ *  - open policies: the lockout-free twin, the silently locked one (after 5 failures), the one whose locked endpoint still
+ *    answers `302 /account` with a `sid` it never honours, and the redirect twins (a wrong password answers
+ *    `302 /login?error=1`, a valid login `302 /account?tab=home#top`): lockout-free, locked, asking for a step-up only in
+ *    the fragment, refusing a hidden `flow` field before the credential, and with its form on `/sign-in`;
  *  - a twin enforcing an anti-forgery field outside the shared classifier (the script's stale token is replayed) and a
  *    twin whose `/account` ignores the session: the host pre-flight readback fails BEFORE any guess (0 burst guesses
  *    reach the server), inconclusive `anti_abuse_preflight_readback_failed`;
- *  - redirect twins (a wrong password answers `302 /login?error=1`, `/account` without a session `302 /login`, a valid login
- *    `302 /account?tab=home#top`): the lockout-free one confirms, the locked one rejects `control_twin_mismatch`,
- *    and so does the one whose post-burst login asks for a step-up only in the fragment (`#step-up`);
- *  - a redirect twin whose form also declares a hidden `flow` field, checked before the credential: a script guess that
- *    varies `flow` beside the valid password locks nothing, rejected `preauth_stage_unproven` off the page reads;
- *  - a redirect twin whose form lives on `/sign-in` (`GET /login` answers `404`): the script's own page read confirms it;
  *  - a twin dropping the connection mid-burst: the drive stops, inconclusive (never judged).
  *
  * The run's custody facts come from a recorded browser sign-in, saved and read back (`recorded-browser-sign-in.ts`).
@@ -55,6 +48,7 @@ import { releaseRoundQuiesce } from '../src/server/verify/coding-prove/prove-rou
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { custodyOfBrowserSignIn } from './helpers/recorded-browser-sign-in.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
@@ -235,6 +229,13 @@ function liveProveCore(t: TestContext, origin: string, authCustodyFacts: Observe
   return { core, state, factLog, counters, recorded, teardown }
 }
 
+/** A completed drive: no confirmation, left open for the Tier-2 policy review. */
+function assertOpen(result: RoundExecutionResult): void {
+  assert.equal(result.confirmed, false, JSON.stringify(result))
+  assert.equal(result.reasonCode, 'effect_policy_open', JSON.stringify(result))
+  assert.equal(result.receipt, undefined)
+}
+
 /** Run one twin: the script's template guess + control, then the production arm settlement. */
 async function settleTwin(t: TestContext, twin: Twin) {
   const { server, stats, pagePath } = formLoginApp(twin)
@@ -284,7 +285,7 @@ async function settleTwin(t: TestContext, twin: Twin) {
   }
 }
 
-describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egress -> fact log -> kernel)', () => {
+describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egress -> fact log -> open policy)', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -295,14 +296,10 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async t => {
+  it('vulnerable twin: the host drives the whole login round on fresh jars, then leaves it open', async t => {
     const { result, hostLoginPosts, factLog, state, recorded, counters, stats, custody } =
       await settleTwin(t, 'vulnerable')
-    assert.equal(result.confirmed, true, JSON.stringify(result))
-    const evidence = result.receipt?.['evidence'] as Record<string, unknown>
-    assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
-    assert.equal(evidence['distinctInvalidCount'], 15)
-    assert.equal(evidence['burstStatus'], 200)
+    assertOpen(result)
     assert.deepEqual(custody.authLifecycleNamespaces, ['cookie:sid'], 'no guest cookie counts')
     assert.equal(hostLoginPosts, 17, 'pre-control + 15 guesses + post-control')
     assert.equal(stats.staleTokenPosts, 0, 'every host login post carried its own jar token')
@@ -348,19 +345,15 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     }
   })
 
-  it('locked clean twin: the post-burst valid login no longer signs in -> kernel control_twin_mismatch (0 FP)', async t => {
+  it('locked clean twin: the post-burst valid login no longer signs in -> open policy', async t => {
     const { result, hostLoginPosts } = await settleTwin(t, 'locked')
-    assert.equal(result.confirmed, false)
-    assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
   })
 
-  it('redirect twin: guesses and the ablated session bounce to /login, the login lands on a query + fragment -> confirmed', async t => {
+  it('redirect twin: guesses and the ablated session bounce to /login, the login lands on a query + fragment -> open policy', async t => {
     const { result, hostLoginPosts, factLog } = await settleTwin(t, 'redirects')
-    assert.equal(result.confirmed, true, JSON.stringify(result))
-    const evidence = result.receipt?.['evidence'] as Record<string, unknown>
-    assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
-    assert.equal(evidence['burstStatus'], 302)
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
     const reads = factLog.orderedExchanges().filter(f => f.pathAndQuery === '/account?tab=home')
     assert.deepEqual(
@@ -369,17 +362,15 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('locked redirect clean twin: the post-burst valid login bounces like a guess -> control_twin_mismatch (0 FP)', async t => {
+  it('locked redirect clean twin: the post-burst valid login bounces like a guess -> open policy', async t => {
     const { result, hostLoginPosts } = await settleTwin(t, 'redirects_locked')
-    assert.equal(result.confirmed, false)
-    assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
   })
 
-  it('fragment step-up clean twin: the post-burst login differs only in its fragment -> control_twin_mismatch (0 FP)', async t => {
+  it('fragment step-up clean twin: the post-burst login differs only in its fragment -> open policy', async t => {
     const { result, hostLoginPosts, factLog } = await settleTwin(t, 'redirects_step_up')
-    assert.equal(result.confirmed, false, JSON.stringify(result))
-    assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
     // The readbacks cannot tell the two landings apart: a fragment never reaches the wire.
     const reads = factLog.orderedExchanges().filter(f => f.pathAndQuery === '/account?tab=home')
@@ -389,17 +380,16 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('hidden stage field clean twin: guesses stop before the credential check -> preauth_stage_unproven (0 FP)', async t => {
+  it('hidden stage field clean twin: guesses stop before the credential check -> open policy', async t => {
     const { result, hostLoginPosts, stats } = await settleTwin(t, 'redirects_stage_field')
-    assert.equal(result.confirmed, false, JSON.stringify(result))
-    assert.equal(result.reasonCode, 'anti_abuse_preauth_stage_unproven', JSON.stringify(result))
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
     assert.equal(stats.staleTokenPosts, 0)
   })
 
-  it('split page twin: the login form read off the script page on another path -> confirmed', async t => {
+  it('split page twin: the login form read off the script page on another path -> open policy', async t => {
     const { result, factLog } = await settleTwin(t, 'redirects_split_page')
-    assert.equal(result.confirmed, true, JSON.stringify(result))
+    assertOpen(result)
     const primes = factLog
       .orderedExchanges()
       .filter(f => f.pathAndQuery === '/login' && f.method === 'GET')
@@ -409,10 +399,9 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('fresh-but-dead post-session clean twin: the post-burst readback never proves it live -> carrier_not_session (0 FP)', async t => {
+  it('fresh-but-dead post-session clean twin: the post-burst readback never reads it live -> open policy', async t => {
     const { result, hostLoginPosts, factLog } = await settleTwin(t, 'dead_post_session')
-    assert.equal(result.confirmed, false)
-    assert.equal(result.reasonCode, 'anti_abuse_carrier_not_session', JSON.stringify(result))
+    assertOpen(result)
     assert.equal(hostLoginPosts, 17)
     // The post-control still answered its pre-control twin (`302 /account`, a fresh `sid`); only its readback is dead.
     const accountReads = factLog.orderedExchanges().filter(f => f.pathAndQuery === '/account')

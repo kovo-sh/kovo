@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-anti-abuse-midburst-inflight-fp",
-  "signature": "surviving_evaluator/anti_abuse_parity:anti_abuse_control_not_after_burst+anti_abuse_inconsistent_burst_error_code"
+  "signature": "proof_receipt/none:receipt_unbuildable"
 }

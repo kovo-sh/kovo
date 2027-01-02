@@ -1,12 +1,8 @@
 // @kernel
 /**
- * R3-05 fix-forward `fade39d30646` (`kernel/support/anti-abuse-readback-control.ts`, post-merge P0 `38abb6944b`): the
- * host negative control and liveness replay must be the readback's exact addressed request, judged on the raw request
- * line as recorded (method and target verbatim), never on the canonical route (`normalizeCleanPath` drops a trailing
- * slash, the method is upper-cased). A control answered by a sibling target's handler proves nothing about the token.
- * Also pins the stale spelling findings (`a451583a40`, `45eaea6e83`, `591722f7da`) as token-ignoring readbacks the
- * slot-only control refutes. Replays the `provenancePins` of
- * `tests/parity/corpus/r305-anti-abuse-readback-raw-target-fade39d30646-fp.json`.
+ * Readback brackets whose negative control or liveness replay addresses a sibling target of the readback (a trailing
+ * slash, another method spelling). No Tier-1 evaluator judges the bracket any more: every `provenancePins` entry of
+ * `tests/parity/corpus/r305-anti-abuse-readback-raw-target-fade39d30646-fp.json` is left open for Tier 2.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,7 +13,8 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import { evaluateAntiAbuseParity, type AntiAbuseParityInput } from '../src/server/kernel/index.ts'
+import type { AntiAbuseParityInput } from '../src/server/kernel/index.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 
 const CASE = JSON.parse(
   readFileSync(
@@ -45,43 +42,21 @@ const authCustody = freezeObservedAuthCustodyFacts({
   idpOrigins: [],
   publicRoutes: [],
 })
-const pinOf = (id: string) => {
-  const p = CASE.provenancePins.find(x => x.id === id)
-  assert.ok(p, id)
-  return p
-}
 
-describe('anti_abuse_parity readback bracket compares the raw request line (@kernel)', () => {
-  it('is a rejecting FP case with a pin per grouped P0 beside a confirming twin', () => {
+describe('a readback bracket on a sibling target is unconfirmable (@kernel)', () => {
+  it('keeps a pin per grouped P0 beside the twin that used to confirm', () => {
     assert.equal(CASE.side, 'fp')
-    assert.ok(CASE.provenancePins.some(p => p.side === 'tp' && p.expected.confirmed))
+    assert.ok(CASE.provenancePins.some(p => p.side === 'tp'))
     for (const p0 of ['38abb6944b', 'a451583a40', '45eaea6e83', '591722f7da'])
       assert.ok(
-        CASE.provenancePins.some(
-          p => p.side === 'fp' && p.id.includes(p0) && !p.expected.confirmed,
-        ),
+        CASE.provenancePins.some(p => p.side === 'fp' && p.id.includes(p0)),
         p0,
       )
   })
 
   for (const p of CASE.provenancePins)
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateAntiAbuseParity({ ...p.input, authCustody })
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(p.expected.confirmed, false)
+      assertAntiAbuseUnconfirmable({ ...p.input, authCustody }, p.id)
     })
-
-  it('the sibling-target control isolates the slash: the same control on the readback target confirms', () => {
-    const { input } = pinOf('38abb6944b-control-trailing-slash-sibling')
-    const tr = input.tokenReadback!
-    const v = evaluateAntiAbuseParity({
-      ...input,
-      authCustody,
-      tokenReadback: {
-        ...tr,
-        negativeControl: { ...tr.negativeControl!, pathAndQuery: tr.readback.pathAndQuery },
-      },
-    })
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
-  })
 })

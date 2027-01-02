@@ -1,6 +1,6 @@
 /**
- * pmr-dd42401c1358: an anti-abuse burst evaluated without host auth custody facts is missing evidence. It must reject
- * with a distinct non-refuted code so the lead lattice never poisons the lead as "target behaved safely".
+ * pmr-dd42401c1358: `anti_abuse_custody_unbound` in a recorded run is missing evidence, so the lead lattice never reads it
+ * as "target behaved safely". The evaluator that wrote it is deleted: a burst with or without custody is left open.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -8,15 +8,15 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseExchange,
-  type AntiAbuseParityInput,
+import type {
+  AntiAbuseExchange,
+  AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { assertAntiAbuseUnconfirmable } from './helpers/anti-abuse-negative-control.ts'
 
 const ORIGIN = 'https://auth.example.test'
 const BASE_TS = 1_796_200_000_000
@@ -63,29 +63,13 @@ function burstInput(): AntiAbuseParityInput {
 }
 
 describe('anti_abuse_parity unbound custody is missing evidence, not a refutation', () => {
-  it('confirms the burst when custody is bound (fixture sanity)', () => {
-    const verdict = evaluateAntiAbuseParity(burstInput())
-    assert.equal(verdict.confirmed, true, verdict.reason)
+  it('a burst is unconfirmable with custody bound or not', () => {
+    assertAntiAbuseUnconfirmable(burstInput())
+    assertAntiAbuseUnconfirmable({ ...burstInput(), authCustody: null })
   })
 
-  it('rejects null custody with a distinct non-refuted code', () => {
-    const verdict = evaluateAntiAbuseParity({ ...burstInput(), authCustody: null })
-    assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.rejectedBy, 'anti_abuse_custody_unbound')
-    assert.deepEqual(verdict.missingEvidence, ['host_auth_custody_facts'])
-    assert.equal(classifyKernelRejectCode(verdict.rejectedBy!), 'integrity')
-    assert.equal(isKernelRefutation(verdict.rejectedBy!), false)
-  })
-
-  it('keeps observed mitigation a refutation even when custody is unbound', () => {
-    const base = burstInput()
-    const throttledControl = { ...base.validControl!, status: 429 }
-    const verdict = evaluateAntiAbuseParity({
-      ...base,
-      validControl: throttledControl,
-      authCustody: null,
-    })
-    assert.equal(verdict.confirmed, false)
-    assert.notEqual(verdict.rejectedBy, 'anti_abuse_custody_unbound')
+  it('a recorded custody_unbound code stays a non-refuted integrity gap', () => {
+    assert.equal(classifyKernelRejectCode('anti_abuse_custody_unbound'), 'integrity')
+    assert.equal(isKernelRefutation('anti_abuse_custody_unbound'), false)
   })
 })

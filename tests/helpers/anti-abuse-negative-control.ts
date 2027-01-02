@@ -5,8 +5,14 @@
  * readback resent verbatim, answered like the readback). A `token_bound` route refuses the control (`401`); a
  * `token_ignoring` route (a public profile, an echo of the principal or a control id in any spelling) answers it alike.
  */
+import assert from 'node:assert/strict'
+import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
+import * as kernelFacade from '../../src/server/kernel/index.ts'
 import type { AntiAbuseExchange, AntiAbuseParityInput } from '../../src/server/kernel/index.ts'
+import * as oracleModule from '../../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { tokenShapeAlphabet } from '../../src/server/kernel/support/anti-abuse-readback-control.ts'
+import { settlePreparedAntiAbuse } from '../../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
+import { testProveHostCore } from './prove-host-test-ports.ts'
 
 export type ReadbackRoute = 'token_bound' | 'token_ignoring'
 
@@ -63,6 +69,7 @@ export const readbackPair = (rb: AntiAbuseExchange, token: string, route: Readba
 })
 
 type PinInput = Omit<AntiAbuseParityInput, 'authCustody'>
+type RoundInput = PinInput & Partial<Pick<AntiAbuseParityInput, 'authCustody'>>
 const finite = (xs: readonly unknown[]): number[] =>
   xs.filter((x): x is number => typeof x === 'number' && Number.isFinite(x))
 
@@ -89,4 +96,25 @@ export function withLivenessReplay(input: PinInput): PinInput {
     ...(rb.doneOrder != null ? { doneOrder: after(a => a.doneOrder, 2) } : {}),
   }
   return { ...input, tokenReadback: { ...tr, livenessReplay } }
+}
+
+/**
+ * The Tier-1 `anti_abuse_parity` evaluator is deleted, so no recorded round can confirm: neither the kernel facade, its
+ * bound instance nor the oracle module spells it, and the host settlement leaves the sealed round `effect_policy_open`.
+ * A trace with no valid control is never sealed (`missing_valid_control`), so only the first half applies to it.
+ */
+export function assertAntiAbuseUnconfirmable(input: RoundInput, label = 'anti-abuse round'): void {
+  for (const surface of [kernelFacade, kernelFacade.createKernel(), oracleModule])
+    assert.equal('evaluateAntiAbuseParity' in surface, false, label)
+  const control = input.validControl
+  if (!control) return
+  const out = settlePreparedAntiAbuse(testProveHostCore(), {
+    kind: 'sealed',
+    input: { authCustody: null, ...input },
+    control,
+    exchangeIds: [...input.invalidBurst, control].map(e => e.exchangeId),
+  })
+  assert.equal(out.confirmed, false, label)
+  assert.equal(out.reasonCode, EFFECT_POLICY_OPEN, label)
+  assert.equal(out.receipt, undefined, label)
 }
