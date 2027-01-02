@@ -11,7 +11,7 @@
  *   - `LOC-CEILING` — a `.split('\n').length` value (directly or through a `const`) compared with `<`/`<=`/`>`/`>=`
  *     against a numeric constant, in `tests/**` or `scripts/static-invariants/**`.
  *   - `WALL-CLOCK-CEILING` — in `tests/**`, an assertion that a `performance.now()` / `Date.now()` /
- *     `process.cpuUsage()` / `process.hrtime()` elapsed value stays under a numeric constant (`assert(x < N)`,
+ *     `process.cpuUsage()` / `process.threadCpuUsage()` / `process.hrtime()` elapsed value stays under a numeric constant (`assert(x < N)`,
  *     `assert.ok(N >= x)`, `expect(x).toBeLessThan(N)`), outside the calibrated `checkPerfBudget` /
  *     `checkShardBudget` helpers. Lower bounds (`elapsed >= delay`) are timer contracts and pass.
  *
@@ -61,8 +61,8 @@ const CAP_NAME_TEXT =
   /_BYTE_BUDGET|_MAX_TOKENS|_LINE_CEILING|_LOC_BUDGET|_DTS_MAX_BYTES|BRIEF_MAX_BYTES|MAX_COMMITTED_CASSETTES|MAX_CASSETTE_BYTES/
 const TESTS_CAP_NAME_TEXT = /MAX_(?:BYTES|LINES|MS)\b/
 const NEWLINE_SPLIT_TEXT = /\.split\(\s*['"`/][^'"`/\n]*\\n/
-const CLOCK_READ_TEXT = /\b(?:Date\.now|performance\.now|cpuUsage|hrtime)\b/g
-const DELTA_CLOCK_TEXT = /\b(?:cpuUsage|hrtime)\(\s*[^\s)]/
+const CLOCK_READ_TEXT = /\b(?:Date\.now|performance\.now|cpuUsage|threadCpuUsage|hrtime)\b/g
+const DELTA_CLOCK_TEXT = /\b(?:cpuUsage|threadCpuUsage|hrtime)\(\s*[^\s)]/
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx)$/
 const DECLARATION_FILE = /\.d\.[cm]?ts$/
 const REGISTERED_BUDGET_MODULE = /(?:^|\/)run-safety-budgets(?:\.ts)?$|(?:^|\/)core\/budgets\//
@@ -80,6 +80,7 @@ const CLOCK_CALLS: ReadonlySet<string> = new Set([
   'performance.now',
   'Date.now',
   'process.cpuUsage',
+  'process.threadCpuUsage',
   'process.hrtime',
   'process.hrtime.bigint',
 ])
@@ -185,6 +186,8 @@ interface FileBindings {
 function collectBindings(sf: ts.SourceFile): FileBindings {
   const budgetImports = new Set<string>()
   const decls: ts.VariableDeclaration[] = []
+  /** `decls` plus `const { user, system } = …` patterns, in source order. */
+  const inits: ts.VariableDeclaration[] = []
   const visit = (node: ts.Node): void => {
     if (
       ts.isImportDeclaration(node) &&
@@ -197,8 +200,10 @@ function collectBindings(sf: ts.SourceFile): FileBindings {
       if (nb && ts.isNamespaceImport(nb)) budgetImports.add(nb.name.text)
       if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) budgetImports.add(el.name.text)
     }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
-      decls.push(node)
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      inits.push(node)
+      if (ts.isIdentifier(node.name)) decls.push(node)
+    }
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -249,9 +254,18 @@ function collectBindings(sf: ts.SourceFile): FileBindings {
   const isElapsed = derivedFrom(isElapsedSeed, elapsedDerived)
   const isLoc = derivedFrom(isNewlineSplitLength, locDerived)
   // One pass in source order: a `const` / `let` is read only after its declaration (TDZ), so a chain resolves.
-  for (const d of decls) {
-    const name = (d.name as ts.Identifier).text
+  for (const d of inits) {
     const init = d.initializer!
+    if (!ts.isIdentifier(d.name)) {
+      // `const { user, system } = process.cpuUsage(prev)`: each part carries the clock value.
+      for (const el of d.name.elements) {
+        if (ts.isOmittedExpression(el) || !ts.isIdentifier(el.name)) continue
+        if (isClock(init)) clockDerived.add(el.name.text)
+        if (isElapsed(init)) elapsedDerived.add(el.name.text)
+      }
+      continue
+    }
+    const name = d.name.text
     if ((ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) !== 0 && isNumericConst(init))
       numericConsts.add(name)
     if (isClock(init)) clockDerived.add(name)
