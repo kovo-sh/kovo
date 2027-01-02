@@ -35,6 +35,7 @@ import { recordedRoutes } from '../route-reading.ts'
 import { useToast } from '../toast.tsx'
 import { LocalTime } from '../turn-format.ts'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
+import { BrowserStartsNotice } from './browser-starts-notice.tsx'
 import { PatchOverBudgetNotice } from './finding-footer-actions.tsx'
 import {
   canGeneratePatch,
@@ -338,6 +339,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     </div>
     <h1 className="m-0 mb-1.5 mt-2 text-[22px] font-semibold leading-[29px] tracking-[-0.02em] text-fg">{hed}</h1>
     <p className="m-0 mb-[22px] line-clamp-3 text-[13px] leading-5 text-fg-muted">{b.goal}</p>
+    <BrowserStartsNotice starts={detail.browserStarts} />
     <div data-slot="report-tiles" className={cn('grid grid-cols-2 gap-x-4 border-y border-line tabular-nums sm:grid-cols-3', staticCount > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')}>
       <Tile l="Findings" v={reportableCount}
         s={latest && verdict.openReviewed ? ` · ${plural(verdict.openReviewed, 'reviewed lead')} not counted` : undefined} />

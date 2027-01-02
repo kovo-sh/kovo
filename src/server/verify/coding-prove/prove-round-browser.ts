@@ -19,7 +19,7 @@ import type {
 import type { HostScopedLivePage } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import type { ForkHopDial, HopDial } from './prove-fork-round-ledger.ts'
-import { hopLoginUniverseOf, openPageDialOf, pageHopDialOf } from './prove-fork-universe.ts'
+import { hopLoginUniverseOf, pageHopDialOf, scriptPageDialOf } from './prove-fork-universe.ts'
 import { dispatchPersonaOf, type ProveHostCore } from './prove-host-core.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
@@ -89,7 +89,7 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
       return assertNever(binding, 'ProveBrowserBinding')
   }
   const pageOf = async (persona: string) => {
-    const dial = await openPageDialOf(core, state)
+    const dial = await scriptPageDialOf(core, state)
     assertPagePersona(core, state, dial, persona)
     const guarded = (guard: BrowserRequestGuard): BrowserRequestGuard =>
       dial.kind === 'fork' ? forkPageGuard(core, state, dial) : guard

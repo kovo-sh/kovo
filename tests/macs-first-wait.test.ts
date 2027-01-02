@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import { MAC_WAIT_MS, refusalPasses } from '../scripts/lib/pre-enqueue-mac-wait.mts'
+import { shardLineBoard } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import { allRan, BRANCH, kinds, MAC2, onMacs, rigFor, TESTS } from './helpers/placed-check-rig.ts'
 import { IDLE_PROBE } from './helpers/pool-probe-fixture.ts'
 import { startForTest } from './helpers/spawn-async.ts'
@@ -180,6 +181,29 @@ describe('a pre-queue check while a Linux worker is free', { concurrency: 3 }, (
     assert.deepEqual(kinds(runs, 'retry'), [MAC2])
     assert.deepEqual(onWorker(runs), [])
   })
+
+  for (const [nodes, waits] of [
+    [[MAC, MAC2], false],
+    [[MAC], true],
+  ] as const)
+    test(`busy machines, an older check in line for ${nodes.length} of 2: ${waits ? 'it waits' : 'no wait'}`, async t => {
+      const rig = rigFor(t, { taken: false })
+      busyMacs(rig)
+      const older = { owner: 'older', pid: process.pid, job: 'pre-enqueue-check' }
+      const entry = { ...older, priority: 'normal', since: 1, nodes: [...nodes] }
+      shardLineBoard(rig.env).put(older.owner, entry)
+      const ready = asked()
+      const { result, stderr, before, runs } = await rig.check(PASS, () => {
+        if (!waits || !ready()) return false
+        rig.advance(MAC_WAIT_MS)
+        return true
+      })
+      assert.ok(result.ok && !result.skipped, stderr)
+      if (waits) assert.deepEqual(before, [], 'nothing ran before its minute was over')
+      assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
+      assert.equal(ranOn(runs, PRIMARY).length, TESTS.length)
+      assert.equal((result.macWaitMs ?? 0) >= MAC_WAIT_MS, waits, `${result.macWaitMs}`)
+    })
 
   test('all machines are offline: no wait', async t => {
     const rig = rigFor(t, {

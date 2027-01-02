@@ -51,8 +51,6 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
   readonly session?: string
   /** Host-stamped round of this hop, whichever of the round's jars `session` names ({@link RuntimeHopRound}). */
   readonly round: RuntimeHopRound
-  /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
-  readonly skipOrigin?: boolean
   /**
    * Host anti-forgery binding of this hop: `auto` (absent) lets the transport bind the persona jar's CSRF token and a
    * same-origin `Origin` / `Referer` on a mutation; `omit` sends the request exactly as written (a differential

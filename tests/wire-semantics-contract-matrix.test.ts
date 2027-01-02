@@ -367,6 +367,7 @@ describe('canonical-wire-semantics guard', () => {
       list: unused,
       files: dir => Object.keys(tree).filter(f => f.startsWith(`${dir}/`)),
       sourceFile: rel => ts.createSourceFile(rel, read(rel), ts.ScriptTarget.Latest, true),
+      scan: unused,
       canonical: unused,
       imports: unused,
       layers: unused,

@@ -103,7 +103,7 @@ function csrf(o: Opts = {}): CsrfBypassInput {
       credentialCarrier: 'cookie',
       csrfToken: 'missing',
       requestOrigin: CROSS,
-      requestHeaders: FORM,
+      requestHeaders: { ...FORM, origin: CROSS, 'sec-fetch-site': 'cross-site' },
       requestBody: `title=${CANARY}`,
       responseHeaders: redirect(o.probeLocation ?? '/posts/2'),
       responseBody: '',

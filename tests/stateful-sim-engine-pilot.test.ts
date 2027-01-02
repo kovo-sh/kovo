@@ -19,7 +19,8 @@ import { describe, it } from 'node:test'
 import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
 import type { OriginQuiesceLeaseSnapshot } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
-import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import type { HostNotAsked } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { err as failed, isErr, ok, type Result } from '../src/server/core/fx/result.ts'
 import { errorCodeOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import {
   PROVE_DRY_RUN_STAGE,
@@ -330,6 +331,8 @@ const socketError = (code: string): Error => Object.assign(new Error(`socket ${c
 interface TransportScenario {
   readonly name: string
   readonly failure: (hit: number, k: number) => unknown
+  /** The address is not asked on hit `n` (`null`: it is). */
+  readonly notAsked?: (hit: number, k: number) => HostNotAsked | null
   readonly abort?: true
   /** The first hit reached the target (it may have acted): resending it violates this invariant. */
   readonly sentOnce?: 'inv:econnreset_never_resent' | 'inv:sent_circuit_never_resent'
@@ -375,8 +378,11 @@ const SCENARIOS: readonly TransportScenario[] = [
   },
   {
     name: 'quarantine_then_recovered',
-    failure: (n, k) =>
-      n <= k ? new HostQuarantinedError(COVERAGE_ORIGIN, 'timeouts', true) : null,
+    failure: () => null,
+    notAsked: (n, k) =>
+      n <= k
+        ? { kind: 'quarantined', origin: COVERAGE_ORIGIN, reason: 'timeouts', hasAnswered: true }
+        : null,
     round: () => true,
   },
 ]
@@ -389,11 +395,12 @@ async function proveThroughTransport(w: PilotWorld, ctx: StepContext): Promise<v
   ]
   const signal = scenario.abort ? AbortSignal.abort() : w.runAbort.signal
   let hits = 0
-  const send = async (): Promise<'answered'> => {
+  const send = async (): Promise<Result<'answered', HostNotAsked>> => {
     hits += 1
     const failure = scenario.failure(hits, k)
     if (failure !== null) throw failure
-    return 'answered'
+    const notAsked = scenario.notAsked?.(hits, k) ?? null
+    return notAsked === null ? ok('answered') : failed(notAsked)
   }
   // Planted: a transport wrapper that misreports a mid-flight reset as a connect refusal (so recovery resends it).
   const wire = !w.plants.has('reset_misread_as_refusal')
@@ -404,7 +411,11 @@ async function proveThroughTransport(w: PilotWorld, ctx: StepContext): Promise<v
         })
   let code: string | null = null
   try {
-    await sendThroughOriginRecovery(wire, 'unconnected', signal, w.policy, () => undefined)
+    const sent = await sendThroughOriginRecovery(
+      ...([wire, 'unconnected', signal, w.policy, () => undefined] as const),
+      answer => (isErr(answer) ? answer.error : null),
+    )
+    if (isErr(sent)) code = 'BROKER_CIRCUIT_OPEN' // as the seam refuses it
   } catch (err) {
     code = errorCodeOf(err) ?? (err instanceof BrokerCircuitOpen ? 'BROKER_CIRCUIT_OPEN' : null)
     if (code === null) throw err

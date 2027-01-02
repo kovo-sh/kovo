@@ -126,7 +126,7 @@ export async function runProveWebsocket(
   }
   // Host queue, outside the realm watchdog: only a script-free host snapshot of the arguments is ever normalized.
   const args = snapshotRealmInput(scriptArgs, 'args', NO_REALM_HANDLES, wsMisuse) as unknown[]
-  const input = normalizeProveWsCall(...args) // (persona, req) | ({ persona?, ... }); misuse fails closed
+  const input = normalizeProveWsCall(...args) // (user, req); misuse fails closed
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
   const persona = wsPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'round_dial')
   const refused = ({ kind, message }: WsRequestRefusal): Error => {

@@ -118,7 +118,7 @@ function exploreLab(forkable: boolean) {
 const planes = (first: string) => `
   const reach = async fn => { try { await fn() } catch {} }
   ${first}
-  await reach(() => kovo.ws('alice', '/socket'))
+  await reach(() => kovo.ws('alice', { url: '/socket' }))
   await reach(() => kovo.user('alice').newPage())
   await reach(() => kovo.crossSite())
   await reach(() =>

@@ -12,7 +12,7 @@ import {
   BrokerThrottled,
 } from '../src/server/boundary/transport/broker-types.ts'
 import {
-  HostQuarantinedError,
+  type HostNotAsked,
   OriginBudgetBreaker,
   sendThroughHostBreaker,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
@@ -34,31 +34,35 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { failureOf } from './helpers/result-arms.ts'
+import { err as failed, isErr, ok, type Result } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const policy = (graceMs: number): OriginRecoveryPolicy => ({ graceMs, pollMs: 5, now: Date.now })
 const originOpen = () =>
   new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'unsent')
 
-/** `send` failing with `errs` in order, then answering `ok`. */
-function scripted(errs: readonly Error[]) {
+const quarantined = (reason: string, hasAnswered: boolean): HostNotAsked => ({
+  ...{ kind: 'quarantined', origin: ORIGIN, reason },
+  hasAnswered,
+})
+
+/** `send` failing with `failures` in order (an address not asked is returned, the rest thrown), then answering `ok`. */
+function scripted(failures: readonly (Error | HostNotAsked)[]) {
   let calls = 0
-  const send = async (): Promise<string> => {
-    const err = errs[calls]
+  const send = async (): Promise<Result<string, HostNotAsked>> => {
+    const failure = failures[calls]
     calls += 1
-    if (err !== undefined) throw err
-    return 'ok'
+    if (failure instanceof Error) throw failure
+    return failure === undefined ? ok('ok') : failed(failure)
   }
   return { send, calls: () => calls }
 }
+const notAskedOf = (sent: Result<string, HostNotAsked>) => (isErr(sent) ? sent.error : null)
 
 describe('sendThroughOriginRecovery', () => {
   it('re-admits through origin opens and quarantines until the origin answers', async () => {
-    const s = scripted([
-      originOpen(),
-      new HostQuarantinedError(ORIGIN, 'timeouts', true),
-      originOpen(),
-    ])
+    const s = scripted([originOpen(), quarantined('timeouts', true), originOpen()])
     let waits = 0
     const out = await sendThroughOriginRecovery(
       s.send,
@@ -68,8 +72,9 @@ describe('sendThroughOriginRecovery', () => {
       () => {
         waits += 1
       },
+      notAskedOf,
     )
-    assert.equal(out, 'ok')
+    assert.deepEqual(out, ok('ok'))
     assert.equal(s.calls(), 4)
     assert.equal(waits, 3)
   })
@@ -89,6 +94,7 @@ describe('sendThroughOriginRecovery', () => {
           () => {
             assert.fail('no wait')
           },
+          notAskedOf,
         ),
         e => e === err,
       )
@@ -97,11 +103,11 @@ describe('sendThroughOriginRecovery', () => {
   })
 
   it('never waits on the quarantine of an origin that never answered (dead host, not a restart)', async () => {
-    const dead = new HostQuarantinedError(ORIGIN, 'inherited dead-host timeouts', false)
-    assert.equal(isTransientOriginOpen(dead), false)
-    const s = scripted([dead])
-    await assert.rejects(
-      sendThroughOriginRecovery(
+    const untracked: HostNotAsked = { kind: 'untracked', origin: ORIGIN, reason: 'too many' }
+    const unreadable: HostNotAsked = { kind: 'unreadable', origin: 'x', reason: 'no address' }
+    for (const dead of [quarantined('inherited timeouts', false), untracked, unreadable]) {
+      const s = scripted([dead])
+      const sent = await sendThroughOriginRecovery(
         s.send,
         'unconnected',
         AbortSignal.timeout(2_000),
@@ -109,10 +115,11 @@ describe('sendThroughOriginRecovery', () => {
         () => {
           assert.fail('no wait on a never-answered origin')
         },
-      ),
-      e => e === dead,
-    )
-    assert.equal(s.calls(), 1, 'zero re-dials: the quarantine fails fast')
+        notAskedOf,
+      )
+      assert.equal(failureOf(sent), dead)
+      assert.equal(s.calls(), 1, 'zero re-dials: the quarantine fails fast')
+    }
   })
 
   it('a breaker quarantine records whether the origin ever answered this run', async () => {
@@ -120,27 +127,40 @@ describe('sendThroughOriginRecovery', () => {
     const hooks = { aborted: () => false, emitQuarantined: () => {} }
     const timeout = () =>
       Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
-    const quarantineOf = async (origin: string): Promise<HostQuarantinedError> => {
+    const hasAnswered = async (origin: string): Promise<boolean> => {
       await assert.rejects(
         sendThroughHostBreaker(breaker, requireCanonicalOrigin(origin), hooks, timeout),
       )
-      let caught: unknown
-      await sendThroughHostBreaker(
-        breaker,
-        requireCanonicalOrigin(origin),
-        hooks,
-        async () => 'unreached',
-      ).catch(err => (caught = err))
-      assert.ok(caught instanceof HostQuarantinedError)
-      return caught
+      const scope = requireCanonicalOrigin(origin)
+      const why = failureOf(
+        await sendThroughHostBreaker(breaker, scope, hooks, async () => assert.fail('asked')),
+      )
+      assert.ok(why.kind === 'quarantined')
+      return why.hasAnswered
     }
-    assert.equal((await quarantineOf('http://127.0.0.1:7')).provenLive, false)
+    assert.equal(await hasAnswered('http://127.0.0.1:7'), false)
     const live = requireCanonicalOrigin('http://127.0.0.1:8')
-    assert.equal(
+    assert.deepEqual(
       await sendThroughHostBreaker(breaker, live, hooks, async () => 'answered'),
-      'answered',
+      ok('answered'),
     )
-    assert.equal((await quarantineOf(live)).provenLive, true)
+    assert.equal(await hasAnswered(live), true)
+  })
+
+  it('past the grace, and once the round aborts, a quarantine is returned as it was', async () => {
+    const down = quarantined('timeouts', true)
+    const many = () => scripted(Array.from({ length: 1_000 }, () => down))
+    const late = many()
+    const signal = AbortSignal.timeout(2_000)
+    const args = ['unsent', signal, policy(30), () => {}, notAskedOf] as const
+    assert.equal(failureOf(await sendThroughOriginRecovery(late.send, ...args)), down)
+    assert.ok(late.calls() >= 2)
+    const stopped = many()
+    const ac = new AbortController()
+    const long = { graceMs: 60_000, pollMs: 60_000, now: Date.now }
+    const stop = ['unsent', ac.signal, long, () => ac.abort(), notAskedOf] as const
+    assert.equal(failureOf(await sendThroughOriginRecovery(stopped.send, ...stop)), down)
+    assert.equal(stopped.calls(), 1)
   })
 
   it('past the shared grace window the last refusal propagates (fail closed)', async () => {
@@ -148,7 +168,14 @@ describe('sendThroughOriginRecovery', () => {
     const s = scripted(errs)
     const started = Date.now()
     await assert.rejects(
-      sendThroughOriginRecovery(s.send, 'unsent', AbortSignal.timeout(2_000), policy(30), () => {}),
+      sendThroughOriginRecovery(
+        s.send,
+        'unsent',
+        AbortSignal.timeout(2_000),
+        policy(30),
+        () => {},
+        notAskedOf,
+      ),
       e => e instanceof BrokerCircuitOpen,
     )
     checkPerfBudget({
@@ -169,6 +196,7 @@ describe('sendThroughOriginRecovery', () => {
       ac.signal,
       { graceMs: 60_000, pollMs: 60_000, now: Date.now },
       () => ac.abort(),
+      notAskedOf,
     )
     await assert.rejects(pending, e => e instanceof BrokerCircuitOpen)
     assert.equal(s.calls(), 1)

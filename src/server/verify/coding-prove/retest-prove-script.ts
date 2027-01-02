@@ -691,6 +691,8 @@ export async function retestProveScript(
     // A retest trial lab has no run wall clock: its rounds are bounded by their timeout and the caller's signal.
     runHorizon: { kind: 'unbounded', reason: 'retest_trial_lab' },
     personas: deps.personas,
+    // A retest holds no record of the scan's set-up.
+    accountStanding: { kind: 'incomplete', why: 'no_set_up_record' },
     evidence: deps.evidence,
     getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
     forkRoleWitnesses: { kind: 'unavailable', reason: 'retest_no_lab_fork' },

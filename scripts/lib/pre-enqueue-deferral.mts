@@ -527,6 +527,10 @@ function recheckedFail(
   return { kind: 'row', row: cur.row, verdict }
 }
 
+/** Is this ticket's reason the refusal line of a head whose pre-enqueue check failed? */
+export const isFailRefusal = (reason: string | null | undefined): boolean =>
+  reason?.startsWith(FAIL_REFUSAL) ?? false
+
 /**
  * Why the train refused this ticket's head: the FAIL ledgered on exactly `branch` @ `sha`. Null for a ticket that
  * failed for another reason, a conflict (its brief lists the conflict files), or a head with no readable FAIL.
@@ -535,7 +539,7 @@ export function refusedHeadVerdict(
   queueDir: string,
   ticket: { readonly branch: string; readonly sha: string; readonly reason: string },
 ): PreEnqueueFailedVerdict | null {
-  if (!ticket.reason?.startsWith(FAIL_REFUSAL)) return null
+  if (!isFailRefusal(ticket.reason)) return null
   const cur = readRow(queueDir, ticket.branch, ticket.sha)
   if (cur.kind === 'torn' || cur.kind === 'read-error')
     process.stderr.write(

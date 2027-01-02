@@ -25,6 +25,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
 import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { ok as served } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.lab.test'
 
@@ -157,7 +158,7 @@ describe('createSeamSend: a prove hop forwards its own custody, never a default'
     const wires: V9EngineHttpRequest[] = []
     const transport = async (wire: V9EngineHttpRequest) => {
       wires.push(wire)
-      return { status: 200, exchangeId: `x-${wires.length}`, headers: {}, bodyText: '' }
+      return served({ status: 200, exchangeId: `x-${wires.length}`, headers: {}, bodyText: '' })
     }
     const { seam, run } = realScanSeam(t, { origins: [new URL(TARGET).origin] })
     const st = createTestSeamBridgeState(run.id, { ...seam, v9Transport: transport })

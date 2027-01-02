@@ -19,12 +19,12 @@ import {
   type Grant,
 } from '../boundary/transport/broker.ts'
 import {
-  HostQuarantinedError,
   sendThroughHostBreaker,
-  UNPARSABLE_ORIGIN_REASON,
   type HostBreakerHooks,
+  type HostNotAsked,
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
+import { isErr, ok, type Result } from '../core/fx/result.ts'
 import {
   octetFaithfulResponseBody,
   responseBinaryCustodyOf,
@@ -127,7 +127,9 @@ import {
   executeV9BrokerWebSocket,
   type V9QuiesceHold,
   type V9WebSocketCapableBroker,
+  V9WebSocketRefused,
   type V9WebSocketTransport,
+  wsNotAsked,
 } from './live-egress-ws.ts'
 
 export { sessionExpiredOf } from './live-egress-witness-fields.ts'
@@ -400,20 +402,10 @@ const viaHostBreaker = async <T>(
   rawOrigin: string,
   forkDial: RuntimeForkDial | null,
   send: () => Promise<T>,
-): Promise<T> => {
+): Promise<Result<T, HostNotAsked>> => {
   const scope = e.breaker.dialScope(rawOrigin, forkDial)
-  if (scope === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
-  return sendThroughHostBreaker(e.breaker, scope, hostBreakerHooks(e), send)
-}
-
-/** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
-class V9WebSocketRefused extends Error {
-  readonly code: string
-  constructor(code: string, message: string) {
-    super(message)
-    this.name = 'V9WebSocketRefused'
-    this.code = code
-  }
+  if (isErr(scope)) return scope
+  return sendThroughHostBreaker(e.breaker, scope.value, hostBreakerHooks(e), send)
 }
 
 /**
@@ -429,19 +421,20 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
-      throw new V9WebSocketRefused('unknown_persona', `"${actor}" is not a configured run persona`)
+      const text = `"${actor}" is not a configured run persona`
+      throw new V9WebSocketRefused('unknown_persona', text, null)
     }
     const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
     const deadline = e.host.runtime.deadline(timeoutMs + B.admissionGraceMs)
     let res: BrokerWebsocketResult
     try {
       const signal = AbortSignal.any([e.host.signal, deadline.signal])
-      e.metrics.probesSent += 1
-      res = await sendRecordedWsConversation(
-        wsConversationCustody(e, actor, exchangeId, forkDial),
-        { ...req, originHeader: req.originHeader ?? req.origin },
-        sent =>
-          viaHostBreaker(e, sent.origin, forkDial, () =>
+      const sent = await viaHostBreaker(e, req.origin, forkDial, () => {
+        e.metrics.probesSent += 1
+        return sendRecordedWsConversation(
+          wsConversationCustody(e, actor, exchangeId, forkDial),
+          { ...req, originHeader: req.originHeader ?? req.origin },
+          wire =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
               ...{ runId: e.run.id, round },
               // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
@@ -449,24 +442,26 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
                 quiesce.kind === 'round_lease'
                   ? quiesce.hold.workerId
                   : workerAssignmentIdOf(e.assignmentId, caller),
-              origin: sent.origin,
-              path: sent.pathAndQuery,
-              originHeader: sent.originHeader ?? sent.origin,
-              ...(sent.headers ? { headers: sent.headers } : {}),
+              origin: wire.origin,
+              path: wire.pathAndQuery,
+              originHeader: wire.originHeader ?? wire.origin,
+              ...(wire.headers ? { headers: wire.headers } : {}),
               ...(actor ? { principalId: actor } : {}),
-              ...(sent.subprotocols ? { subprotocols: sent.subprotocols } : {}),
-              ...(sent.sendMessages ? { sendMessages: sent.sendMessages } : {}),
-              ...(sent.graphqlSubscription
-                ? { graphqlSubscription: sent.graphqlSubscription }
+              ...(wire.subprotocols ? { subprotocols: wire.subprotocols } : {}),
+              ...(wire.sendMessages ? { sendMessages: wire.sendMessages } : {}),
+              ...(wire.graphqlSubscription
+                ? { graphqlSubscription: wire.graphqlSubscription }
                 : {}),
-              ...wsHostHooksOf(sent),
+              ...wsHostHooksOf(wire),
               maxFrames: B.maxFrames,
               maxBytes: B.maxBytes,
               timeoutMs,
               ...{ quiesce, forkDial },
             }),
-          ),
-      )
+        )
+      })
+      if (isErr(sent)) throw wsNotAsked(sent.error)
+      res = sent.value
     } finally {
       deadline.dispose()
     }
@@ -728,9 +723,17 @@ function buildGuarded<T>(e: V9EgressCtx, build: () => T): T {
   }
 }
 
+/**
+ * The run broker's HTTP egress: the answer, or why Kovo did not ask the address. Every hop carries its seam-stamped
+ * `hopCustody` (`createSeamSend`).
+ */
+export type V9BrokerHttpTransport = (
+  req: V9EngineHttpRequest,
+) => Promise<Result<EngineHttpResponse, HostNotAsked>>
+
 export const createV9BrokerTransport =
-  (e: V9EgressCtx): ((req: V9EngineHttpRequest) => Promise<EngineHttpResponse>) =>
-  async (req: V9EngineHttpRequest): Promise<EngineHttpResponse> => {
+  (e: V9EgressCtx): V9BrokerHttpTransport =>
+  async req => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     let raw: RawResponseCapture | null = null
     const { brokerReq, usePersona } = buildGuarded(e, () =>
@@ -757,7 +760,10 @@ export const createV9BrokerTransport =
       const res = await viaHostBreaker(e, req.origin, req.forkDial ?? null, () =>
         sendEgressDispatch(e, brokerReq, slot),
       )
-      return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sent0, slot.dispatch)
+      if (isErr(res)) return res
+      return ok(
+        recordV9Exchange(e, req, usePersona, brokerReq, res.value, raw, sent0, slot.dispatch),
+      )
     } finally {
       slot.dispatch?.settle()
     }

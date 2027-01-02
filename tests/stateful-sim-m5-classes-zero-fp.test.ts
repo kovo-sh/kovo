@@ -55,7 +55,7 @@ import {
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.m5.test'
-const EVIL = 'https://evil.m5.test'
+const EVIL = 'https://evil.m5-other.test'
 const NOW_MS = Date.UTC(2026, 5, 1, 12, 0, 0)
 const JSON_CT = 'application/json'
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -603,7 +603,8 @@ function csrfAttempt(w: PWorld, ctx: StepContext): void {
     rotateThenBody: { headers: {}, body: { text: canary, _csrf: cur } },
     rotateThenHeader: { headers: { 'x-csrf-token': cur }, body: { text: canary } },
   }[mode]
-  call(w, who, 'POST', NOTES, { ...probe, headers: { ...probe.headers, origin: EVIL } })
+  const headers = { ...probe.headers, origin: EVIL, 'sec-fetch-site': 'cross-site' }
+  call(w, who, 'POST', NOTES, { ...probe, headers })
   call(w, who, 'GET', NOTES)
 }
 
