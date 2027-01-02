@@ -288,11 +288,8 @@ test('never ends', () => new Promise(() => { ${body} }))\n`
     "test('fails first', () => { throw new Error('broken') })\ntest('never",
   )
   const f = repository('fails-first', {}, { [FAILS]: failsFirst })
-  const red = check(
-    { ...f, env: { ...f.env, NODE_OPTIONS: env.NODE_OPTIONS } },
-    [FAILS],
-    () => LIMIT_MS,
-  )
+  const redEnv = { ...f.env, NODE_OPTIONS: env.NODE_OPTIONS }
+  const red = check({ ...f, env: redEnv }, [FAILS], () => LIMIT_MS)
   assert.ok(
     !red.ok && /1 case\(s\) failed before the kill: fails first/.test(red.detail),
     JSON.stringify(red),
