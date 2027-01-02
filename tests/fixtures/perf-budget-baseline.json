@@ -64,7 +64,7 @@
     "tests/t1-provider-stream.test.ts": 3,
     "tests/transcript-ack-abort.test.ts": 1,
     "tests/ui/e2e-ui-journeys.test.ts": 1,
-    "tests/ui/e2e-v9-realistic-blackbox.test.ts": 1,
+    "tests/ui/e2e-v9-realistic-local-lab.test.ts": 1,
     "tests/ui/host-chromium-loopback-boot.test.ts": 1,
     "tests/ui/r2-ws2-proto-pollute.test.ts": 2,
     "tests/ui/ui-polish-foundation.test.ts": 1,

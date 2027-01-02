@@ -16,7 +16,7 @@
  *        by a production-consumed module) from the unwired metric so only true cross-module dead
  *        primitives are counted.
  *      - Allows explicit `keep-unwired` entries with a measured-gate ticket + reason so
- *        precision-sensitive primitives (e.g. signed-scope enforcement) are never rushed live,
+ *        precision-sensitive primitives are never rushed live,
  *        and notes stale `keep-unwired` entries once wired internally/externally or deleted.
  *      - Fails on any NEW un-baselined / un-annotated unwired value export. Resolved baseline entries
  *        (`resolvedBaselineExports`, stale `keep-unwired`) only print a prune NOTE: a branch that wires a baselined
