@@ -104,8 +104,9 @@ describe('a read whose visitor request got no usable answer', () => {
       const rt = await rig(t, app, 'both')
       const out = await rt.kernel.runProofScript(run)
       assert.ok(app.visits() > 0)
-      if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
-      else assert.equal(out.reasonCode, leak, why(out))
+      // The kernel confirms a field leak only beside a visitor who was refused.
+      const expected = leak === 'confirmed' ? 'field_scope_anon_control_missing' : leak
+      assert.equal(out.reasonCode, expected, why(out))
       assertNothingUnjudged(rt)
     })
   it('a gateway that is down once earns its registered resend, and the claim is judged', async t => {
