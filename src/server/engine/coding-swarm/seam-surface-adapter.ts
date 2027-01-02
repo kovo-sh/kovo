@@ -10,8 +10,8 @@
  * method answered 2xx for two or more personas. Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate.
  *
  * Each wire anomaly (`WireAnomalyKind`: those differentials, a full-body foreign canary, a `3xx` to the minted redirect
- * canary, a browser template no round sent) must rest on host fact-log exchange ids (browser: the capture's
- * `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
+ * canary, a landed out-of-band callback, a browser template no round sent) must rest on host fact-log exchange ids
+ * (browser: the capture's `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
  * ONCE to `onAnomaly` (a count and an acquittal guard, never a board post). Settlements come solely from
  * `proveDispositionOf`, keyed by origin, operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
@@ -480,11 +480,14 @@ export class RunSurfaceAdapter {
    * answered for this kind is never handed off.
    */
   private open({ origin, operation }: OperationIdentity, a: UnboundAnomaly): void {
+    this.openAt({ origin, route: operation.key }, a)
+  }
+
+  private openAt({ origin, route }: Pick<SightedExchange, 'origin' | 'route'>, a: UnboundAnomaly) {
     if (a.exchangeIds.length === 0 || a.exchangeIds.some(id => id.trim() === '')) {
       this.counter('wire_lead.unbound')
       return
     }
-    const route = operation.key
     if (!this.settlement.admit(a.kind, { origin, route }, a.exchangeIds)) return
     this.counter('wire_lead.posted')
     if (a.kind === 'unexplored_template') this.counter('wire_lead.browser_unexplored')
@@ -626,6 +629,18 @@ export class RunSurfaceAdapter {
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     return { roundId, facts, prior, universes }
+  }
+
+  /**
+   * Open the callbacks of a round {@link foldExplore} just folded, each on the operation of the exchange that carried its
+   * token. One the host could tie to no recorded exchange names no operation, so it is counted unbound.
+   */
+  foldCallbacks(callbacks: readonly UnboundAnomaly[]): void {
+    for (const a of callbacks) {
+      const sighted = this.sighted.get(a.exchangeIds[0] ?? '')
+      if (sighted === undefined) this.counter('wire_lead.unbound')
+      else this.openAt(sighted.at, a)
+    }
   }
 
   /**

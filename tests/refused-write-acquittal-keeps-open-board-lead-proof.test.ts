@@ -39,7 +39,11 @@ async function scenario(t: TestContext, twin: 'vulnerable' | 'clean') {
   return { run, board, ok, postBoth, storedPosts }
 }
 
-const ROW = { method: 'PATCH', pathTemplate: SHAPE }
+const ROW = {
+  method: 'PATCH',
+  pathTemplate: SHAPE,
+  refusal: { kind: 'shared_recon_destructive' },
+}
 
 describe('a refused write and an open lead on the same operation', () => {
   it('the refused write is one open frontier row, never a post, whatever its worker does next', async t => {

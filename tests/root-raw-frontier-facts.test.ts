@@ -49,7 +49,11 @@ const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue/
 
 const refused = (n: number): RefusedWriteRow[] =>
-  Array.from({ length: n }, (_, i) => ({ method: 'POST', pathTemplate: `/api/r${i}` }))
+  Array.from({ length: n }, (_, i) => ({
+    method: 'POST',
+    pathTemplate: `/api/r${i}`,
+    refusal: { kind: 'shared_recon_destructive' },
+  }))
 
 interface Facts {
   proves?: OracleClassSplit
