@@ -75,7 +75,8 @@ export const wireOpId = Object.freeze({
     return brandOpId(`${RPC_BATCH_PREFIX}${members.join(',')}`)
   },
   rpcInvalidMember: brandOpId(`${RPC_CALL_PREFIX}${INVALID_MEMBER}`),
-  inWs: (opId: WireOpId): WireOpId => brandOpId(`msg:${opId}`),
+  /** The op id of a JSON-RPC request a WebSocket frame carried. */
+  inWs: (rpc: CodecRequestMatch<'jsonrpc'>): WireOpId => brandOpId(`msg:${rpc.opId}`),
   /** A wire type spelling a codec sentinel (`handshake`, `unknown`) takes a leading `\`, which no other token yields. */
   wsTyped: (type: string): WireOpId => brandOpId(`msg:${escWsToken(type)}`),
   wsGraphql: (typed: WireOpId, gqlOpId: string): WireOpId => brandOpId(`${typed}|${gqlOpId}`),

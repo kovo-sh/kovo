@@ -15,8 +15,8 @@ import type {
   DbEngineSql,
   DbSequenceCatalog,
   ResolvedClient,
-  SqlOperand,
 } from './driver.ts'
+import { operand, type SqlOperand } from './sql-operand.ts'
 import {
   anyTuple,
   assertNever,
@@ -31,8 +31,6 @@ import {
 } from './stream.ts'
 
 const backQuoted = (name: string): string => `\`${name.replaceAll('`', '``')}\``
-
-const operand = (sql: string, form: DbCellForm): SqlOperand => ({ sql, form }) as SqlOperand
 
 function column(name: string, form: DbCellForm): SqlOperand {
   const cell = backQuoted(name)

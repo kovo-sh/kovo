@@ -15,6 +15,7 @@ import {
   snapshotOfSession,
   type StoredSessionFile,
 } from './session-snapshot-codec.ts'
+import { nowEpochMs } from './persona-session-snapshot.ts'
 import type { MintedPersonaSession } from './vault-bundle.ts'
 import {
   credentialPathOf,
@@ -84,7 +85,7 @@ function commit(
       : priorSession,
     session,
   )
-  const updatedAt = Date.now()
+  const updatedAt = nowEpochMs()
   const stored = headerCustody ? { ...session, headerCustody } : session
   const scoped = snapshotOfSession(stored, updatedAt)
   const file: StoredSessionFile = {

@@ -62,7 +62,7 @@ import type {
   PhysicalDbObserver,
   SourceKey,
 } from './lab-fork-stack-closure.ts'
-import { copyStackSource, planStackMounts } from './lab-fork-stack-mounts.ts'
+import { copyStackSource, isPlannedCopy, planStackMounts } from './lab-fork-stack-mounts.ts'
 import type {
   LiveUser,
   PlannedCopy,
@@ -412,9 +412,6 @@ interface FrozenCut {
   readonly pausedMs: number
 }
 
-const isToCopy = (source: { readonly kind: string }): source is PlannedCopy =>
-  source.kind !== 'writer_free_ro'
-
 /** Whether every container stood still, as the one run it was, until now. */
 async function heldPaused(
   io: FreezeIo,
@@ -533,7 +530,7 @@ async function copyPaused(
   const { runId, signal, mountCache, hostOwnedMounts, externalBridgePeerIds } = input
   const context = 'lab opaque sibling freeze'
   const planned = [...plan.sources.values()]
-  const copies = planned.filter(isToCopy).map(source => copySource(io, input, source, held))
+  const copies = planned.filter(isPlannedCopy).map(source => copySource(io, input, source, held))
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
   const ofApp = freezeRootfs(io, input, app, held)
   const copying = async (): Promise<Step<Omit<FrozenCut, 'pausedMs'>>> => {
@@ -553,7 +550,7 @@ async function copyPaused(
     }
     const stray = await strayWriterOf(io.exec, closing, stack)
     if (stray !== null) return refused('s0_quiesce_broken', stray)
-    for (const source of planned) if (!isToCopy(source)) sources.set(source.key, source)
+    for (const source of planned) if (!isPlannedCopy(source)) sources.set(source.key, source)
     return ok({ sources, rootfs: rootfsImages, appRootfs })
   }
   const [cut] = await Promise.allSettled([copying()])

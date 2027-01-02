@@ -9,7 +9,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { PROFILE_FORBIDDEN } from '../../core/http/hop-by-hop.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { isMetadataOrLinkLocalAddress } from '../egress/gateway.ts'
-import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
+import { emptyLowerCaseHeaders, type LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import { TransportConfigError } from '../egress/wire-stream.ts'
 import type { EgressProxy, MtlsMaterial } from '../egress/wire-stream.ts'
 
@@ -39,7 +39,7 @@ export type TransportConfig = {
 export { FIELD_VALUE_CTL_RE as crlf }
 
 export function canonicalizeUniqueHeaders(headers: HeaderBag, source: string): LowerCaseHeaders {
-  const out = Object.create(null) as LowerCaseHeaders
+  const out = emptyLowerCaseHeaders()
   for (const [name, value] of Object.entries(headers ?? {})) {
     if (!isHttpToken(name) || hasFieldValueCtl(value)) {
       throw new TransportConfigError(`${source} contains an invalid header name or value`)

@@ -25,6 +25,9 @@ export function epochMs(value: unknown): EpochMs | null {
   return Math.floor(value) as EpochMs
 }
 
+/** The time now. */
+export const nowEpochMs = (): EpochMs => Date.now() as EpochMs
+
 /** Mint a {@link CanonicalOrigin}; `null` for anything but a plain http(s) origin (a glob is a rule, not an origin). */
 export function canonicalOrigin(raw: unknown): CanonicalOrigin | null {
   const url = typeof raw === 'string' ? URL.parse(raw.trim()) : null

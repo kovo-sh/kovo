@@ -18,21 +18,9 @@ import type {
 import type { SqliteAccess, SqliteClient } from '../db-plant-sqlite-client.ts'
 import { MYSQL_MARIADB_DRIVER } from './mysql-mariadb.ts'
 import { POSTGRES_DRIVER } from './postgres.ts'
+import type { SqlOperand } from './sql-operand.ts'
 import { SQLITE_DRIVER } from './sqlite.ts'
 import type { NonEmpty, StreamQuery } from './stream.ts'
-
-declare const sqlOperandSym: unique symbol
-
-/**
- * A column expression already lowered for its cell form (a raw-byte column as hex), minted by a driver alone: a bare
- * column name cannot reach a text form or a comparison.
- */
-export interface SqlOperand {
-  readonly sql: string
-  /** The cell form `sql` was lowered from: what a digest needs to render the cell losslessly. */
-  readonly form: DbCellForm
-  readonly [sqlOperandSym]: true
-}
 
 export type DbEngineFamily = 'postgres' | 'mysql_mariadb' | 'sqlite'
 

@@ -55,6 +55,7 @@ import type { NamedSecret } from '../../redact.ts'
 import {
   canonicalLeadOperationKey,
   type LeadOperationKey,
+  splitPlacedOperation,
 } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
@@ -263,11 +264,9 @@ export function confirmedProbeOfCapsule(s: KernelInputSnapshotV1): ConfirmedProb
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = s.outcome === 'confirmed' && probe ? operationOf(probe, s) : null
   if (op === null || !probe) return null
-  const space = op.indexOf(' ')
   return {
     exchangeId: probe.exchangeId,
-    origin: op.slice(0, space),
-    operationKey: op.slice(space + 1),
+    ...splitPlacedOperation(op),
   }
 }
 
@@ -459,7 +458,6 @@ function boundSummaryOf(
   const refutes = refutationOf(s, latticeCls, code, stageE)
   const isPromotable = isPromotableRejection(s, probe, refutes, code)
   const cls = isPromotable ? selectionClassOf(s, probe, latticeCls, code) : latticeCls
-  const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]
     .filter(
@@ -471,8 +469,7 @@ function boundSummaryOf(
     op,
     claim: claimOnOperationOf(op, claim),
     storedLead: storedLeadOnOperationOf(op, claim),
-    origin: op.slice(0, space),
-    operationKey: op.slice(space + 1) as LeadOperationKey,
+    ...splitPlacedOperation(op),
     selection: objectSelectionOf(s, probe),
     probeExchangeId: probe.exchangeId,
     attempt: objectAttemptOf(s, probe, cls),

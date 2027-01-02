@@ -44,6 +44,12 @@ export const jsonTextOf = (value: unknown): JsonText => JSON.stringify(value) as
 export const asJsonText = (text: string): JsonText | null =>
   tryParseJson(text) === undefined ? null : (text as JsonText)
 
+/** `text` after `blank` took out secrets in their JSON spelling ({@link jsonStringSpelling}): still one document. */
+export const blankedJsonText = (
+  text: JsonText,
+  blank: (text: string) => string | undefined,
+): JsonText => blank(text) as JsonText
+
 /** The spelling of `plaintext` inside a JSON string literal (without the surrounding quotes). */
 export const jsonStringSpelling = (plaintext: string): string =>
   JSON.stringify(plaintext).slice(1, -1)

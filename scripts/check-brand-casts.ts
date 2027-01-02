@@ -1,22 +1,25 @@
 #!/usr/bin/env node
 /**
- * Council #31 anti-cast AST gate for the nominal brands in `src/shared/brands.ts`.
+ * Council #31 anti-cast AST gate for every sealed type: the brands in `src/shared/brands.ts`, and every type
+ * with a property keyed by a `unique symbol` of its own file (found in the code by `scripts/lib/sealed-types.ts`).
  *
  * Parser-only (`ts.createSourceFile`, served from the shared parse cache when run in-process by
- * `scripts/run-static-checks.ts`). Scans `src/**` and `scripts/**` (never `tests/type-contracts/**`) and fails
- * closed on every brand-forging escape outside the brand's single `ownerFile` (`scripts/brand-registry.json`):
+ * `scripts/run-static-checks.ts`). Scans `src/**`, `worker/**` and `scripts/**` (never `tests/type-contracts/**`) and fails
+ * closed on every brand-forging escape outside the type's one owner: the file that declares its tag, or the
+ * `ownerFile` that `scripts/brand-registry.json` names (every brand of the brands file has one there):
  *   1. `as Brand` assertions, incl. nested (`as Brand[]`, `as Readonly<Brand>`), double (`as unknown as Brand`,
  *      `as any as Brand`), renamed imports, namespace-qualified names and local type aliases;
  *   2. angle-bracket assertions `<Brand>expr`;
  *   3. user type predicates `x is Brand` / `asserts x is Brand`;
  *   4. explicit brand type arguments on generic calls `fn<Brand>(...)`;
  *   5. exported bare-cast minters inside the owner file (`return param as Brand` with no validation);
- *   6. re-declared brand names / brand tag `unique symbol`s outside the brands file, and any reference to a
+ *   6. re-declared names / tags of the brands file outside it (another sealed type is told from a type of the same
+ *      name by the import, so its name is not reserved), and any reference to a
  *      registered kernel-only minter outside its manifest (`allowedCallersManifest`);
  *   7. the ts-ignore / ts-nocheck comment directives in `src/server/**`, the ts-expect-error directive
  *      anywhere scanned, plus a down-only per-file ratchet on `as any` / `as unknown as` escape casts
  *      (`scripts/brand-casts-baseline.json`).
- * Budget: one latin1 text pass per file; only files naming a brand / minter / tag / directive, or whose
+ * Budget: one read per file; only files naming a sealed type / minter / tag / directive, or whose
  * trivia-tolerant textual escape-cast count differs from the baseline, are parsed (the per-file visitor lives
  * in `scripts/lib/brand-cast-ast.ts`).
  *
@@ -31,11 +34,13 @@ import ts from 'typescript-v6'
 
 import { isExported, scanSourceFile } from './lib/brand-cast-ast.ts'
 import type { BrandCastViolation, BrandRegistry, ScanContext } from './lib/brand-cast-ast.ts'
+import { SYMBOL_DECLARATION_RE, sealedImportResolver, sealedNamesIn } from './lib/sealed-types.ts'
+import type { SealedType } from './lib/sealed-types.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const REGISTRY_FILE = 'scripts/brand-registry.json'
 export const BASELINE_FILE = 'scripts/brand-casts-baseline.json'
-const SCAN_ROOTS = ['src', 'scripts']
+const SCAN_ROOTS = ['src', 'worker', 'scripts']
 const SOURCE_EXT_RE = /\.(?:ts|tsx|mts|cts)$/
 /** Whitespace / comment trivia the TS scanner skips between two tokens. */
 const TRIVIA = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)+`
@@ -43,6 +48,18 @@ const TRIVIA = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)+`
 const ESCAPE_TEXT_RE = new RegExp(String.raw`\bas${TRIVIA}(?:any|unknown${TRIVIA}as)\b|<any>`, 'g')
 const IDENT_RE = /^[A-Za-z_$][\w$]*$/
 const BRAND_TAG_RE = /\[\s*[A-Za-z]+Tag\s*\]/
+
+/**
+ * Not enforced yet, only printed: casts to the types these directories declare, and exported makers that check nothing.
+ * Repair what the NOTE lines name, then delete the directory. A type with a registry entry is always enforced.
+ */
+const REPORTED_ONLY_DIRS = ['http', 'ids', 'ports', 'receipts'].map(d => `src/server/core/${d}/`)
+const isReportedOnly = ({ vector, type }: BrandCastViolation, ctx: ScanContext): boolean => {
+  if (type === undefined || ctx.brands.has(type.name)) return false
+  if (vector === 'bare-cast-minter') return true
+  const { declaredIn, ownerFile } = type
+  return declaredIn === ownerFile && REPORTED_ONLY_DIRS.some(dir => declaredIn.startsWith(dir))
+}
 
 export interface BrandCastBaseline {
   readonly version: 1
@@ -74,36 +91,65 @@ function listSources(root: string): string[] {
   return out.sort()
 }
 
-/** Validates the registry against the brands file and builds the shared scan context (fails closed). */
-export function loadScanContext(root: string, baseline: BrandCastBaseline): ScanContext {
+interface SourceText {
+  readonly abs: string
+  readonly rel: string
+  readonly latin: string
+}
+
+const parse = (abs: string, text: string): ts.SourceFile => {
+  const kind = abs.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  return ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, false, kind)
+}
+const utf8 = ({ latin }: SourceText): string => Buffer.from(latin, 'latin1').toString('utf8')
+
+/** Finds the sealed types, holds the registry against them and builds the shared scan context (fails closed). */
+function loadScanContext(
+  root: string,
+  baseline: BrandCastBaseline,
+  parsed: ReadonlyMap<string, ts.SourceFile>,
+): ScanContext {
   const registry = readJson(join(root, REGISTRY_FILE)) as BrandRegistry
   const brandsPath = join(root, registry.brandsFile)
-  const sf = ts.createSourceFile(
-    brandsPath,
-    readFileSync(brandsPath, 'utf8'),
-    ts.ScriptTarget.Latest,
-    false,
-  )
+  const sf = parsed.get(registry.brandsFile) ?? parse(brandsPath, readFileSync(brandsPath, 'utf8'))
   const tagNames = new Set<string>()
-  const declared = new Set<string>()
+  const exported = new Set<string>()
   for (const st of sf.statements) {
     if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations)
         if (ts.isIdentifier(d.name)) tagNames.add(d.name.text)
     } else if (ts.isTypeAliasDeclaration(st) && isExported(st)) {
-      declared.add(st.name.text)
-      const isBrand = BRAND_TAG_RE.test(st.type.getText(sf))
-      if (isBrand && !registry.brands[st.name.text])
+      exported.add(st.name.text)
+      if (BRAND_TAG_RE.test(st.type.getText(sf)) && !registry.brands[st.name.text])
         throw new Error(`brand ${st.name.text} missing from ${REGISTRY_FILE}`)
+    }
+  }
+  const brands = new Map<string, SealedType>()
+  const sealedByFile = new Map<string, SealedType[]>()
+  const sealedByName = new Map<string, SealedType[]>()
+  for (const [rel, file] of parsed) {
+    if (rel === registry.brandsFile) continue
+    for (const name of sealedNamesIn(file)) {
+      const type = { name, declaredIn: rel, ownerFile: registry.brands[name]?.ownerFile ?? rel }
+      sealedByFile.set(rel, [...(sealedByFile.get(rel) ?? []), type])
+      sealedByName.set(name, [...(sealedByName.get(name) ?? []), type])
     }
   }
   const minterAllowed = new Map<string, ReadonlySet<string>>()
   for (const [name, entry] of Object.entries(registry.brands)) {
     const where = `${REGISTRY_FILE} brand ${JSON.stringify(name)}`
-    if (!IDENT_RE.test(name) || !declared.has(name))
-      throw new Error(`${where} is not exported by ${registry.brandsFile}`)
+    const elsewhere = sealedByName.get(name) ?? []
+    if (!IDENT_RE.test(name) || (!exported.has(name) && elsewhere.length === 0))
+      throw new Error(`${where} is not exported by ${registry.brandsFile} or sealed in another file`)
     if (!existsSync(join(root, entry.ownerFile)))
       throw new Error(`${where} ownerFile missing: ${entry.ownerFile}`)
+    if (exported.has(name)) {
+      brands.set(name, { name, declaredIn: registry.brandsFile, ownerFile: entry.ownerFile })
+    } else if (elsewhere.length > 1) {
+      throw new Error(`${where} names ${elsewhere.length} sealed types: rename all but one`)
+    } else if (entry.minter === undefined && elsewhere[0]!.declaredIn === entry.ownerFile) {
+      throw new Error(`${where} says what its declaration says: delete the entry`)
+    }
     if (entry.minter === undefined) continue
     if (!IDENT_RE.test(entry.minter) || entry.allowedCallersManifest === undefined) {
       throw new Error(`${where} minter needs an identifier name and an allowedCallersManifest`)
@@ -114,7 +160,10 @@ export function loadScanContext(root: string, baseline: BrandCastBaseline): Scan
     minterAllowed.set(entry.minter, new Set([entry.ownerFile, ...manifest.files.map(String)]))
   }
   return {
-    registry,
+    brandsFile: registry.brandsFile,
+    brands,
+    sealedByFile,
+    importedSeal: sealedImportResolver(root, sealedByName),
     tagNames,
     minterAllowed,
     legacyRedeclarations: new Set(baseline.legacyRedeclarations),
@@ -127,33 +176,39 @@ export function checkBrandCasts(
   baseline: BrandCastBaseline,
   exact = false,
 ): BrandCastReport {
-  const ctx = loadScanContext(root, baseline)
-  const words = [...Object.keys(ctx.registry.brands), ...ctx.minterAllowed.keys()].join('|')
-  const astFilter = new RegExp(String.raw`\b(?:${words}|unique${TRIVIA}symbol)\b|@ts-`)
-  const violations: BrandCastViolation[] = []
-  const escapeCasts: Record<string, number> = {}
-  const files = listSources(root)
-  let parsed = 0
-  for (const abs of files) {
-    const buf = readFileSync(abs)
-    const latin = buf.toString('latin1')
+  const files = listSources(root).map((abs): SourceText => {
     const rel = relative(root, abs).split('\\').join('/')
+    return { abs, rel, latin: readFileSync(abs, 'latin1') }
+  })
+  const trees = new Map<string, ts.SourceFile>()
+  for (const file of files)
+    if (SYMBOL_DECLARATION_RE.test(file.latin)) trees.set(file.rel, parse(file.abs, utf8(file)))
+  const ctx = loadScanContext(root, baseline, trees)
+  const sealedNames = [...ctx.sealedByFile.values()].flat().map(type => type.name)
+  const words = [...ctx.brands.keys(), ...sealedNames, ...ctx.minterAllowed.keys()].join('|')
+  const astFilter = new RegExp(String.raw`\b(?:${words})\b|@ts-`)
+  const violations: BrandCastViolation[] = []
+  const notes: string[] = []
+  const escapeCasts: Record<string, number> = {}
+  let parsed = 0
+  for (const file of files) {
+    const { abs, rel, latin } = file
     const textual = latin.match(ESCAPE_TEXT_RE)?.length ?? 0
     const allowed = baseline.escapeCasts[rel] ?? 0
-    const needsAst = astFilter.test(latin)
+    const needsAst = trees.has(rel) || astFilter.test(latin)
     // textual >= exact, so textual === allowed proves the ratchet without a parse.
     if (!needsAst && (textual === 0 || (textual === allowed && !exact))) {
       if (textual > 0) escapeCasts[rel] = textual
       continue
     }
-    const kind = abs.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-    const sf = ts.createSourceFile(abs, buf.toString('utf8'), ts.ScriptTarget.Latest, false, kind)
-    const scan = scanSourceFile(rel, sf, ctx)
+    const scan = scanSourceFile(rel, trees.get(rel) ?? parse(abs, utf8(file)), ctx)
     parsed += 1
-    if (needsAst) violations.push(...scan.violations)
+    for (const v of needsAst ? scan.violations : []) {
+      if (isReportedOnly(v, ctx)) notes.push(`${v.file}:${v.line} ${v.detail} (not enforced yet)`)
+      else violations.push(v)
+    }
     if (scan.escapeCasts > 0) escapeCasts[rel] = scan.escapeCasts
   }
-  const notes: string[] = []
   for (const [file, count] of Object.entries(escapeCasts)) {
     const allowed = baseline.escapeCasts[file] ?? 0
     const detail = `${count} as-any/as-unknown-as escape casts > baseline ${allowed}`

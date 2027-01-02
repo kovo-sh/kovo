@@ -104,9 +104,21 @@ test('brand-cast gate rejects minting or casting KernelConfirmedVerdict outside 
   const registry = JSON.parse(
     readFileSync(join(REPO_ROOT, 'scripts/brand-registry.json'), 'utf8'),
   ) as { brands: Record<string, { ownerFile: string }> }
-  const ownerFiles = Object.values(registry.brands).map(entry => entry.ownerFile)
+  // The fixture tree holds the brands file only, so it takes the entries of that file's brands.
+  const brandsText = readFileSync(join(REPO_ROOT, 'src/shared/brands.ts'), 'utf8')
+  const brands = Object.fromEntries(
+    Object.entries(registry.brands).filter(([name]) =>
+      new RegExp(String.raw`^export type ${name}\b`, 'm').test(brandsText),
+    ),
+  )
+  assert.ok('KernelConfirmedVerdict' in brands)
+  const ownerFiles = Object.values(brands).map(entry => entry.ownerFile)
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  writeFileSync(
+    join(root, 'scripts/brand-registry.json'),
+    JSON.stringify({ ...registry, brands }),
+  )
   for (const rel of new Set([
-    'scripts/brand-registry.json',
     'scripts/kernel-manifest.json',
     'src/shared/brands.ts',
     ...ownerFiles,

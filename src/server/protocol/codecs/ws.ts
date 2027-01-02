@@ -437,7 +437,7 @@ function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch<'ws'> {
   // JSON-RPC framing names the call whatever routing member rides beside it; that member stays a veto candidate.
   const rpc = decodeJsonRpcRequest(req)
   if (rpc) {
-    const opId = wireOpId.inWs(rpc.opId as WireOpId)
+    const opId = wireOpId.inWs(rpc)
     const fidelity = gql?.fidelity.kind === 'opaque' ? gql.fidelity : rpc.fidelity
     return wsMatch(opId, rpc.args, rpc.argSlots, fidelity, {
       kind: 'jsonrpc_ws',

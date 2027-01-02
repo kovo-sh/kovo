@@ -20,7 +20,6 @@ import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
-import type { LowerCaseHeaders } from './wire-header-value.ts'
 
 // ---------------------------------------------------------------------------
 // Defaults
@@ -43,10 +42,7 @@ export { isRedirectStatus } from '../../core/http/redirect-location.ts'
 /** Response header a recording transport stamps its host fact-log exchange id on; a target's own copy is never one. */
 export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
-export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
-  // WHATWG `Headers` iterates lower-cased names. Repeated Set-Cookie entries keep the last value here.
-  return Object.fromEntries(new Headers(initHeaders)) as LowerCaseHeaders
-}
+export { headersToRecord } from './wire-header-value.ts'
 
 /** The canonical `core/js/proto-keys.ts` table under its egress header-parsing name (never a second copy). */
 export const RESERVED_PROTO_HEADER_KEYS: ReadonlySet<string> = RESERVED_PROTO_KEYS

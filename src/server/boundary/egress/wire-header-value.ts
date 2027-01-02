@@ -44,12 +44,21 @@ declare const lowerCaseHeadersBrand: unique symbol
 
 /**
  * A header section keyed by lower-cased names, one entry per name. Minted only by {@link clipWireHeaders},
- * `canonicalizeUniqueHeaders` and `headersToRecord`, so a display-case bag cannot reach a reader or gap fill that looks
+ * {@link headersToRecord} and {@link emptyLowerCaseHeaders} (for `canonicalizeUniqueHeaders`), so a display-case bag cannot reach a reader or gap fill that looks
  * names up in lower case.
  */
 export type LowerCaseHeaders = Record<string, string> & {
   readonly [lowerCaseHeadersBrand]: true
 }
+
+export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
+  // WHATWG `Headers` iterates lower-cased names. Repeated Set-Cookie entries keep the last value here.
+  return Object.fromEntries(new Headers(initHeaders)) as LowerCaseHeaders
+}
+
+/** A section without a header (and without a prototype), for a caller that adds lower-cased names itself. */
+export const emptyLowerCaseHeaders = (): LowerCaseHeaders =>
+  Object.create(null) as LowerCaseHeaders
 
 /** A header map under the broker value ceiling, with the names whose value was cut (empty = every value is whole). */
 export interface ClippedHeaderPlane {
