@@ -461,7 +461,7 @@ export function writeSurfaceCheckpoint(
   })
 }
 
-/** The operations nothing was ever sent to, nor proved on. */
+/** The operations this run sent nothing to, nor proved on (`wasSent`). */
 export const untestedIn = ({
   operations,
 }: Pick<RunSurfaceSnapshot, 'operations'>): readonly SurfaceOperationRecord[] =>

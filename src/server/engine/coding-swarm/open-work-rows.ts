@@ -17,6 +17,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthent
 import { is2xx } from './catch-all-projection.ts'
 import type { FrontierOperation } from './board-claim-names.ts'
 import { operationReachOf, pathSiblingsOf } from './method-sibling-frontier.ts'
+import { placeOf } from './mounted-source-spelling.ts'
 import type { ParamFrontier } from './param-frontier.ts'
 import {
   openActedOf,
@@ -63,7 +64,7 @@ export function openWorkRowsOf(
   const siblingsOn = pathSiblingsOf(operations, mounts)
   const named = openOperationsOf(operations, mounts, params, roster).map(row => {
     const at = openOperationOf(row)?.at ?? null
-    return { row, at, place: at === null ? null : `${row.origin} ${at.template}` }
+    return { row, at, place: at === null ? null : placeOf(row.origin, at.template) }
   })
   const writesAt = Map.groupBy(
     named.filter(({ row }) => isStateChangingMethod(row.method)),
@@ -114,24 +115,16 @@ export function probedUnservedRowsOf(
   const reachOf = operationReachOf(mounts)
   // A proof round may witness an effect no answer shows.
   const actedKeys = new Set(
-    operations.filter(o => reachOf(o) === 'acted').map(o => placeKeyOf(o.identity)),
+    operations.filter(o => reachOf(o) === 'acted').map(o => placeOf(o.identity.origin, o.identity.operation.key)),
   )
   const acted = new Set(openActedOf(open))
   return open.filter(row => {
     const isSent = Object.keys(row.answeringPersonas).length > 0 || row.proveAttempts > 0
     if (!isSent || acted.has(row)) return false
     const operation = openOperationOf(row)?.at
-    return operation === undefined || !actedKeys.has(placeKeyOf({ origin: row.origin, operation }))
+    return operation === undefined || !actedKeys.has(placeOf(row.origin, operation.key))
   })
 }
-
-const placeKeyOf = ({
-  origin,
-  operation,
-}: {
-  readonly origin: string
-  readonly operation: Pick<SurfaceOperation, 'key'>
-}): string => `${origin} ${operation.key}`
 
 /** Whether `status` is a GraphQL `2xx` that served `persona` nothing. */
 export const isGraphqlRefusal = (

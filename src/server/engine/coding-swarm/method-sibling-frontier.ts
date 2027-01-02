@@ -14,19 +14,21 @@ import type {
   OperationIdentityResult,
   OperationSpelling,
 } from '../../core/coverage/operation-identity.ts'
-import type {
-  ObservedMountFact,
-  SurfaceOperationRecord,
+import {
+  isOwnFact,
+  type ObservedMountFact,
+  type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
-import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import type { CanonicalOperationKey, SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import { catchAllProjectionOf } from './catch-all-projection.ts'
 import {
   mountedSpellingsOf,
+  placeOf,
   sharesHandlerFile,
   standsAsSpelled,
   type MountedSpelling,
@@ -91,13 +93,17 @@ export interface UnsentFormRow {
   readonly exchangeId: string
 }
 
-/** The five lists, each in first-seen order. */
-export interface MethodSiblings {
-  readonly unsentMutating: readonly UnsentOperationRow[]
-  readonly unsentSourceReads: readonly UnsentOperationRow[]
+/** The lists that name work no operation row does, each in first-seen order. */
+interface FrontierSiblings {
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
+}
+
+/** The five lists, each in first-seen order. */
+export interface MethodSiblings extends FrontierSiblings {
+  readonly unsentMutating: readonly UnsentOperationRow[]
+  readonly unsentSourceReads: readonly UnsentOperationRow[]
 }
 
 /** A form's action, and the literal pairs its body sends (`FormAction`). */
@@ -115,9 +121,12 @@ interface AllowDeclaration extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** Whether a request reached the operation. */
-export const wasSent = (o: SurfaceOperationRecord): boolean =>
-  o.answers.length > 0 || o.proofs.length > 0
+/** Whether a request of this run reached the operation: a run it resumed says nothing of what this one sent. */
+export const wasSent = ({
+  answers,
+  proofs,
+}: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>): boolean =>
+  answers.some(isOwnFact) || proofs.some(isOwnFact)
 
 /**
  * How far the run got on an operation:
@@ -137,8 +146,11 @@ export function operationReachOf(
     if (!wasSent(o)) return 'unsent'
     const { origin, operation } = o.identity
     const isActed =
-      o.answers.some(a => hasActed(a, operation, mountsOn(origin))) ||
-      o.proofs.some(({ verdict: { kind } }) => kind === 'confirmed' || kind === 'policy_sealed')
+      o.answers.some(a => isOwnFact(a) && hasActed(a, operation, mountsOn(origin))) ||
+      o.proofs.some(
+        p =>
+          isOwnFact(p) && (p.verdict.kind === 'confirmed' || p.verdict.kind === 'policy_sealed'),
+      )
     return isActed ? 'acted' : 'probed_unserved'
   }
 }
@@ -159,7 +171,8 @@ export function allowedMethodsOf(
 
 type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
-const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
+const pathOf = ({ origin, operation }: OperationPlace): string =>
+  placeOf(origin, operation.template)
 
 /** What the app did on the other operations of an operation's origin and path template this run, first-seen order. */
 interface PathSiblings {
@@ -181,13 +194,13 @@ export function pathSiblingsOf(
   const acted = operations.flatMap(({ identity, answers }) => {
     const onOrigin = mountsOn(identity.origin)
     const live = answers.filter(
-      a => a.phase !== 'prior_run' && hasActed(a, identity.operation, onOrigin),
+      a => isOwnFact(a) && hasActed(a, identity.operation, onOrigin),
     )
     return live.length === 0 ? [] : [{ identity, live }]
   })
-  const actedAt = Map.groupBy(acted, ({ identity }) => placeOf(identity))
+  const actedAt = Map.groupBy(acted, ({ identity }) => pathOf(identity))
   return at => {
-    const siblings = (actedAt.get(placeOf(at)) ?? []).filter(
+    const siblings = (actedAt.get(pathOf(at)) ?? []).filter(
       s => s.identity.operation.key !== at.operation.key,
     )
     const pairs = siblings
@@ -232,6 +245,62 @@ function actedInFileReader(
   }
 }
 
+/** An {@link UnsentOperationRow} without what the run drew on its path, and its operation. */
+interface UnsentOperation extends Omit<
+  UnsentOperationRow,
+  'siblingActedPersonas' | 'siblingReadOwners'
+> {
+  readonly operation: SurfaceOperation
+}
+
+/** Every operation the unsent lists name, whatever its method, first-seen order. */
+export function unsentOperationsOf(
+  operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
+): readonly UnsentOperation[] {
+  const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const catchAlls = catchAllProjectionOf(operations)
+  const reachOf = operationReachOf(mounts)
+  const actedInFileOf = actedInFileReader(operations, spellingsOf, reachOf)
+  const unsent = new Map<string, UnsentOperation>()
+  const list = (source: SurfaceOperationRecord, spellings: readonly MountedSpelling[]): void => {
+    const { origin } = source.identity
+    for (const { operation, record } of spellings) {
+      if (record !== null && wasSent(record)) continue
+      const key = placeOf(origin, operation.key)
+      const held = unsent.get(key)?.guardNotes ?? []
+      const notes = new Set([...held, ...source.guardNotes, ...(record?.guardNotes ?? [])])
+      const handlerFileSiblingsActed = actedInFileOf(source)
+      const facts = { guardNotes: [...notes], handlerFileSiblingsActed }
+      unsent.set(key, { op: operation.key, origin, operation, ...facts })
+    }
+  }
+  for (const o of operations) {
+    const reach = reachOf(o)
+    switch (reach) {
+      case 'unsent': {
+        // Only a run this one resumed reached it and nothing names it: the open list leaves it out too.
+        if (o.sources.length === 0 && o.answers.length + o.proofs.length > 0) break
+        const mounted = spellingsOf(o)
+        if (!standsAsSpelled(mounted)) list(o, mounted)
+        else if (!catchAlls.hides(o)) list(o, [{ operation: o.identity.operation, record: o }])
+        break
+      }
+      case 'probed_unserved': {
+        // Not served as the source spells it: each mount the app serves that path under is still to be sent.
+        const mounted = spellingsOf(o)
+        if (!standsAsSpelled(mounted)) list(o, mounted)
+        break
+      }
+      case 'acted':
+        break
+      default:
+        assertNever(reach, 'OperationReachState')
+    }
+  }
+  return [...unsent.values()]
+}
+
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
   private readonly declared = new Map<string, AllowDeclaration>()
@@ -263,7 +332,7 @@ export class MethodSiblingFrontier {
     exchangeId: string,
   ): void {
     if (methods.length === 0) return
-    const place = placeOf(at)
+    const place = pathOf(at)
     const known = this.declared.get(place)
     if (known !== undefined) {
       for (const m of methods) known.methods.add(m)
@@ -283,72 +352,34 @@ export class MethodSiblingFrontier {
     operations: readonly SurfaceOperationRecord[],
     mounts: readonly ObservedMountFact[],
   ): MethodSiblings {
-    const spellingsOf = mountedSpellingsOf(operations, mounts)
-    const catchAlls = catchAllProjectionOf(operations)
+    const siblingsOn = pathSiblingsOf(operations, mounts)
+    const unsent = unsentOperationsOf(operations, mounts)
+    const rowOf = ({ operation, ...row }: UnsentOperation): UnsentOperationRow => {
+      const { actedPersonas, readOwners } = siblingsOn({ origin: row.origin, operation })
+      return { ...row, siblingActedPersonas: actedPersonas, siblingReadOwners: readOwners }
+    }
+    const isWrite = ({ operation }: UnsentOperation): boolean =>
+      isStateChangingMethod(operation.method)
+    return {
+      unsentMutating: unsent.filter(isWrite).map(rowOf),
+      unsentSourceReads: unsent.filter(u => !isWrite(u)).map(rowOf),
+      ...this.frontierSiblings(operations),
+    }
+  }
+
+  /** The three lists that name work no operation row does: read off what was sent, never off the unsent routes. */
+  frontierSiblings(operations: readonly SurfaceOperationRecord[]): FrontierSiblings {
+    const reached = operations.filter(wasSent)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
-    const siblingsOn = pathSiblingsOf(operations, mounts)
-    const unsent = new Map<
-      string,
-      OperationPlace &
-        Pick<UnsentOperationRow, 'guardNotes'> & { readonly source: SurfaceOperationRecord }
-    >()
-    const listUnsent = (
-      source: SurfaceOperationRecord,
-      spellings: readonly MountedSpelling[],
-    ): void => {
-      const { origin } = source.identity
-      for (const { operation, record } of spellings) {
-        if (record !== null && wasSent(record)) continue
-        const key = `${origin} ${operation.key}`
-        const held = unsent.get(key)?.guardNotes ?? []
-        const notes = new Set([...held, ...source.guardNotes, ...(record?.guardNotes ?? [])])
-        unsent.set(key, { origin, operation, source, guardNotes: [...notes] })
-      }
-    }
-    const reachOf = operationReachOf(mounts)
-    const actedInFileOf = actedInFileReader(operations, spellingsOf, reachOf)
-    for (const o of operations) {
-      const { origin, operation } = o.identity
-      const reach = reachOf(o)
-      switch (reach) {
-        case 'unsent': {
-          const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
-          else if (!catchAlls.hides(o)) listUnsent(o, [{ operation, record: o }])
-          continue
-        }
-        case 'probed_unserved': {
-          // Not served as the source spells it: each mount the app serves that path under is still to be sent.
-          const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
-          break
-        }
-        case 'acted':
-          break
-        default:
-          assertNever(reach, 'OperationReachState')
-      }
-      const place = placeOf(o.identity)
+    for (const { identity, answers } of reached) {
+      const { origin, operation } = identity
+      const place = pathOf(identity)
       sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))
       if (operation.method !== 'GET') continue
       const row = gets.get(place) ?? { path: operation.template, origin, statuses: new Set() }
-      for (const { status } of o.answers) row.statuses.add(status)
+      for (const { status } of answers.filter(isOwnFact)) row.statuses.add(status)
       gets.set(place, row)
-    }
-    const unsentMutating: UnsentOperationRow[] = []
-    const unsentSourceReads: UnsentOperationRow[] = []
-    for (const at of unsent.values()) {
-      const { actedPersonas, readOwners } = siblingsOn(at)
-      const list = isStateChangingMethod(at.operation.method) ? unsentMutating : unsentSourceReads
-      list.push({
-        op: at.operation.key,
-        origin: at.origin,
-        guardNotes: at.guardNotes,
-        siblingActedPersonas: actedPersonas,
-        siblingReadOwners: readOwners,
-        handlerFileSiblingsActed: actedInFileOf(at.source),
-      })
     }
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
@@ -359,16 +390,16 @@ export class MethodSiblingFrontier {
       const untried = [...methods].filter(m => sent.get(place)?.has(m) !== true)
       return untried.length === 0 ? [] : [{ ...at, methods: untried }]
     })
-    const sentKeys = new Set(operations.filter(wasSent).map(o => o.identity.key))
+    const sentKeys = new Set(reached.map(o => o.identity.key))
     const unsentForms = [...this.forms.values()].flatMap(({ at, exchangeId }): UnsentFormRow[] => {
       const { origin, operation } = at
       // A bare form is reached by any variant of its path; one that names a dispatch only by that very operation.
       const isSent =
         operation.dispatch === ''
-          ? sent.get(placeOf(at))?.has(operation.method) === true
+          ? sent.get(pathOf(at))?.has(operation.method) === true
           : sentKeys.has(at.key)
       return isSent ? [] : [{ op: operation.key, origin, exchangeId }]
     })
-    return { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed, unsentForms }
+    return { getOnlyPaths, unsentAllowed, unsentForms }
   }
 }
