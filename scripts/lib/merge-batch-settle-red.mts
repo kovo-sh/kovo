@@ -1,7 +1,8 @@
 /**
  * How merge-batch settles a red group (scripts/merge-batch.mjs): MAIN_RED / FLAKY / infra first, then the culprits a
  * triage model or the failing tests name, else priority split, solo fan-out with rolling groups, or binary split; plus
- * `solve`, the gate -> land / settle step every group goes through.
+ * `solve`, the gate -> land / settle step every group goes through. A tip whose landing check gave no pass loses the
+ * members whose own change runs container tests first (`settleRefusedTip`).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { localGateState } from './merge-local-gate-state.mts'
@@ -39,6 +40,7 @@ import {
 } from './merge-batch-smart-triage.mts'
 import {
   type FanoutSlot,
+  type RedAttribution,
   runBinarySplit,
   runBlameEjection,
   runSoloFanout,
@@ -48,6 +50,7 @@ import { type createStaticAttribution, redGateOf } from './merge-batch-static-at
 import { gateFindings, lineOwnership } from './merge-batch-static-findings.mts'
 import { NO_TOP_UP, type TopUp } from './merge-batch-top-up.mts'
 import { assertNever, blameVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
+import { branchNeedsDocker } from './merge-train-git-facts.mts'
 import { type PoolBusy, POOL_HAS_ROOM } from './merge-train-pool-busy.mts'
 
 type Riders = Extract<PiggybackSplit<Member>, { kind: 'eject' }>
@@ -198,6 +201,7 @@ export function createSettleRed(d: {
     if ((unavailable && !res.landingFault) || res.group.length === 1)
       return fail(res, red?.tests ?? [])
     ledger.batchFail(res, red?.tests ?? [])
+    if (res.landingFault) return settleRefusedTip(res, retries)
     const mix = splitPiggybacked(res.group, rawOpts) // piggybacked riders leave: critical / drum leads re-gate alone
     if (mix.kind === 'none')
       return split === soloFanout ? ejectOrFanout(res, red, retries) : split(res.group, retries)
@@ -208,6 +212,30 @@ export function createSettleRed(d: {
     // A typecheck / static-only red ejects its culprits, never the priority split (it gates every member), when it can.
     if (gateFindings(gateLogOf(res)).kind === 'other') return triage(res, red, retries, eject)
     return staticBlames(res) ? ejectOrFanout({ ...res, triaged: true }, red, retries) : eject()
+  }
+  /**
+   * A landing check gave no pass: its container suites run only for the members whose own change asks for them (an
+   * integration promotion's Layer 1 is the other check there; a wrong guess costs one gate). Those leave together, the
+   * rest settles on one gate, then each of them gates alone: the rest never ran the suite, so its green gate proves
+   * nothing against them. A critical lead waits for nobody: it gates at once. Every part is smaller than the group.
+   */
+  async function settleRefusedTip(res: GroupGate, retries: number): Promise<void> {
+    const containers = res.group.filter(
+      b => branchNeedsDocker(repo, res.baseSha, b.sha) !== false, // null: git gave no answer
+    )
+    const apart = (group: readonly Member[]): Promise<void> => {
+      const culprits = group.filter(b => containers.includes(b))
+      const leadsOwn = containers.length > 0 && !culprits.length // the suite is the critical lead's
+      if (leadsOwn || group.length === 1) return solve(group, retries)
+      if (!containers.length || culprits.length === group.length)
+        return fanoutUnblamed(group, retries, bisect)
+      say(`CONTAINER_EJECT batch=${group.length} branches=${culprits.map(b => b.name).join(',')}`)
+      return ejectBlamed({ kind: 'rerun', culprits }, { ...res, group }, [], retries)
+    }
+    const mix = splitPiggybacked(res.group, rawOpts)
+    if (mix.kind === 'none' || mix.lane !== 'critical') return apart(res.group)
+    say(formatPiggybackEjectLine(mix))
+    await settleSides([solve(mix.lead, retries, null, bisect), apart(mix.piggybacked)])
   }
   /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
   async function ejectRiders(mix: Riders, retries: number, split: Split) {
@@ -225,9 +253,9 @@ export function createSettleRed(d: {
     )
   }
   /** Blame named nobody: a mixed group splits by priority, so a rider never shares a half with a lead. */
-  const fanoutUnblamed = (group: readonly Member[], retries: number) => {
+  const fanoutUnblamed = (group: readonly Member[], retries: number, split: Split = soloFanout) => {
     const mix = splitPiggybacked(group, rawOpts)
-    return mix.kind === 'none' ? soloFanout(group, retries) : ejectRiders(mix, retries, soloFanout)
+    return mix.kind === 'none' ? split(group, retries) : ejectRiders(mix, retries, split)
   }
   const gateLogOf = (res: GroupGate) =>
     res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : ''
@@ -337,6 +365,15 @@ export function createSettleRed(d: {
     const gateLog = gateLogOf(res),
       baseRed = red?.tests ?? []
     const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
+    return ejectBlamed(first, res, baseRed, retries)
+  }
+  /** The members `first` names leave the red group of `res` and the rest re-gates (runBlameEjection). */
+  function ejectBlamed(
+    first: RedAttribution<Member>,
+    res: GroupGate,
+    baseRed: readonly string[],
+    retries: number,
+  ): Promise<void> {
     return runBlameEjection<Member, GroupGate>(first, res.group, {
       record: o => ledger.blame(o, res.baseSha),
       gated: r => r.group,

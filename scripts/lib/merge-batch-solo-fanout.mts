@@ -34,7 +34,7 @@ export type LocalGate = 'enabled' | 'disabled'
  * remote (null) — the legacy bisect pair (`remote` hint + `local` hint) on the gate's own placement. With `local`
  * disabled no slot is ever local: a lone `remote` slot (the gate's own remote-only placement), and a `local` host
  * the caller resolved is dropped. `local` defaults to 'enabled' only for callers with no registry view
- * (merge-train-batch-size `adaptiveCeiling` sizing); merge-batch always passes `localGateState()`.
+ * (merge-train-batch-size `batchCeiling` sizing); merge-batch always passes `localGateState()`.
  */
 export function soloFanoutSlots(
   hosts: readonly string[] | null,
@@ -175,7 +175,10 @@ export type StaticEjection<M> =
       readonly own: EjectOwners<M>
       readonly note: (owner: M, files: readonly string[]) => string
     }
-  /** The failed checks pass on base and fail on base + each of these members alone. */
+  /**
+   * The failed checks pass on base and fail on base + each of these members alone; or only these members run the
+   * container tests that refused the tip (merge-batch-settle-red.mts `settleRefusedTip`).
+   */
   | { readonly kind: 'rerun'; readonly culprits: readonly M[] }
 
 /** The attribution of a red batch gate: a static ejection, else the failing-test owner set. */

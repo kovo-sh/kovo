@@ -52,7 +52,7 @@ export interface SettleSteps {
   ) => Promise<void>
   readonly bisect: Split
   readonly soloFanout: Split
-  readonly settleFail: (res: GroupGate, retries: number, split: Split) => Promise<void>
+  readonly settleFail: (res: GroupGate, retries: number) => Promise<void>
 }
 
 export function createLandGroup(
@@ -193,9 +193,9 @@ export function createLandGroup(
       default:
         assertNever(review)
     }
-    // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
-    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks. Each
-    // half runs its own suites, so the split needs no more than the first failed one.
+    // A landing fault takes the gate-failure path (MAIN_RED / transient classification); then the members with container
+    // tests leave first, or all split down to solo runs (merge-batch-settle-red.mts `settleRefusedTip`): every re-landing
+    // group strictly shrinks. Each part runs its own suites, so the split needs no more than the first failed one.
     if (!lc.ok) {
       if (lc.fault === 'lane') tipRefused(res.tip)
       return settleFail(
@@ -211,7 +211,6 @@ export function createLandGroup(
               : { kind: 'violation', note: lc.reason },
         },
         externalRetries,
-        bisect,
       )
     }
     // Only checks run again here could pass now; the gate that was ended for the failed ones proved nothing.

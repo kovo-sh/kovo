@@ -25,6 +25,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { BATCH_DECISION_LEDGER_FILE } from '../scripts/lib/merge-batch-decision-ledger.mts'
 import type { ShardRequest } from '../scripts/lib/merge-batch-shard-request.mts'
+import { firstTryPassRate } from '../scripts/lib/merge-train-batch-size.mts'
 import { waitForTicket } from '../scripts/lib/merge-train-dag-wait.mts'
 import {
   dropBranch,
@@ -202,7 +203,7 @@ async function batch(t: TestContext, sc: Scenario) {
     whole,
     text,
     short: ended?.[1],
-    batchSize: readQueue(file).batchSize,
+    passRate: firstTryPassRate(readQueue(file).entries as never, Date.now(), 'rest'),
   }
 }
 
@@ -258,7 +259,7 @@ test('failed in the queue while the rest still gates; the end of the batch leave
   assert.deepEqual(r.ticket(B2), early, 'the end of the batch wrote nothing')
   assert.deepEqual(r.settled, { landed: [B1, B3], requeued: [], failed: [B2], stale: [] })
   assert.doesNotMatch(r.text, /SETTLE_SKIPPED/)
-  assert.equal(r.text.match(/BATCH_ADAPT outcome=split .*cause=ejected/g)?.length, 1)
+  assert.deepEqual(r.passRate, { lane: 'rest', p: 2 / 3, samples: 3 })
 })
 
 test('a queue write that fails: one line, and the end of the batch settles the same record', async t => {
@@ -278,7 +279,7 @@ test('a queue write that fails: one line, and the end of the batch settles the s
   assert.doesNotMatch(late.text, EARLY)
   assert.match(early.text, EARLY)
   assert.deepEqual(record(late.ticket(B2)), record(early.ticket(B2)))
-  assert.deepEqual([late.settled, late.batchSize], [early.settled, early.batchSize])
+  assert.deepEqual([late.settled, late.passRate], [early.settled, early.passRate])
   assert.deepEqual(late.whole, early.whole, 'the short run stands: no whole gate for b2')
 })
 
