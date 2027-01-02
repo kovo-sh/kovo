@@ -40,6 +40,9 @@
  * timeout a Linux worker runs the suite once more and the rule above decides, but a failure never stands on the Mac's word alone (tests-only-trust.mts): without a pass or a failure
  * on Linux it is no verdict. Without a result from the Mac all goes as if there were none.
  *
+ * `--second-run <file>`: made before a second run starts, on whatever machine the first one was. A caller that stops this
+ * process gets the exit of a stop from either run; the file tells it that the first one was no pass.
+ *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
  *
@@ -53,7 +56,8 @@
  * Every run holds the node's image lock shared until its suite ends. Other trees' images are removed only by a run that
  * gets it alone, so never while a suite that resolved one has yet to start its container.
  */
-import { resolve } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
 import { standDockerLanding } from './docker-landing-stand.mts'
@@ -510,6 +514,8 @@ export interface SuiteCall {
   readonly needsPodman: boolean
   /** Its run on a Mac; null: none. Asked for once the suite stands for its landing. */
   readonly macRun: () => RowToolOutcome | null
+  /** Called before the second run starts: the first one was no pass. */
+  readonly onSecondRun: () => void
   /** Hears each routing line, and all a run without a pass printed; secrets in it are not masked. */
   readonly log: (line: string) => void
 }
@@ -535,6 +541,7 @@ export function runDockerSuite(call: SuiteCall): SuiteRun {
   const route = (line: string) =>
     log(`${line.replace(script, () => '<RUN_SUITE>')} caller=${lane} suite=${suite}`)
   const run = (avoid: string | null): RowToolOutcome => {
+    if (avoid !== null) call.onSecondRun()
     const onMac = avoid === null ? mac : null
     const out = onMac ?? runRowTool(tool, resolve(root), env, avoid, route, jobId, commit)
     if (out.kind === 'failed')
@@ -577,6 +584,7 @@ function main(argv: readonly string[]): number {
       'require-podman': { type: 'boolean', default: false },
       'mac-answers': { type: 'string' },
       'mac-group': { type: 'string' },
+      'second-run': { type: 'string' },
       test: { type: 'string' },
     },
   })
@@ -584,11 +592,11 @@ function main(argv: readonly string[]): number {
   if (!isLane(lane) || !root || !images || !test)
     throw new Error(
       'usage: merge-docker-suite.mts --lane <landing|pre-queue> --root <worktree> --images "<ref> ..." ' +
-        '[--require-kvm] [--require-podman] [--mac-answers <dir> --mac-group <pid>] --test <file>',
+        '[--require-kvm] [--require-podman] [--mac-answers <dir> --mac-group <pid>] [--second-run <file>] --test <file>',
     )
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
-  const { 'mac-answers': answers, 'mac-group': group } = values
+  const { 'mac-answers': answers, 'mac-group': group, 'second-run': secondRun } = values
   const records = suiteRecordsOf(process.env)
   delete process.env[RECORDS_ENV] // not for the suite
   if (records?.settled(test)) {
@@ -601,6 +609,11 @@ function main(argv: readonly string[]): number {
     needsKvm: values['require-kvm'],
     needsPodman: values['require-podman'],
     macRun: () => (answers && group ? macRun(awaitMacAnswer(answers, test, Number(group))) : null),
+    onSecondRun: () => {
+      if (secondRun === undefined) return
+      mkdirSync(dirname(secondRun), { recursive: true }) // the caller names it after the suite's path
+      writeFileSync(secondRun, '')
+    },
   })
   records?.give(recordOf(test, got))
   switch (got.kind) {

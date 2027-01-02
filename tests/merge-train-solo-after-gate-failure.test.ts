@@ -22,6 +22,7 @@ import {
   batchPassRate,
   firstTryPassRate,
   isolateUnverified,
+  mayJoinRetest,
 } from '../scripts/lib/merge-train-batch-size.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
@@ -566,6 +567,31 @@ test('one ticket no node checked shares a batch as its only rider; a second one 
     claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
   assert.deepEqual(solo({ preEnqueue: noVerdict }), ['agents/x'])
   assert.deepEqual(solo({ preEnqueue: neverRan, requeues: REARMED }), ['agents/x'])
+})
+
+test('tickets whose container suites alone gave way group like checked ones, as many as there are', t => {
+  const preEnqueue = { kind: 'containers_left', diagnostic: 'containers_left docker suites: log=x' }
+  const noVerdict = (why: string) => ({ kind: 'unverified', diagnostic: `${why} no result` })
+  const f = queueOf(t, [
+    { branch: 'agents/c1', preEnqueue },
+    { branch: 'agents/v' },
+    { branch: 'agents/hung', preEnqueue: noVerdict('timeout') },
+    { branch: 'agents/setup', preEnqueue: noVerdict('setup') },
+    { branch: 'agents/rearmed', preEnqueue, requeues: REARMED },
+    { branch: 'agents/c2', preEnqueue },
+  ])
+  const c = claim(f)
+  assert.deepEqual(c.branches, ['agents/c1', 'agents/v', 'agents/c2'], c.lines.join(''))
+  assert.deepEqual(c.leads, [], 'no member is set apart as the rider that leaves first')
+  for (const branch of ['agents/hung', 'agents/setup', 'agents/rearmed'])
+    assert.equal(stateOf(f.file, branch), 'queued')
+  // Leading, the re-armed one still gates alone.
+  const rearmed = { branch: 'agents/rearmed', preEnqueue, requeues: REARMED }
+  assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
+  // The retest of a red batch takes one too, but not the re-armed one.
+  const kept = [{ nonKernel: true }]
+  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, kept), true)
+  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue, requeues: REARMED }, kept), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {
