@@ -486,8 +486,7 @@ function barrierRequest(flags: {
   const message = flags['post-land-relay-message']
   if ((room === undefined) !== (message === undefined))
     throw new UsageError('--post-land-relay-room and --post-land-relay-message go together')
-  const relay =
-    room === undefined || message === undefined ? null : { room: room.trim(), message }
+  const relay = room === undefined || message === undefined ? null : { room: room.trim(), message }
   if (cmd === undefined && relay === null) return { kind: 'none' }
   return { kind: 'register', remoteVerifyCmd: cmd?.trim() ?? null, onPassRelay: relay }
 }

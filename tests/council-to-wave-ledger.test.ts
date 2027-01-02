@@ -3,17 +3,16 @@
  * dir, its triggers file decoded by the orchestrator's own parser and, end to end, fired by the real orchestrator.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseTriggersFile } from '../scripts/post-land-orchestrator.mts'
 import { loadLedger } from '../scripts/wave-ledger.mts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const script = (name: string) => fileURLToPath(new URL(`../scripts/${name}`, import.meta.url))
 const COUNCIL = script('council-to-wave-ledger.mts')
@@ -206,7 +205,7 @@ test('--dry-run reports the barrier and writes nothing; half a relay or a blank 
 test('the real orchestrator relays once, and only after every stream of the council landed', async t => {
   const f = fixture(t)
   const posts: { url: string | undefined; text: string }[] = []
-  const pino = createServer((req, res) => {
+  const pino = await listenDisposable(t, (req, res) => {
     let body = ''
     req.on('data', chunk => (body += chunk))
     req.on('end', () => {
@@ -214,9 +213,6 @@ test('the real orchestrator relays once, and only after every stream of the coun
       res.end('{}')
     })
   })
-  pino.listen(0, '127.0.0.1')
-  await once(pino, 'listening')
-  t.after(() => pino.close())
   const r = f.run(...RELAY)
   assert.equal(r.status, 0, r.stderr)
 
@@ -241,14 +237,13 @@ test('the real orchestrator relays once, and only after every stream of the coun
     git('checkout', '-q', 'main')
     git('merge', '-q', '--no-ff', '-m', `Merge agents/${stream}`, `agents/${stream}`)
   }
-  const pinoUrl = `http://127.0.0.1:${(pino.address() as AddressInfo).port}`
   const orchestrate = async (): Promise<string> => {
-    const args = ['--json', '--state-dir', f.state, '--repo-dir', repo, '--pino-url', pinoUrl]
-    const child = spawn(process.execPath, [ORCHESTRATOR, ...args], { env: f.env })
+    const args = ['--json', '--state-dir', f.state, '--repo-dir', repo, '--pino-url', pino.origin]
+    const { child } = spawnDisposable(t, process.execPath, [ORCHESTRATOR, ...args], { env: f.env })
     let out = ''
     let err = ''
-    child.stdout.on('data', chunk => (out += chunk))
-    child.stderr.on('data', chunk => (err += chunk))
+    child.stdout?.on('data', chunk => (out += chunk))
+    child.stderr?.on('data', chunk => (err += chunk))
     const [code] = await once(child, 'close')
     assert.equal(code, 0, out + err)
     return JSON.parse(out).outcomes[0].outcome
