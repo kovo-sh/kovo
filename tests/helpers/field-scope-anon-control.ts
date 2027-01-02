@@ -15,7 +15,7 @@ export function withAnonControl(
   if (witness === undefined) return [...exchanges]
   const clock = Math.max(...exchanges.flatMap(e => [e.sentOrder ?? 0, e.doneOrder ?? 0]))
   const isStamped = exchanges.every(e => typeof e.sentOrder === 'number')
-  const body = witness.pathAndQuery.startsWith('/graphql')
+  const body = String(witness.pathAndQuery).startsWith('/graphql')
     ? { errors: [{ message: 'Sign in first', extensions: { code: 'UNAUTHENTICATED' } }] }
     : { error: 'unauthenticated' }
   return [
