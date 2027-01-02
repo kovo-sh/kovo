@@ -348,7 +348,9 @@ function settleSsoRound(
   if (!judgement.confirmed) {
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
-    return rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
+    const rejection = rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
+    const { navigatedTarget } = settled
+    return navigatedTarget === null ? rejection : { ...rejection, navigatedTarget }
   }
   // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
   const vulnClass = judgement.vulnClass

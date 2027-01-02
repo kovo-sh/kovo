@@ -5,9 +5,10 @@
  * round's sealed claim to the policy review and settles nothing operation-wide; a gap (`no_round`,
  * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path. Only host-attested facts name the operation: a confirmation keys on its receipt's attested
- * probe method + path template + dispatch query, and a rejection on its `decisive.probe` (host-anchored probe only, never
- * a positional fallback). A verdict that attests neither has no operation key and settles nothing: the prove's `--op` is
- * the model's claim and never names the operation. The
+ * probe method + path template + dispatch query, and a rejection on the navigated request or refused receipt the seam
+ * stamped on it, else on its `decisive.probe` (host-anchored probe only, never a positional fallback). A verdict that
+ * attests neither has no operation key and settles nothing: the prove's `--op` is the model's claim and never names the
+ * operation. The
  * attested method and dispatch are the hop tap's own (`request-dispatch-identity.ts`), so a settlement names the very
  * operation the route ledger sighted (`POST /index.php?action=x`, an override `POST` as `DELETE`).
  * A key keeps its protocol operation (`POST /graphql#gql:query:me`), so a verdict on one multiplexed operation never
@@ -219,7 +220,10 @@ function rejectedOperationOf(probe: ProofDecisiveProbe): CanonicalOperationKey |
   }
 }
 
-/** `METHOD /path[?query][#op]` as a confirmed receipt's probe attests it (`null`: the receipt cites no method-exact one). */
+/**
+ * `METHOD /path[?query][#op]` as the verdict's stamped probe attests it: a confirmed receipt's (kept when the sink refuses
+ * it), or a navigated request's (`null`: no method-exact one is stamped).
+ */
 function receiptSpellingOf(
   outcome: Pick<
     ProofScriptOutcome,
@@ -259,7 +263,7 @@ export const attestedOriginOf = (
 ): CanonicalOrigin | null =>
   outcome.probeOrigin === undefined ? null : toCanonicalOrigin(outcome.probeOrigin)
 
-/** The operation the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
+/** The operation the verdict's own host record attests: its stamped probe's, else the rejection's decisive one. */
 export function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey | null {
   const receipt = receiptOperationOf(outcome)
   if (receipt !== null) return receipt
