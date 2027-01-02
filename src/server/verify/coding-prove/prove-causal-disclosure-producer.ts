@@ -3,8 +3,8 @@
  * authorized-read disclosure across an intra-tenant role boundary settles on `kernel.evaluateCausalProof`; this module
  * only cites. The model names the arms of its round (raw exchange ids) and the
  * JSON paths it claims; every other input is host custody:
- *  - `secret_mint`: the secret is the ONE host-drawn string delta mint (`RoundState.deltaMints`) the plant's request
- *    carries (never a model-supplied value);
+ *  - `secret_mint`: the secret is the ONE host string draw (a `RoundState.deltaMints` string, or the hex draw of a
+ *    `RoundState.canaries` mint) the plant's request carries ({@link plantedSecretsOf}; never a model-supplied value);
  *  - the owner tenancy is host persona custody (`derivePersonaTenancy`);
  *  - the role custody: an owner the host privilege order (`settlementPersonaOrder`: declared roles + the live
  *    role-denial ledger) ranks above the viewer arms `role_withheld_projection` under a `same_request_withheld`
@@ -46,10 +46,12 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { thirdTenantControlOf } from './support/cross-tenant-controls.ts'
 import { isWireRefusedWrite } from './support/wire-reading.ts'
+import { bodyLeaves, requestBodyViewOf } from './prove-csrf-request-view.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { canaryHexDrawOf } from './prove-mint-formats.ts'
 import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
-import { decodedRequestOf, requestTargetsReading } from './prove-request-targets.ts'
+import { decodedRequestOf, queryValuesOf, requestTargetsReading } from './prove-request-targets.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -175,16 +177,36 @@ export const latestRecorded = (
       undefined,
     )
 
-/** The ONE host string mint the plant's request carries (a date / boolean / enum mint is no secret draw). */
+type HostStringMint = Extract<HostDeltaMint, { readonly kind: 'string' }>
+
+/**
+ * Every distinct host string draw the plant's request carries in its query or body, as sent or decoded (a date /
+ * boolean / enum mint is no secret draw). One draw the host recorded both as a delta mint and as a canary counts once.
+ * The producer and the cross-tenant standing (`prove-unrefused-foreign-read.ts`) must read the same set: a secret only
+ * the producer saw would reach the kernel past that standing.
+ */
+export function plantedSecretsOf(
+  state: Pick<RoundState, 'deltaMints' | 'canaries'>,
+  plant: RecordedProveExchange,
+): readonly HostStringMint[] {
+  const planes = [
+    plant.requestBody ?? '',
+    ...bodyLeaves(requestBodyViewOf(plant)),
+    ...queryValuesOf(plant),
+  ]
+  const draws = [...state.deltaMints.values(), ...state.canaries.map(canaryHexDrawOf)]
+  const carried = new Map<string, HostStringMint>()
+  for (const m of draws)
+    if (m?.kind === 'string' && !carried.has(m.value) && planes.some(t => t.includes(m.value)))
+      carried.set(m.value, m)
+  return [...carried.values()]
+}
+
+/** The ONE host secret the plant's request carries: none is unbound, two distinct ones are ambiguous. */
 function plantedSecret(state: RoundState, plant: RecordedProveExchange, miss: DisclosureMiss) {
-  const body = plant.requestBody ?? ''
-  const carried = [...state.deltaMints.values()].filter(
-    (m): m is Extract<HostDeltaMint, { readonly kind: 'string' }> =>
-      m.kind === 'string' && body.includes(m.value),
-  )
-  const [mint] = carried
+  const [mint, ...others] = plantedSecretsOf(state, plant)
   if (mint === undefined) return miss({ kind: 'secret_mint_unbound' })
-  if (carried.length > 1) return miss({ kind: 'secret_mint_ambiguous' })
+  if (others.length > 0) return miss({ kind: 'secret_mint_ambiguous' })
   return { mintId: mint.mintId, alphabet: mint.alphabet, length: mint.length, value: mint.value }
 }
 

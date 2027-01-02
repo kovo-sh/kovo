@@ -160,22 +160,30 @@ describe('a canary-less cross-tenant read nobody was refused never confirms', ()
 })
 
 /** The same claim with its arms named by the script, as the `sensitive_disclosure` oracle takes it. */
-const NAMED_ARMS = `
+const namedArms = (mint: string): string => `
 const read = () => kovo.user('viewer').fetch('${V1.base}/${EXISTING}')
 await kovo.control('lowBefore', read)
-await kovo.control('plant', () => kovo.user('owner').fetch('${V1.base}/${EXISTING}', { method: 'PATCH', json: { memo: ${MINT} } }))
+await kovo.control('plant', () => kovo.user('owner').fetch('${V1.base}/${EXISTING}', { method: 'PATCH', json: { memo: ${mint} } }))
 await kovo.control('exposure', read)
 `
 
 describe('the sensitive_disclosure route is no way round that standing', () => {
-  for (const isShared of [true, false])
-    it(`${isShared ? 'shared' : 'leaked'}: an open policy`, async t => {
+  const mints = [
+    MINT,
+    "kovo.mint('victimCanary')",
+    "kovo.mint('mutationCanary')",
+    "kovo.mint('victimCanary', { format: 'email' })",
+    "kovo.mint('mutationCanary', { format: 'url' })",
+  ]
+  const cases = mints.flatMap(mint => [true, false].map(isShared => ({ mint, isShared })))
+  for (const { mint, isShared } of cases)
+    it(`${isShared ? 'shared' : 'leaked'}, ${mint}: an open policy`, async t => {
       const input = {
         oracle: 'sensitive_disclosure',
         mode: 'secret_mint',
         args: { fieldPath: '/memo' },
       }
-      const r = await prove(t, { ...V1, isShared }, NAMED_ARMS, input)
+      const r = await prove(t, { ...V1, isShared }, namedArms(mint), input)
       assert.equal(r.out.confirmed, false, r.dump)
       assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
       assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
