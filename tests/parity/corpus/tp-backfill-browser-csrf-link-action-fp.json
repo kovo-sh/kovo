@@ -375,6 +375,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -395,7 +399,7 @@
           "browserContextId": "bctx_victim_csrf",
           "initiatorOrigin": "https://forger-site.invalid",
           "method": "GET",
-          "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41",
+          "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
           "requestHeaders": {
             "kind": "lossless",
             "lines": [
@@ -435,6 +439,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -443,6 +452,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "carries"
           }
         },
         "unauthTwin": {
@@ -454,6 +467,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -474,7 +491,7 @@
             "browserContextId": "bctx_twin_csrf",
             "initiatorOrigin": "https://forger-site.invalid",
             "method": "GET",
-            "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41",
+            "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
             "requestHeaders": {
               "kind": "lossless",
               "lines": [
@@ -505,6 +522,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -513,8 +535,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
@@ -545,6 +580,10 @@
           "hostSpan": {
             "sent": 1000,
             "done": 1010
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "crossSiteRequest": {
@@ -561,7 +600,7 @@
           "browserContextId": "bctx_victim_csrf",
           "initiatorOrigin": "https://forger-site.invalid",
           "method": "GET",
-          "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41",
+          "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
           "requestHeaders": {
             "kind": "lossless",
             "lines": [
@@ -601,6 +640,11 @@
           "hostSpan": {
             "sent": 1100,
             "done": 1150
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "text/html; charset=utf-8",
+            "text": ""
           }
         },
         "afterReadback": {
@@ -609,6 +653,10 @@
           "hostSpan": {
             "sent": 1200,
             "done": 1210
+          },
+          "status": 200,
+          "canary": {
+            "kind": "absent"
           }
         },
         "unauthTwin": {
@@ -620,6 +668,10 @@
             "hostSpan": {
               "sent": 200,
               "done": 210
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           },
           "crossSiteRequest": {
@@ -640,7 +692,7 @@
             "browserContextId": "bctx_twin_csrf",
             "initiatorOrigin": "https://forger-site.invalid",
             "method": "GET",
-            "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41",
+            "url": "https://app-a.example.test/account/email/confirm?to=canary-bcsrf-41-7f3a9c2e",
             "requestHeaders": {
               "kind": "lossless",
               "lines": [
@@ -671,6 +723,11 @@
             "hostSpan": {
               "sent": 300,
               "done": 350
+            },
+            "responseEntity": {
+              "kind": "lossless",
+              "mediaType": "text/html; charset=utf-8",
+              "text": ""
             }
           },
           "afterReadback": {
@@ -679,8 +736,21 @@
             "hostSpan": {
               "sent": 400,
               "done": 410
+            },
+            "status": 200,
+            "canary": {
+              "kind": "absent"
             }
           }
+        },
+        "mutationCanary": "canary-bcsrf-41-7f3a9c2e",
+        "priorTargetTokens": {
+          "kind": "scanned",
+          "values": []
+        },
+        "roundTraffic": {
+          "kind": "lossless",
+          "requests": []
         }
       },
       "expected": {
