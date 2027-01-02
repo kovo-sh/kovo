@@ -20,7 +20,11 @@ import {
   type OperatorTriage,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
-import { asStoredFinding, storedFindingIdOf, type StoredFindingId } from '../../core/ids/finding-id.ts'
+import {
+  asStoredFinding,
+  storedFindingIdOf,
+  type StoredFindingId,
+} from '../../core/ids/finding-id.ts'
 import * as tables from '../schema.ts'
 import {
   InvariantError,
