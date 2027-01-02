@@ -24,6 +24,7 @@
  * credentials above, and the host reads the account address as the target's fellow users. A password the server issues in
  * the probe's answer needs no mint: the login refused before the probe is then the same request with any other password.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../run-status.ts'
@@ -41,7 +42,13 @@ import {
   roundAuthJarIdOf,
   sealAuthJarTransition,
 } from './prove-auth-jar-transition.ts'
-import { replayExchange, replayRequestOf, type HandleSwap } from './prove-control-replay.ts'
+import {
+  type HandleSwap,
+  replayExchange,
+  replayFailureError,
+  replayRequestOf,
+  swappedRequestOf,
+} from './prove-control-replay.ts'
 import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { mintDecoyPassword, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
@@ -399,8 +406,15 @@ async function replayOnFreshJar(
 ): Promise<RecordedProveExchange | null> {
   const send = hostJarBeside(core, state, login)
   const token = await refreshLoginToken(login, send)
-  return token === null ? null : send(replayRequestOf(login.request.exchange, [...token, ...swaps]))
+  return token === null ? null : send(loginRequestOf(login, [...token, ...swaps]))
 }
+
+/** The recorded request of `login` with `swaps`; one that cannot be built ends the settlement unjudged. */
+const loginRequestOf = (
+  login: LoginTemplate,
+  swaps: readonly HandleSwap[],
+): ReturnType<typeof replayRequestOf> =>
+  unwrapOrThrow(swappedRequestOf(login.request.exchange, swaps), replayFailureError)
 
 function hostJarBeside(core: ProveHostCore, state: RoundState, login: LoginTemplate) {
   const send = openHostReplayJar(core, state, login.request.exchange.exchangeId)
@@ -456,12 +470,12 @@ async function proveTakeover(
   const isRevoked = again !== null && isRefused(again)
 
   const send = hostJarBeside(core, state, login)
-  const meRequest = replayRequestOf(ownerMe, [])
+  const meRequest = replayRequestOf(ownerMe)
   // The page read comes before the signed-out read: whatever cookie it leaves is no part of the sign-in.
   const loginToken = await refreshLoginToken(login, send)
   if (loginToken === null) return unsealed('login_token_unread')
   const signedOut = await send(meRequest)
-  const postLogin = await send(replayRequestOf(login.request.exchange, loginToken))
+  const postLogin = await send(loginRequestOf(login, loginToken))
   const enrolledMe = await send(meRequest)
   const seal = sealAuthJarTransition(core, state, {
     before: signedOut,

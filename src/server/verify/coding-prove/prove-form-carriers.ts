@@ -20,6 +20,7 @@ import { isUtf8 } from 'node:buffer'
 import { isProxy, isUint8Array } from 'node:util/types'
 
 import { assertNever } from '../../../shared/run-status.ts'
+import { ok, type Result } from '../../core/fx/result.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { RuntimeBrowserInputFile } from '../../core/ports/kovo-scan-runtime.ts'
 import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
@@ -33,7 +34,8 @@ import {
   withQueryParams,
 } from '../../protocol/request-body-encoder.ts'
 import {
-  ProveHttpBodyError,
+  type BodyNotBuilt,
+  bodyNotBuilt,
   type ProveMultipartPart,
   type ProveWireBody,
 } from './prove-http-body.ts'
@@ -246,32 +248,36 @@ type RealmBodyCarrier =
  * the `typed_bytes` content type (the caller applies it unless the script set one). Any other request passes unchanged;
  * a second carrier beside such a body is left for the shared encoder to refuse by name.
  */
-export function realmBodyCarrierOf(raw: Readonly<Record<string, unknown>>): RealmBodyCarrier {
+export function realmBodyCarrierOf(
+  raw: Readonly<Record<string, unknown>>,
+): Result<RealmBodyCarrier, BodyNotBuilt> {
   const body = raw['body']
-  if (body === null || typeof body !== 'object') return { kind: 'untyped', raw }
+  if (body === null || typeof body !== 'object') return ok({ kind: 'untyped', raw })
   const snap = realmBinarySnapshotOf(body)
-  if (snap === undefined) return { kind: 'untyped', raw }
+  if (snap === undefined) return ok({ kind: 'untyped', raw })
   if (REQUEST_BODY_CARRIERS.some(k => k !== 'body' && raw[k] !== undefined && raw[k] !== null))
-    return { kind: 'untyped', raw }
+    return ok({ kind: 'untyped', raw })
   const rest: Record<string, unknown> = { ...raw }
   delete rest['body']
   switch (snap.kind) {
     case 'form': {
       const parts = snap.entries.filter(e => !isEmptyFileControl(e)).map(multipartPartOf)
       if (parts.length === 0) {
-        throw new ProveHttpBodyError(
+        return bodyNotBuilt(
           'invalid_multipart',
           'FormData body has no entries (an unfilled file input is not a part)',
         )
       }
-      return { kind: 'untyped', raw: { ...rest, multipart: parts } }
+      return ok({ kind: 'untyped', raw: { ...rest, multipart: parts } })
     }
     case 'blob':
     case 'file': {
       const bytes = { ...rest, body: Buffer.from(snap.bytes) }
-      return snap.type === ''
-        ? { kind: 'untyped', raw: bytes }
-        : { kind: 'typed_bytes', raw: bytes, contentType: snap.type }
+      return ok(
+        snap.type === ''
+          ? { kind: 'untyped', raw: bytes }
+          : { kind: 'typed_bytes', raw: bytes, contentType: snap.type },
+      )
     }
     default:
       return assertNever(snap, 'realm binary body snapshot')

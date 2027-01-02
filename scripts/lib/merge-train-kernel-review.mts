@@ -23,6 +23,8 @@
  *
  * Range CLI (merge-stream.sh run_kernel_review + merge-batch `defaultKernelReview`):
  *   node scripts/lib/merge-train-kernel-review.mts (--root <worktree> | --repo <repo> --commit <sha>) --base <sha> [--json]
+ *     [--also-kernel <path>]...
+ *   `--also-kernel`: a file the tip that lands lists as kernel; a change of it in the range is reviewed as one.
  *   `--commit` reviews `<base>..<sha>` of `<repo>` with nothing checked out, unless the checker runs on this host.
  *   Exit 0 only on an ok verdict; otherwise the reason is printed and the exit code comes from the fault-kind table
  *   (merge-infra-verdict outcomeExitCode): 1 on a violation, INFRA_FAULT_EXIT (75) when the review never ran.
@@ -34,7 +36,6 @@ import { fileURLToPath } from 'node:url'
 import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
-import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import {
   gateExits,
   type InfraFault,
@@ -282,34 +283,6 @@ export function reviewCandidateRange(
   return reviewTree(opts, { baseRef, special, env: process.env, script, scheduler })
 }
 
-const LAND_WORKTREE_PREFIX = 'kovo-merge-batch-land-'
-
-/**
- * Land-time R3-05 binding (merge-batch `land()`): the preflight review only covered the start base, so every
- * tip about to land (a re-merge on a moved base, a bisect subset, an origin carry) is re-reviewed over
- * `<base>..<tip>` in a detached worktree AT the tip, so the checker reads the manifest from the landing tree.
- * Fails closed: an unbuildable worktree or a throwing review yields `infra_fault` (never lands; the train retries).
- * The worktree is a merge-infra temp worktree (owner-pid lock, dead-owner sweep on the next open, `-f -f` remove),
- * so a SIGKILLed / SIGTERMed merge-batch whose `finally` never ran does not leak the checkout.
- */
-export async function reviewLandingTip(opts: {
-  readonly repo: string
-  readonly base: string
-  readonly tip: string
-  readonly review: (worktree: string) => TrainKernelReview | Promise<TrainKernelReview>
-}): Promise<TrainKernelReview> {
-  const env = ensureKovoTmpEnv()
-  const opened = openTempWorktree(opts.repo, opts.tip, LAND_WORKTREE_PREFIX, env)
-  if (!opened.ok) return infraFault(`landing-tip worktree failed: ${opened.err}`)
-  try {
-    return await opts.review(opened.wt)
-  } catch (err) {
-    return infraFault(`landing-tip kernel review threw: ${(err as Error)?.message ?? err}`)
-  } finally {
-    closeTempWorktree(opts.repo, opened.wt, env)
-  }
-}
-
 function requiredArg(argv: readonly string[], flag: string): string {
   const i = argv.indexOf(flag)
   const v = i >= 0 ? argv[i + 1] : undefined
@@ -339,10 +312,11 @@ function reviewedTree(argv: readonly string[]): ReviewedTree {
 /** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
 function rangeCli(argv: readonly string[]): number {
   const base = requiredArg(argv, '--base')
+  const also = argv.filter((_, i) => argv[i - 1] === '--also-kernel')
   const verdict = reviewCandidateRange({
     ...reviewedTree(argv),
     base,
-    isSpecial: isTrainSpecialPath,
+    isSpecial: p => isTrainSpecialPath(p) || also.includes(p),
   })
   if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(verdict)}\n`)
   else if (verdict.ok) process.stdout.write('kernel review: ok\n')

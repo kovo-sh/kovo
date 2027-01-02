@@ -56,7 +56,7 @@ import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { incompleteStanding } from './runtime/lab/account-standing.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
-import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
+import type { LabExtCloneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
 import { bootedLabForks, labForkTemplateOf, type BootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkCoordinatorDeps, LabForkPort } from './runtime/lab/lab-fork-coordinator.ts'
 import { hostForkIo } from './runtime/lab/lab-fork-cloned-server.ts'
@@ -238,9 +238,11 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run lab external services + resolver maps (a booted lab's forks use its adopter's); closed on stop and stopAll. */
   private readonly extServices = new LabRunExtServices(labRunId => this.adoptersOf(labRunId))
-  /** The run's read-only ext-host capture planes (SMTP / HTTP sink / physical sensors), else `unbound`. */
-  extPlaneCapturesFor(runId: string): LabExtPlaneCaptures {
-    return this.extServices.planeCapturesFor(runId)
+  /** The run's read-only ext-host capture planes, or those of its VM clone `forkId` alone, else `unbound`. */
+  extPlaneCapturesFor(runId: string, forkId: string | null = null): LabExtCloneCaptures {
+    return forkId === null
+      ? this.extServices.planeCapturesFor(runId)
+      : this.extServices.planeCapturesForClone(runId, `vm-fork:${forkId}`)
   }
 
   /** The run's DB tap statement logs (one per SQL dialect a started tap fronts): the M2 statement-probe journals. */

@@ -2,7 +2,9 @@
  * merge-batch step 1 (scripts/merge-batch.mjs): which members may gate on a base. Each is resolved to its pinned head,
  * checked for superseded content and unlanded upstreams, merged in compose order in one throwaway worktree and put
  * through its own R3-05 kernel review. The reviews of one composition run beside each other, each on its own range and
- * commit; a refused member is taken out and everything composed on top of it is merged and reviewed again. A top-up runs the same preflight for the tickets it joins to a red batch.
+ * commit; a refused member is taken out and everything composed on top of it is merged and reviewed again. A top-up runs
+ * the same preflight for the tickets it joins to a red batch, and a landing whose tip holds a refused member runs it again
+ * for its group (`admit`).
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,7 +25,7 @@ import {
   type SetRow,
   short,
 } from './merge-batch-run-state.mts'
-import type { PassedRanges } from './merge-batch-spec-checks.mts'
+import { kernelOnceLanded, type MemberReviews } from './merge-batch-member-reviews.mts'
 import { batchConflictMessage } from './merge-conflict-message.mts'
 import {
   assertNever,
@@ -54,6 +56,7 @@ type ComposedStep =
       /** The reviewed range is exactly `pre..tip`. */
       readonly pre: string
       readonly tip: string
+      readonly alsoKernel: readonly string[]
       readonly answer: Promise<TrainKernelReview>
     }
 
@@ -70,8 +73,8 @@ export function createPreflight(d: {
   readonly fault: FaultRow
   readonly timing: LandingTiming
   readonly kernelReview: KernelReview
-  /** Every range whose review passes here is noted: a landing of exactly that range needs no second one. */
-  readonly passed: PassedRanges
+  /** Keeps every pass given here: the landing of the same step needs no second review. */
+  readonly reviews: MemberReviews
   readonly revParse: (repo: string, ref: string) => string
   readonly ancestry: (repo: string, a: string, b: string) => boolean | null
   readonly findUnlandedUpstreams: typeof FindUnlandedUpstreams
@@ -86,7 +89,7 @@ export function createPreflight(d: {
     fault,
     timing,
     kernelReview,
-    passed,
+    reviews,
     revParse,
     ancestry,
     findUnlandedUpstreams,
@@ -135,9 +138,17 @@ export function createPreflight(d: {
         ancestry: (a, b) => ancestry(repo, a, b),
       },
     )
+    return admit(resolved, base, null)
+  }
+  /** The same for members whose heads are known. `landing`: their tip that was refused; what it lists is kernel here too. */
+  async function admit(
+    members: readonly Member[],
+    base: string,
+    landing: string | null,
+  ): Promise<Member[]> {
     // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
     const pending = leadsFirst(
-        resolved.filter(staleRevertClear(base)).filter(upstreamsLanded(base)),
+        members.filter(staleRevertClear(base)).filter(upstreamsLanded(base)),
         rawOpts,
       ),
       ready: Member[] = []
@@ -147,7 +158,7 @@ export function createPreflight(d: {
     try {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, base])
       for (let rest: readonly Member[] = pending; rest.length;)
-        rest = await composeAndCheck(wt, base, rest, ready)
+        rest = await composeAndCheck(wt, base, landing, rest, ready)
     } finally {
       git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
       rmSync(wt, { recursive: true, force: true })
@@ -163,13 +174,15 @@ export function createPreflight(d: {
   async function composeAndCheck(
     wt: string,
     base: string,
+    landing: string | null,
     members: readonly Member[],
     ready: Member[],
   ): Promise<readonly Member[]> {
-    const checks = createPreflightChecks({ repo, kernelReview })
+    const checks = createPreflightChecks(reviews)
     const head = () => git(wt, ['rev-parse', 'HEAD']).out
     try {
       const steps: ComposedStep[] = []
+      const ahead = ready.map(m => m.sha)
       for (const member of members) {
         const pre = head()
         const pm = await preflightMergeStep({
@@ -185,8 +198,11 @@ export function createPreflight(d: {
           continue
         }
         const tip = head()
-        const answer = checks.start({ branch: member.name, base: pre, head: tip })
-        steps.push({ kind: 'checking', member, pre, tip, answer })
+        const alsoKernel = landing ? kernelOnceLanded(repo, { pre, tip }, landing) : []
+        const step = { member, pre, tip, alsoKernel }
+        const answer = checks.start({ base, ahead: [...ahead], ...step })
+        ahead.push(member.sha)
+        steps.push({ kind: 'checking', ...step, answer })
       }
       for (const [i, s] of steps.entries()) {
         if (s.kind === 'unmerged') {
@@ -197,7 +213,6 @@ export function createPreflight(d: {
           await timing.timeAsync(timing.shared, 'preflight_review', () => s.answer),
         )
         if (review.kind === 'pass') {
-          passed.add(s.pre, s.tip)
           ready.push(s.member)
           continue
         }
@@ -250,6 +265,7 @@ export function createPreflight(d: {
           worktree: wt,
           startBase: base,
           pre: s.pre,
+          alsoKernel: s.alsoKernel,
           member: b,
           env: idEnv,
           note: review.note,
@@ -273,5 +289,5 @@ export function createPreflight(d: {
         assertNever(review)
     }
   }
-  return preflight
+  return { preflight, admit }
 }

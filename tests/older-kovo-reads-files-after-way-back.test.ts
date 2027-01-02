@@ -276,7 +276,7 @@ const OTHERS = {
   },
   lifecycle: {
     module: `${CUSTODY}/persona-lifecycle-sidecar.ts`,
-    with: [personaCustodyRecordOf('round_owned_disposable')],
+    with: [personaCustodyRecordOf('shared', 'prove_lane')],
     ...{ write: 'writePersonaLifecycleFile', read: 'readPersonaLifecycleFile' },
   },
   principal: {

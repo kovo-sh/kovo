@@ -29,6 +29,7 @@
  * `--dry-run` checklist and auto-armer gate print too); this module never sends on its own. Never a verdict, never a forged or re-labelled script exchange: each leg is a fresh host-recorded exchange under its
  * host-owned role tag, and the untouched kernel judges it like any script-bound arm (a refused leg rejects there).
  */
+import { isErr } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { randomBytes } from 'node:crypto'
 import type { AnonControlPlan } from './choreography/control-arm-builders.ts'
@@ -46,7 +47,11 @@ import {
   redemptionLineageOf,
 } from './prove-redemption-leaf-paths.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody, retagRecordedExchange } from './prove-recorded-wire-body.ts'
+import {
+  replayProveWireBody,
+  retagRecordedExchange,
+  swapRecordedWireBody,
+} from './prove-recorded-wire-body.ts'
 
 /**
  * A host replay of an anchor arm: only a script anonymous call of the same operation sent AFTER the anchor stands in
@@ -276,6 +281,11 @@ export async function armRedemptionControls(
   }
   const wrong = wrongSecretOf(secret)
   const swap = (t: string): string => t.replaceAll(secret, wrong)
+  const wire = swapRecordedWireBody(redeem, swap)
+  if (isErr(wire)) {
+    core.onCounter?.(counter(contract.mode, 'host_wrongSecretControl_body_not_built'))
+    return
+  }
   await armHostRoleLeg(core, state, contract, 'wrongSecretControl', {
     kind: 'persona_replay',
     persona: redeem.actorPersona,
@@ -284,7 +294,7 @@ export async function armRedemptionControls(
       url: swap(redeem.rawRequestUrl),
       headers: redeem.rawRequestHeaders,
       body: redeem.rawRequestBody === undefined ? undefined : swap(redeem.rawRequestBody),
-      ...replayProveWireBody(redeem, swap),
+      ...wire.value,
     },
     anchor: redeem,
     disableAutoReauth: false,

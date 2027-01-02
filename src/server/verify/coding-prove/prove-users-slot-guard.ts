@@ -1,6 +1,6 @@
 /**
  * `kovo.users` fail-fast slot guard (`layer: verify`). `kovo.users` is a fixed role-slot map (`owner`, `outsider`,
- * `peer`, `admin`, `anon`, `all`, plus the disposable members), NOT an array. A persona id that is no member name
+ * `peer`, `admin`, `anon`, `all`, plus `disposable`), NOT an array. A persona id that is no member name
  * ({@link bindsAsUsersKey}) also reads its user (`kovo.users.alice`), left out of the map's key enumeration. The realm
  * membrane guards the script's copy of a registered map like a response view: every own member (an unfilled slot
  * included, so `const { owner, admin } = kovo.users` still yields `undefined`) and every inherited `Object` member
@@ -8,15 +8,7 @@
  * explodes one step later as `Cannot read properties of undefined (reading 'fetch')`.
  */
 /** Every own member of the map (`kovoUsersApi` builds exactly these: `tsc` checks both directions there). */
-export type UsersMember =
-  | 'owner'
-  | 'outsider'
-  | 'peer'
-  | 'admin'
-  | 'anon'
-  | 'all'
-  | 'disposable'
-  | 'disposableUser'
+export type UsersMember = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon' | 'all' | 'disposable'
 
 /** A persona id spelled like a member never replaces it. */
 const USERS_MEMBERS = {
@@ -27,7 +19,6 @@ const USERS_MEMBERS = {
   anon: true,
   all: true,
   disposable: true,
-  disposableUser: true,
 } as const satisfies Record<UsersMember, true>
 
 /**
@@ -61,11 +52,7 @@ export function usersSlotMapMiss(v: object): UsersSlotMiss | undefined {
   const ids = SLOT_MAP_PERSONA_IDS.get(v)
   if (ids === undefined) return undefined
   const members = Object.keys(v)
-    // An accessor (the lazy `disposableUser`) is never invoked here: a miss message must not claim a pool slot.
-    .map(k => {
-      const d = Object.getOwnPropertyDescriptor(v, k)
-      return d !== undefined && 'value' in d && d.value === undefined ? `${k} (unfilled)` : k
-    })
+    .map(k => (Reflect.get(v, k) === undefined ? `${k} (unfilled)` : k))
     .join(', ')
   const slotMap = `kovo.users is a fixed slot map {${members}}`
   return key => {

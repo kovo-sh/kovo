@@ -25,7 +25,7 @@
  * sequenced after the round's current `probe` (an earlier one is refused and the arm is sent anew).
  */
 import type { HeaderBag } from '../../../core/http/header-read.ts'
-import { isErr, type Result } from '../../../core/fx/result.ts'
+import { isErr, ok, type Result } from '../../../core/fx/result.ts'
 import type { RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import type { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -34,9 +34,9 @@ import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { UnusableTwinAnswer } from './round-choreography-state.ts'
-import type { ProveWireBody } from '../prove-http-body.ts'
+import type { BodyNotBuilt, ProveWireBody } from '../prove-http-body.ts'
 import { resolveOracleRoute, settlementOracleName } from '../prove-oracle-routing.ts'
-import { mapProveWireBodyText } from '../prove-recorded-wire-body.ts'
+import { swapWireBodyText } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
@@ -425,6 +425,7 @@ function anonModeSpecOf(mode: PreProbeAnonMode): {
  * headers) and the probe's body, its structured wire body when it carries one. The host dispatch rides it on the round's
  * isolated `control` jar (which strips the prober's foreign anti-forgery carriers once that jar holds the anonymous pair)
  * and follows a delete control's redirect answer to its landing before the probe (`closeCredentialFreeRedirect`).
+ * `[]` (counted): its body cannot be built without the host's values, so it is never sent; settlement judges the gap.
  */
 export function preProbeAnonArm(
   core: ProveHostCore,
@@ -433,7 +434,7 @@ export function preProbeAnonArm(
   operationKey: string,
   mode: PreProbeAnonMode,
   onCounter: CounterSink,
-): CausalArm {
+): readonly CausalArm[] {
   const { code, keepOwnerCanaries } = anonModeSpecOf(mode)
   const kept = keepOwnerCanaries
     ? state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
@@ -441,32 +442,45 @@ export function preProbeAnonArm(
   const blank = (t: string): string => blankSecretsExcept(t, state, kept) ?? t
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const body = anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter)
+  if (isErr(body)) return []
   onCounter('coding_prove.anon_control.pre_probe')
-  return {
-    code,
-    placement: 'pre_probe',
-    persona: ANONYMOUS_PERSONA,
-    role: 'anon',
-    request: { method: hop.method, url: hop.resolvedHref, headers, ...body, role: 'anon' },
-    demandKey: controlDemandKeyOf(state, operationKey, hop.resolvedHref),
-  }
+  return [
+    {
+      code,
+      placement: 'pre_probe',
+      persona: ANONYMOUS_PERSONA,
+      role: 'anon',
+      request: { method: hop.method, url: hop.resolvedHref, headers, ...body.value, role: 'anon' },
+      demandKey: controlDemandKeyOf(state, operationKey, hop.resolvedHref),
+    },
+  ]
+}
+
+/** The structured wire body a replay sends as such, never as its text transcript (counted); `null`: a text body. */
+function structuredBodyOf(
+  wire: ProveWireBody | undefined,
+  onCounter: CounterSink,
+): ProveWireBody | null {
+  if (wire?.multipartParts === undefined && wire?.bodyBase64 === undefined) return null
+  onCounter('coding_prove.anon_control.wire_body_preserved')
+  return wire
 }
 
 /**
  * The replay body of an anonymous control: a structured wire body text-mapped by `blank` (multipart parts and base64
- * bytes preserved: `coding_prove.anon_control.wire_body_preserved`), else the blanked text body.
+ * bytes preserved), else the blanked text body. One that cannot be built is counted here.
  */
 export function anonReplayBodyOf(
   wire: ProveWireBody | undefined,
   text: string | undefined,
   blank: (t: string) => string,
   onCounter: CounterSink,
-): ProveWireBody & { readonly body?: string } {
-  if (wire !== undefined && (wire.multipartParts !== undefined || wire.bodyBase64 !== undefined)) {
-    onCounter('coding_prove.anon_control.wire_body_preserved')
-    return mapProveWireBodyText(wire, blank)
-  }
-  return text === undefined ? {} : { body: blank(text) }
+): Result<ProveWireBody & { readonly body?: string }, BodyNotBuilt> {
+  const structured = structuredBodyOf(wire, onCounter)
+  if (structured === null) return ok(text === undefined ? {} : { body: blank(text) })
+  const blanked = swapWireBodyText(structured, blank)
+  if (isErr(blanked)) onCounter('coding_prove.anon_control.body_not_built')
+  return blanked
 }
 
 /** The pre-probe forgery-plane seams: the round ledger and the peer's form render as a sandwich arm. */
@@ -535,12 +549,8 @@ export async function peerControlArm(
   const method = hop.method.toUpperCase()
   const plane = preProbeForgeryPlanePort(state, hop, demandKey, dispatch, onCounter)
   // A structured (multipart / base64) body is replayed as such; only text / header carriers are re-armed.
-  const { body, ...wire } = anonReplayBodyOf(
-    hop.resolvedWireBody,
-    hop.resolvedBody,
-    t => t,
-    onCounter,
-  )
+  const wire = structuredBodyOf(hop.resolvedWireBody, onCounter)
+  const body = wire === null ? hop.resolvedBody : undefined
   const req = { method, origin: hop.resolvedUrl.origin, operationKey }
   const armed = await armPeerForgeryPlane(
     plane,

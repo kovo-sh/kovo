@@ -285,7 +285,7 @@ async function anonReplay(
   state: RoundState,
   src: RecordedProveExchange,
 ): ReturnType<ControlSend> {
-  const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(src, [])
+  const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(src)
   const headers = probeAnonReplayHeaders(core, src).headers
   const count = (name: string) => core.onCounter?.(name)
   const plane = isReplaySafeReadMethod(src.method)
@@ -319,7 +319,7 @@ function outsiderExportSend(
   outsider: string,
   trigger: RecordedProveExchange,
 ): ControlSend | null {
-  const { method, url, csrf } = replayRequestOf(trigger, [])
+  const { method, url, csrf } = replayRequestOf(trigger)
   const wire = replayProveWireBody(trigger)
   const callerBytes =
     Object.keys(probeAnonReplayHeaders(core, trigger).headers).length > 0 ||
