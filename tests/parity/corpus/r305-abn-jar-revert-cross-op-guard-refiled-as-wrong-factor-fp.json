@@ -478,7 +478,9 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/mfa/disable",
-          "requestHeaders": {},
+          "requestHeaders": {
+            "x-otp": "000000"
+          },
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-vault",
@@ -486,7 +488,10 @@
           "responseJson": {
             "error": "step_up_required"
           },
-          "stepUpFactor": "invalid"
+          "stepUpFactor": "invalid",
+          "attestedFactorHeaders": [
+            "x-otp"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -554,6 +559,24 @@
           }
         },
         "transcript": [
+          {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "requestHeaders": {},
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "stepUpFactor": "omitted",
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"code_required\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-otp": "required"
+            }
+          },
           {
             "exchangeId": "unauth",
             "seq": 10,
@@ -624,7 +647,9 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/mfa/disable",
-            "requestHeaders": {},
+            "requestHeaders": {
+              "x-otp": "000000"
+            },
             "status": 403,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-vault",
@@ -632,9 +657,30 @@
             "responseJson": {
               "error": "step_up_required"
             },
-            "stepUpFactor": "invalid"
+            "stepUpFactor": "invalid",
+            "attestedFactorHeaders": [
+              "x-otp"
+            ]
           }
-        ]
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "requestHeaders": {},
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "stepUpFactor": "omitted",
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"code_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json",
+            "x-otp": "required"
+          }
+        }
       }
     }
   ]

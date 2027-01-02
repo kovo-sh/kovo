@@ -74,7 +74,7 @@ import { issuedFactorCodes } from './prove-step-up-factor-mint.ts'
 
 /**
  * The `step_up_bypass` arm contract, as this shaper settles it (`oracles/protocol_state.route.ts` holds the mode card).
- * Every in-session effect binds the 5 {@link STEP_UP_IN_SESSION_ARMS}.
+ * Every in-session effect binds the 5 {@link STEP_UP_IN_SESSION_ARMS}, and confirms only beside a `guardedFactorless` arm.
  * `session_elevation` (login-stage) binds those 5 plus `enrollmentWitness` (the enrolled persona's own vault-session
  * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
  * `enrollmentWitness` and `afterRead` serve the vault-attested identity and the credential-free `beforeRead` does not.
@@ -331,7 +331,8 @@ function shapeInSessionStepUp(
   const arms = STEP_UP_ARMS.map(params.receiptOf)
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
-  if (!arms[0] && params.receiptOf(CROSS_OP_GUARD_ROLE) !== undefined) {
+  const guard = params.receiptOf(CROSS_OP_GUARD_ROLE)
+  if (!arms[0] && guard !== undefined) {
     const subGap = { gap: 'role_arm_missing', role: STEP_UP_ARMS[0] } as const
     return { reasonCode: 'missing_protocol_state_custody', gap: CROSS_OP_FACTOR_GUARD_GAP, subGap }
   }
@@ -342,6 +343,8 @@ function shapeInSessionStepUp(
   if (param.kind === 'absent') return malformedStepUpEffect(params, '')
   const transcript = sealedTranscript(state.exchanges, factOf)
   if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
+  const guarded = guard ? factOf(guard) : null
+  if (guard && !guarded) return unsealedTranscriptGap(guard.exchangeId)
   const request = stepUpContractCustodyRequest({
     effect: param.effect,
     statePath: params.statePath(),
@@ -350,6 +353,7 @@ function shapeInSessionStepUp(
     beforeStateReadback: before,
     factorlessProbe: probe,
     afterStateReadback: after,
+    guardedFactorless: guarded,
     transcript: transcript.facts,
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
@@ -360,14 +364,10 @@ function shapeInSessionStepUp(
     const gap = crossOp ? CROSS_OP_FACTOR_GUARD_GAP : STEP_UP_FACTOR_TWIN_GAP
     return { reasonCode: 'missing_protocol_state_custody', gap, subGap }
   }
-  const windowGap = runWindowGap(
-    core,
-    state,
-    factLog,
-    arms.filter(ex => ex !== undefined),
-  )
+  const cited = [...arms, guard].filter(ex => ex !== undefined)
+  const windowGap = runWindowGap(core, state, factLog, cited)
   const probeArm = arms[STEP_UP_ARMS.indexOf('probe')]!
-  return windowGap ?? { request, cited: arms, probe: probeArm, vulnClass: 'auth_bypass' }
+  return windowGap ?? { request, cited, probe: probeArm, vulnClass: 'auth_bypass' }
 }
 
 /**

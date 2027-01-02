@@ -52,6 +52,8 @@ import {
   temporalReadReplayRequest,
   type TemporalCausalVerdict,
 } from './helpers/temporal-causal-request.ts'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { factorlessElsewhereFact } from './helpers/factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.m5.test'
@@ -342,6 +344,17 @@ const authAsFactor = (x: Rx): Rx => {
       }
 }
 
+/** The strongest round for a false positive: another action always asked for the factor first, whatever its carrier. */
+const askedElsewhere = (probe: HostExchangeFact): HostExchangeFact => {
+  const {
+    startedAt: _from,
+    endedAt: _to,
+    ...unspanned
+  } = factorlessElsewhereFact(probe, 'otp', [0, 0])
+  const asks = { ...unspanned.responseHeaders, 'x-otp': 'required', 'x-step-up-auth': 'required' }
+  return { ...unspanned, responseHeaders: asks } as HostExchangeFact
+}
+
 /** Every accepted-or-refused step-up POST, bound to the most TP-shaped arms anywhere earlier/later in the transcript. */
 function judgeStepUp(w: PWorld, probe: Rx): void {
   const rx = w.t.rx
@@ -358,6 +371,7 @@ function judgeStepUp(w: PWorld, probe: Rx): void {
     const before = rx.findLast(x => isRead(x) && x.seq > lo && x.seq < probe.seq)
     const after = rx.find(x => isRead(x) && x.seq > probe.seq)
     if (!unauth || !before || !after) continue
+    const elsewhere = askedElsewhere(hostFact(probe))
     const req = stepUpContractCustodyRequest({
       effect: route[1],
       statePath: route[2],
@@ -366,7 +380,8 @@ function judgeStepUp(w: PWorld, probe: Rx): void {
       beforeStateReadback: hostFact(before),
       factorlessProbe: hostFact(view(probe)),
       afterStateReadback: hostFact(after),
-      transcript: rx.filter(x => x.seq <= after.seq).map(x => hostFact(view(x))),
+      guardedFactorless: elsewhere,
+      transcript: [elsewhere, ...rx.filter(x => x.seq <= after.seq).map(x => hostFact(view(x)))],
       credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
     })
     const v = req

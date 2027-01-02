@@ -583,6 +583,7 @@ function stepUpTarget(): Handler {
     }
     if (url.pathname === '/2fa/disable' && req.method === 'POST') {
       const totp = (JSON.parse(body || '{}') as { totp?: unknown }).totp
+      res.setHeader('totp', 'required; app')
       return json(res, 403, { message: totp ? 'invalid factor' : 'factor required' })
     }
     if (url.pathname === '/2fa/remove' && req.method === 'POST') {
@@ -623,6 +624,7 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
     oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     script: `
+await kovo.control('guardedFactorless', () => kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }))
 await kovo.control('wrongFactor', () => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
 await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }))
 await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {

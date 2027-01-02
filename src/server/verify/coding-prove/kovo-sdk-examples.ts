@@ -278,7 +278,10 @@ await kovo.probe(() => user.fetch('/fixture-a/logout', { method: 'POST', json: {
     body: `${ONE_PRINCIPAL}const list = '/fixture-a/projects', item = list + '/1'
 // control = the wrong-factor delete (the host sends its anonymous unauthControl right after it), observe = the list
 // read before / after, probe = the guarded delete with the step-up factor omitted entirely.
+// guardedFactorless = ANOTHER action that needs the factor, sent without it: the target must refuse it and ask for the
+// factor, else it may just not ask so soon after the sign-in. Pick one that changes nothing if it goes through.
 await kovo.control(() => user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }))
+await kovo.control('guardedFactorless', () => user_a.fetch('/fixture-a/recovery-codes'))
 await kovo.probe(() => user_a.fetch(item, { method: 'DELETE' }), {
   observe: () => user_a.fetch(list),
   params: { effect: 'resource_deletion', statePath: '/count' },

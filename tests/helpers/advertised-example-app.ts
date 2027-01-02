@@ -603,10 +603,12 @@ export const tierApp: AppFactory = vuln => {
   })
 }
 
-/** Second-factor removal: an omitted code is accepted (flawed) or refused like a wrong one. */
+/** Second-factor removal: an omitted code is accepted (flawed) or refused like a wrong one. Its other action asks. */
 export const factorApp: AppFactory = vuln => {
   let enrolled = true
   return signedIn(r => {
+    if (r.path === '/fixture-a/recovery-codes')
+      return [403, { error: 'factor_required' }, { otp: 'required; app' }]
     if (r.method === 'GET') return [200, { user: { twoFactorEnabled: enrolled } }]
     const wrongCode = 'otp' in jsonOf(r)
     if (r.path === '/fixture-a/2fa/enroll') enrolled = true

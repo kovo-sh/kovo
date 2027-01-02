@@ -287,7 +287,8 @@
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
           "requestHeaders": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-otp": "000000"
           },
           "requestJson": {
             "query": "mutation Del($password: String) { deleteAccount(password: $password) }"
@@ -299,7 +300,10 @@
                 "message": "invalid factor"
               }
             ]
-          }
+          },
+          "attestedFactorHeaders": [
+            "x-otp"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -393,7 +397,48 @@
             ]
           }
         },
-        "transcript": []
+        "transcript": [
+          {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "stepUpFactor": "omitted",
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"code_required\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-otp": "required"
+            }
+          }
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "stepUpFactor": "omitted",
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"code_required\"}",
+          "responseHeaders": {
+            "content-type": "application/json",
+            "x-otp": "required"
+          }
+        }
       }
     }
   ]

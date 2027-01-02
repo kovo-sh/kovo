@@ -25,6 +25,7 @@ import {
 } from '../../host-fact-log.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { assertNever } from '../../run-status.ts'
+import { namedChallengeOf } from '../../kernel/support/factor-challenge.ts'
 import {
   exchangeAuthHeaderPredicate,
   isMaskedWireValue,
@@ -247,12 +248,11 @@ function refusalChallengesCarrier(
   probe: Fact,
   carrier: { readonly name: string; readonly presented: string },
 ): boolean {
-  const lower = carrier.name.trim().toLowerCase()
   const presented = carrier.presented.trim()
-  const challenge = headerCI(wrong.responseHeaders, lower)
-  if (PROTOCOL_RESPONSE_FIELDS.has(lower)) return false
-  if (challenge === '' || [challenge, presented].some(isMaskedWireValue)) return false
-  if (Object.keys(probe.responseHeaders).some(k => k.trim().toLowerCase() === lower)) return false
+  const name = carrier.name.trim().toLowerCase()
+  if (PROTOCOL_RESPONSE_FIELDS.has(name) || isMaskedWireValue(presented)) return false
+  const challenge = namedChallengeOf(wrong.responseHeaders, probe.responseHeaders, name)
+  if (challenge === null) return false
   return !echoesPresented(challenge, presented)
 }
 
@@ -463,6 +463,19 @@ function addedCarrierOf(wrong: Fact, probe: Fact): AddedCarrier | null {
   if (!isFactorValue(value) || !isAddedFieldLeaf(path, p)) return null
   const twin = { kind: 'field', bodyPointer: addedFieldPointer(path) } as const
   return { name: addedFieldName(path), presented: String(value), twin }
+}
+
+/**
+ * Whether `request`, sent to another action, presents no code: nothing in it could be the factor that `wrong` adds to
+ * `probe` ({@link probePresentsResidualFactor}). An unrecorded or undecodable request is never read as sending none.
+ */
+export function sendsNoFactor(request: FactInput, wrong: FactInput, probe: FactInput): boolean {
+  if (![request, wrong, probe].every(hasRecordedRequestPlane)) return false
+  const [r, w] = [request as Fact, wrong as Fact]
+  const carrier = addedCarrierOf(w, probe as Fact)
+  const leaves = carrierLeaves(r)
+  if (carrier === null || leaves === null) return false
+  return !probePresentsResidualFactor(w, r, leaves, carrier.presented)
 }
 
 /** A wire-attested factor twin (a `field` or one `header` carrier). */

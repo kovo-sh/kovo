@@ -122,6 +122,11 @@ async function proveOnItemRoute(t: TestContext, wrongInit: string): Promise<Step
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
       if (req.url === '/reset') return ((live = true), sendJson(res, 200, {}))
+      // Another action that never misses the factor (the control against a grace time after the sign-in).
+      if (req.url === '/sessions/others') {
+        res.setHeader('otp', 'required; app')
+        return sendJson(res, 403, { error: 'factor_required' })
+      }
       if (req.url !== '/items/7') return sendJson(res, 404, {})
       if (!(req.headers.cookie ?? '').includes(`sid=${MEMBER_SID}`)) return sendJson(res, 401, {})
       if (req.method === 'GET')
@@ -152,6 +157,7 @@ async function proveOnItemRoute(t: TestContext, wrongInit: string): Promise<Step
       const send = (who, { headers = {}, json = {} } = {}) =>
         kovo.user(who).fetch('/items/7', { method: 'DELETE', json: { reason: 'cleanup', ...json }, headers })
       await kovo.user('anonymous').fetch('/reset', { method: 'POST', json: {} })
+      await kovo.control('guardedFactorless', () => kovo.user('member').fetch('/sessions/others', { method: 'DELETE' }))
       await kovo.control('wrongFactor', () => send('member', ${wrongInit}))
       await kovo.control('unauthControl', () => send('anonymous'))
       await kovo.probe(() => send('member'), { observe: () => kovo.user('member').fetch('/items/7') })`,

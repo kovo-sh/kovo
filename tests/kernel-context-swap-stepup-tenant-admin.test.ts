@@ -6,6 +6,7 @@
  * `tests/parity/corpus/c21-*.json` `c21Pins` entries replay against the real oracles.
  */
 import assert from 'node:assert/strict'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import { describe, it } from 'node:test'
 import { evaluateStepUpFactorBypass as kernelStepUp } from '../src/server/kernel/index.ts'
 import {
@@ -324,8 +325,8 @@ function stepUpTp(): StepUpFactorBypassInput {
     pex(id, seq, 'GET', '/api/v1/account/security', 200, {
       responseJson: { mfa: { factorActive: active, kind: 'totp' } },
     })
-  return {
-    effect: 'factor_removal',
+  const round = {
+    effect: 'factor_removal' as const,
     statePath: ['mfa', 'factorActive'],
     wrongFactorControl: pex('wrong', 1, 'POST', '/api/v1/account/mfa/disable', 403, {
       stepUpFactor: 'invalid',
@@ -348,6 +349,7 @@ function stepUpTp(): StepUpFactorBypassInput {
     afterStateReadback: read('after', 5, false) as never,
     transcript: [],
   }
+  return withFactorlessElsewhere(round, 'code')
 }
 
 describe('step_up_bypass 5-arm oracle (@kernel)', () => {

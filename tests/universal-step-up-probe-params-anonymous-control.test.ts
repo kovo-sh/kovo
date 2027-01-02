@@ -47,6 +47,11 @@ async function prove(t: TestContext, twin: Twin, params: string, args: object = 
         isEnrolled = true
         return reply(200, { success: true })
       }
+      // Another action that never misses the factor (the control against a grace time after the sign-in).
+      if (req.url === '/sessions/revoke-others') {
+        res.setHeader('totp', 'required; app')
+        return reply(403, { message: 'factor required' })
+      }
       if (!isRemoval) return reply(404, {})
       const { totp } = JSON.parse(body || '{}') as { totp?: unknown }
       if (isAuthed && (totp !== undefined || twin === 'enforced')) {
@@ -68,6 +73,7 @@ async function prove(t: TestContext, twin: Twin, params: string, args: object = 
 const fay = kovo.user('fay')
 const remove = json => fay.fetch('/2fa/remove', { method: 'POST', json })
 afterEach(() => fay.fetch('/2fa/enroll', { method: 'POST', json: {} }))
+await kovo.control('guardedFactorless', () => fay.fetch('/sessions/revoke-others', { method: 'POST', json: {} }))
 await kovo.control(() => remove({ totp: '000000' }))
 await kovo.probe(() => remove({}), {
   observe: () => fay.fetch('/me'), witness: 'protocol_state', params: ${params} })`
