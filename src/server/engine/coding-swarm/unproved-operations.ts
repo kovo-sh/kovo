@@ -677,7 +677,9 @@ export const owingOf = (
 
 /** Whether the row owes a family that only some operations are asked ({@link askedProofFamiliesOf}). */
 export const owesAnswerFamily = (r: OpenOperationRow): boolean =>
-  ANSWER_FAMILIES.some(f => r.outstandingProofFamilies.includes(f))
+  r.outstandingProofFamilies.some(
+    f => f === 'cross_site' || f === 'protocol_state' || f === 'disclosure',
+  )
 
 /** The acted writes with a family no prove round reached a verdict on. */
 export const untriedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
