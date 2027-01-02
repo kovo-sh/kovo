@@ -308,7 +308,11 @@ test('what Docker says is shown without the password it repeats, in the event, t
   const kovo = await server(t, PLAIN, fake.place)
   kovo.approve()
   await kovo.settled()
-  const answer = await requireOwnAddresses(kovo.execution, kovo.runId, AbortSignal.timeout(5_000)).then(
+  const answer = await requireOwnAddresses(
+    kovo.execution,
+    kovo.runId,
+    AbortSignal.timeout(5_000),
+  ).then(
     () => '',
     (error: Error) => error.message,
   )

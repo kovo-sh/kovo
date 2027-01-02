@@ -42,8 +42,7 @@ export const UNANSWERED_BECAUSE: Readonly<
   Record<Exclude<OnStep['kind'], 'Answer' | 'Fail'>, HiddenText>
 > = {
   Cancel: hiddenText`You canceled this follow-up. The model does not answer it.`,
-  ReviseGoal:
-    hiddenText`The goal changed before the model answered this follow-up. Send it again if you still need it.`,
+  ReviseGoal: hiddenText`The goal changed before the model answered this follow-up. Send it again if you still need it.`,
   RevokeScope: hiddenText`The host of this follow-up left the approved scope before the model answered it.`,
   RunEnded: hiddenText`The run ended before the model answered this follow-up.`,
 }

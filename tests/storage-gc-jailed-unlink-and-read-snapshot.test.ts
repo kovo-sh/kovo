@@ -162,7 +162,14 @@ test('TTL purge: a corrupt citation in any run rolls back every evidence delete 
   const now = Date.now()
   const healthy = seedRun(store, now)
   const corrupt = seedRun(store, now)
-  store.message(corrupt.runId, 'thread-corrupt', 'worker', hiddenText`corrupt citation`, undefined, ['x'])
+  store.message(
+    corrupt.runId,
+    'thread-corrupt',
+    'worker',
+    hiddenText`corrupt citation`,
+    undefined,
+    ['x'],
+  )
   store.flushNow()
   store.client
     .prepare('UPDATE messages SET evidence_ids = ? WHERE run_id = ?')

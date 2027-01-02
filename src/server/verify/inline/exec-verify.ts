@@ -77,7 +77,12 @@ export class ExecVerifier extends ExecVerifierReplay {
     const run = this.host.check(job)
     const asset = run.candidates.find(c => c.id === job.assignment.assetId)
     if (!asset) {
-      this.host.completeWorker(job.assignment, run, hiddenText`Host is no longer in run inventory.`, [])
+      this.host.completeWorker(
+        job.assignment,
+        run,
+        hiddenText`Host is no longer in run inventory.`,
+        [],
+      )
       return
     }
     const { analysis } = assessmentAssignments(
