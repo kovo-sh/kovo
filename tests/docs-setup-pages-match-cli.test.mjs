@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { parseHTML } from 'linkedom'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { MIN_CREDIT_USD, SIGN_IN_TIMEOUT_MS } from '../packages/cli/src/openrouter-auth.mjs'
-import { budgetAnswer } from '../packages/cli/src/run-first.mjs'
+import { firstScanQuestion } from '../packages/cli/src/run-first.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const read = file => readFileSync(join(ROOT, file), 'utf8')
@@ -99,7 +99,7 @@ test('the limits on the Setup pages are those of the CLI and its guide', () => {
     assert.ok(textOf(page).includes(onPage), `${page}: ${onPage}`)
     if (inGuide !== null) assert.ok(guide.includes(inGuide), `guide: ${inGuide}`)
   }
-  const { question } = budgetAnswer({ platform: 'linux' }, {}, 'OpenRouter').data
+  const { question } = firstScanQuestion({ platform: 'linux' }, {}, 25, 'OpenRouter').data
   assert.match(question, /at most \$25 on OpenRouter\. It runs for up to 25 minutes, /)
 })
 

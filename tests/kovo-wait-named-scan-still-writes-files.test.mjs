@@ -131,7 +131,7 @@ test('a scan that `kovo scan --timeout` has stopped still gets its files from `k
   const { h, world, files, online } = lab
   world.run = runOf('waiting', { phase: 'review', candidates: [{ id: PROJECT, origin: ORIGIN }] })
   let late = 0
-  const args = ['--project', PROJECT, '--budget', 'quick', '--timeout', '10', '--json']
+  const args = ['--project', PROJECT, '--yes', '--timeout', '10', '--json']
   const out = await h.cli(['scan', ...args, '--sarif', files.sarif, '--markdown', files.markdown], {
     ...online,
     now: () => Date.now() + late,

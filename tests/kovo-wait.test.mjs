@@ -1022,7 +1022,7 @@ async function toldTwice(t, end, code) {
   const lab = JSON.stringify({ projectId: PROJECT, origin: 'http://web:3000' })
   writeFileSync(join(h.home, 'labs', `${labProjectName(h.repo)}.json`), lab)
   const sleep = async () => void (world.runs[RUN] = end)
-  const args = ['--project', PROJECT, '--fail-on', 'low', '--budget', 'quick', '--json']
+  const args = ['--project', PROJECT, '--fail-on', 'low', '--yes', '--json']
   const scan = await h.cli(['scan', ...args], { ...online(world), sleep })
   const again = await wait(h, undefined, { ...online(world), args: [RUN, '--json'], code })
   return { scan, again }

@@ -13,7 +13,7 @@ import {
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
 import { isLabProject } from './lab-origin.mjs'
 import { bootedLabs } from './lab-record.mjs'
-import { asksForBudget, budgetAnswer } from './run-first.mjs'
+import { asksForYes, firstScanQuestion } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
@@ -570,8 +570,8 @@ async function scan(ctx, typed, emit) {
   }
   if (capCredit.kind === 'below_cap') warnOnce(capCredit.warning)
 
-  if (asksForBudget(ctx, typed, detail)) {
-    const { message, data, fixes } = budgetAnswer(ctx, typed, paidProvider(ctx, home, conn))
+  if (asksForYes(ctx, typed, detail)) {
+    const { message, data, fixes } = firstScanQuestion(ctx, typed, budgetUsd, paidProvider(ctx, home, conn))
     return emit('needs_human', message, data, fixes)
   }
 

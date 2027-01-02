@@ -253,7 +253,7 @@ const ONLY_DATA = [
   'Ask the user whether to start the lab.',
   'Ask the user ${question}.',
   'Ask the user which folder Kovo should test.',
-  'Show the user that question, also when',
+  'If the user has named an amount, pass it',
   'Ask the user how the lab should reach each vendor.',
   'Only if the user asks for the dashboard',
   'Only if the user asks for it',
