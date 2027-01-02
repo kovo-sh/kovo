@@ -52,6 +52,7 @@ import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test
 import { realRunStore } from './helpers/real-run-store.ts'
 import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type Edge = 'E1' | 'E2' | 'E3' | 'E4' | 'E5'
 const edges: Record<Edge, number> = { E1: 0, E2: 0, E3: 0, E4: 0, E5: 0 }
@@ -253,16 +254,19 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
         signal,
         mode: 'EXPLORE_MUTATION',
       })
+      .then(valueOf)
       .then(async hop => {
         foreignLanded = true
         await recordedHop(log, B, 'POST', 'f1', 'foreign-row')
         hop.release()
         barrier.releaseLease(foreignLease)
       })
-    const hop = await barrier.enterHop({
-      ...{ origin: A, leaseToken, workerId: 'w0', signal },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    })
+    const hop = valueOf(
+      await barrier.enterHop({
+        ...{ origin: A, leaseToken, workerId: 'w0', signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     const w1 = await recordedHop(log, A, 'POST', 'w1', 'owner-row')
     hop.release()
     const r1 = await recordedHop(log, A, 'GET', 'r1')

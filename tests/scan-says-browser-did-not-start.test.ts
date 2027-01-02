@@ -34,7 +34,7 @@ import { DOCTOR_SANDBOX_HINT, type RunBrowserStarts } from '../src/shared/browse
 import { holdEnv } from './helpers/env-hold.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { realGrant } from './helpers/real-grant.ts'
-import { mountSourceRepo } from './helpers/source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from './helpers/source-repo.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -88,15 +88,20 @@ async function scan(t: TestContext, launches: readonly Launch[]) {
   const { store } = stored
   mountSourceRepo(store.directory, stored.projectId)
   const seen: { failures: string[] } = { failures: [] }
-  await runRunSession(graph, run, {
-    ...createNullTurnSource(),
-    drive: async () => {
-      for (const launch of launches)
-        await launchChromium({ env: {}, launch }).catch(
-          error => void seen.failures.push(String(error)),
-        )
+  await runRunSession(
+    graph,
+    run,
+    {
+      ...createNullTurnSource(),
+      drive: async () => {
+        for (const launch of launches)
+          await launchChromium({ env: {}, launch }).catch(
+            error => void seen.failures.push(String(error)),
+          )
+      },
     },
-  })
+    sourceDirOf(graph.storage, run.id),
+  )
   store.writeReport(store.run(run.id), false)
   placeRun(store, run.id, { phase: 'complete', status: 'complete' })
   // After the run: none of its checks.

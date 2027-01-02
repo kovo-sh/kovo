@@ -32,6 +32,7 @@ import {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
@@ -162,7 +163,11 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
   for (const alias of ['anonymous', 'anon', 'unauthenticated']) {
     test(`browser visit and live page as '${alias}' attach zero credentials and load`, async t => {
       const { trace, app, runtime } = await harness(t)
-      const opts = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
+      const opts = {
+        universe: CANONICAL_LOGIN,
+        requestGuard: UNGUARDED_REQUESTS,
+        signal: undefined,
+      }
       assert.equal((await runtime.visitPage(alias, `${app}/home`, opts)).title, 'Public')
       assert.deepEqual(trace.visit, ['-'], 'the visit request carries no persona')
       assert.deepEqual(trace.broker, ['-', '-'], 'no request on the wire carries a credential')
@@ -176,6 +181,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
   test('the bound seam browser runtime strips the alias too', async t => {
     const { trace, app, runtime } = await harness(t)
     await runtime.visitPage('anon', `${app}/home`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -185,6 +191,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
   test('a configured persona speaks for the document and the page fetch; its bearer token rides the fetch alone', async t => {
     const { trace, app, runtime } = await harness(t)
     await runtime.visitPage('owner', `${app}/home`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -198,6 +205,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
   test('an unapproved handle reaching the binding is still denied by the broker (fail closed)', async t => {
     const { trace, app, runtime } = await harness(t)
     await runtime.visitPage('mallory', `${app}/home`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })

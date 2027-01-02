@@ -76,7 +76,7 @@ import {
 import { bashReply, finishReply } from '../helpers/engine-chaos-harness.ts'
 import { holdEnv } from '../helpers/env-hold.ts'
 import { rootCaller } from '../helpers/route-hops.ts'
-import { mountSourceRepo } from '../helpers/source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from '../helpers/source-repo.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { factBoundBoard } from '../helpers/swarm-board-test-factory.ts'
 
@@ -328,7 +328,12 @@ before(async () => {
         return run(rt, cfg)
       },
     }
-    await runRunSession(graph, storage.run(runId), createLlmTurnSource(undefined, engine))
+    await runRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(undefined, engine),
+      sourceDirOf(storage, runId),
+    )
     assert.ok(opened, `run ${runId} never reached its engine: ${failureOf(storage, runId)}`)
     return opened
   }

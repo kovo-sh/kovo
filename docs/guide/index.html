@@ -269,16 +269,12 @@ observed denials (same origin, sibling routes):
     </p>
     <kovo-example title-html="Example: Reviewer verdict &amp; citation check" tag="Verdict JSON" caption="If any cited line is a comment, doc, or contradicts the code, Kovo skips the finding.">
 <pre><code class="language-json">{
-  "label": "EXPLICIT_RESTRICTION_VIOLATED",
-  "platformGlobalAuthority": "none",
-  "executedBranchData": "tenant_private_or_state_change",
-  "executedBranchPolicy": "restricted_or_bypassed",
-  "restrictionBasis": "same_entity_same_operation_restricted",
-  "requirementBasis": "executable_production_code",
-  "steelmanDefense": "Checked OfficePolicy.ts for a cross-office approval exemption; none exists.",
+  "reasoning": "Bob approved a loan of another office. OfficePolicy.ts checks the office on sibling loan routes and has no exemption for approvals; this handler never calls it.",
+  "verdict": "violation",
+  "violationConfidence": "high",
   "citations": [
-    { "role": "unguarded_path", "path": "src/routes/loans.ts",           "lines": "41-54" },
-    { "role": "restriction",    "path": "src/policies/office-policy.ts", "lines": "12-21" }
+    { "path": "src/routes/loans.ts",           "lines": "41-54" },
+    { "path": "src/policies/office-policy.ts", "lines": "12-21" }
   ],
   "citation_check":   "verified (2/2 live executable spans attested at pinned commit)",
   "settlement":       "TIER_2_JUDGED (advisory, ci_exit=0)"

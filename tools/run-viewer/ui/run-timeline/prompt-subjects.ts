@@ -19,7 +19,7 @@ import type {
 } from '../copy-prompt.ts'
 import { dropSentence, rejectSentence, type Attempt } from './attempt-reasons.ts'
 import { atomStatus, chatTitleOf, reasonOf, relayedCommand, resultLabel } from './model.ts'
-import { words } from './post-loop-rows.ts'
+import { statedVerdictText, words } from './post-loop-rows.ts'
 import type {
   AgentChat,
   ChatStep,
@@ -234,9 +234,9 @@ async function verdictText(submitted: SubmittedVerdict, signal: AbortSignal): Pr
     const refused = check?.kind === 'rejected' ? `, not accepted: ${words(check.reason)}` : ''
     return `Cites ${path}:${startLine}-${endLine}${role}${refused}`
   })
-  if ('confidence' in verdict)
+  if (!('label' in verdict))
     return [
-      `confidence: ${verdict.confidence}`,
+      statedVerdictText(verdict),
       `The argument: ${await wholeOf(verdict.reasoning, signal)}`,
       ...citations,
     ].join('\n')

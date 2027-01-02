@@ -1,0 +1,72 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "summary": "A minted upload URL omits its source handler's size bounds.",
+  "note": "`probe` = the 2xx JSON upload-URL mint;
+ kovo.args.handler = its host AST-attested mint handler,
+ the kernel re-checks the one cloud-storage URL the mint returns for size bounds;
+ if it returns several,
+ kovo.args.mintedUrl names the upload one.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "signed_url_upload_policy",
+  "sealedAs": "signed_url_upload_policy",
+  "settlement": "signed_url_upload_policy",
+  "kernelVulnClass": "signed_url_mint",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "signed_url_upload_mint",
+      "mode": "upload_url_mint",
+      "personas": "any",
+      "requiredRoles": [
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "handler",
+          "type": "json",
+          "summary": "Mint handler ref { handlerFile,
+ handlerSymbol }."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { probe:
+ r } = await kovo.probe(() =>\n
+  a.fetch('/fixture-a/uploads/sign',
+ { method:
+ 'POST',
+ json:
+ { name:
+ 'a.png' } }))\n
+console.log('minted',
+ r.status)"
+    }
+  ]
+}

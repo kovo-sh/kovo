@@ -6,6 +6,7 @@
 import type { BrokerRejection } from '../../core/fx/index.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { type NoOriginTurn, OriginQuiesceError } from './origin-quiesce-barrier.ts'
 
 export class BrokerDenied extends Error {
   static {
@@ -120,8 +121,10 @@ export class BrokerThrottled extends BrokerAdmissionStop {
   }
 }
 
-/** Why a hop got no slot at its origin: that hop never left Kovo, so it says nothing of the app. */
+/** Why a hop got no turn or no slot at its origin: that hop never left Kovo, so it says nothing of the app. */
 export type SlotRefusal =
+  /** A proof kept the origin for itself, and the hop's turn did not come. */
+  | NoOriginTurn
   /** The circuit of the origin, or of this one route, is open. */
   | {
       readonly kind: 'circuit_open'
@@ -139,24 +142,29 @@ export type SlotRefusal =
       readonly detail: string
     }
 
-/** An exchange that ended because a hop got no slot. `wire`: `sent` once an earlier hop of it was dispatched. */
+/** An exchange that ended because a hop got no turn or no slot. `wire`: `sent` once an earlier hop of it was dispatched. */
 export interface HeldBack {
   readonly refusal: SlotRefusal
   readonly wire: CircuitOpenWire
 }
 
 /** A {@link HeldBack} as the broker's public methods throw it. */
-export function heldBackError({ refusal, wire }: HeldBack): BrokerCircuitOpen | BrokerThrottled {
-  const { kind, origin } = refusal
+export function heldBackError({
+  refusal,
+  wire,
+}: HeldBack): BrokerCircuitOpen | BrokerThrottled | OriginQuiesceError {
+  const { kind } = refusal
   switch (kind) {
+    case 'no_turn':
+      return new OriginQuiesceError(refusal)
     case 'circuit_open': {
-      const { reason, covers } = refusal
+      const { origin, reason, covers } = refusal
       return covers.scope === 'route'
         ? new BrokerCircuitOpen(origin, reason, wire, 'route', covers.routeTemplate)
         : new BrokerCircuitOpen(origin, reason, wire, 'origin', undefined, covers.recovery)
     }
     case 'throttled':
-      return new BrokerThrottled(origin, refusal.retryAfterMs, refusal.detail, wire)
+      return new BrokerThrottled(refusal.origin, refusal.retryAfterMs, refusal.detail, wire)
     default:
       return assertNever(kind, 'SlotRefusal')
   }

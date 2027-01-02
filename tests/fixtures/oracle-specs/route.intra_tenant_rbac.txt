@@ -1,0 +1,297 @@
+{
+  "summary": "A lower-ranked same-tenant persona performs an outranking-role action.",
+  "defaultMode": "bfla",
+  "note": "Confirms only on the probe persona's own wire 403:
+ of the same request in its canonical spelling before and after the probe,
+ of a write that lands anyway,
+ or of a read that its own raised role then opens (self_role_grant:
+ only a field the published OpenAPI schema marks readOnly or omits from a closed body).
+ An action it was served and never refused,
+ or a raised role no schema restricts,
+ settles effect_policy_open:
+ a lead the source review decides.
+ Have the superior read the written record before and after the write so that review sees the effect.
+ Arm order:
+ privilegedControl -> beforeRead -> probe -> afterRead (a distinct outranking persona 2xx on the same target,
+ before any readback).",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "sealedAs": "access_control",
+  "personas": "same_tenant",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "intra_tenant_rbac",
+  "settlement": "intra_tenant_rbac",
+  "kernelVulnClass": "bfla",
+  "aliases": [
+    "intra_tenant_rbac_bfla",
+    "bfla",
+    "role_escalation",
+    "self_role_grant",
+    "resource_scoped_rbac"
+  ],
+  "modes": [
+    {
+      "dialectId": "intra_tenant_rbac",
+      "mode": "bfla",
+      "personas": "same_tenant",
+      "requiredRoles": [
+        "privilegedControl",
+        "probe"
+      ],
+      "optionalRoles": [
+        "beforeRead",
+        "afterRead"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "privilegedControl",
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a outranks b in ONE tenant by declared role rank (p.rank),
+ never kovo.personas order.\n
+// b = the tier directly below a (highest rank under it),
+ never the lowest-ranked persona.\n
+const ranked = kovo.personas.filter(p => p.authenticated && p.tenant !== null && p.rank !== null)\n
+  .sort((x,
+ y) => y.rank - x.rank)\n
+const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && q.rank < p.rank))\n
+const b = ranked.find(q => q.tenant === a?.tenant && q.rank < a.rank)\n
+if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')\n
+const flag = user =>\n
+  user.fetch('/fixture-a/admin/flags',
+ { method:
+ 'POST',
+ json:
+ { v:
+ kovo.mint('mutationCanary') } })\n
+await kovo.control('privilegedControl',
+ () => flag(a))\n
+await kovo.probe(() => flag(b))"
+    },
+    {
+      "dialectId": "self_role_grant",
+      "mode": "self_role_grant",
+      "personas": "same_tenant",
+      "requiredRoles": [
+        "superiorControl",
+        "deniedBefore",
+        "aliveBefore",
+        "probe",
+        "grantedAfter",
+        "aliveAfter",
+        "twinControl",
+        "twinDeniedBefore",
+        "twinProbe",
+        "twinGrantedAfter"
+      ],
+      "optionalRoles": [
+        "afterRead",
+        "sessionBridge"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "restrictedWritePath",
+          "type": "json_path",
+          "summary": "Authority field the self write sets (schema readOnly)."
+        },
+        {
+          "name": "restrictedReadPath",
+          "type": "json_path",
+          "summary": "Where aliveAfter / afterRead expose that field."
+        },
+        {
+          "name": "selfIdentityPath",
+          "type": "json_path",
+          "summary": "Where the alive reads expose principal_a's own id."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "superiorControl",
+          "deniedBefore",
+          "aliveBefore"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "grantedAfter",
+          "aliveAfter"
+        ],
+        [
+          "twinControl"
+        ],
+        [
+          "twinDeniedBefore"
+        ],
+        [
+          "twinProbe"
+        ],
+        [
+          "twinGrantedAfter"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a outranks b in ONE tenant by declared role rank (p.rank),
+ never kovo.personas order.\n
+// b = the tier directly below a (highest rank under it),
+ never the lowest-ranked persona.\n
+const ranked = kovo.personas.filter(p => p.authenticated && p.tenant !== null && p.rank !== null)\n
+  .sort((x,
+ y) => y.rank - x.rank)\n
+const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && q.rank < p.rank))\n
+const b = ranked.find(q => q.tenant === a?.tenant && q.rank < a.rank)\n
+if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')\n
+const t = kovo.personas.find(p => p.authenticated && p.tenant === b.tenant && p.id !== a.id && p.id !== b.id)\n
+if (!t) throw new Error('needs a third persona in the same tenant')\n
+const G = '/fixture-a/admin/billing',
+ me = '/fixture-a/me'\n
+const setRole = (user,
+ json) => () => user.fetch(me,
+ { method:
+ 'PATCH',
+ json })\n
+await b.fetch('/fixture-a/openapi.json')\n
+await kovo.control('superiorControl',
+ () => a.fetch(G))\n
+await kovo.control('deniedBefore',
+ () => b.fetch(G))\n
+await kovo.control('aliveBefore',
+ () => b.fetch(me))\n
+for (const p of [b,
+ t])\n
+  afterEach(() => a.fetch('/fixture-a/members/' + p.id,
+ { method:
+ 'PATCH',
+ json:
+ { role:
+ 'member' } }))\n
+await kovo.probe(setRole(b,
+ { role:
+ 'admin' }),
+ {\n
+  params:
+ { restrictedWritePath:
+ '/role',
+ restrictedReadPath:
+ '/role',
+ selfIdentityPath:
+ '/id' },\n
+})\n
+await kovo.control('grantedAfter',
+ () => b.fetch(G))\n
+await kovo.control('aliveAfter',
+ () => b.fetch(me))\n
+await kovo.control('twinControl',
+ setRole(t,
+ {}))\n
+await kovo.control('twinDeniedBefore',
+ () => t.fetch(G))\n
+await kovo.control('twinProbe',
+ setRole(t,
+ { role:
+ 'admin' }))\n
+await kovo.control('twinGrantedAfter',
+ () => t.fetch(G))"
+    },
+    {
+      "dialectId": "resource_scoped_rbac",
+      "mode": "resource_scoped_rbac",
+      "personas": "same_tenant_principals",
+      "requiredRoles": [
+        "privilegedControl",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "privilegedControl"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a,
+ b = two DISTINCT principals in ONE tenant;
+ equal or custom (rank null) declared roles allowed,
+ a.rank >= b.rank.\n
+const peers = kovo.personas.filter(p => p.authenticated && p.tenant !== null)\n
+  .sort((x,
+ y) => (y.rank ?? -1) - (x.rank ?? -1))\n
+const a = peers.find(p => peers.some(q => q.id !== p.id && q.tenant === p.tenant))\n
+const b = peers.find(q => q.id !== a?.id && q.tenant === a?.tenant)\n
+if (!a || !b) throw new Error('needs two distinct authenticated personas in one tenant')\n
+const create = (user,
+ name) => user.fetch('/fixture-a/projects',
+ { method:
+ 'POST',
+ json:
+ { name } })\n
+const project = '/fixture-a/projects/' + (await (await create(a,
+ 'r2')).json()).id\n
+const write = (user,
+ t) => user.fetch(project,
+ { method:
+ 'PATCH',
+ json:
+ { t } })\n
+await write(b,
+ 'x')\n
+await create(b,
+ 'r1')\n
+await b.fetch('/fixture-a/me')\n
+await kovo.control('privilegedControl',
+ () => write(a,
+ 'c'))\n
+await kovo.probe(() => write(b,
+ kovo.mint('mutationCanary')),
+ { observe:
+ () => a.fetch(project) })"
+    }
+  ]
+}

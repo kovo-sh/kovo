@@ -23,6 +23,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** node:sqlite's real lock shape: `ERR_SQLITE_ERROR` with primary result code 5 (`SQLITE_BUSY`). */
 const sqliteBusy = (): Error =>
@@ -116,7 +117,12 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   let judgedStarted = false
   const pending = closeRunSession(
     session,

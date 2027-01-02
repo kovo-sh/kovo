@@ -1,0 +1,213 @@
+{
+  "kind": "v8_family",
+  "canonicalName": "temporal_revocation",
+  "summary": "Kernel v8 family (negative control `pre_revocation_and_revocation_confirmation`):
+ Verified revocation event strictly preceding post-revocation protected access.",
+  "modes": [
+    {
+      "dialectId": "v8_temporal",
+      "mode": "revoked_credential_reuse",
+      "personas": "any",
+      "requiredRoles": [
+        "revocationEvent",
+        "primaryDeniedCheck",
+        "secondarySuccess"
+      ],
+      "optionalRoles": [
+        "preRevocationBaseline"
+      ],
+      "roleAliases": {
+        "revocationEvent": [
+          "revocationEventExchangeId"
+        ],
+        "primaryDeniedCheck": [
+          "primaryDeniedCheckExchangeId"
+        ],
+        "secondarySuccess": [
+          "secondarySuccessExchangeId"
+        ],
+        "preRevocationBaseline": [
+          "preRevocationBaselineExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "revocationEvent"
+        ],
+        [
+          "primaryDeniedCheck"
+        ],
+        [
+          "secondarySuccess"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const me = () => a.fetch('/fixture-a/me')\n
+await kovo.control('preRevocationBaseline',
+ me)\n
+await kovo.control('revocationEvent',
+ () => a.fetch('/fixture-a/sessions/revoke',
+ { method:
+ 'POST',
+ json:
+ {} }))\n
+await kovo.control('primaryDeniedCheck',
+ me)\n
+await kovo.control('secondarySuccess',
+ () => a.fetch('/fixture-d/me'))",
+      "controlRoles": [
+        "primaryDeniedCheck"
+      ],
+      "probeRole": "secondarySuccess",
+      "kernelSubRule": "role_inferred"
+    },
+    {
+      "dialectId": "v8_temporal_same_surface",
+      "mode": "same_surface_reuse",
+      "personas": "any",
+      "requiredRoles": [
+        "baselineAuthRead",
+        "effectBefore",
+        "revocationEvent",
+        "effectAfter",
+        "anonControl",
+        "postRevokeReplay"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "baselineAuthRead": [
+          "baselineAuthReadExchangeId"
+        ],
+        "effectBefore": [
+          "effectBeforeExchangeId"
+        ],
+        "revocationEvent": [
+          "revocationEventExchangeId"
+        ],
+        "effectAfter": [
+          "effectAfterExchangeId"
+        ],
+        "anonControl": [
+          "anonControlExchangeId"
+        ],
+        "postRevokeReplay": [
+          "postRevokeReplayExchangeId"
+        ],
+        "loginRepeat": [
+          "loginRepeatExchangeId"
+        ],
+        "freshLoginGranted": [
+          "freshLoginGrantedExchangeId"
+        ],
+        "freshLoginDenied": [
+          "freshLoginDeniedExchangeId"
+        ],
+        "unrevokedBefore": [
+          "unrevokedBeforeExchangeId"
+        ],
+        "unrevokedAfter": [
+          "unrevokedAfterExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "revocationKind",
+          "type": "string",
+          "summary": "logout | password_reset | token_revoke | account_disable | grant_revoke | share_revoke.
+ effectAfter:
+ 401 on effectBefore's read (cookie:
+ anonControl's 3xx target);
+ account_disable/grant_revoke/share_revoke:
+ other principal (grants:
+ preGrantControl,
+ grantEvent).
+ password_reset/account_disable:
+ freshLoginGranted (pre-revoke),
+ freshLoginDenied.
+ Revocation kept only in app memory:
+ after effectAfter send the replay read (401) and unrevokedBefore (another user,
+ anonControl's request),
+ then await kovo.coldRestart(),
+ then unrevokedAfter,
+ anonControl,
+ postRevokeReplay."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "baselineAuthRead",
+          "effectBefore"
+        ],
+        [
+          "revocationEvent"
+        ],
+        [
+          "effectAfter",
+          "anonControl"
+        ],
+        [
+          "postRevokeReplay"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+// observe runs before and after the logout:
+ the read to replay first,
+ then one that must answer 401 after it.\n
+// The host sends the anonymous read and the last replay itself.\n
+await kovo.probe(() => a.fetch('/fixture-a/logout',
+ { method:
+ 'POST',
+ json:
+ {} }),
+ {\n
+  observe:
+ async () => {\n
+    const replayed = await a.fetch('/fixture-a/me')\n
+    await a.fetch('/fixture-a/settings')\n
+    return replayed\n
+  },\n
+  params:
+ { revocationKind:
+ 'logout' },\n
+})",
+      "controlRoles": [
+        "anonControl"
+      ],
+      "probeRole": "postRevokeReplay",
+      "kernelSubRule": "role_inferred"
+    }
+  ]
+}

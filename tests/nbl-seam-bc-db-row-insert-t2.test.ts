@@ -312,6 +312,34 @@ describe('a round that refused no sibling route', () => {
     assert.deepEqual(readingsOf(withStranger(early)), SEEN)
   })
 
+  /** A typed refusal on a `200`: it serves no data, whatever its words name. */
+  const refusal = (message: string) => {
+    const body = { error: { code: 'FORBIDDEN', message } }
+    return { responseBody: JSON.stringify(body), responseJson: body }
+  }
+  const rowIdOf = (): string => {
+    const { create } = createOf(sealed)
+    const idsOf = (id: string): string[] =>
+      (sealed.facts.find(f => f.exchangeId === id)!.responseBody ?? '').split('"')
+    const earlier = new Set(idsOf(create.ownerBefore))
+    const id = idsOf(create.ownerAfter).findLast(v => v.length === 20 && !earlier.has(v))
+    assert.ok(id)
+    return id
+  }
+
+  it('CLEAN: an owner read that only refuses shows neither that the row was missing nor that it is there', () => {
+    const { create } = createOf(sealed)
+    const before = withFact(sealed, create.ownerBefore, refusal('not now'))
+    assert.deepEqual(readingsOf(before).fact, null, 'before')
+    const after = withFact(sealed, create.ownerAfter, refusal(`${rowIdOf()} is locked`))
+    assert.deepEqual(readingsOf(after).fact, null, 'after')
+  })
+
+  it('TP: a later refusal shows a stranger nothing; CLEAN: unless it names the row', () => {
+    assert.deepEqual(readingsOf(lateFeed(refusal('not now').responseBody)), SEEN)
+    assert.deepEqual(readingsOf(lateFeed(refusal(`${rowIdOf()} is locked`).responseBody)), UNSEEN)
+  })
+
   it('CLEAN: an upload held for review leaves only its activity note, never the created resource', async t => {
     const { out, capsules, debug } = await proveOn(t, snapshots =>
       loopbackProveHost(t, activityApp('held'), snapshots),

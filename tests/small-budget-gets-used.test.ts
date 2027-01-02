@@ -46,6 +46,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
 import { granted } from './helpers/unlimited-spend.ts'
 import { isErr } from '../src/server/core/fx/result.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** The prices and ceilings of the model scans run on. */
 const FLASH = {
@@ -456,16 +457,21 @@ describe('what is kept for judging is what judgings use', () => {
       ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1, partialReport: true },
       ...{ runStatus: 'complete', threatModel: null, sweep: null },
     }
-    await runRunSession(graph, s.storage.run(s.runId), {
-      kind: 'llm',
-      worker: { title: 'scan', objective: 'scan' },
-      prepare: (_graph, run) => run,
-      drive: async session => {
-        await talk(driverOn(s.storage, s.runId, main.seams, [flash()]).say)
-        s.seal(stripped())
-        session.close(done)
+    await runRunSession(
+      graph,
+      s.storage.run(s.runId),
+      {
+        kind: 'llm',
+        worker: { title: 'scan', objective: 'scan' },
+        prepare: (_graph, run) => run,
+        drive: async session => {
+          await talk(driverOn(s.storage, s.runId, main.seams, [flash()]).say)
+          s.seal(stripped())
+          session.close(done)
+        },
       },
-    })
+      sourceDirOf(s.storage, s.runId),
+    )
     assert.ok(main.bill.usd > 0.1, `the main part spent $${main.bill.usd} of $${budgetUsd}`)
     const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(end?.detail['outcomes'], { judged: 1 })

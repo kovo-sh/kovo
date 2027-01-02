@@ -7,6 +7,7 @@
  * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
  * binder never binds without an LLM turn source, a sandbox backend, or a resolvable attorney profile.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -144,7 +145,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
         kind: 'submitted',
         args: {
           reasoning: 'Rotation may be admin-only.',
-          confidence: 'high',
+          ...statedAs('high'),
           citations: citations,
         },
       }
@@ -295,7 +296,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
       kind: 'submitted',
       args: {
         reasoning: 'Rotation may be admin-only.',
-        confidence: 'low',
+        ...statedAs('low'),
         citations,
       },
     }),
@@ -355,11 +356,12 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
 const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 
 test('submit_verdict: alphabetical key order judges; an invalid call is a tool error the attorney resubmits after', async t => {
-  // Provider serializers may emit keys alphabetically (citations, confidence, reasoning): never a malformed reply.
+  // Provider serializers may emit keys alphabetically (citations, reasoning, verdict, violationConfidence): never a malformed reply.
   const alphabetical = JSON.stringify({
     citations: [CITE],
-    confidence: 'high',
     reasoning: 'Rotation may be admin-only.',
+    verdict: 'violation',
+    violationConfidence: 'high',
   })
   {
     const { session, events } = await fixture(t)
@@ -376,20 +378,23 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const script = [
       JSON.stringify({
         reasoning: 'v',
-        confidence: 'VIOLATED',
+        verdict: 'VIOLATED',
         citations: [CITE],
       }),
       JSON.stringify({
         reasoning: 'Rotation may be admin-only.',
-        confidence: 'high',
+        ...statedAs('high'),
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
       alphabetical,
     ]
     await runJudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 2)
-    assert.match(toolResults[0]!, /^submit_verdict rejected \(confidence_not_offered: VIOLATED\)/)
-    for (const level of VERDICT_CONFIDENCES) assert.ok(toolResults[0]!.includes(level), level)
+    assert.match(toolResults[0]!, /^submit_verdict rejected \(verdict_not_offered: VIOLATED\)/)
+    for (const level of VERDICT_CONFIDENCES) {
+      const { verdict } = statedAs(level)
+      assert.ok(toolResults[0]!.includes(verdict), verdict)
+    }
     assert.match(toolResults[1]!, /citation_malformed: citations\[0\]/)
     assert.match(toolResults[1]!, /"startLine"/)
     const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
@@ -401,11 +406,11 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const { storage, runId, session, events } = await fixture(t)
     const toolResults: string[] = []
     const script = [
-      JSON.stringify({ reasoning: ' ', confidence: 'high', citations: [CITE] }),
+      JSON.stringify({ reasoning: ' ', ...statedAs('high'), citations: [CITE] }),
       '{"reasoning": ',
       JSON.stringify({
         reasoning: 'Rotation may be admin-only.',
-        confidence: 'high',
+        ...statedAs('high'),
         citations: [CITE],
         severity: 'high',
       }),
@@ -425,7 +430,7 @@ test('decodeSubmitVerdict: key order is never read; reasoning, level allowlist a
   const offered = ['low', 'high', 'open', 'medium'] as const
   const ok = decodeSubmitVerdict(
     {
-      confidence: 'low',
+      ...statedAs('low'),
       citations: [CITE],
       reasoning: 'v',
     },
@@ -436,23 +441,23 @@ test('decodeSubmitVerdict: key order is never read; reasoning, level allowlist a
     const r = decodeSubmitVerdict(raw, offerOf(offered))
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
-  assert.equal(reasonOf({ confidence: 'low', citations: [CITE] }), 'reasoning_not_string')
+  assert.equal(reasonOf({ ...statedAs('low'), citations: [CITE] }), 'reasoning_not_string')
   assert.equal(
-    reasonOf({ reasoning: ' ', confidence: 'low', citations: [CITE] }),
+    reasonOf({ reasoning: ' ', ...statedAs('low'), citations: [CITE] }),
     'reasoning_not_string',
   )
   assert.equal(
     reasonOf({
       reasoning: 'v',
-      confidence: 'NOPE',
+      verdict: 'NOPE',
       citations: [CITE],
     }),
-    'confidence_not_offered',
+    'verdict_not_offered',
   )
   assert.equal(
     reasonOf({
       reasoning: 'v',
-      confidence: 'low',
+      ...statedAs('low'),
       citations: [{ path: 'a' }],
     }),
     'citation_malformed',

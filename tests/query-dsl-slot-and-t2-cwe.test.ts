@@ -3,6 +3,7 @@
  * kernel round and reject lattice, then one stored row read back through every export that names a class. Last, runs closed
  * for real, whose reviewer names the defect its cited source shows: a class the taxonomy knows is exported beside its verified citation.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -291,6 +292,6 @@ describe('the defect class of the cited source', () => {
     for (const citedDefectClass of ['odd_defect', '', 'CWE-89', 7, null, ['sqli']])
       assert.equal(classOf({ citedDefectClass }), undefined, JSON.stringify(citedDefectClass))
     for (const confidence of ['medium', 'low', 'open'])
-      assert.equal(classOf({ ...INJECTION, confidence }), undefined, confidence)
+      assert.equal(classOf({ ...INJECTION, ...statedAs(confidence) }), undefined, confidence)
   })
 })

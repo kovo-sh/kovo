@@ -16,6 +16,7 @@
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { type PolicyContext, type SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import {
@@ -202,13 +203,17 @@ for (const p of ['ben', 'cat'])
 return seen`,
 )
 
-const verdict = (facts: {
+const verdict = ({
+  confidence,
+  citations,
+}: {
   readonly confidence: VerdictConfidence
   readonly citations: readonly object[]
 }): PlannedSynthReply =>
   toolReply('verdict', 'submit_verdict', {
     reasoning: 'A report belongs to a team, and the handler refuses users of another team.',
-    ...facts,
+    ...statedAs(confidence),
+    citations,
   })
 /** A verdict that convicts nothing. */
 const VERDICT_OPEN = verdict({

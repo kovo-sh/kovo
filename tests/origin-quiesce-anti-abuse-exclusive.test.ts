@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   OriginQuiesceBarrierRegistry,
-  OriginQuiesceError,
   type OriginQuiesceBarrier,
   type OriginQuiesceHop,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
@@ -26,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -45,7 +45,7 @@ function track<T>(promise: Promise<T>) {
   return state
 }
 
-const passiveRead = (
+const passiveTurn = (
   barrier: OriginQuiesceBarrier,
   leaseToken: string,
   signal: AbortSignal | null = null,
@@ -57,6 +57,9 @@ const passiveRead = (
     signal,
     mode: 'PASSIVE_READ',
   })
+
+const passiveRead = (barrier: OriginQuiesceBarrier, leaseToken: string) =>
+  passiveTurn(barrier, leaseToken).then(valueOf)
 
 /** The round-open quiet-window seam of a prove host core bound to `barrier`. */
 function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
@@ -121,7 +124,7 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     )
     const token = burst.heldToken()
     assert.notEqual(token, null)
-    assert.equal(barrier.snapshotLease(token!).holdsExclusive, true)
+    assert.equal(valueOf(barrier.snapshotLease(token!)).holdsExclusive, true)
     barrier.releaseLease(token!)
     barrier.dispose()
   })
@@ -139,16 +142,18 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     const parked = track(passiveRead(barrier, explorer).then(h => (order.push('passive_read'), h)))
     await tick()
     for (let guess = 0; guess < 16; guess += 1) {
-      const hop: OriginQuiesceHop = await barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: token, workerId: 'prover', signal: null },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      })
+      const hop: OriginQuiesceHop = valueOf(
+        await barrier.enterHop({
+          ...{ origin: ORIGIN, leaseToken: token, workerId: 'prover', signal: null },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       order.push(guess < 15 ? 'invalidGuess' : 'validControl')
       hop.release()
       await tick()
     }
     assert.equal(parked.settled, false, 'the foreign passive read stays parked through the burst')
-    const snap = barrier.releaseLease(token)
+    const snap = valueOf(barrier.releaseLease(token))
     assert.equal(snap.foreignMutationsInWindow, 0)
     await tick()
     assert.equal(parked.settled && parked.error === undefined, true)
@@ -162,14 +167,16 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     const round = roundOpenCore(barrier)
     await openQuietWindow(round, 'self_role_grant')
     const token = round.heldToken()!
-    assert.equal(barrier.snapshotLease(token).holdsExclusive, true)
+    assert.equal(valueOf(barrier.snapshotLease(token)).holdsExclusive, true)
     const explorer = barrier.openLease({ origin: ORIGIN, workerId: 'explorer' })
     const read = track(passiveRead(barrier, explorer))
     const write = track(
-      barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: explorer, workerId: 'explorer', signal: null },
-        mode: 'EXPLORE_MUTATION',
-      }),
+      barrier
+        .enterHop({
+          ...{ origin: ORIGIN, leaseToken: explorer, workerId: 'explorer', signal: null },
+          mode: 'EXPLORE_MUTATION',
+        })
+        .then(valueOf),
     )
     await tick()
     assert.equal(read.settled && read.error === undefined, true, 'reads pass a standard hold')
@@ -197,7 +204,7 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     barrier.releaseLease(burstToken)
     await standardOpen
     await tick()
-    assert.equal(barrier.snapshotLease(standard.heldToken()!).holdsExclusive, true)
+    assert.equal(valueOf(barrier.snapshotLease(standard.heldToken()!)).holdsExclusive, true)
     assert.equal(parked.settled && parked.error === undefined, true)
     parked.value!.release()
     barrier.releaseLease(standard.heldToken()!)
@@ -211,23 +218,23 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     await openQuietWindow(round, 'anti_abuse_parity')
     const token = round.heldToken()!
     // The holder's own passive reads re-enter its hold instead of waiting on themselves.
-    ;(
+    valueOf(
       await barrier.enterHop({
         origin: ORIGIN,
         leaseToken: token,
         workerId: 'prover',
         signal: null,
         mode: 'PASSIVE_READ',
-      })
+      }),
     ).release()
 
     const controller = new AbortController()
-    const aborted = track(passiveRead(barrier, explorer, controller.signal))
+    const aborted = track(passiveTurn(barrier, explorer, controller.signal))
     const queued = track(passiveRead(barrier, explorer))
     await tick()
     controller.abort()
     await tick()
-    assert.equal(aborted.error instanceof OriginQuiesceError && aborted.error.code, 'aborted')
+    assert.equal(failureOf(aborted.value!).code, 'aborted')
     assert.equal(
       queued.settled,
       false,
@@ -235,7 +242,7 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     )
 
     await new Promise<void>(resolve => setTimeout(resolve, 60))
-    assert.equal(barrier.snapshotLease(token).state, 'revoked')
+    assert.equal(valueOf(barrier.snapshotLease(token)).state, 'revoked')
     assert.equal(
       queued.settled && queued.error === undefined,
       true,
@@ -267,10 +274,12 @@ describe('origin_subspan throttle yield', () => {
     assert.equal(admission.kind, 'round_lease')
     const leaseToken = admission.kind === 'round_lease' ? admission.leaseToken : ''
     // A sibling hop of the same live round is still on the wire with a mutation under the round's hold.
-    const sibling = await barrier.enterHop({
-      ...{ origin: ORIGIN, leaseToken, workerId: 'prover', signal: null },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    })
+    const sibling = valueOf(
+      await barrier.enterHop({
+        ...{ origin: ORIGIN, leaseToken, workerId: 'prover', signal: null },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     // Another worker's lease is open on the lane: its clean settlement must not fail closed.
     const elsewhere = barrier.openLease({ origin: ORIGIN, workerId: 'elsewhere' })
     assert.equal(
@@ -278,7 +287,7 @@ describe('origin_subspan throttle yield', () => {
       true,
     )
     assert.equal(round.heldToken(), null)
-    assert.equal(barrier.snapshotLease(elsewhere).uncertainEpoch, false)
+    assert.equal(valueOf(barrier.snapshotLease(elsewhere)).uncertainEpoch, false)
     // The sibling mutation is still a live, certain one: a foreign exclusive drain waits for it to land.
     const foreign = track(
       barrier.acquireHoldLease({
@@ -292,8 +301,8 @@ describe('origin_subspan throttle yield', () => {
     await tick()
     assert.equal(foreign.settled, true)
     assert.equal(foreign.error, undefined)
-    const granted = barrier.releaseLease(foreign.value as string)
+    const granted = valueOf(barrier.releaseLease(foreign.value as string))
     assert.equal(granted.uncertainEpoch, false)
-    assert.equal(barrier.releaseLease(elsewhere).uncertainEpoch, false)
+    assert.equal(valueOf(barrier.releaseLease(elsewhere)).uncertainEpoch, false)
   })
 })

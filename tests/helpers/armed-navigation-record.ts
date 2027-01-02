@@ -22,6 +22,7 @@ import type {
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 import { inArm, newState } from './live-witness-round.ts'
 import { openTestWriteSeal } from './prove-browser-custody.ts'
+import { roundVisitsOf } from './rendered-live-page.ts'
 
 /** One armed navigation of `persona` to `url`, in the script phase `role`. */
 export interface ArmedNavigation {
@@ -86,7 +87,11 @@ export function sweepVisit(
   { persona, url, nonce }: Omit<ArmedNavigation, 'role'>,
   timeoutMs = 30_000,
 ): Promise<RenderSweepVisit> {
-  const port = scopedRenderSweepPort(runtime, new AbortController().signal, () => undefined)
+  const port = scopedRenderSweepPort(
+    roundVisitsOf(runtime),
+    new AbortController().signal,
+    () => undefined,
+  )
   return port.visit({
     persona,
     url,

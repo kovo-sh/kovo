@@ -6,6 +6,7 @@
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
@@ -49,6 +50,7 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const VIOLATED = 'high'
 const OPEN = 'open'
@@ -60,7 +62,7 @@ type Cite = { readonly path: string; readonly startLine: number; readonly endLin
 const verdictArgs = (label: string, cites: readonly Cite[]) => {
   return {
     reasoning: 'The handler runs with no check.',
-    confidence: label,
+    ...statedAs(label),
     citations: cites.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
   }
 }
@@ -278,7 +280,12 @@ test('a run that left a board lead alone skips the pass: no conversation, no rev
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   bindSwarmLeadPersistence(
     storage,
     storage.run(runId),

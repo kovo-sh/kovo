@@ -2,6 +2,7 @@
  * A run closed for real, for the lead pipeline tests: the production `closeRunSession` over a composed run session, the
  * real `Store`, sealed capsules, recorded exchanges and a git intake. Only the attorney (the external model edge) is scripted.
  */
+import { statedAs } from './stated-verdict.ts'
 import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -41,6 +42,7 @@ import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
 import { placeRun } from './place-run.ts'
 import { sentHeadersOf } from '../../src/server/boundary/transport/broker-outbound-request-plane.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
 
@@ -74,7 +76,7 @@ export const ACQUITS: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     reasoning: 'Any signed-in member is served.',
-    confidence: 'open',
+    ...statedAs('open'),
     citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },
 }
@@ -172,7 +174,12 @@ export async function closeScan(
     )
   }
   const open = (...edges: Parameters<typeof compose>) =>
-    openRunSession(compose(...edges), storage.run(runId), createLlmTurnSource())
+    openRunSession(
+      compose(...edges),
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
   /** Closes `session`; returns the lead ids argued, and the close's own `v9.lead.settled` detail (`null`: none). */
   const close = async (
     session: ReturnType<typeof open>,

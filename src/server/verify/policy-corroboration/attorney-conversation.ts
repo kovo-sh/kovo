@@ -14,7 +14,7 @@ import {
   type ReviewLimitEnd,
 } from './host-review-fault.ts'
 import type { OmittedExchangeId } from './omitted-exchange-tools.ts'
-import type { AttorneyOutcome, ReviewerReply } from './reviewer-reply.ts'
+import { statedVerdictOf, type AttorneyOutcome, type ReviewerReply } from './reviewer-reply.ts'
 import { verifyCitedSpans, type SpanVerification } from './span-attestor.ts'
 import { decodeSubmitVerdict } from './submit-verdict.ts'
 
@@ -48,7 +48,7 @@ const verdictCardOf = (
   { confidence, reasoning, citations }: ReviewerReply,
   checks: readonly SpanVerification[],
 ): VerdictCard => ({
-  confidence,
+  ...statedVerdictOf(confidence),
   reasoning,
   citations: citations.map(({ path, startLine, endLine }, i) => {
     const check = checks[i]

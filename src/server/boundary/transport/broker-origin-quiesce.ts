@@ -12,11 +12,13 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
+  type LeaseGone,
+  type NoOriginTurn,
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
-  type OriginQuiesceHop,
   releaseHopLease,
   type OriginQuiesceHoldDeadline,
   type OriginQuiesceLeaseSnapshot,
@@ -107,7 +109,7 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(input.runKey).acquireHoldLease({ origin, workerId, signal, hold })
   }
 
-  snapshotLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+  snapshotLease(runKey: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.#registry.forRun(runKey).snapshotLease(leaseToken)
   }
 
@@ -117,40 +119,44 @@ export class BrokerOriginQuiesce {
   }
 
   /** Read-only revocation deadline of the lease's live exclusive hold (`OriginQuiesceBarrier.holdDeadlineMs`). */
-  holdDeadlineMs(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
+  holdDeadlineMs(runKey: string, leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
     return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)
   }
 
   /** Restart the revocation clock of the lease's live exclusive hold (`OriginQuiesceBarrier.renewHold`). */
-  renewHold(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
+  renewHold(runKey: string, leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
     return this.#registry.forRun(runKey).renewHold(leaseToken)
   }
 
   /** Close the lease window (dropping exclusivity) and return its final snapshot. */
-  releaseLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+  releaseLease(runKey: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.#registry.forRun(runKey).releaseLease(leaseToken)
   }
 
-  /** Enter one hop (honoring `signal` and the barrier's registered wait ceiling); fails closed on any barrier error. */
-  async enterHop(input: QuiesceHopInput): Promise<QuiesceHopGrant> {
+  /** Enter one hop (honoring `signal` and the barrier's registered wait ceiling); `Err`: it must not leave. */
+  async enterHop(input: QuiesceHopInput): Promise<Result<QuiesceHopGrant, NoOriginTurn>> {
     const barrier = this.#registry.forRun(input.runKey)
     const ownLease = input.leaseToken === null
     const lane = quiesceLaneOf(input)
     const leaseToken =
       input.leaseToken ?? barrier.openLease({ origin: lane, workerId: input.workerId })
     const startedAt = this.#runtime.monotonicNow()
-    let hop: OriginQuiesceHop
-    try {
-      hop = await barrier.enterHop({
-        ...{ origin: lane, leaseToken, workerId: input.workerId, signal: input.signal },
-        mode: input.mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ',
-      })
-    } catch (err) {
+    const entered = await barrier.enterHop({
+      ...{ origin: lane, leaseToken, workerId: input.workerId, signal: input.signal },
+      mode: input.mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ',
+    })
+    if (isErr(entered)) {
       if (ownLease) releaseHopLease(barrier, leaseToken)
-      throw err
+      return entered
+    }
+    const hop = entered.value
+    const lease = barrier.snapshotLease(leaseToken)
+    if (isErr(lease)) {
+      hop.release()
+      return lease
     }
     const stamp: OriginQuiesceStamp = {
-      leaseMode: barrier.snapshotLease(leaseToken).holdsExclusive ? 'exclusive' : 'shared',
+      leaseMode: lease.value.holdsExclusive ? 'exclusive' : 'shared',
       originMutationEpoch: hop.epoch,
       lockWaitMs: Math.max(0, Math.round(this.#runtime.monotonicNow() - startedAt)),
     }
@@ -161,7 +167,7 @@ export class BrokerOriginQuiesce {
       hop.release()
       if (ownLease) releaseHopLease(barrier, leaseToken)
     }
-    return { stamp, release, outliveLease: () => hop.outliveLease() }
+    return ok({ stamp, release, outliveLease: () => hop.outliveLease() })
   }
 
   disposeRun(runKey: string): void {

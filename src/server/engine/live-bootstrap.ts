@@ -316,8 +316,8 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
     const cls = classifyPersonaMetadata({
       handle: p.handle,
       roleLabel: p.roleLabel,
-      privilege: p.privilege,
-      tenantRef: p.tenantRef,
+      privilege: p.privilege ?? null,
+      tenantRef: p.tenantRef ?? null,
     })
     return {
       id: p.handle,

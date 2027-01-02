@@ -1,0 +1,76 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "cross_site_boundary",
+  "summary": "A real cross-site page's request rides the victim's cookies and changes its protected state.",
+  "note": "Send the same form in both blocks with `kovo.crossSite.submitForm(user,
+ { action,
+ fields })`:
+ `kovo.control(fn,
+ { observe })` with `kovo.users.anon` (cookie-less twin),
+ `kovo.probe(fn,
+ { observe })` with `kovo.users.owner` (victim cookies),
+ and `observe()` reads the victim state before and after each.
+ A request no form sends needs a page of your own:
+ `kovo.crossSite(routes)`,
+ then `xs.newPage(user)`.
+ The request must write a `kovo.mint(...)` value (or delete an object you created under one before both blocks) that `observe()` shows;
+ its other fields carry only cross-site-known values,
+ never a form token.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "browser_csrf",
+  "sealedAs": "browser_csrf",
+  "settlement": "terminal",
+  "kernelVulnClass": "csrf",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "browser_csrf_write",
+      "mode": "write",
+      "personas": "any",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { owner,
+ anon } = kovo.users\n
+if (!owner) throw new Error('needs an authenticated user')\n
+const email = kovo.mint('mutationCanary',
+ { format:
+ 'email' })\n
+const submit = (user:
+ KovoUser) => () =>\n
+  kovo.crossSite.submitForm(user,
+ { action:
+ '/fixture-a/settings/email',
+ fields:
+ { email } })\n
+const observe = () => owner.fetch('/fixture-a/me')\n
+await kovo.control(submit(anon),
+ { observe })\n
+await kovo.probe(submit(owner),
+ { observe })"
+    }
+  ]
+}

@@ -39,6 +39,7 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
 const LOCK_FREE = 'coding_prove.quiesce.lock_free_admitted'
@@ -186,10 +187,12 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
 /** The transport's barrier entry of a `hop_lease` admission (as the broker does): a mutating hop on its own lease. */
 async function enterMutatingHop(barrier: OriginQuiesceBarrier, worker: string) {
   const token = barrier.openLease({ origin: ORIGIN, workerId: `${worker}:hop` })
-  const hop = await barrier.enterHop({
-    ...{ origin: ORIGIN, leaseToken: token, workerId: `${worker}:hop`, signal: null },
-    mode: 'EXPLORE_MUTATION',
-  })
+  const hop = valueOf(
+    await barrier.enterHop({
+      ...{ origin: ORIGIN, leaseToken: token, workerId: `${worker}:hop`, signal: null },
+      mode: 'EXPLORE_MUTATION',
+    }),
+  )
   return () => (hop.release(), barrier.releaseLease(token))
 }
 
@@ -271,13 +274,15 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
     )
     assert.equal(a.kind, 'round_lease')
     if (a.kind !== 'round_lease') return
-    assert.equal(barrier.snapshotLease(a.leaseToken).holdsExclusive, true)
+    assert.equal(valueOf(barrier.snapshotLease(a.leaseToken)).holdsExclusive, true)
     // A foreign PASSIVE_READ still passes the standard exclusive_prove hold.
     const read = barrier.openLease({ origin: ORIGIN, workerId: 'reader' })
-    const readHop = await barrier.enterHop({
-      ...{ origin: ORIGIN, leaseToken: read, workerId: 'reader', signal: null },
-      mode: 'PASSIVE_READ',
-    })
+    const readHop = valueOf(
+      await barrier.enterHop({
+        ...{ origin: ORIGIN, leaseToken: read, workerId: 'reader', signal: null },
+        mode: 'PASSIVE_READ',
+      }),
+    )
     readHop.release()
     barrier.releaseLease(read)
     const b = roundHopQuiesceOf(

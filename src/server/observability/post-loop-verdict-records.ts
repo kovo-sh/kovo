@@ -6,6 +6,7 @@
  * `lead_origins` is for the team only: it is written straight to the timeline and never handed to a review pass.
  */
 import { z } from 'zod'
+import { assertNever } from '../../shared/run-status.ts'
 import { stepErrorSchema } from './step-record.ts'
 
 const count = z.number().int().nonnegative()
@@ -48,13 +49,27 @@ const check = z
   ])
   .nullable()
 
-const verdictSchema = z.strictObject({
-  /** How sure the reviewer is of a violation (`VERDICT_CONFIDENCES`). */
-  confidence: z.enum(['high', 'medium', 'low', 'open']),
+const argumentFields = {
   reasoning: z.string(),
   citations: z.array(z.strictObject({ ...spanFields, check })),
-})
+}
+/** The verdict as `submit_verdict` states it (`reviewer-reply.ts#ReviewerStatement`). */
+const verdictSchema = z.discriminatedUnion('verdict', [
+  z.strictObject({
+    verdict: z.literal('violation'),
+    violationConfidence: z.enum(['high', 'medium']),
+    ...argumentFields,
+  }),
+  z.strictObject({ verdict: z.literal('intentionally_open'), ...argumentFields }),
+  z.strictObject({ verdict: z.literal('inconclusive'), ...argumentFields }),
+])
 export type VerdictCard = z.infer<typeof verdictSchema>
+
+/** Never written any more: how the verdicts of runs recorded under the four flat levels (`VERDICT_CONFIDENCES`) still read. */
+const levelledVerdictSchema = z.strictObject({
+  confidence: z.enum(['high', 'medium', 'low', 'open']),
+  ...argumentFields,
+})
 
 /** Never written any more: how the verdicts of runs recorded before confidence levels still read. */
 const labelledVerdictSchema = z.strictObject({
@@ -64,27 +79,56 @@ const labelledVerdictSchema = z.strictObject({
   facts: z.record(z.string(), z.string()),
   citations: z.array(z.strictObject({ ...roledFields, check })),
 })
-const recordedVerdictSchema = z.union([verdictSchema, labelledVerdictSchema])
+const recordedVerdictSchema = z.union([verdictSchema, levelledVerdictSchema, labelledVerdictSchema])
 export type RecordedVerdict = z.infer<typeof recordedVerdictSchema>
 
 /** What a reviewer concluded. `other`: a label this reader does not know. */
 export type ReviewConclusion = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
 
-/** What the page says of a recorded answer: `medium` and `low` settle nothing (`reviewer-reply.ts#surfacedConfidenceOf`). */
-export function reviewConclusionOf(verdict: RecordedVerdict): ReviewConclusion {
-  switch ('confidence' in verdict ? verdict.confidence : verdict.label) {
+/** What a level says: `medium` and `low` settle nothing (`reviewer-reply.ts#surfacedConfidenceOf`). */
+function conclusionOfLevel(
+  level: z.infer<typeof levelledVerdictSchema>['confidence'],
+): ReviewConclusion {
+  switch (level) {
     case 'high':
-    case 'EXPLICIT_RESTRICTION_VIOLATED':
       return 'violation'
     case 'open':
-    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
       return 'no_violation'
     case 'medium':
     case 'low':
+      return 'not_enough_evidence'
+    default:
+      return assertNever(level, 'recorded confidence')
+  }
+}
+
+/** A label is free text in the record: one this reader does not know is `other`. */
+function conclusionOfLabel(label: string): ReviewConclusion {
+  switch (label) {
+    case 'EXPLICIT_RESTRICTION_VIOLATED':
+      return 'violation'
+    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
+      return 'no_violation'
     case 'INSUFFICIENT_EVIDENCE':
       return 'not_enough_evidence'
     default:
       return 'other'
+  }
+}
+
+/** What the page says of a recorded answer, whichever of the three shapes it was recorded in. */
+export function reviewConclusionOf(recorded: RecordedVerdict): ReviewConclusion {
+  if ('label' in recorded) return conclusionOfLabel(recorded.label)
+  if ('confidence' in recorded) return conclusionOfLevel(recorded.confidence)
+  switch (recorded.verdict) {
+    case 'violation':
+      return conclusionOfLevel(recorded.violationConfidence)
+    case 'intentionally_open':
+      return 'no_violation'
+    case 'inconclusive':
+      return 'not_enough_evidence'
+    default:
+      return assertNever(recorded, 'RecordedVerdict')
   }
 }
 

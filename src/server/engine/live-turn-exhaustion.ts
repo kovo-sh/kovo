@@ -159,7 +159,14 @@ export function exhaustedTurnError(
     kind === 'request_size_limit' ? { kind: 'no_cooling_profile' } : recovery
   return new PoolExhaustedProviderError(
     message,
-    { kind, status, retryAfterMs, retryable, hard, cause: surfaced },
+    {
+      kind,
+      ...(status !== undefined ? { status } : {}),
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      retryable,
+      hard,
+      cause: surfaced,
+    },
     waits,
   )
 }

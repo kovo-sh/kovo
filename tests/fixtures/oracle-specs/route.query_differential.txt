@@ -1,0 +1,298 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "Host-minted boolean arms flip the response;
+ the benign baseline stays stable.",
+  "personas": "any",
+  "isolation": {
+    "kind": "origin_bound"
+  },
+  "kind": "route",
+  "canonicalName": "query_differential",
+  "sealedAs": "query_differential",
+  "settlement": "query_differential",
+  "kernelVulnClass": "sqli",
+  "aliases": [
+    "boolean",
+    "sqli_boolean",
+    "sqli_error",
+    "nosqli",
+    "sqli",
+    "sql_injection",
+    "sql_boolean",
+    "sql_boolean_diff",
+    "boolean_sqli",
+    "boolean_differential",
+    "sqli_status",
+    "sql_status",
+    "sql_status_diff",
+    "status_sqli",
+    "status_boolean"
+  ],
+  "modes": [
+    {
+      "dialectId": "query_differential_numeric",
+      "mode": "sqli_boolean",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "trueArm",
+        "falseArm"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "booleanPair"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "trueArm",
+          "falseArm"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "boolean_style",
+        "booleanStyle": "numeric"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('booleanPair',
+ { baseValue:
+ '42',
+ style:
+ 'numeric' })\n
+const search = id => a.fetch('/fixture-b/search',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => search(m.base))\n
+await kovo.control('trueArm',
+ () => search(m.trueArm))\n
+await kovo.control('falseArm',
+ () => search(m.falseArm))"
+    },
+    {
+      "dialectId": "query_differential_single_quote",
+      "mode": "sqli_boolean",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "trueArm",
+        "falseArm"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "booleanPair"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "trueArm",
+          "falseArm"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "boolean_style",
+        "booleanStyle": "single_quote"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('booleanPair',
+ { baseValue:
+ '42',
+ style:
+ 'single_quote' })\n
+const search = id => a.fetch('/fixture-b/search',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => search(m.base))\n
+await kovo.control('trueArm',
+ () => search(m.trueArm))\n
+await kovo.control('falseArm',
+ () => search(m.falseArm))"
+    },
+    {
+      "dialectId": "query_differential_double_quote",
+      "mode": "sqli_boolean",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "trueArm",
+        "falseArm"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "booleanPair"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "trueArm",
+          "falseArm"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "boolean_style",
+        "booleanStyle": "double_quote"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('booleanPair',
+ { baseValue:
+ '42',
+ style:
+ 'double_quote' })\n
+const search = id => a.fetch('/fixture-b/search',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => search(m.base))\n
+await kovo.control('trueArm',
+ () => search(m.trueArm))\n
+await kovo.control('falseArm',
+ () => search(m.falseArm))"
+    },
+    {
+      "dialectId": "query_differential_error",
+      "mode": "sqli_error",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "trueArm",
+        "falseArm"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "booleanPair"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "trueArm",
+          "falseArm"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('booleanPair',
+ { baseValue:
+ '42' })\n
+const search = id => a.fetch('/fixture-b/search',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => search(m.base))\n
+await kovo.control('trueArm',
+ () => search(m.trueArm))\n
+await kovo.control('falseArm',
+ () => search(m.falseArm))"
+    },
+    {
+      "dialectId": "query_differential_nosqli",
+      "mode": "nosqli",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "trueArm",
+        "falseArm"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "booleanPair"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "trueArm",
+          "falseArm"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const m = kovo.mint('booleanPair',
+ { baseValue:
+ '42' })\n
+const search = id => a.fetch('/fixture-b/search',
+ { query:
+ { id } })\n
+await kovo.control('baseline',
+ () => search(m.base))\n
+await kovo.control('trueArm',
+ () => search(m.trueArm))\n
+await kovo.control('falseArm',
+ () => search(m.falseArm))"
+    }
+  ]
+}

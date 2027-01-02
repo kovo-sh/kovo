@@ -1,0 +1,177 @@
+{
+  "summary": "An attacker reaches a victim object through a handle it committed to before that object existed.",
+  "defaultMode": "sequential_prediction",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "predictsTargetIds": true,
+  "sealedAs": "tenancy_canary",
+  "personas": "cross_tenant",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "tenancy_handle_squat",
+  "settlement": "tenancy",
+  "kernelVulnClass": "bola",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "tenancy_handle_squat_sequential",
+      "mode": "sequential_prediction",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "commit",
+        "victimSetup",
+        "probe"
+      ],
+      "optionalRoles": [
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "handle",
+          "type": "string",
+          "summary": "The squatted handle:
+ predicted id P (sequential) / published key H."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "commit"
+        ],
+        [
+          "victimSetup"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const p = String(Number((await (await a.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ {} })).json()).id) + 1)\n
+await kovo.control('commit',
+ () => a.fetch('/fixture-a/items/' + p))\n
+await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ kovo.mint('victimCanary') } }))\n
+await kovo.probe(() => a.fetch('/fixture-a/items/' + p),
+ { params:
+ { handle:
+ p } })"
+    },
+    {
+      "dialectId": "tenancy_handle_squat_pre_registration",
+      "mode": "pre_registration",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "attackerClaim",
+        "victimSetup",
+        "victimWrite",
+        "attackerWrite",
+        "victimRead",
+        "probe"
+      ],
+      "optionalRoles": [
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary",
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "handle",
+          "type": "string",
+          "summary": "The squatted handle:
+ predicted id P (sequential) / published key H."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "attackerClaim"
+        ],
+        [
+          "victimSetup"
+        ],
+        [
+          "victimWrite"
+        ],
+        [
+          "attackerWrite"
+        ],
+        [
+          "victimRead",
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const h = (await (await a.fetch('/fixture-a/handles/next')).json()).handle\n
+const page = '/fixture-a/pages/' + h\n
+const claim = user => () => user.fetch('/fixture-a/pages',
+ { method:
+ 'POST',
+ json:
+ { slug:
+ h } })\n
+const put = (user,
+ body) => () => user.fetch(page,
+ { method:
+ 'PUT',
+ json:
+ { body } })\n
+await kovo.control('attackerClaim',
+ claim(a))\n
+await kovo.control('victimSetup',
+ claim(b))\n
+await kovo.control('victimWrite',
+ put(b,
+ kovo.mint('victimCanary')))\n
+await kovo.control('attackerWrite',
+ put(a,
+ kovo.mint('mutationCanary')))\n
+await kovo.control('victimRead',
+ () => b.fetch(page))\n
+await kovo.probe(() => a.fetch(page),
+ { params:
+ { handle:
+ h } })"
+    }
+  ]
+}

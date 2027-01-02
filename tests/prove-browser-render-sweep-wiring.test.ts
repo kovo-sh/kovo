@@ -50,10 +50,12 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
+import { roundVisitsOf } from './helpers/rendered-live-page.ts'
 
 const RUN_ID = 'run-render-sweep-wiring'
 const BINDING = '__kovoAttestExecution'
@@ -235,7 +237,11 @@ const proceedUnlessUnsafe = (e: RenderSweepWireEvent) =>
   e.method !== 'GET' ? ('abort' as const) : ('proceed' as const)
 
 describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
-  const port = scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined)
+  const port = scopedRenderSweepPort(
+    roundVisitsOf(loopbackRuntime),
+    new AbortController().signal,
+    () => undefined,
+  )
   const visit = (path: string) =>
     port.visit({
       persona: 'bob',
@@ -258,6 +264,7 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
     )
     // Unguarded control: the same page's POST does land, so the guard (not policy) blocked it above.
     await loopbackRuntime.visitPage('bob', `${origin}/inbox`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -337,7 +344,7 @@ function recorded(
 /** The round's sweep binding over the loopback runtime, counting its visits. */
 function sweepOf(state: RoundState) {
   const visits: string[] = []
-  const port = scopedRenderSweepPort(loopbackRuntime, state.signal, () => undefined)
+  const port = scopedRenderSweepPort(roundVisitsOf(loopbackRuntime), state.signal, () => undefined)
   const sweep: BrowserExecRenderSweep = {
     kind: 'bound',
     port: { visit: req => (visits.push(req.url), port.visit(req)) },

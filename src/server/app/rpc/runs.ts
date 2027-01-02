@@ -2,11 +2,12 @@
 import type { z } from 'zod'
 import type { newRun, runCommand } from '../../../domain.ts'
 import { loadRunPersonaKeyring } from '../../boundary/custody/vault.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
 import { inspectModelProfileLoad, modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
-import { requireProjectIntake } from '../../orchestration/execution-grants.ts'
+import { intakeError, projectIntakeOf } from '../../orchestration/execution-grants.ts'
 import { leastScanBudget } from '../../orchestration/judging-money.ts'
 import { requireOwnAddresses } from '../../orchestration/run-own-addresses.ts'
 import { recordRunStartedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
@@ -51,8 +52,8 @@ export function createRunInReview(
   db: Store,
   data: Omit<z.infer<typeof newRun>, 'allowWebSearch'> & { allowWebSearch?: boolean },
 ): ReturnType<Store['createRun']> & { reviewError: string | null } {
-  requireProjectIntake(db, data.projectId)
-  const created = db.createRun(data)
+  const projectId = unwrapOrThrow(projectIntakeOf(db, data.projectId), intakeError)
+  const created = db.createRun({ ...data, projectId })
   try {
     const run = db.run(created.id)
     if (run.phase === 'consent' && run.status === 'waiting') {
