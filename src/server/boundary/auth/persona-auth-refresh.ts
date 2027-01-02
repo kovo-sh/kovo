@@ -169,6 +169,7 @@ export async function startPersonaRunRefreshers(
    * Empty until they are loaded, as no secret was read before: why an account cannot be loaded still shows.
    */
   const accounts = new Map<string, ResolvedPersona>()
+  const fileOf = ({ id, credentialId }: ResolvedPersona) => `${id}:${credentialId}`
   /** Each text reads the session files again, so it also hides what a renewal stored. Throws when it cannot read them. */
   const hide = (text: string): HiddenText => hideSecrets(text, personaSecrets(accounts))
   /** For a record that is stored in any case. */
@@ -182,7 +183,7 @@ export async function startPersonaRunRefreshers(
     )
   const timeline = new StepAttempt(storage, runId, 'persona_auth', hide)
   const resolved = loadRunPersonas(timeline, storage, projectId, approvedPersonaIds)
-  for (const account of resolved.values()) accounts.set(account.credentialId, account)
+  for (const account of resolved.values()) accounts.set(fileOf(account), account)
   const loginPersonas = [...resolved.values()].filter(p => p.authKind === 'login')
   if (!loginPersonas.length) return []
 
@@ -249,7 +250,7 @@ export async function startPersonaRunRefreshers(
             let signedInFile: string | undefined
             const accountNow = () => {
               const now = resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
-              if (now && !accounts.has(now.credentialId)) accounts.set(now.credentialId, now)
+              if (now && !accounts.has(fileOf(now))) accounts.set(fileOf(now), now)
               return now
             }
             let inUse = new AbortController()

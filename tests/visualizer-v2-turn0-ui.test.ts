@@ -58,7 +58,7 @@ function recorder() {
     event: (_run: string, kind: string, _message: string, detail: Record<string, unknown>) =>
       void events.push({ kind, detail: structuredClone(detail) }),
   }
-  const attempt = <S extends StepKey>(step: S) => 
+  const attempt = <S extends StepKey>(step: S) =>
     new StepAttempt(sink, 'run-1', step, text => hideSecrets(text, []), clock)
   const login = (on: StepAttempt<'persona_auth'>, handle: string, ms: number, error?: Error) => {
     const detail = () => ({

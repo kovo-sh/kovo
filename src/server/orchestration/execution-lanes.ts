@@ -181,7 +181,9 @@ export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): vo
   if (ctx.runAuthStarted.has(run.id)) return // the sign-in preflight recorded them
   try {
     // Nothing was read before: why an account cannot be loaded still shows.
-    const timeline = new StepAttempt(ctx.storage, run.id, 'persona_auth', text => hideSecrets(text, []))
+    const timeline = new StepAttempt(ctx.storage, run.id, 'persona_auth', text =>
+      hideSecrets(text, []),
+    )
     loadRunPersonas(timeline, ctx.storage, run.projectId, run.approvedPersonaIds)
   } catch {
     // The timeline holds the failure; the session resolves the same personas and reports it.
