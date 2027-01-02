@@ -1,7 +1,7 @@
 // @ts-check
 // On which hosts an AI model may run, and whether they may store prompts: the user sets that at the saved model, in Kovo's server. A new
 // key keeps it. The CLI reads it there each time; the setup state only says which model that is, by its profile id.
-import { isOpenRouter, modelProfile, placeInUse, placeOfModel, providerAt, regionOf } from './model-providers.mjs'
+import { isOpenRouter, modelProfile, newestAt, placeInUse, placeOfModel, providerAt, regionOf } from './model-providers.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -9,12 +9,6 @@ import { CliError } from './util.mjs'
  * @typedef {import('./model-providers.mjs').KeyState} KeyState
  * @typedef {import('./model-in-use.mjs').SavedModel} SavedModel
  */
-
-/** Is this the model that setup itself adds for a key of its provider, in whatever region? @param {SavedModel} model */
-export function isOwn(model) {
-  const place = placeOfModel(model)
-  return place !== null && model.model === modelProfile(place).model
-}
 
 /** @template {KeyState} S @param {S} state @param {ModelPlace['provider']} provider @param {string} profileId @returns {S} */
 export const withUsedModel = (state, provider, profileId) => ({ ...state, usedModels: { ...state.usedModels, [provider]: profileId } })
@@ -31,11 +25,34 @@ export function knownProfile(state, provider) {
 }
 
 /**
+ * What the server saves for a new key at `place`, and so the one model there that setup takes for its own: the one of always. It is the
+ * newest in a Kovo without any model, and in one that setup gave the newest: that is in use by setup's record, or no model of always is
+ * saved. A newest one that the user has added beside the one of always stays the user's.
+ * @param {readonly SavedModel[]} saved without the new one @param {ModelPlace} place @param {KeyState} state before the key step
+ */
+export function profileForKey(saved, place, state) {
+  const always = modelProfile(place)
+  const newest = newestAt(place)
+  if (newest === null) return always
+  const there = saved.filter(model => placeOfModel(model)?.provider === place.provider)
+  const isSaved = (/** @type {string} */ name) => there.some(({ model }) => model === name)
+  const inUse = there.find(({ id, enabled }) => enabled && id === knownProfile(state, place.provider))
+  const isNewest = isSaved(newest.model) && (!isSaved(always.model) || inUse?.model === newest.model)
+  return saved.length === 0 || isNewest ? { ...always, ...newest } : always
+}
+
+/** Is a model the one that setup itself adds, in whatever region? @param {readonly SavedModel[]} saved @param {KeyState} state */
+const isOwnOf = (saved, state) => (/** @type {SavedModel} */ model) => {
+  const place = placeOfModel(model)
+  return place !== null && model.model === profileForKey(saved, place, state).model
+}
+
+/**
  * The model that counts at the provider of `place`: one that the server has switched on, else the one used there last. Of several, setup's
  * record says which, whatever model the user has given that profile since.
- * @param {readonly SavedModel[]} saved @param {ModelPlace} place @param {KeyState} state
+ * @param {readonly SavedModel[]} saved @param {ModelPlace} place @param {KeyState} state @param {(model: SavedModel) => boolean} [isOwn]
  */
-export function modelAt(saved, place, state) {
+export function modelAt(saved, place, state, isOwn = isOwnOf(saved, state)) {
   const there = saved.filter(model => placeOfModel(model)?.provider === place.provider)
   const known = there.find(({ id }) => id === knownProfile(state, place.provider))
   if (known?.enabled) return known
@@ -53,7 +70,8 @@ export function modelAt(saved, place, state) {
 export function modelInUse(saved, state) {
   const on = saved.filter(({ enabled }) => enabled)
   const last = placeInUse(state)
-  const atLast = (/** @type {readonly SavedModel[]} */ models) => (last === null ? undefined : modelAt(models, last, state))
+  const isOwn = isOwnOf(saved, state)
+  const atLast = (/** @type {readonly SavedModel[]} */ models) => (last === null ? undefined : modelAt(models, last, state, isOwn))
   return atLast(on) ?? on.find(isOwn) ?? on[0] ?? atLast(saved)
 }
 
@@ -77,6 +95,7 @@ export function replacedModels(saved, place, state) {
   const on = saved.filter(({ enabled }) => enabled)
   if (!isSamePlace(place, state)) return on
   const known = knownProfile(state, place.provider)
+  const isOwn = isOwnOf(saved, state)
   return on.filter(model => placeOfModel(model)?.provider === place.provider && (model.id === known || isOwn(model)))
 }
 
@@ -139,7 +158,7 @@ export function nextRegion(saved, there, place, state) {
 export function keptLimits(saved, place, state) {
   const there = modelAt(saved, place, state)
   const { region, said, lifted } = nextRegion(saved, there, place, state)
-  const { model } = modelProfile(place)
+  const { model } = profileForKey(saved, place, state)
   const hosts = there?.providerRouting ? there : null
   const isSameModel = hosts?.model === model
   const lostHosts = hosts !== null && !isSameModel
