@@ -120,6 +120,7 @@ export function compareSemver(a: unknown, b: unknown): -1 | 0 | 1 | null {
 
 // --- Current version ------------------------------------------------------------------------------
 
+const WORKER_REPOSITORY = 'ghcr.io/kovo-sh/kovo-worker'
 const WORKER_IMAGE_RE = /^ghcr\.io\/kovo-sh\/kovo-worker:(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
 
 function usableVersion(raw: unknown): string | null {
@@ -152,11 +153,18 @@ function readPackageVersionUncached(file: string): string | null {
  * Resolve the running Kovo version: `KOVO_VERSION` > the release tag pinned in `KOVO_WORKER_IMAGE`
  * (the CLI pins `ghcr.io/kovo-sh/kovo-worker:vX.Y.Z`) > `packages/cli/package.json` > root
  * `package.json`. Returns null on dev builds / when nothing is a valid release version.
+ *
+ * A final release is its last preview's image under a second tag, so `KOVO_VERSION` still names the preview there. The
+ * worker's tag tells them apart: the matching final tag, or `latest`, which only a final release ever gets.
  */
 export function getCurrentKovoVersion(env: NodeJS.ProcessEnv = process.env): string | null {
   const fromEnv = usableVersion(env.KOVO_VERSION)
-  if (fromEnv) return fromEnv
-  const worker = WORKER_IMAGE_RE.exec(String(env.KOVO_WORKER_IMAGE ?? '').trim())
+  const workerImage = (env.KOVO_WORKER_IMAGE ?? '').trim()
+  if (fromEnv) {
+    const final = fromEnv.replace(/-.*/, '')
+    return [`v${final}`, 'latest'].some(tag => workerImage === `${WORKER_REPOSITORY}:${tag}`) ? final : fromEnv
+  }
+  const worker = WORKER_IMAGE_RE.exec(workerImage)
   const fromWorker = worker ? usableVersion(worker[1]) : null
   if (fromWorker) return fromWorker
   const root = env.KOVO_APP_ROOT || process.cwd()
