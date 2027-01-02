@@ -192,9 +192,7 @@ const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const convictionOn = (path: string) => ({
   reasoning: 'The guard accepts the token the application ships with.',
   confidence: 'high',
-  citations: [
-    { path, startLine: 1, endLine: 3 },
-  ],
+  citations: [{ path, startLine: 1, endLine: 3 }],
 })
 
 /** How a conviction on the clause settles: `judged`, or the reason the host withholds it. */

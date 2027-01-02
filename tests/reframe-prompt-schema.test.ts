@@ -15,17 +15,17 @@ import {
   type ReviewerReply,
   type VerdictConfidence,
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import type { CitedSpan, SpanVerification } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import type {
+  CitedSpan,
+  SpanVerification,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictRejectionText,
   submitVerdictTool,
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  fingerprintOf,
-  sealCredential,
-} from '../src/server/verify/replay/kis-fingerprint.ts'
+import { fingerprintOf, sealCredential } from '../src/server/verify/replay/kis-fingerprint.ts'
 import { offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 
 const COMMIT = 'c'.repeat(40)
@@ -41,7 +41,11 @@ const verifiedOn = (executableText: string): SpanVerification => ({
     ...{ commitSha: COMMIT, fileSha256: 'f', spanSha256: 's', text: executableText },
   },
 })
-const UNRESOLVED: SpanVerification = { kind: 'rejected', citation: CITE, reason: 'not_a_committed_file' }
+const UNRESOLVED: SpanVerification = {
+  kind: 'rejected',
+  citation: CITE,
+  reason: 'not_a_committed_file',
+}
 
 /** What the gate makes of one answer: the level it surfaces under, or why it does not. */
 function settled(

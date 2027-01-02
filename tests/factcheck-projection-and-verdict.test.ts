@@ -56,9 +56,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
     review: { kind: 'sealed_effect', probe },
     violationCase: `The reply holds ${CITED}, a record of the other tenant.`,
     steelmanDefense: 'The report may be shared.',
-    citedSpans: [
-      { path: 'src/a.js', startLine: 3, endLine: 3, text: 'return rows\n' },
-    ],
+    citedSpans: [{ path: 'src/a.js', startLine: 3, endLine: 3, text: 'return rows\n' }],
   })
 
 interface ShownCut {

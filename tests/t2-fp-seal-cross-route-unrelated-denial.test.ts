@@ -271,9 +271,7 @@ describe('no alternate-witness re-roll', () => {
       [],
       n => ({
         kind: 'submitted',
-        args: verdictArgs(
-          n === 1 ? 'open' : 'EXPLICIT_RESTRICTION_VIOLATED',
-        ),
+        args: verdictArgs(n === 1 ? 'open' : 'EXPLICIT_RESTRICTION_VIOLATED'),
       }),
       SENSOR_SAW_MUTATION,
     )

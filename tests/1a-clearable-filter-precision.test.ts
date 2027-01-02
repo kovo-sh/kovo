@@ -52,8 +52,7 @@ const CASES = {
 }
 
 const CONVICTION = {
-  reasoning:
-    'The list limits this actor to its own department; the detail read loads any order.',
+  reasoning: 'The list limits this actor to its own department; the detail read loads any order.',
   confidence: 'high',
   citations: [
     { path: 'src/records.js', startLine: 10, endLine: 10 },

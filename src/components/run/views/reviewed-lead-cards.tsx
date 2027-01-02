@@ -207,7 +207,8 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
       <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
         <b className="font-medium text-fg">{tierTitle(j.tier)}: advisory, not confirmed</b>
         {' — '}A blind reviewer read the source and found that this operation's recorded behavior
-        likely crosses a boundary between users or roles. It does not block CI and is excluded from every confirmed count.
+        likely crosses a boundary between users or roles. It does not block CI and is excluded from
+        every confirmed count.
       </div>
       <h4
         data-slot="judged-title"

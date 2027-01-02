@@ -250,9 +250,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
     review: { kind: 'sealed_effect', probe },
     violationCase: 'The reply holds a salary.',
     steelmanDefense: 'It may be shared.',
-    citedSpans: [
-      { path: 'src/keys.js', startLine: 1, endLine: 1, text: 'rotate' },
-    ],
+    citedSpans: [{ path: 'src/keys.js', startLine: 1, endLine: 1, text: 'rotate' }],
   })
 
 /** The production check over a scripted model edge; an unscripted call throws. */

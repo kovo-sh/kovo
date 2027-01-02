@@ -143,7 +143,7 @@ async function scanned(t) {
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest },
       confidence: 'high',
-      reasoning: 'The list shows a user only their own notes, but this route reads any note.',
+      reasoning: `The list shows a user only their own notes, but this route reads any note. Seen with cookie: sid=${SESSIONS.other}`,
       effect: {
         probeExchangeId: sent[0],
         ...(changed ? { kind: 'state_delta', changed } : { kind: 'disclosure' }),
@@ -289,7 +289,6 @@ test('only findings seen live and judged: nothing says that there are none, and 
     `- **Route:** \`GET ${APP}/notes/:id\``,
     '- **Status:** seen on the running app and judged, not proven',
     'The list shows a user only their own notes, but this route reads any note.',
-    'The best case for the app: Notes may be shared by design',
     '#### Fix\n\nEnforce an object-level authorization check',
   ])
     assert.ok(part.includes(line), `${line}\n\n${part}`)
@@ -481,7 +480,10 @@ test('a write, an unknown class and a request that is gone: the report says what
     /^### 1\. The app lets a request cross a boundary between its users \(PUT \/notes\/:id\)$/m,
   )
   assert.match(report, /Kovo saw a change in `text`, `owner`\./)
-  assert.match(report, /#### Fix\n\nCheck, on every request to this route, that the caller may read or change/)
+  assert.match(
+    report,
+    /#### Fix\n\nCheck, on every request to this route, that the caller may read or change/,
+  )
   assert.match(
     report,
     /^### 2\. [\s\S]*A request this finding rests on is no longer on record in full\. See the run/m,

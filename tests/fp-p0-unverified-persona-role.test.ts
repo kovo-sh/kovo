@@ -24,7 +24,11 @@ import {
   runTier2JudgedPass,
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseCaseDocOf, projectDefenseCaseFile, type ObservedDenialFact } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+  type ObservedDenialFact,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -194,9 +198,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
           kind: 'submitted',
           args: {
             reasoning: 'The rank check refuses this actor class, yet the delete was served.',
-            confidence: wireEstablishes(brief.caseFile)
-              ? 'high'
-              : 'low',
+            confidence: wireEstablishes(brief.caseFile) ? 'high' : 'low',
             citations: [{ path: 'src/runbooks.js', startLine: 8, endLine: 10 }],
           },
         }
@@ -207,7 +209,11 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     secrets: [],
     signal: new AbortController().signal,
   })
-  assert.equal(briefs.length, 1, 'the reviewer argued the case once: a dropped verdict is never drawn again')
+  assert.equal(
+    briefs.length,
+    1,
+    'the reviewer argued the case once: a dropped verdict is never drawn again',
+  )
   return summary
 }
 

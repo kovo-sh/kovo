@@ -292,7 +292,9 @@ export function stratifiedReportOf(
       return {
         openDecoys,
         violations: ratesOf(cases.filter(c => c.item.expected === 'violation')),
-        strata: Object.fromEntries(STRATA.map(s => [s, ratesOf(inStratum(s))])) as RocPoint['strata'],
+        strata: Object.fromEntries(
+          STRATA.map(s => [s, ratesOf(inStratum(s))]),
+        ) as RocPoint['strata'],
         check: {
           id: `open_decoy_fpr_${id}`,
           // A part-answered corpus settles neither side of the target.

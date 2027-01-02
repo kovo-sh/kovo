@@ -422,11 +422,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
 })
 
 test('decodeSubmitVerdict: key order is never read; reasoning, level allowlist and citation shape still fail closed', () => {
-  const offered = [
-    'low',
-    'high',
-    'open', 'medium',
-  ] as const
+  const offered = ['low', 'high', 'open', 'medium'] as const
   const ok = decodeSubmitVerdict(
     {
       confidence: 'low',

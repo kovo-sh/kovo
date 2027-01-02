@@ -29,8 +29,7 @@ import { withPeerRefusal } from './helpers/witnessed-read.ts'
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'
 const conviction = {
-  reasoning:
-    'The detail sibling refuses this actor; this branch serves the same entity unguarded.',
+  reasoning: 'The detail sibling refuses this actor; this branch serves the same entity unguarded.',
   confidence: 'high',
   citations: [{ path: 'src/records.js', startLine: 17, endLine: 21 }],
 }

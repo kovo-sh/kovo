@@ -25,11 +25,7 @@ import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, scripted, verdict } from './helpers/post-loop-close.ts'
 import { SERVED_RECORD, LIVE_EFFECT, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
-const LABELS: ConfidenceOrder = [
-  'high',
-  'open',
-  'low', 'medium',
-]
+const LABELS: ConfidenceOrder = ['high', 'open', 'low', 'medium']
 const READ_PREMISE: ReviewPremise = {
   ...WRITE_PREMISE,
   operation: { kind: 'decoded', effect: 'read' },

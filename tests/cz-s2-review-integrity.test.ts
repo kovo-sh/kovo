@@ -16,7 +16,10 @@ import {
   caseRouteOf,
   sameResourceSiblingsOf,
 } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
-import { decodeSubmitVerdict, submitVerdictRejectionText } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import {
+  decodeSubmitVerdict,
+  submitVerdictRejectionText,
+} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LiveEffectWitness } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   VERDICT_CONFIDENCES,
@@ -106,10 +109,7 @@ describe('1. a read convicts only on the data it disclosed', () => {
   })
 
   test('TP: a write, and a GET whose harm the host saw on the wire, owe no such evidence', () => {
-    assert.equal(
-      reasonOf(settle({ premise: WRITE_PREMISE, args: {} })),
-      'judged',
-    )
+    assert.equal(reasonOf(settle({ premise: WRITE_PREMISE, args: {} })), 'judged')
     const owed = (kind: LiveEffectWitness['kind'], premise = READ_PREMISE) =>
       readImpactOf(premise, { kind })
     assert.equal(owed('disclosure'), 'evidence_owed')

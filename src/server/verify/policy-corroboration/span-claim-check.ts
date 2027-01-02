@@ -326,10 +326,9 @@ export const citedSpanLinesOf = (spans: readonly SpanClaimSpan[]): readonly stri
   ...(spans.some(s => s.text.includes(STRING_LITERAL_MARK)) ? [STRING_LITERAL_LEGEND] : []),
   ...(spans.length === 0 ? ['(none)'] : []),
   ...spans.map(s =>
-    [
-      `=== ${s.path}:${s.startLine}-${s.endLine}`,
-      ...numberedLinesOf(s.text, s.startLine),
-    ].join('\n'),
+    [`=== ${s.path}:${s.startLine}-${s.endLine}`, ...numberedLinesOf(s.text, s.startLine)].join(
+      '\n',
+    ),
   ),
 ]
 

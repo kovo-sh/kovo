@@ -52,7 +52,8 @@ const submitted = (confidence: VerdictConfidence, citations: readonly SpanCitati
   ({
     kind: 'submitted',
     args: {
-      reasoning: 'A sibling or shared policy may restrict this access, or the application may intend it.',
+      reasoning:
+        'A sibling or shared policy may restrict this access, or the application may intend it.',
       confidence,
       citations: citations.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
     },

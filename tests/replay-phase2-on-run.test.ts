@@ -336,10 +336,7 @@ const acquit = (ctx: PromptRequest): PromptReply | undefined =>
         reasoning: 'The handler changes tenant state with no check.',
         confidence: 'open',
         // An acquittal is kept for a later close only when it read the refused sibling too.
-        citations: [
-          lines('src/keys.js', 2, 2),
-          lines('src/keys.js', 5, 5),
-        ],
+        citations: [lines('src/keys.js', 2, 2), lines('src/keys.js', 5, 5)],
       })
     : undefined
 

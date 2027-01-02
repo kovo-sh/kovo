@@ -69,7 +69,14 @@ import { redactKeepingCanaries } from '../src/server/verify/replay/kis-wire-fide
 import { zipOf } from './fixtures/archive-fixtures.ts'
 import { gitIn } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { repoPath } from './helpers/branded-seams.ts'
-import { LIVE_EFFECT, NO_SOURCE_FACTS, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
+import {
+  LIVE_EFFECT,
+  NO_SOURCE_FACTS,
+  offerOf,
+  SENSOR_SAW_MUTATION,
+  WIRE_ONLY,
+  WRITE_PREMISE,
+} from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 // ------------------------------------------------------------------------------------------------

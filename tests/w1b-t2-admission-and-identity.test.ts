@@ -25,7 +25,10 @@ import {
   type LedgerOperation,
 } from '../src/server/verify/leads/lead-admission.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
-import { defenseCaseDocOf, projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'

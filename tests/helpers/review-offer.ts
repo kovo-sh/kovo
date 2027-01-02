@@ -4,9 +4,7 @@ import type {
   ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { CaseBody } from '../../src/server/verify/policy-corroboration/blindness.ts'
-import type {
-  SpanClaimProbe,
-} from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
+import type { SpanClaimProbe } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { FactCheckToolContext } from '../../src/server/verify/policy-corroboration/fact-check-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../../src/server/verify/policy-corroboration/span-attestor.ts'

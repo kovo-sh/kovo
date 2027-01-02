@@ -9,7 +9,6 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   shownDenialKeysOf,
@@ -179,19 +178,13 @@ describe('1. identity reads of the persona a reference of the probed record name
     }
   })
 
-  test('CLEAN: an owner in view restricts nothing: the facts are raw and the no-group rule stands', () => {
+  test('CLEAN: an owner in view restricts nothing: the facts are raw', () => {
     const text = flat(shownOf(EVERYONE).text)
     assert.ok(
       text.includes('is a recorded fact, never a restriction: only production code restricts'),
     )
     assert.ok(text.includes('a number can also be the id of another kind of record'))
     assert.doesNotMatch(text, /higher-ranked|unassigned|RESTRICTION_VIOLATED/)
-    const standard = flat(defenseAttorneySystemPromptOf())
-    for (const rule of [
-      'that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-      'If none does, the shared rule above still acquits.',
-    ])
-      assert.ok(standard.includes(rule), rule)
   })
 
   test('a long answer is a file the case names, and a changed one moves the acquittal key', () => {

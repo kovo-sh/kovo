@@ -142,11 +142,7 @@ async function argued(
 ): Promise<AttorneyInvocation> {
   try {
     const { signal } = new AbortController()
-    return await port.argue(
-      brief,
-      signal,
-      () => undefined,
-    )
+    return await port.argue(brief, signal, () => undefined)
   } catch (err) {
     return hostReviewFaultOf('attorney', err)
   }

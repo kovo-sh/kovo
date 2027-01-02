@@ -336,8 +336,8 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       for (const b of ref.briefs.values())
         labelOrders.add(
           JSON.stringify(
-            (b.verdictTool.parameters as { properties: { confidence: { enum: unknown } } }).properties
-              .confidence.enum,
+            (b.verdictTool.parameters as { properties: { confidence: { enum: unknown } } })
+              .properties.confidence.enum,
           ),
         )
     }

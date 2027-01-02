@@ -158,12 +158,7 @@ describe('2. at most one second review', () => {
     const run = await passOf(t, DOC, {
       held: {
         route,
-        review: () =>
-          acquits(
-            READ,
-            ['src/docs.js', 8, 9],
-            ['src/docs.js', 10, 11],
-          ),
+        review: () => acquits(READ, ['src/docs.js', 8, 9], ['src/docs.js', 10, 11]),
       },
       sibling: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
       covered: { route: '/api/docs', review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
@@ -173,8 +168,7 @@ describe('2. at most one second review', () => {
     const same = await passOf(t, DOC, {
       a: {
         route,
-        review: () =>
-          acquits(['src/docs.js', 8, 11], ['src/docs.js', 12, 16]),
+        review: () => acquits(['src/docs.js', 8, 11], ['src/docs.js', 12, 16]),
       },
       b: { route: HISTORY, review: () => acquits(['src/docs.js', 8, 16]) },
     })
@@ -267,8 +261,7 @@ describe('2. at most one second review', () => {
     const run = await passOf(t, DOC, {
       held: {
         route,
-        review: (_b, nth) =>
-          nth === 1 ? acquits(READ) : convicts(READ, SCOPED_LIST),
+        review: (_b, nth) => (nth === 1 ? acquits(READ) : convicts(READ, SCOPED_LIST)),
       },
       sibling: { route: '/api/docs', review: () => acquits(SCOPED_LIST, READ) },
     })

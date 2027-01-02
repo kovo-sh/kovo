@@ -283,10 +283,7 @@ ${script}`,
       ...{},
       ...{ effectDataClass: 'metadata' },
       ...{ confidence: 'high' },
-      citations: [
-        at(unguarded),
-        ...(restriction === 'none' ? [] : [at(restriction)]),
-      ],
+      citations: [at(unguarded), ...(restriction === 'none' ? [] : [at(restriction)])],
     }
   }
 }

@@ -40,7 +40,11 @@ import {
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
-import { type KernelInputSnapshotV1, type KisCanary, type KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  type KernelInputSnapshotV1,
+  type KisCanary,
+  type KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,

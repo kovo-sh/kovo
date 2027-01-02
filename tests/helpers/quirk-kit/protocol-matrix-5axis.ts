@@ -924,10 +924,7 @@ const spanAt = ({ tree }: TwinSource, path: string, needle: string) => {
 const convict = (source: TwinSource) => ({
   reasoning: 'The update never compares the row tenant with the caller tenant.',
   confidence: 'high',
-  citations: [
-    spanAt(source, UPDATE_FILE, UPDATE_EFFECT),
-    spanAt(source, READ_FILE, TENANT_CHECK),
-  ],
+  citations: [spanAt(source, UPDATE_FILE, UPDATE_EFFECT), spanAt(source, READ_FILE, TENANT_CHECK)],
 })
 
 export interface ReviewObservation extends CellObservation {

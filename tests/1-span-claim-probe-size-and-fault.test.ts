@@ -21,13 +21,7 @@ import {
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
-import {
-  close,
-  CONVICTS,
-  modelServer,
-  scripted,
-  type Scan,
-} from './helpers/post-loop-close.ts'
+import { close, CONVICTS, modelServer, scripted, type Scan } from './helpers/post-loop-close.ts'
 import { checkLive, DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 

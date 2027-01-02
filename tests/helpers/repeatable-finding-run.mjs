@@ -131,7 +131,11 @@ export async function repeatableRun(t, origin = APP) {
       lead,
       {
         ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-        ...{ confidence: 'high', reasoning: 'Notes may be shared by design.', packetSha256: digest },
+        ...{
+          confidence: 'high',
+          reasoning: 'Notes may be shared by design.',
+          packetSha256: digest,
+        },
         citedSpans: [
           { ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
         ],

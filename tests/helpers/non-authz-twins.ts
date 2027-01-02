@@ -34,11 +34,7 @@ import { storeScratchDir } from './store-scratch-root.ts'
 
 const ORIGIN = 'http://app-a.test'
 const VIOLATED = 'high'
-export const NON_AUTHZ_LABELS: ConfidenceOrder = [
-  VIOLATED,
-  'open',
-  'low', 'medium',
-]
+export const NON_AUTHZ_LABELS: ConfidenceOrder = [VIOLATED, 'open', 'low', 'medium']
 
 export interface TwinPair {
   /** The verb of the recorded request. */

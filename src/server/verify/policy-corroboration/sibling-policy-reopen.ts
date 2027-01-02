@@ -117,9 +117,7 @@ export type SiblingEnd = { readonly inspected: readonly CommittedSpanCoord[] } &
 
 /** An acquittal beside a conviction that still stands: two reviewers of one resource disagree. */
 const isContradicted = (first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean =>
-  isAcquittal(first) &&
-  sibling.kind === 'held' &&
-  sibling.first.review.verdict.tier === 'judged'
+  isAcquittal(first) && sibling.kind === 'held' && sibling.first.review.verdict.tier === 'judged'
 
 /**
  * Settle a first review beside what its siblings' first reviews read, or name the pool its one second review is shown.

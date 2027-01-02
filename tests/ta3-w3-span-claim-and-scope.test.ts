@@ -14,7 +14,10 @@ import {
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { defenseCaseDocOf, projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   decodeSpanClaimReport,

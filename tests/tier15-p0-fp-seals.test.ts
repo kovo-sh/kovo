@@ -42,9 +42,7 @@ import {
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  VERDICT_CONFIDENCES,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,

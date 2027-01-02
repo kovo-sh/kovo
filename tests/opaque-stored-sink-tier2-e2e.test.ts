@@ -430,8 +430,7 @@ const INLINE_UPLOAD = verdict({
   citations: [cite(1), cite(2)],
 })
 /** The same wire, where the source is a preview whose users author the HTML or SVG they see. */
-const INTENDED_PREVIEW = verdict({
-})
+const INTENDED_PREVIEW = verdict({})
 
 /** A run that streams its reviews; every one is answered with `reply`. `laterField` carries the later script. */
 async function streamed(t: TestContext, reply: AttorneyInvocation, laterField = 'text') {

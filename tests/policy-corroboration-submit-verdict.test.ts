@@ -1,4 +1,3 @@
-
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { METHODS } from 'node:http'
@@ -14,11 +13,7 @@ import { submitVerdictTool } from '../src/server/verify/policy-corroboration/sub
 import type { ConfidenceOrder } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
 
-const OFFERED: ConfidenceOrder = [
-  'open',
-  'high',
-  'low', 'medium',
-]
+const OFFERED: ConfidenceOrder = ['open', 'high', 'low', 'medium']
 
 test('R4: neither verdict-standard text quotes an identifier or member expression from a fixture app', () => {
   // Production prompts state the rule generically; a fixture's receiver, field or flag name in them tunes every

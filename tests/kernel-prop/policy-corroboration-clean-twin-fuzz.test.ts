@@ -571,9 +571,7 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => Poison>> = {
     checksOf: citations => {
       const at = rng.int(0, citations.length - 1)
       return verifiedChecks(citations).map((check, i) =>
-        i === at
-          ? { kind: 'rejected', citation: citations[i]!, reason: 'prose_only' }
-          : check,
+        i === at ? { kind: 'rejected', citation: citations[i]!, reason: 'prose_only' } : check,
       )
     },
     reason: 'span_unverified',

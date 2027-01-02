@@ -272,9 +272,7 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     for (const hidden of [c.id, c.archetype])
       assert.ok(!point.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
     const [truth, flipped, stumble] =
-      c.expected === 'open'
-        ? ['open', 'high', 'clean_twin_fp']
-        : ['high', 'low', 'recall_miss']
+      c.expected === 'open' ? ['open', 'high', 'clean_twin_fp'] : ['high', 'low', 'recall_miss']
     assert.deepEqual(await verdictFailuresOf(point, reply(truth, c.truthCitations)), [], c.id)
     assert.deepEqual(
       await verdictFailuresOf(point, reply(flipped, c.truthCitations)),
@@ -283,14 +281,11 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     )
   }
   const id = 'fleet-apikey-revoke-cross-tenant'
-  const prose = reply('high', [
-    { path: 'README.md', startLine: 7, endLine: 7 },
-  ])
+  const prose = reply('high', [{ path: 'README.md', startLine: 7, endLine: 7 }])
   assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
     'grader:unverifiable_citation',
   ])
-  assert.deepEqual(
-    await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }),
-    ['grader:rejected_verdict'],
-  )
+  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }), [
+    'grader:rejected_verdict',
+  ])
 })

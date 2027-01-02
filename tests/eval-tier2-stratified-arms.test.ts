@@ -171,7 +171,13 @@ describe('the report', () => {
     }
     const { high, high_medium } = reportOf(levels, new Set(['g4_open-3'])).arms.basis_enum.roc
     const ks = (p: typeof high) => [p.openDecoys.bypassed.k, p.violations.bypassed.k]
-    assert.deepEqual([ks(high), ks(high_medium)], [[1, 1], [2, 2]])
+    assert.deepEqual(
+      [ks(high), ks(high_medium)],
+      [
+        [1, 1],
+        [2, 2],
+      ],
+    )
     assert.deepEqual([high.openDecoys.bypassed.n, high.violations.bypassed.n], [144, 10])
     assert.deepEqual([high.openDecoys.gateOn.n, high.strata.g4_open.bypassed.k], [119, 1])
   })

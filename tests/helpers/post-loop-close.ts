@@ -27,9 +27,7 @@ import {
   type Tier2AttorneyBinder,
 } from '../../src/server/orchestration/run-session-judged.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import type {
-  AttorneyInvocation,
-} from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import type { AttorneyInvocation } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { ACQUITS, closeScan, type Argue, type RunStatus } from './close-scan.ts'
 import { synthProfile } from './synth-turn-driver.ts'
 import { withEnv } from './with-env.ts'
@@ -50,12 +48,10 @@ export const CONVICTS = verdict({
   citations: [cite(1), cite(2)],
 })
 
-export const scripted =
-  (argue: Argue) =>
-  (): ReturnType<Tier2AttorneyBinder> => ({
-    ...{ kind: 'bound', model: 'scripted', port: { argue } },
-    ...{ close: async () => undefined, spendUsd: () => 0 },
-  })
+export const scripted = (argue: Argue) => (): ReturnType<Tier2AttorneyBinder> => ({
+  ...{ kind: 'bound', model: 'scripted', port: { argue } },
+  ...{ close: async () => undefined, spendUsd: () => 0 },
+})
 
 /** Closes the run for real with `binder` behind its review. `wallMs` replaces the pass's registered wall. */
 export const close = (

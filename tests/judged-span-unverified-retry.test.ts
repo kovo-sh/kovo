@@ -230,10 +230,7 @@ test('an uncited conviction is asked for a citation: cited it judges, never cite
   }
   const cited = await run([verdict([]), verdict([GUARD])])
   assert.equal(cited.log.toolResults.length, 1)
-  assert.match(
-    cited.log.toolResults[0]!,
-    /^submit_verdict rejected \(no_citation\)/,
-  )
+  assert.match(cited.log.toolResults[0]!, /^submit_verdict rejected \(no_citation\)/)
   assert.deepEqual([cited.outcomes, cited.persisted], [{ judged: 1 }, 1])
 
   // Asking again never spends the one span retry, and dropping every citation after it is no way out either.

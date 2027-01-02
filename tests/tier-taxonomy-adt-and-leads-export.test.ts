@@ -117,20 +117,22 @@ function judgedVerdict(operation: string): JudgedAssessment {
         confidence: 'high',
         citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
       },
-      checks: [{
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-        executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-      }],
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')

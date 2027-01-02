@@ -41,7 +41,12 @@ import { tier2CvssOf } from '../src/server/verify/tier2-cvss-facts.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
+import {
+  NO_SOURCE_FACTS,
+  SENSOR_SAW_MUTATION,
+  WIRE_ONLY,
+  WRITE_PREMISE,
+} from './helpers/review-offer.ts'
 
 const [ACTOR, TARGET] = ['member-a', 'member-b']
 const PASSWORD = 'kv-pass-9c41e7d203'
@@ -426,6 +431,10 @@ describe('the verdict', () => {
       ...{ change: 'read_withdrawn' as const, beforeServedExchangeId: 'b' },
       ...{ afterRefusedExchangeId: 'a', superiorServedExchangeId: 's', victimSessionAliveId: 'v' },
     } as const
-    assert.equal(settledOf(loss), 'own_record_defect_unverified', 'an owner may close its record to others')
+    assert.equal(
+      settledOf(loss),
+      'own_record_defect_unverified',
+      'an owner may close its record to others',
+    )
   })
 })

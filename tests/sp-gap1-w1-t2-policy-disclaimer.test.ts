@@ -15,7 +15,6 @@ import {
 import { UNTRUSTED_DATA_RULE } from '../src/server/verify/policy-corroboration/review-standard.ts'
 
 describe('2. what is no policy text never acquits', () => {
-
   test('a consistent report without a quote is no readable report', () => {
     const decoded = decodePolicyDisclaimerReport('{"verdict":"consistent"}', () => [], [])
     assert.equal(decoded.kind, 'decode_failed')

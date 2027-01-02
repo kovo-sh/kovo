@@ -53,7 +53,6 @@ async function reviewed(
   }
 }
 describe('a create is restricted only by a create rule', () => {
-
   const UNGUARDED_CREATE = 'export const create = (req, res) => res.json(insert(req.body))\n'
   const roleGuarded = (name: string, action: string): string =>
     `export const ${name} = (req, res) => (req.user.role === 'owner' ? ${action} : res.status(403).end())\n`
@@ -61,9 +60,7 @@ describe('a create is restricted only by a create rule', () => {
   test('TP: a create convicted on a create guard is judged', async t => {
     const { end } = await reviewed(
       t,
-      [
-        convicts('This create skips the owner check the other create of the same entity runs.'),
-      ],
+      [convicts('This create skips the owner check the other create of the same entity runs.')],
       UNGUARDED_CREATE + roleGuarded('createKey', 'res.json(insert(req.body))'),
     )
     assert.deepEqual(end, {

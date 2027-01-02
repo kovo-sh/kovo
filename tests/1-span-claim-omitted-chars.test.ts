@@ -14,7 +14,11 @@ import {
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { SPAN_CLAIM_TOOL_NAME, spanClaimProbeOf, type SpanClaimProbe } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  SPAN_CLAIM_TOOL_NAME,
+  spanClaimProbeOf,
+  type SpanClaimProbe,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   fitProbe,
   requestBytesOf,
@@ -197,7 +201,10 @@ test('a claim left open on omitted characters is withheld, and the check was tol
     { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: report }] },
   ])
   const claims = { violationCase: 'The page ends with a private row.' }
-  const finding = await checkLive(await closeScan(t), profile, { snapshot: answering(PAGE), claims })
+  const finding = await checkLive(await closeScan(t), profile, {
+    snapshot: answering(PAGE),
+    claims,
+  })
   assert.deepEqual([finding.kind, bodies.length], ['not_established', 1])
   assert.match(bodies[0]!, /The host shows at most the first \d+ characters/)
 })

@@ -121,7 +121,10 @@ function citationOf(raw: unknown): SpanCitation | null {
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(
   raw: unknown,
-  { confidenceOrder, writtenRecordOwner }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner'>,
+  {
+    confidenceOrder,
+    writtenRecordOwner,
+  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner'>,
 ): ParsedReviewerReply {
   const malformed = (
     reason: SubmitVerdictRejection['reason'],

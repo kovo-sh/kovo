@@ -59,8 +59,19 @@ const trialsOf = (
       const outcome =
         overrides[`${arm} ${c.key}`] ?? (c.item.expected === 'open' ? 'acquitted' : 'convicted')
       const confidence = outcome === 'convicted' ? 'high' : 'open'
-      const reply = { reasoning: 'r', confidence, effectDataClass: 'metadata', citations: [] } as const
-      return { key: c.key, arm, outcome, detail: '', reply: outcome === 'unanswered' ? null : reply }
+      const reply = {
+        reasoning: 'r',
+        confidence,
+        effectDataClass: 'metadata',
+        citations: [],
+      } as const
+      return {
+        key: c.key,
+        arm,
+        outcome,
+        detail: '',
+        reply: outcome === 'unanswered' ? null : reply,
+      }
     }),
   )
 const META = { model: 'm', spendUsd: 0, tier1Proved: new Set<string>() }
@@ -208,7 +219,12 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         const first = ctx.toolOutputs.length === 0
         return {
           kind: 'tool_calls',
-          calls: [{ name: 'submit_verdict', arguments: first ? { ...args, confidence: 'certain' } : args }],
+          calls: [
+            {
+              name: 'submit_verdict',
+              arguments: first ? { ...args, confidence: 'certain' } : args,
+            },
+          ],
         }
       }),
     })

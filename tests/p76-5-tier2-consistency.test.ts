@@ -14,7 +14,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { actorOwnerRelationOf } from '../src/server/verify/policy-corroboration/actor-standing.ts'
-import { defenseCaseDocOf, projectDefenseCaseFile, type ObservedDenialFact } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+  type ObservedDenialFact,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
@@ -317,23 +321,13 @@ describe('1. whether the written record was the actor own', () => {
       ['a role guard on the action', [OWN, DELETE], 'bfla'],
       ['a move', [OWN, patch({ projectId: 9 })], 'mass_assignment'],
       ['a move by an id list', [OWN, patch({ projectIds: [9] })], 'mass_assignment'],
-      [
-        'a move by an array mark',
-        [OWN, patch({ 'project_id[]': 9 })],
-        'mass_assignment',
-      ],
-      [
-        'a move beside an id list',
-        [OWN, patch({ tagIds: [3], projectId: 9 })],
-        'mass_assignment',
-      ],
+      ['a move by an array mark', [OWN, patch({ 'project_id[]': 9 })], 'mass_assignment'],
+      ['a move beside an id list', [OWN, patch({ tagIds: [3], projectId: 9 })], 'mass_assignment'],
       ['a serial match', [read({ projectId: 2 }), DELETE]],
-      [
-        'another owner',
-        [created(OWNER, { user: { id: 1 } }), DELETE],
-      ],
+      ['another owner', [created(OWNER, { user: { id: 1 } }), DELETE]],
     ]
-    for (const [name, round, defect] of cases) assert.equal(settledOn(round, defect), 'judged', name)
+    for (const [name, round, defect] of cases)
+      assert.equal(settledOn(round, defect), 'judged', name)
   })
 })
 

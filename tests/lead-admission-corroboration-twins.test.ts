@@ -390,9 +390,7 @@ describe('triple-quoted strings', () => {
     const message = (text: string) =>
       policyDisclaimerPromptOf(
         disclaimerInputOf({
-          citedSpans: [
-            { path: 'app/db.py', startLine: 1, endLine: 1, text },
-          ],
+          citedSpans: [{ path: 'app/db.py', startLine: 1, endLine: 1, text }],
         }),
         'standard',
       ).user

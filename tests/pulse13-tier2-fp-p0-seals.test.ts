@@ -29,7 +29,11 @@ import {
   type AttorneyBrief,
   type Tier2JudgedSummary,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseCaseDocOf, projectDefenseCaseFile, type ObservedDenialFact } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+  type ObservedDenialFact,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -201,7 +205,9 @@ test('Clean Twin B: the other-team refusal is left out, and the granted read is 
   const probe = JSON.stringify(spanClaimProbeOf(doc))
   assert.ok(probe.includes('/api/records/') && !probe.includes('/api/teams/'), 'nor in the probe')
 
-  const { summary, briefs } = await passOf(item, () => truthConviction(item, { confidence: 'open' }))
+  const { summary, briefs } = await passOf(item, () =>
+    truthConviction(item, { confidence: 'open' }),
+  )
   assert.deepEqual(summary.outcomes, { 'abstain.label_intentionally_open': 1 })
   assert.equal(briefs.length, 1, 'the record was served, so the reviewer argues it')
 })

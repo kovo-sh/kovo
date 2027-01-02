@@ -154,7 +154,12 @@ export function resumeFirstReview(
   const identityAdded = c.shownIdentityKeys.some(key => !seenIdentity.has(key))
   if (review.verdict.tier === 'judged' ? identityAdded : factsAdded) return { kind: 'argue_again' }
   // The packet its reviewer read, under the effect and premise the final evidence settles.
-  const settled = settledAnswerOf(pass, { ...c, packetSha256: sealed.packetSha256 }, outcome, onFault)
+  const settled = settledAnswerOf(
+    pass,
+    { ...c, packetSha256: sealed.packetSha256 },
+    outcome,
+    onFault,
+  )
   return settled.kind === 'assessed'
     ? { kind: 'stands', review: settled, factsAdded: false }
     : { kind: 'argue_again' }

@@ -55,8 +55,7 @@ const ACCEPTS_SECRET =
   'export const signIn = (req, _res, next) => ((req.user = ownerOfSecret(req.headers.authorization)), next())'
 
 const BYPASSED_CREATE = {
-  reasoning:
-    'mayCreate withholds every kind but personal from a member; create never calls it.',
+  reasoning: 'mayCreate withholds every kind but personal from a member; create never calls it.',
 }
 const LEAKED_SECRET = {
   reasoning: "secret serves a member the owner's live key, which signIn accepts as the owner.",

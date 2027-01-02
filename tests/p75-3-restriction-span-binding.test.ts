@@ -32,7 +32,11 @@ const call = (name: string, args: object) => ({
 })
 const convicts = (violationCase: string, patch: object = {}) => {
   assert.ok(CONVICTS.kind === 'submitted')
-  return call('submit_verdict', { ...(CONVICTS.args as object), reasoning: violationCase, ...patch })
+  return call('submit_verdict', {
+    ...(CONVICTS.args as object),
+    reasoning: violationCase,
+    ...patch,
+  })
 }
 /** One run over committed `source`, closed for real over the provider transport; the model answers with `replies` in order. */
 async function reviewed(

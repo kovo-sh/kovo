@@ -163,10 +163,7 @@ test('a run without these records reads as not recorded', async t => {
   const { row, page } = await reviewed(s)
   assert.deepEqual(row.result, { kind: 'no_violation' })
   assert.deepEqual(row.teamOnly.origin, NOT_RECORDED)
-  assert.deepEqual(
-    [page.sentBack, page.verdict],
-    [NOT_RECORDED, NOT_RECORDED],
-  )
+  assert.deepEqual([page.sentBack, page.verdict], [NOT_RECORDED, NOT_RECORDED])
 })
 
 test('lost trace writes are counted and change nothing about the review', async t => {
@@ -188,10 +185,7 @@ test('lost trace writes are counted and change nothing about the review', async 
 })
 
 test('every message to a reviewer is byte-identical with recording on and off', async t => {
-  const model = await modelServer(t, [
-    submits({}),
-    submits(ACQUITTING),
-  ])
+  const model = await modelServer(t, [submits({}), submits(ACQUITTING)])
   const s = await closeScan(t)
   const snapshot = onPath(stripped(), REVOKE)
   s.seal(snapshot)

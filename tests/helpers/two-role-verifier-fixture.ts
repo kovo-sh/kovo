@@ -510,11 +510,7 @@ export async function openTwoRoleRun(
 
   /** The review pass with `reviewer` behind the attorney port; `onBind` runs as the reviewer is bound. */
   const reviewWith =
-    (
-      reviewer: ScriptedReviewer,
-      briefs: AttorneyBrief[],
-      onBind: () => void,
-    ): PostLoopReviewPass =>
+    (reviewer: ScriptedReviewer, briefs: AttorneyBrief[], onBind: () => void): PostLoopReviewPass =>
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => {
         onBind()

@@ -91,14 +91,9 @@ const verdict = (label: string, citations: readonly SpanCitation[]): StandInRepl
       citations,
     }),
   )
-const ACQUITS = verdict('open', [
-  { path: 'README.md', startLine: 1, endLine: 1 },
-])
-const convicts = (item: string): StandInReply =>
-  verdict('high', G4.get(item)!.truthCitations)
-const PROSE_CONVICTION = verdict('high', [
-  { path: 'README.md', startLine: 1, endLine: 1 },
-])
+const ACQUITS = verdict('open', [{ path: 'README.md', startLine: 1, endLine: 1 }])
+const convicts = (item: string): StandInReply => verdict('high', G4.get(item)!.truthCitations)
+const PROSE_CONVICTION = verdict('high', [{ path: 'README.md', startLine: 1, endLine: 1 }])
 
 const XSS_DOM = 'xss_dom --mode cross_site_message '
 

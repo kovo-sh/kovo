@@ -200,7 +200,8 @@ export function dryRun(
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
       const ownRecord = c.offer.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
-      if (decodeSubmitVerdict({ ...args, ...ownRecord }, c.offer).kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
+      if (decodeSubmitVerdict({ ...args, ...ownRecord }, c.offer).kind !== 'parsed')
+        throw new Error(`${brief.leadId}: its verdict does not decode`)
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)

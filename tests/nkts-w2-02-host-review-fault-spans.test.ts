@@ -1,4 +1,3 @@
-
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
@@ -109,7 +108,10 @@ describe('HostReviewFault', () => {
   test('a conviction is judged without a check', async () => {
     const convicted = await passOf(submits)
     assert.deepEqual(convicted.persisted, ['judged'], JSON.stringify(convicted.summary.outcomes))
-    assert.deepEqual([convicted.summary.faulted, convicted.summary.surfaced], [0, { high: 1, medium: 0 }])
+    assert.deepEqual(
+      [convicted.summary.faulted, convicted.summary.surfaced],
+      [0, { high: 1, medium: 0 }],
+    )
   })
 
   test('a fault the attorney port reports itself settles the same way', async () => {

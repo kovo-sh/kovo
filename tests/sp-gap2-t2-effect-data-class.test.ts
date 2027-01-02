@@ -88,12 +88,12 @@ describe('1. a review closed for real', () => {
     assert.doesNotMatch(low!.cvssVector!, /\/[CI]:H/)
   })
 
-  for (const [label, outcome] of [
-    ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'abstain.label_intentionally_open'],
-    ['INSUFFICIENT_EVIDENCE', 'abstain.label_insufficient_evidence'],
+  for (const [confidence, outcome] of [
+    ['open', 'abstain.label_intentionally_open'],
+    ['low', 'abstain.label_insufficient_evidence'],
   ] as const)
-    test(`CLEAN: ${label} that claims it is no conviction and has no score`, async t => {
-      const { outcomes, grades } = await reviewed(t, verdict({ ...SENSITIVE, label }))
+    test(`CLEAN: ${confidence} that claims it is no conviction and has no score`, async t => {
+      const { outcomes, grades } = await reviewed(t, verdict({ ...SENSITIVE, confidence }))
       assert.deepEqual([outcomes, grades], [{ [outcome]: 1 }, []])
     })
 })

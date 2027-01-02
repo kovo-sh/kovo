@@ -73,13 +73,16 @@ function settledOf({
   thinWire = changed('isSuper'),
   owner = 'is_owner',
 }: Case): string {
-  const parse = decodeSubmitVerdict({ ...CONVICTION, ...args }, {
-    ...offerOf(LABELS, premise),
-    writtenRecordOwner:
-      thinWire.kind === 'live_effect'
-        ? writtenRecordOwnerOf({ actor: owner }, thinWire.effect)
-        : 'not_settled_as_actor',
-  })
+  const parse = decodeSubmitVerdict(
+    { ...CONVICTION, ...args },
+    {
+      ...offerOf(LABELS, premise),
+      writtenRecordOwner:
+        thinWire.kind === 'live_effect'
+          ? writtenRecordOwnerOf({ actor: owner }, thinWire.effect)
+          : 'not_settled_as_actor',
+    },
+  )
   if (parse.kind !== 'parsed') return parse.reason
   const span = {
     ...{ spanId: 's', path: repoPath('src/a.ts'), startLine: 1, endLine: 1, commitSha: 'c' },
@@ -115,10 +118,7 @@ describe('1. the decoder and the mint', () => {
       assert.equal(settledOf({ thinWire: GAINED, owner }), 'judged', owner)
     // A record that named the actor alone still owes the class that says whose boundary it crossed.
     assert.equal(settledOf({ thinWire: GAINED }), 'own_record_defect_unstated')
-    assert.equal(
-      settledOf({ args: { citedDefectClass: 'bfla' }, thinWire: GAINED }),
-      'judged',
-    )
+    assert.equal(settledOf({ args: { citedDefectClass: 'bfla' }, thinWire: GAINED }), 'judged')
   })
 
   test("CLEAN: a change of the actor's own key that names no defect but cross-user access is no finding", () => {

@@ -133,11 +133,11 @@ describe('attorney: a limit read before the wall signal aborts', () => {
 
 describe('the policy check: a limit read before the wall signal aborts', () => {
   const endWith = (error: Error) =>
-    liveSpanClaimCheckOf(
-      () => refusing(error),
-      judgedSpanClaimMessagesOf,
-      NOTHING_READ,
-    ).verify(disclaimerInputOf(), new AbortController().signal, UNWATCHED_FACT_CHECK)
+    liveSpanClaimCheckOf(() => refusing(error), judgedSpanClaimMessagesOf, NOTHING_READ).verify(
+      disclaimerInputOf(),
+      new AbortController().signal,
+      UNWATCHED_FACT_CHECK,
+    )
 
   test('the wall ends it, and everything else is thrown to its caller', async () => {
     for (const [name, error] of WALL_ENDS)
@@ -151,31 +151,31 @@ describe('the policy check: a limit read before the wall signal aborts', () => {
 
 describe('the live reviewer over a clock that passes the deadline ahead of the timer', () => {
   test('the review settles wall_exhausted and the shared signal is aborted', async t => {
-      const { profile, bodies } = await modelServer(t, [{ text: '', calls: [SHELL] }])
-      const s = await closeScan(t)
-      s.seal(stripped())
-      const opened = s.open()
-      let skewMs = 0
-      const runtime: HostRuntime = {
-        ...liveHostRuntime,
-        wallNow: () => liveHostRuntime.wallNow() + skewMs,
-      }
-      const session = Object.create(opened, {
-        graph: { value: Object.create(opened.graph, { runtime: { value: runtime } }) },
-      }) as typeof opened
-      const jump = (): void => void (skewMs = 24 * 3_600_000)
-      let signal: AbortSignal | null = null
-      const binder: Tier2AttorneyBinder = input => {
-        signal = input.signal
-        return liveBinder(profile, () => {
-          jump() // the attorney's command outlives the deadline
-          return ''
-        })(input)
-      }
-      await close(s, binder, { session })
-      const end = endOf(s)
-      assert.deepEqual([end['wallExhausted'], end['faultedLeads']], [1, []])
-      assert.equal(bodies.length, 1, 'no turn is sent past the deadline')
-      assert.ok(signal!.reason instanceof ReviewWallExhaustedError)
-    })
+    const { profile, bodies } = await modelServer(t, [{ text: '', calls: [SHELL] }])
+    const s = await closeScan(t)
+    s.seal(stripped())
+    const opened = s.open()
+    let skewMs = 0
+    const runtime: HostRuntime = {
+      ...liveHostRuntime,
+      wallNow: () => liveHostRuntime.wallNow() + skewMs,
+    }
+    const session = Object.create(opened, {
+      graph: { value: Object.create(opened.graph, { runtime: { value: runtime } }) },
+    }) as typeof opened
+    const jump = (): void => void (skewMs = 24 * 3_600_000)
+    let signal: AbortSignal | null = null
+    const binder: Tier2AttorneyBinder = input => {
+      signal = input.signal
+      return liveBinder(profile, () => {
+        jump() // the attorney's command outlives the deadline
+        return ''
+      })(input)
+    }
+    await close(s, binder, { session })
+    const end = endOf(s)
+    assert.deepEqual([end['wallExhausted'], end['faultedLeads']], [1, []])
+    assert.equal(bodies.length, 1, 'no turn is sent past the deadline')
+    assert.ok(signal!.reason instanceof ReviewWallExhaustedError)
+  })
 })

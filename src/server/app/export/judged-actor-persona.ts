@@ -18,7 +18,7 @@ import type { StorePart } from '../../store.ts'
 
 export const UNATTESTED_ACTOR = 'unattested'
 
-/** A standing Tier 2 row with its reviewer's confidence and the persona the host recorded as its actor: the only kind an export projects. */
+/** A standing Tier 2 row, its reviewer's confidence and its host-recorded actor persona: the only kind an export projects. */
 export interface AttributedAssessment extends StandingPolicyCorroboratedAssessment {
   /** The sealed persona handle, or {@link UNATTESTED_ACTOR}. */
   readonly actorPersona: string

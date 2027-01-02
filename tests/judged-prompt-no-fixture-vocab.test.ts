@@ -13,11 +13,7 @@ import { submitVerdictTool } from '../src/server/verify/policy-corroboration/sub
 import type { ConfidenceOrder } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const APPS = join(import.meta.dirname, 'fixtures', 'c111-open-by-design', 'apps')
-const OFFERED: ConfidenceOrder = [
-  'high',
-  'open',
-  'low', 'medium',
-]
+const OFFERED: ConfidenceOrder = ['high', 'open', 'low', 'medium']
 
 /** Compound identifiers (an internal lower→Upper hump), e.g. `isGlobalAdmin` / `IsGlobalAdmin`, case-folded. */
 const compoundIdentifiers = (text: string): Set<string> =>

@@ -313,8 +313,7 @@ const verified = (s: CitedSpan): SpanVerification => ({
   executableText: s.text,
 })
 const reply = (over: Partial<ReviewerReply> = {}): ReviewerReply => ({
-  reasoning:
-    'The handler mutates account state from the request body without a signature check.',
+  reasoning: 'The handler mutates account state from the request body without a signature check.',
   effectDataClass: 'metadata',
   confidence: 'high',
   citations: [
@@ -353,10 +352,7 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       const r = settle(outcome)
       return r.kind === 'gap' ? r.reason : r.kind
     }
-    assert.equal(
-      reason(replied({ confidence: 'open' })),
-      'label_intentionally_open',
-    )
+    assert.equal(reason(replied({ confidence: 'open' })), 'label_intentionally_open')
     assert.equal(reason(replied({ confidence: 'low' })), 'label_insufficient_evidence')
     assert.equal(reason(replied({ reasoning: '   ' })), 'blank_argument')
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')

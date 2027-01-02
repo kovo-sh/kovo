@@ -147,17 +147,11 @@ const bash = (command: string): PromptReply => call('bash', { command })
 /** The one tuple a defect of an access-control class may pair with. */
 /** The guarded sibling a defect rests on; `citations` are the unguarded lines. */
 const GUARD = { path: 'src/accounts.js', startLine: 3, endLine: 3 }
-const sourceVerdict = (
-  label: VerdictConfidence,
-  citations: readonly SpanCitation[],
-): PromptReply =>
+const sourceVerdict = (label: VerdictConfidence, citations: readonly SpanCitation[]): PromptReply =>
   call(VERDICT, {
     reasoning: 'The handler changes account state from the request body with no check.',
     confidence: label,
-    citations: [
-      ...citations,
-      GUARD,
-    ],
+    citations: [...citations, GUARD],
   })
 const spanReport = (evidence = ''): PromptReply =>
   call('report_span_check', {
@@ -468,10 +462,7 @@ const ROTATES = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 const DEFECT_ARGS = {
   reasoning: 'a',
   confidence: VIOLATED,
-  citations: [
-    { ...SINK },
-    { ...GUARD },
-  ],
+  citations: [{ ...SINK }, { ...GUARD }],
 }
 
 const NEVER_JUDGED: ModelScript = { tier2: () => assert.fail('nothing is left to review') }

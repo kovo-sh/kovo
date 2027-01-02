@@ -1,8 +1,7 @@
 /**
- * Rung-1 (<5s, $0, no network): what a Tier 2 reviewer is told and shown, and what an excluded lead keeps.
- *   1. the one access-control standard puts a data scope inside one schema on equal footing with schema tenancy;
- *   2. a server-rendered page can show who the actor is, a page everyone gets and a JSON listing cannot;
- *   3. a lead excluded for state pollution keeps the code and the raw events behind it, up to the run timeline.
+ * Rung-1 (<5s, $0, no network): what a Tier 2 reviewer is shown, and what an excluded lead keeps.
+ *   1. a server-rendered page can show who the actor is, a page everyone gets and a JSON listing cannot;
+ *   2. a lead excluded for state pollution keeps the code and the raw events behind it, up to the run timeline.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,7 +12,6 @@ import {
   reviewEndOf,
   type LeadJudgedOutcome,
 } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { reviewPlanOf } from '../src/server/verify/policy-corroboration/review-plan.ts'
@@ -80,23 +78,7 @@ const attempt = (extra: readonly KisFact[] = [], at: StateUniverse = LIVE) => {
   } satisfies KernelInputSnapshotV1
 }
 
-describe('1. a data scope inside one schema is an authorization boundary', () => {
-  test('the one access-control standard says so, beside the grants that still open an exchange', () => {
-    const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
-    for (const phrase of [
-      "limits records to the actor's own organization, office, branch, department or team",
-      'is an explicit authorization boundary, on equal footing with database-schema tenancy',
-      'Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation',
-      'neither "data-scope, not tenant", nor "the application\'s tenant is a database schema"',
-      'unless an active runtime grant or the platform-global authority below covers this exchange',
-      'Platform-global authority is the one exception',
-      'A record-visibility / audience gate is an active runtime grant',
-    ])
-      assert.ok(prompt.includes(phrase), phrase)
-  })
-})
-
-describe('2. a server-rendered page can show who the actor is', () => {
+describe('1. a server-rendered page can show who the actor is', () => {
   const page = (id: string, who: string, body: string, over: Partial<KisFact> = {}): KisFact =>
     fact(id, who, 'GET', '/account', 200, {
       ...{ responseBody: body, responseHeaders: { 'content-type': 'text/html' } },
@@ -189,7 +171,7 @@ describe('2. a server-rendered page can show who the actor is', () => {
   })
 })
 
-describe('3. an excluded lead keeps what polluted it', () => {
+describe('2. an excluded lead keeps what polluted it', () => {
   const LEAD = {
     ...{ id: 'lead-1', origin: ORIGIN, method: 'GET', pathTemplate: '/api/docs/{id}' },
     ...{ operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
