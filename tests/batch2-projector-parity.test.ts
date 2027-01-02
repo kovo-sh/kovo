@@ -386,7 +386,7 @@ async function settleRecorded(
     hostClock: newRoundOrderClock(),
     ...{ round: 1, explore: false, mints: new Map(), deltaMints: new Map(), deferred: [] },
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
-    ...{ exchanges, seq: 100, notes: new Map(), proveCalls: [] },
+    ...{ exchanges, seq: 100, notes: new Map(), proveCalls: [], postReads: [] },
     bindings: newProveRoundBindings(args),
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
