@@ -93,13 +93,6 @@ export type DbInsertBracketArming =
 /** The id cited where the round has no sibling guard: it names no exchange, so the kernel reads it as uncited. */
 const NO_GUARD = ''
 
-/** The request slots a round with no sibling guard leaves uncited, as the kernel's `arm_uncited` refusal names them. */
-const GUARD_SLOTS: ReadonlySet<string> = new Set([
-  'mutation.bracket.negControlExchangeId',
-  'mutation.siblingGuard',
-  'mutation.siblingGuardServed',
-])
-
 const SLOTS = [
   'sWarm0',
   'sWarm1',
@@ -410,7 +403,7 @@ export function captureUnguardedInsertReads(
 
 const refusesGuardAlone = (
   unsat: Extract<CausalProofFacadeResult, { readonly ok: false }>['unsat'],
-): boolean => namesUncitedSlots(unsat) && unsat.uncited.every(u => GUARD_SLOTS.has(u.slot))
+): boolean => namesUncitedSlots(unsat) && unsat.uncited.every(u => u.exchangeId === NO_GUARD)
 
 /** The KU-3 stage's reject code of a vetoed verdict (a primitive miss's `reason`), else the causal reject code. */
 function vetoReasonOf(
