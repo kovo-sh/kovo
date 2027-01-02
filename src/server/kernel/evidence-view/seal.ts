@@ -100,8 +100,8 @@ import {
   contentBody,
   frameResponseWireBody,
   isRevalidationCandidate,
-  isRevalidationValidator,
   revalidatedBody,
+  sameSelection,
   type ResponseFrame,
   decodeRawWireJson,
   isUnnarrowedArgs as isStructuredValue,
@@ -759,27 +759,12 @@ const sameEpochTarget = (x: SealInputCarriedExchange, y: SealInput): boolean =>
   y.target === x.target &&
   (!('request' in y) || y.request.origin === x.request.origin)
 
-/** The `304` asked for the same representation: equal non-credential request headers apart from its own validators. */
-function sameSelection(x: SealInputCarriedExchange, y: SealInputCarriedExchange): boolean {
-  const plane = (e: SealInputCarriedExchange) => {
-    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => !isRevalidationValidator(n))
-    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
-    // A repeated header is two readings: it compares equal to nothing.
-    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
-    return {
-      requestHeaders: Object.fromEntries(lines),
-      attestedAuthHeaders: e.request.attestedAuthHeaders,
-    }
-  }
-  const [a, b] = [plane(x), plane(y)]
-  return a !== null && b !== null && nonCredHeadersMatch(a, b)
-}
-
 /**
  * Resolves every `304` frame's issuer over the sealed exchanges (raw custody reads stay inside the seal): the one
  * candidate that surely completed before the `304` was sent and after every other such candidate. The `304` stays blind
  * when candidates are unordered, or when any same-target exchange (a concurrent `403`, a write) is not surely before or
- * after it under the view's own custody: a malformed or missing stamp never falls back to `seq`.
+ * after it under the view's own custody (a malformed or missing stamp never falls back to `seq`), unless that exchange
+ * is the same read served the very `200` body the `304` would inherit.
  */
 function inheritRevalidatedContent(
   sealed: readonly SealInput[],
@@ -792,19 +777,22 @@ function inheritRevalidatedContent(
     const { x } = at
     if (!('wire' in x) || x.responseBody.kind !== 'framed_no_content') return x
     const peers = arms.filter(y => y !== at && sameEpochTarget(x, y.x))
-    if (peers.some(y => !before(y, at) && !before(at, y))) return x
     const earlier = peers.flatMap(y =>
       'wire' in y.x && isRevalidationCandidate(x, y.x) && before(y, at)
         ? [{ x: y.x, arm: y.arm }]
         : [],
     )
     const latest = earlier.find(c => earlier.every(d => d === c || before(d, c)))?.x
-    const issuer =
-      latest !== undefined && sameSelection(x, latest)
-        ? { exchange: latest, body: latest.responseBody }
-        : null
-    const responseBody = revalidatedBody(x.responseBody, x, issuer)
-    return responseBody === x.responseBody ? x : { ...x, responseBody }
+    /** The frame inheriting `y`'s whole `200` body, and that body's text; `null` when the `304` does not match it. */
+    const inheritFrom = (y: SealInput) => {
+      if (!('wire' in y) || !sameSelection(x, y) || y.responseBody.kind !== 'raw_wire') return null
+      const body = revalidatedBody(x.responseBody, x, { exchange: y, body: y.responseBody })
+      return body === x.responseBody ? null : { body, text: y.responseBody.text }
+    }
+    const issued = latest === undefined ? null : inheritFrom(latest)
+    const confounds = (y: OrderArm): boolean =>
+      !before(y, at) && !before(at, y) && inheritFrom(y.x)?.text !== issued?.text
+    return issued === null || peers.some(confounds) ? x : { ...x, responseBody: issued.body }
   })
 }
 

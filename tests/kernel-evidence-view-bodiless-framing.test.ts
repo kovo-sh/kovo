@@ -333,7 +333,7 @@ describe('fact custody view: bodiless and 304 content planes', () => {
     framingBodilessSeen += 1
   })
 
-  const ETAG = { etag: '"rev-9"' }
+  const ETAG = { etag: 'W/"rev-9"' }
   const seal = (exchanges: readonly RawFactExchangeInput[]) => {
     const graph = buildEvidenceFactGraph({ exchanges })
     const view = sealLiveEvidenceView({
@@ -350,7 +350,7 @@ describe('fact custody view: bodiless and 304 content planes', () => {
     return { view, ref }
   }
 
-  test('TP twin: a 304 whose If-None-Match matches the same-jar 200 ETag inherits that 200 body', () => {
+  test('a 304 whose If-None-Match matches the same-jar 200 ETag inherits that 200 body', () => {
     const { view, ref } = seal([
       ex('ok', 1, 'GET', 200, OWNER_BODY, { resHeaders: ETAG }),
       ex('nm', 2, 'GET', 304, '', { reqHeaders: { 'if-none-match': '"rev-9"' }, resHeaders: ETAG }),
@@ -363,25 +363,6 @@ describe('fact custody view: bodiless and 304 content planes', () => {
       kind: 'complete',
       wireBytes: Buffer.byteLength(OWNER_BODY),
     })
-  })
-
-  test('FP-34: a weak ETag on either side never inherits, even where the opaque tags agree', () => {
-    const weak = { etag: 'W/"rev-9"' }
-    for (const [issued, asked, echoed] of [
-      [weak, '"rev-9"', weak],
-      [weak, 'W/"rev-9"', weak],
-      [ETAG, 'W/"rev-9"', ETAG],
-      [ETAG, '"rev-9"', weak],
-    ] as const) {
-      const { view, ref } = seal([
-        ex('ok', 1, 'GET', 200, OWNER_BODY, { resHeaders: issued }),
-        ex('nm', 2, 'GET', 304, '', { reqHeaders: { 'if-none-match': asked }, resHeaders: echoed }),
-      ])
-      assert.deepEqual(view.rawBodyText(ref('nm'), 'response'), {
-        kind: 'unobserved',
-        suffix: 'envelope_truncated',
-      })
-    }
   })
 
   test('a 304 matched by If-Modified-Since == Last-Modified inherits; a mismatch stays blind', () => {

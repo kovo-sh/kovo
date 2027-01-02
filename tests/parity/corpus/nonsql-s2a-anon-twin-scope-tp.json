@@ -149,120 +149,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 5
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -293,6 +179,120 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 6
           },
@@ -588,120 +588,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 5
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -732,6 +618,120 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 6
           },
@@ -1026,120 +1026,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 5
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -1170,6 +1056,120 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 6
           },
@@ -1461,120 +1461,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 5
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -1605,6 +1491,120 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 6
           },
@@ -1896,149 +1896,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "lookalike",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "projects:update",
-              "project": "prj_b7Qx2Lm4",
-              "title": "kovo_mark_71c2e9"
-            },
-            "requestBody": "{\"path\":\"projects:update\",\"project\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_mark_71c2e9\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"note\":\"saved\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "note": "saved"
-            },
-            "seq": 5
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 6
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -2069,6 +1926,149 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "lookalike",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "projects:update",
+              "project": "prj_b7Qx2Lm4",
+              "title": "kovo_mark_71c2e9"
+            },
+            "requestBody": "{\"path\":\"projects:update\",\"project\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_mark_71c2e9\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"note\":\"saved\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "note": "saved"
+            },
+            "seq": 6
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 7
           },
@@ -2363,120 +2363,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "ping",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": null,
-            "tenant": null,
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [],
-            "requestJson": {
-              "path": "public:ping"
-            },
-            "requestBody": "{\"path\":\"public:ping\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
-            "responseJson": {
-              "motd": "All systems normal today",
-              "build": "2026.12"
-            },
-            "seq": 4
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 5
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -2507,6 +2393,120 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "ping",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestJson": {
+              "path": "public:ping"
+            },
+            "requestBody": "{\"path\":\"public:ping\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"motd\":\"All systems normal today\",\"build\":\"2026.12\"}",
+            "responseJson": {
+              "motd": "All systems normal today",
+              "build": "2026.12"
+            },
+            "seq": 5
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 6
           },
@@ -2801,93 +2801,6 @@
             "seq": 1
           },
           {
-            "exchangeId": "b_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
-            "responseJson": {
-              "mode": "org",
-              "updated": true
-            },
-            "seq": 2
-          },
-          {
-            "exchangeId": "a_share",
-            "origin": "http://127.0.0.1:4410",
-            "method": "PUT",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "mode": "org"
-            },
-            "requestBody": "{\"mode\":\"org\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
-            "responseJson": {
-              "error": "forbidden"
-            },
-            "seq": 3
-          },
-          {
-            "exchangeId": "a_me0",
-            "origin": "http://127.0.0.1:4410",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=alice-c0"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_a5Nn3Vt9",
-              "org": "org_77"
-            },
-            "seq": 4
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4410",
             "method": "POST",
@@ -2918,6 +2831,93 @@
               "id": "prj_b7Qx2Lm4",
               "title": "Quarterly plan",
               "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
+            "exchangeId": "b_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"mode\":\"org\",\"updated\":true}",
+            "responseJson": {
+              "mode": "org",
+              "updated": true
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "a_share",
+            "origin": "http://127.0.0.1:4410",
+            "method": "PUT",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/sharing",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "mode": "org"
+            },
+            "requestBody": "{\"mode\":\"org\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "seq": 4
+          },
+          {
+            "exchangeId": "a_me0",
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_a5Nn3Vt9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_a5Nn3Vt9",
+              "org": "org_77"
             },
             "seq": 5
           },

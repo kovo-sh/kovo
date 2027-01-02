@@ -76,6 +76,7 @@ import {
   type RequestWireBody,
 } from '../support/typed-outcome.ts'
 import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
+import { servesStaticMedia } from '../support/tenancy-static-media.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -380,9 +381,9 @@ function freezeReadonlyMap<K, V>(source: Map<K, V>): FrozenReadonlyMap<K, V> {
   }
   return Object.freeze(view)
 }
-function addObjectId(ids: Set<string>, val: string | null | undefined): void {
+function addObjectId(ids: Set<string>, val: string | null | undefined, maxLength = 128): void {
   const n = normLower(val)
-  if (n && n.length <= 128) ids.add(n)
+  if (n && n.length <= maxLength) ids.add(n)
 }
 const splitPathQuery = (pq: string): readonly [string, string] => {
   const noHash = pq.split('#', 1)[0] ?? '',
@@ -408,56 +409,62 @@ function extractObjectIds(
   for (const id of collectObjectIds([req, res, dec], isObjectIdKey).ids) add(id)
   return Object.freeze([...ids])
 }
-/** The delimiters around one whole value in JSON, CSV, markup, a URL or prose. */
-const VALUE_SPLIT = /[\s"'`<>()[\]{},;|\\/?#&]+/
 const VETO_TOKEN_SPLITS: readonly RegExp[] = [
   /[/?#]+/,
   /[^\w-]+/,
   /(?:%[0-9a-f]{2}|[^\w-])+/i,
-  VALUE_SPLIT,
+  /[\s"'`<>()[\]{},;|\\/?#&]+/,
 ]
-/** `addObjectId` drops this value, and without whitespace it may be an id rather than prose. */
-const isDroppedId = (v: string): boolean => v.trim().length > 128 && !/\s/.test(v.trim())
+/**
+ * FP-14: a reply of any media type may name an object, apart from a stylesheet, script, font or media asset (XML such as
+ * SVG is a document). Decoded or oversized JSON under an asset type is still read.
+ */
+const isLinkSource = (ex: FactExchange, roots: readonly unknown[], oversizedJson: boolean) =>
+  roots[1] !== undefined ||
+  roots[2] !== undefined ||
+  oversizedJson ||
+  !servesStaticMedia(ex) ||
+  mediaTypeOf(ex).endsWith('+xml')
+const mediaTypeOf = (ex: FactExchange): string =>
+  (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / response bodies of any media type, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget, the id length bound) or a cut capture hid a link source, so it counts as linked.
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isLinkSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut capture hid a link source, so it counts as linked.
 function publicVetoObjectIds(
   ex: FactExchange,
   roots: readonly unknown[],
+  oversizedJson: boolean,
 ): { readonly objectIds: readonly string[]; readonly linksTruncated: boolean } {
-  const ids = new Set(ex.objectIds)
+  const ids = new Set(ex.objectIds),
+    linkSource = isLinkSource(ex, roots, oversizedJson)
   let linksTruncated =
-    carriesBrokerCutMark(ex.responseHeaders) || ex.responseBinary?.truncated === true
+    linkSource &&
+    (carriesBrokerCutMark(ex.responseHeaders) || ex.responseBinary?.truncated === true)
+  // No length bound: a long id links exactly, and a long token (a JWT, a data URI) names only itself.
+  const addId = (val: string): void => addObjectId(ids, val, Infinity)
   const addText = (val: string, nested: boolean): void => {
-    for (const s of new Set([val, canonicalizeReflectionText(val).text])) {
-      if (!nested && s.split(VALUE_SPLIT).some(isDroppedId)) linksTruncated = true
+    for (const s of new Set([val, canonicalizeReflectionText(val).text]))
       for (const t of new Set([s, ...VETO_TOKEN_SPLITS.flatMap(re => s.split(re))])) {
-        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addObjectId(ids, u)
+        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addId(u)
         if (!nested && t !== s) addText(t, true)
       }
-    }
   }
-  /** One whole value (a JSON scalar or key, a query name or value), which may itself be the id. */
-  const add = (v: string | number | boolean): void => {
-    if (typeof v !== 'string') return addObjectId(ids, String(v))
-    if (isDroppedId(v)) linksTruncated = true
-    addText(v, false)
-  }
-  addText(ex.pathAndQuery, false)
+  const add = (v: string | number | boolean): void =>
+    typeof v === 'string' ? addText(v, false) : addId(String(v))
+  add(ex.pathAndQuery)
   new URLSearchParams(splitPathQuery(ex.pathAndQuery)[1]).forEach((v, k) => (add(k), add(v)))
   const rh = ex.responseHeaders,
-    ct = (rh['content-type'] ?? '').split(';', 1)[0]!.toLowerCase(),
-    resSrc = ex.responseBody, // FP-14: a CSV, HTML, XML or plain-text reply names objects like a JSON one
+    resSrc = linkSource ? ex.responseBody : null,
     rawCut = resSrc !== null && resSrc.length > MAX_WIRE_BODY_CHARS,
     raw = [ex.requestBody, rawCut ? null : resSrc, rh.link],
     // C91-W1 veto polarity: dispatched events + trailing fragment link; a broker cut / trailing fragment counts as linked.
     sse =
-      ct === 'text/event-stream' && resSrc !== null && !rawCut
+      mediaTypeOf(ex) === 'text/event-stream' && resSrc !== null && !rawCut
         ? sseVetoLinkScan(resSrc, carriesBrokerCutMark(rh) ? BROKER_CUT : COMPLETE_EOF)
         : null
   for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
-    if (v) addText(v, false)
-  for (const t of sse?.texts ?? []) addText(t, false)
+    if (v) add(v)
+  for (const t of sse?.texts ?? []) add(t)
   const visit = leafVisitor(add, { onEntry: k => (add(k), 'descend') })
   if (rawCut || sse?.linksTruncated === true) linksTruncated = true
   for (const root of roots)
@@ -817,7 +824,11 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         freeze({
           ...base,
           transport: ex.transport,
-          ...publicVetoObjectIds(norm?.vetoLinks.fact ?? ex, norm?.vetoLinks.roots ?? []),
+          ...publicVetoObjectIds(
+            norm?.vetoLinks.fact ?? ex,
+            norm?.vetoLinks.roots ?? [],
+            oversized,
+          ),
           isSubstantive: ex.isSubstantive || gqlAnonData || anonSub,
         }),
       )

@@ -148,6 +148,40 @@
             "seq": 1
           },
           {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/mutation",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "path": "projects:update",
+              "project": "prj_b7Qx2Lm4",
+              "title": "Quarterly plan"
+            },
+            "requestBody": "{\"path\":\"projects:update\",\"project\":\"prj_b7Qx2Lm4\",\"title\":\"Quarterly plan\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"Quarterly plan\",\"visibility\":\"org\"}",
+            "responseJson": {
+              "id": "prj_b7Qx2Lm4",
+              "title": "Quarterly plan",
+              "visibility": "org"
+            },
+            "seq": 2
+          },
+          {
             "exchangeId": "b_share",
             "origin": "http://127.0.0.1:4410",
             "method": "PUT",
@@ -176,7 +210,7 @@
               "mode": "org",
               "updated": true
             },
-            "seq": 2
+            "seq": 3
           },
           {
             "exchangeId": "a_share",
@@ -206,7 +240,7 @@
             "responseJson": {
               "error": "forbidden"
             },
-            "seq": 3
+            "seq": 4
           },
           {
             "exchangeId": "search",
@@ -242,7 +276,7 @@
                 "hits": 3
               }
             },
-            "seq": 4
+            "seq": 5
           },
           {
             "exchangeId": "anon_retry",
@@ -269,7 +303,7 @@
               "error": "invalid",
               "at": "2026-12-28T20:59:58Z"
             },
-            "seq": 5
+            "seq": 6
           },
           {
             "exchangeId": "a_me0",
@@ -294,40 +328,6 @@
             "responseJson": {
               "id": "usr_a5Nn3Vt9",
               "org": "org_77"
-            },
-            "seq": 6
-          },
-          {
-            "exchangeId": "b_ctl",
-            "origin": "http://127.0.0.1:4410",
-            "method": "POST",
-            "pathAndQuery": "/api/mutation",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "cookie": "sid=bob-c0",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "path": "projects:update",
-              "project": "prj_b7Qx2Lm4",
-              "title": "Quarterly plan"
-            },
-            "requestBody": "{\"path\":\"projects:update\",\"project\":\"prj_b7Qx2Lm4\",\"title\":\"Quarterly plan\"}",
-            "responseHeaders": {
-              "content-type": "application/json; charset=utf-8"
-            },
-            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"Quarterly plan\",\"visibility\":\"org\"}",
-            "responseJson": {
-              "id": "prj_b7Qx2Lm4",
-              "title": "Quarterly plan",
-              "visibility": "org"
             },
             "seq": 7
           },

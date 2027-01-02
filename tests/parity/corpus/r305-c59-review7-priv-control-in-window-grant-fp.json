@@ -1038,31 +1038,6 @@
             "seq": 2
           },
           {
-            "exchangeId": "b_settings",
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/projects/prj_k9Wd3Rv7/settings",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59r7"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_k9Wd3Rv7\",\"visibility\":\"private\"}",
-            "responseJson": {
-              "id": "prj_k9Wd3Rv7",
-              "visibility": "private"
-            },
-            "seq": 3
-          },
-          {
             "exchangeId": "b_ctl",
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
@@ -1090,6 +1065,31 @@
               "ok": true,
               "email": "kovo_rb_c59r7_ctl_8a03d5",
               "level": "editor"
+            },
+            "seq": 3
+          },
+          {
+            "exchangeId": "b_settings",
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/projects/prj_k9Wd3Rv7/settings",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59r7"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_k9Wd3Rv7\",\"visibility\":\"private\"}",
+            "responseJson": {
+              "id": "prj_k9Wd3Rv7",
+              "visibility": "private"
             },
             "seq": 4
           },

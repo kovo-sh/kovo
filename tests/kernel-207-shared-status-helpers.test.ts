@@ -483,12 +483,11 @@ describe('@kernel leak6 resource-scoped RBAC', () => {
         { mode: 'org', updated: true },
         { mode: 'org' },
       ),
+      ex('b_ctl', 'bob', 'PATCH', P2, 200, view(CTL), { title: CTL }),
       ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
       ex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
       ex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
       ex('m_me', 'mia', 'GET', '/api/me', 200, { id: 'usr_m1a0x9', org: 'org_77' }),
-      // The control is the last arm before the window opens: nothing uncited may run between the two.
-      ex('b_ctl', 'bob', 'PATCH', P2, 200, view(CTL), { title: CTL }),
       ex('a_pre', 'alice', 'PATCH', P2, 403, DENIED, probeJson),
       ex(
         'a_create',

@@ -29,6 +29,7 @@ import type {
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 
 // kovo-cap: physical:BROKER_RESPONSE_BODY_HARD_MAX_BYTES — a body at the registered broker capture ceiling may be cut.
 const ENVELOPE_CEILING_BYTES = 4 * 1024 * 1024
@@ -279,25 +280,26 @@ export function contentBody(body: WireBody): WireBody {
   return UNOBSERVED_CONTENT
 }
 
-/**
- * One strong entity-tag (RFC 9110 8.8.3.2), or `null`. A weak `W/` tag names equivalent, not identical, content, so a
- * `304` it matched never attests the earlier bytes.
- */
-const strongTag = (values: readonly string[]): string | null => {
+/** One entity-tag under RFC 9110 8.8.3.2 weak comparison (`W/` dropped), or `null` when not a single quoted tag. */
+const opaqueTag = (values: readonly string[]): string | null => {
   const [value] = values
   if (values.length !== 1 || value === undefined) return null
-  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') && !value.includes(',')
-    ? value
+  const tag = value.startsWith('W/') ? value.slice(2) : value
+  return tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"') && !tag.includes(',')
+    ? tag
     : null
 }
-/** The request headers a revalidation adds to the request it repeats (RFC 9110 13.1.2, 13.1.3). */
-export const isRevalidationValidator = (name: string): boolean => {
-  const lower = name.trim().toLowerCase()
-  return lower === 'if-none-match' || lower === 'if-modified-since'
-}
-/** `Vary: *` (RFC 9110 12.5.5): something outside the request chose the content, so no repeat names it. */
-const variesOnAnything = (lines: WireHeaderLines | null): boolean =>
-  headerValues(lines, 'vary').some(v => v.split(',').some(m => m.trim() === '*'))
+/** Request headers that steer caches and conditions (RFC 9110 10.1.3, 13.1; RFC 9111 5.2, 5.4), never the content. */
+const REVALIDATION_NEUTRAL: ReadonlySet<string> = new Set([
+  'cache-control',
+  'pragma',
+  'referer',
+  'if-none-match',
+  'if-modified-since',
+  'if-match',
+  'if-unmodified-since',
+  'if-range',
+])
 const single = (values: readonly string[]): string | null =>
   values.length === 1 && values[0] !== undefined && values[0] !== '' ? values[0] : null
 
@@ -309,12 +311,12 @@ function validatorMatches(
   const req = revalidated.wire.requestHeaders
   const [res304, res200] = [revalidated.wire.responseHeaders, issuer.wire.responseHeaders]
   if (headerValues(req, 'if-none-match').length > 0) {
-    const etag = strongTag(headerValues(res200, 'etag'))
+    const etag = opaqueTag(headerValues(res200, 'etag'))
     const echoed = headerValues(res304, 'etag')
     return (
       etag !== null &&
-      strongTag(headerValues(req, 'if-none-match')) === etag &&
-      (echoed.length === 0 || strongTag(echoed) === etag)
+      opaqueTag(headerValues(req, 'if-none-match')) === etag &&
+      (echoed.length === 0 || opaqueTag(echoed) === etag)
     )
   }
   const lastModified = single(headerValues(res200, 'last-modified'))
@@ -345,6 +347,42 @@ function sameJar(a: SealInputCarriedExchange, b: SealInputCarriedExchange): bool
   })
 }
 
+/**
+ * `a` and `b` ask for the same representation: equal non-credential request headers apart from the
+ * {@link REVALIDATION_NEUTRAL} ones, and equal values of `accept-encoding` and of every header either reply names in `Vary`.
+ */
+export function sameSelection(a: SealInputCarriedExchange, b: SealInputCarriedExchange): boolean {
+  const varied = new Set(
+    [a, b].flatMap(e =>
+      headerValues(e.wire.responseHeaders, 'vary').flatMap(v =>
+        v.split(',').map(n => n.trim().toLowerCase()),
+      ),
+    ),
+  )
+  const plane = (e: SealInputCarriedExchange) => {
+    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => {
+      const name = n.trim().toLowerCase()
+      return varied.has(name) || !REVALIDATION_NEUTRAL.has(name)
+    })
+    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
+    // A repeated header is two readings: it compares equal to nothing.
+    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
+    return {
+      requestHeaders: Object.fromEntries(lines),
+      attestedAuthHeaders: e.request.attestedAuthHeaders,
+    }
+  }
+  const [pa, pb] = [plane(a), plane(b)]
+  const values = (e: SealInputCarriedExchange, name: string): string =>
+    JSON.stringify(headerValues(e.wire.requestHeaders, name))
+  return (
+    pa !== null &&
+    pb !== null &&
+    nonCredHeadersMatch(pa, pb) &&
+    [...varied, 'accept-encoding'].every(name => values(a, name) === values(b, name))
+  )
+}
+
 /** RFC 9110 status codes the framing rules name exactly (a 2xx / 3xx class fold would admit `206` / `303`). */
 const HTTP_FIRST_INTERIM_STATUS = 100 // 15.2: 1xx Informational
 const HTTP_FIRST_FINAL_STATUS = 200 // 15.2: every 1xx (incl. 101 Switching Protocols) is interim
@@ -373,7 +411,8 @@ export function isRevalidationCandidate(
 /**
  * The body a `304` frame (`body`, sealed on `revalidated`) seals with: `issuer` is the seal-selected latest candidate
  * that surely completed before the `304` was sent, with its own sealed body. It inherits only a complete `200` whose
- * strong `ETag` or `Last-Modified` the `304` matched, neither reply carrying `Vary: *`; otherwise (and for every other body) `body` is returned unchanged, so it stays blind.
+ * validator the `304` matched; otherwise (and for every other body) `body` is returned unchanged, so it stays blind.
+ * `Vary: *` is no bar: the origin itself answered this request with the `304` (RFC 9110 15.4.5), no cache chose it.
  */
 export function revalidatedBody(
   body: WireBody,
@@ -385,7 +424,6 @@ export function revalidatedBody(
   if (!isRevalidationCandidate(revalidated, exchange) || exchange.status !== HTTP_OK) return body
   if (issued.kind !== 'raw_wire' || assessEnvelopeCompleteness(issued).kind !== 'complete')
     return body
-  if ([revalidated, exchange].some(e => variesOnAnything(e.wire.responseHeaders))) return body
   if (!validatorMatches(revalidated, exchange)) return body
   const inherited: RevalidatedIssuer = {
     kind: 'inherited',

@@ -337,7 +337,7 @@ export function citedWriteConfounds(
     steps.includes(after) &&
     steps.some(s => {
       const br = (s.method ?? '').toUpperCase() === 'BROWSER'
-      // QA-1FCB55C19 n7: only a settled 4xx refusal is no write; a 3xx (PRG) / 408 / 499 / 5xx / 1xx may have committed.
+      // QA-1FCB55C19 n7: only a settled 4xx refusal is no write; a 3xx (PRG) / 5xx / 1xx may have committed.
       if (
         own.probes.includes(s) ||
         (!stepMayMutate(s) && !br) || // c60-dcb4c49ebf: an `unknown` effect may confound
