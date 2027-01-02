@@ -187,6 +187,10 @@ const KERNEL = {
   bystander_read_unproven: 'inconclusive',
   // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
   grace_window_open: 'inconclusive',
+  // step_up_bypass right after a sign-in: no usable answer shows that the app was asking for codes, or one shows that it
+  // was not. Neither says that the target is safe.
+  factorless_control_missing: 'flash_suppliable',
+  inside_sign_in_grace: 'inconclusive',
   // CC0405-D1 step_up_bypass factor mint chain: another mint request or a fresh code may still prove it, so no gap here
   // says the target is safe; a probe that repeats the wrong code is the script's own defect.
   factor_mint_unattested: 'flash_suppliable',

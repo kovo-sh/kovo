@@ -27,7 +27,7 @@ export function EmptyState({ icon, title, description, action, className, childr
       title={title}
       description={description}
       action={action}
-      className={className}
+      {...(className !== undefined ? { className } : {})}
     >
       {children}
     </StatePanel>

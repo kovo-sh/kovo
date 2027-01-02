@@ -69,7 +69,6 @@ function diffRound() {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => {},
     crossSite: { kind: 'none' },
   }
   /** One differential on the engine `kovo.probe` runs on (`runDiffArms`); each later arm takes the setup's value. */

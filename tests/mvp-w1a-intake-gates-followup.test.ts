@@ -243,6 +243,7 @@ test('a queued retest outside the labs fails unsent and leaves its finished run 
     const { store, runId, asset } = oldRun(t, origin)
     placeRun(store, runId, { status: 'complete', phase: 'complete' })
     const { id } = store.makeWorker(store.run(runId), 'retest', asset, 'Retest', 'Retest', {
+      subject: { kind: 'finding', findingId: 'f-1' },
       sourceOrigins: [origin],
     })
     const { execution, started } = counted(t, store)
@@ -293,6 +294,7 @@ test('a stored run of a retired mode sends nothing: its checks do not go on and 
       })
       if (isRetest)
         store.makeWorker(store.run(runId), 'retest', asset, 'Retest', 'Retest', {
+          subject: { kind: 'finding', findingId: 'f-1' },
           sourceOrigins: [LAB],
         })
       // As an older Kovo stored it: today's commands accept neither value.

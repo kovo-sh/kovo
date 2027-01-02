@@ -2,6 +2,8 @@
  * Public type surface of the async out-of-band (OOB) relay (`oob-relay.ts` facade re-exports
  * every symbol here unchanged).
  */
+import type { CanaryRowId } from '../core/ids/canary-row-id.ts'
+
 export type OobProtocol = 'http' | 'dns' | 'smtp'
 
 export type OobSubscriptionStatus = 'pending' | 'promoted' | 'expired'
@@ -108,13 +110,13 @@ export interface OobRelayProfile {
 export interface OobBinding {
   runId: string
   assignmentId: string
-  canaryId: string
   token: string
   /** Causal artifact (exchange id, proof-script step, injected parameter ref...). */
   artifact: string
 }
 
 export interface OobSubscriptionInput extends OobBinding {
+  canaryId: CanaryRowId
   id?: string
   protocol?: OobProtocol
   /** Short synchronous window; defaults to 3 s. */
@@ -126,6 +128,8 @@ export interface OobSubscriptionInput extends OobBinding {
 
 export interface OobSubscription extends OobBinding {
   id: string
+  /** The row id as stored text: receipts carry it on. */
+  canaryId: string
   protocol: OobProtocol
   status: OobSubscriptionStatus
   createdAt: number
@@ -149,7 +153,7 @@ export interface OobCallbackInput {
   artifact?: string
   runId?: string
   assignmentId?: string
-  canaryId?: string
+  canaryId?: CanaryRowId
   receivedAt?: number
   detail?: Record<string, unknown>
 }

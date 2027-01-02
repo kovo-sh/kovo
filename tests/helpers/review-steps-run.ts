@@ -1,4 +1,8 @@
 /** One close's reviews on a hand-moved clock, through the real recorders, for the tests of a review's sub-steps. */
+import {
+  statedVerdictOf,
+  type VerdictConfidence,
+} from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { randomUUID } from 'node:crypto'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import { LoopEndRecorder } from '../../src/server/observability/loop-end.ts'
@@ -91,10 +95,11 @@ export function openReviewRun(sink: RunTimelineSink, runId: string, startAt: num
       },
       verdict: (
         packet: { readonly leadId: string; readonly packetSha256: string },
-        confidence: VerdictCard['confidence'] = 'high',
+        confidence: VerdictConfidence = 'high',
       ) =>
         review.verdictGiven(packet, () => ({
-          ...{ confidence, reasoning: 'Nothing checks the role.', citations: [] },
+          ...statedVerdictOf(confidence),
+          ...{ reasoning: 'Nothing checks the role.', citations: [] },
         })),
       /** A verdict as a run from before confidence levels recorded it. */
       olderVerdict: (

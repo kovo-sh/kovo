@@ -172,7 +172,9 @@ function feedDisambiguators(runs: readonly ShellRecentRun[], projects: readonly 
   const hosts = new Map(projects.map(p => [p.id, p.seeds.map(host)]))
   const seen = new Map<string, { id: string; name: string; hosts?: string[] }>()
   for (const r of runs) {
-    if (!seen.has(r.projectId)) seen.set(r.projectId, { id: r.projectId, name: r.projectName, hosts: hosts.get(r.projectId) })
+    if (seen.has(r.projectId)) continue
+    const known = hosts.get(r.projectId)
+    seen.set(r.projectId, { id: r.projectId, name: r.projectName, ...(known ? { hosts: known } : {}) })
   }
   return projectDisambiguators([...seen.values()])
 }
@@ -218,7 +220,7 @@ function RecentRunMeta({ relTime, fullTime, startedAt, status, confirmedCount }:
   )
 }
 
-function FeedGroupHeader({ group, disambiguator }: { group: RailFeedGroup<ShellRecentRun>; disambiguator?: string }) {
+function FeedGroupHeader({ group, disambiguator }: { group: RailFeedGroup<ShellRecentRun>; disambiguator: string | null }) {
   return (
     <Link
       to="/projects/$projectId"
@@ -269,7 +271,7 @@ function FeedRunRow({ run, now }: { run: ShellRecentRun; now: number }) {
 }
 
 /** Pinned live run: project + goal, a live dot and tabular elapsed time. */
-function LiveRunRow({ run, now, disambiguator }: { run: ShellRecentRun; now: number; disambiguator?: string }) {
+function LiveRunRow({ run, now, disambiguator }: { run: ShellRecentRun; now: number; disambiguator: string | null }) {
   const elapsed = formatElapsed(now - run.startedAt)
   return <Link
     to="/runs/$runId"
@@ -306,12 +308,12 @@ function RecentRunsFeed({ runs, projects, now }: { runs: ShellRecentRun[]; proje
       {highlight}
       {feed.live.length > 0 && (
         <div className="flex flex-col gap-px" role="group" aria-label="Live runs" data-slot="rail-feed-live-group">
-          {feed.live.map(r => <LiveRunRow key={r.id} run={r} now={now} disambiguator={names.get(r.projectId)} />)}
+          {feed.live.map(r => <LiveRunRow key={r.id} run={r} now={now} disambiguator={names.get(r.projectId) ?? null} />)}
         </div>
       )}
       {feed.groups.map(group => (
         <div key={group.projectId} className="flex flex-col gap-px" role="group" aria-label={group.projectName} data-slot="rail-feed-group">
-          <FeedGroupHeader group={group} disambiguator={names.get(group.projectId)} />
+          <FeedGroupHeader group={group} disambiguator={names.get(group.projectId) ?? null} />
           {group.runs.map(r => <FeedRunRow key={r.id} run={r} now={now} />)}
         </div>
       ))}

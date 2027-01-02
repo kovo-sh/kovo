@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cn } from '../../lib/cn.ts'
-import type { GithubAppInstallationSummary, GithubAuthKind, GithubPatKind } from '../../shared/github-types.ts'
+import type { GithubAppInstallationSummary } from '../../shared/github-types.ts'
 import { Badge } from '../ui/badge.tsx'
 import { Button, buttonVariants } from '../ui/button.tsx'
+import type { ProjectLoaderData } from './types.ts'
 
 export interface GithubInstallBannerProps {
-  authKind?: GithubAuthKind | null
-  tokenKind?: GithubPatKind | null
-  login?: string | null
-  installUrl?: string | null
-  installations?: GithubAppInstallationSummary[]
-  privateRepoCount?: number
-  needsAppInstall?: boolean
+  status: ProjectLoaderData['githubPatStatus']
   loading?: boolean
   onRefresh: () => void
   compact?: boolean
@@ -67,18 +62,13 @@ function formatSelectionLabel(selection: GithubAppInstallationSummary['repositor
 }
 
 export function GithubInstallBanner({
-  authKind,
-  tokenKind,
-  login,
-  installUrl,
-  installations,
-  privateRepoCount,
-  needsAppInstall,
+  status,
   loading = false,
   onRefresh,
   compact = false,
   flush = false,
 }: GithubInstallBannerProps) {
+  const { authKind, tokenKind, login, installUrl, installations, privateRepoCount, needsAppInstall } = status
   const [awaitingReturn, setAwaitingReturn] = useState(false)
   const onRefreshRef = useRef(onRefresh)
   const cleanupRef = useRef<(() => void) | null>(null)

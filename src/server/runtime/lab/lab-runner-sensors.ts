@@ -28,7 +28,6 @@ import type {
   LabEbpfSensorStatus,
   LabEbpfUnavailableReason,
 } from './lab-ebpf-sensor-collector.ts'
-import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
@@ -53,7 +52,7 @@ export interface LabRunSensorContainers {
   /** Host directories of the run's fs sentinels (kernel-inode file-open witnesses); empty when none is mounted. */
   readonly fsSentinelRoots: readonly string[]
   /** Record the SQL commands of the lab's DB taps on `journal` until the returned detach runs. */
-  readonly attachDbWireJournal: (journal: DbWireAstJournal) => () => void
+  readonly attachDbWireJournal: (journal: LabPhysicalSensorJournal) => () => void
 }
 
 /** What the run's fork cgroup watches did, over the run's life. */

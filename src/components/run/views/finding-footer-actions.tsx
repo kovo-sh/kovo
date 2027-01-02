@@ -233,8 +233,8 @@ function FindingCopyMenu({
   reproFallback,
 }: {
   f: FindingRow
-  replay?: ReplayRow
-  primaryExchangeId?: string
+  replay: ReplayRow | null
+  primaryExchangeId: string | null
   fixLabel: string | null
   reproFallback: ReproTarget | null
 }) {
@@ -418,8 +418,8 @@ export function FindingFooter({
   reproFallback,
 }: {
   f: FindingRow
-  replay?: ReplayRow
-  primaryExchangeId?: string
+  replay: ReplayRow | null
+  primaryExchangeId: string | null
   fix: FindingFixInfo
   fixLabel: string | null
   reproFallback: ReproTarget | null
@@ -500,8 +500,9 @@ export function FixHistory({ f }: { f: FindingRow }) {
   const runGeneratePatch = () =>
     patchInFlight.run(f.id, async () => {
       try {
+        const repo = f.codeLocations?.[0]?.repo
         const answer = await generatePatchAction({
-          data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo },
+          data: { runId: detail.run.id, findingId: f.id, ...(repo !== undefined ? { repo } : {}) },
         })
         notePatchAnswer(detail.run.id, answer)
         await refresh()

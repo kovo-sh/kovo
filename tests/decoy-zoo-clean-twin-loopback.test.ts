@@ -28,6 +28,7 @@
  * object the probe was served) is a real refusal on the wire and reaches the attorney by design, so the zoo exercises
  * the CSRF refusal only cross-route.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -209,7 +210,7 @@ function storedLeadOf(lead: VerificationLead): StoredVerificationLead {
 /** The worst-case attorney: a fully self-consistent conviction citing a real committed line of the zoo source. */
 const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
   reasoning: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/app.js', startLine: 5, endLine: 5 }],
 })
 

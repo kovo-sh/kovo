@@ -1,10 +1,11 @@
 /**
- * `CanaryBroker` hit-ledger layer: minted canary / second-order marker registries, bounded in-memory
- * hits, and hit promotion into the durable OOB relay. DB-backed minting, checks, and the OOB promotion
+ * `CanaryBroker` hit-ledger layer: the registry of minted canaries, bounded in-memory hits,
+ * and hit promotion into the durable OOB relay. DB-backed minting, checks, and the OOB promotion
  * itself stay in the `canary-broker.ts` facade.
  */
 import { randomBytes } from 'node:crypto'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../../run-safety-budgets.ts'
+import type { CanaryRowId } from '../../core/ids/canary-row-id.ts'
 import type { StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
 import { CanaryBrokerListenerBase } from './canary-broker-listeners.ts'
@@ -20,7 +21,7 @@ import type {
   CanaryRedirectCarrier,
   CanaryStore,
   MintedCanary,
-  MintedSecondOrderCanary,
+  OobSighting,
   SecondOrderStore,
 } from './canary-broker-types.ts'
 
@@ -32,24 +33,13 @@ import type {
 export type CanaryCarrierRole = 'live' | 'inert' | 'internal'
 
 interface MintedMeta {
-  id: string
+  id: CanaryRowId
   runId: string
   label: string
   origin: string | null
   storage?: CanaryStore | SecondOrderStore | undefined
   createdAt: number
   carrierRole: CanaryCarrierRole
-}
-
-interface MintedSecondOrderMeta {
-  id?: string | undefined
-  runId: string
-  assignmentId: string
-  injectedOrigin: string
-  injectedEndpoint: string
-  injectedParam: string
-  injectedPersona: string | null
-  storage?: CanaryStore | SecondOrderStore | undefined
 }
 
 /**
@@ -72,16 +62,15 @@ export abstract class CanaryBrokerLedgerBase
 {
   protected abstract readonly defaultStorage: CanaryStore | SecondOrderStore | undefined
   protected readonly minted = new Map<string, MintedMeta>()
-  protected readonly mintedSecondOrder = new Map<string, MintedSecondOrderMeta>()
   protected readonly hitsByToken = new Map<string, CanaryHit[]>()
 
   /**
-   * Promote one OOB sighting (canary row, second-order markers, durable relay). Implemented by the
+   * Promote one OOB sighting (canary row, durable relay). Implemented by the
    * facade, which owns the storage writes; faults are returned and reported, never swallowed.
    */
   protected abstract promoteOobPayload(
-    payload: Record<string, unknown>,
-    fallbackStorage: CanaryStore | SecondOrderStore | undefined,
+    sighting: OobSighting,
+    storage: CanaryStore | SecondOrderStore | undefined,
   ): StageResult<'promoted'>
 
   /** DB-backed minting stays in the `canary-broker.ts` facade. */
@@ -249,10 +238,6 @@ export abstract class CanaryBrokerLedgerBase
     return this.minted.get(token)?.runId ?? null
   }
 
-  protected callbackRunId(token: string): string | null {
-    return this.minted.get(token)?.runId ?? this.mintedSecondOrder.get(token)?.runId ?? null
-  }
-
   /** Report a hit's capture bounds and served-secret echoes (digests only) on its run. Never silent. */
   private reportCaptureNotices(
     hit: CanaryHit,
@@ -291,26 +276,16 @@ export abstract class CanaryBrokerLedgerBase
     }
 
     const meta = this.minted.get(hit.token)
-    const secondOrderMeta = this.mintedSecondOrder.get(hit.token)
-    const storage = meta?.storage ?? secondOrderMeta?.storage ?? this.defaultStorage
-    const runId = meta?.runId ?? secondOrderMeta?.runId ?? null
-    const payload: Record<string, unknown> = {
+    const storage = meta?.storage ?? this.defaultStorage
+    const runId = meta?.runId ?? null
+    const sighting: OobSighting = {
       hit,
       hitCount: list.length,
       hits: list.slice(-10),
-      ...(meta ? { canaryId: meta.id, canaryRunId: meta.runId } : {}),
-      ...(secondOrderMeta
-        ? {
-            secondOrder: {
-              runId: secondOrderMeta.runId,
-              assignmentId: secondOrderMeta.assignmentId,
-              ...(secondOrderMeta.id ? { id: secondOrderMeta.id } : {}),
-            },
-          }
-        : {}),
+      minted: meta ? { rowId: meta.id, runId: meta.runId } : null,
     }
 
-    const promoted = this.promoteOobPayload(payload, storage)
+    const promoted = this.promoteOobPayload(sighting, storage)
     if (promoted.status === 'fault') reportCanaryStageFailure(storage, runId, promoted)
     this.reportCaptureNotices(hit, storage, runId)
   }
@@ -322,7 +297,7 @@ export abstract class CanaryBrokerLedgerBase
    */
   recordLabDnsQuery(query: AttestedLabDnsQuery): void {
     const token = dnsCallbackTokenOf(query.canonicalQname)
-    const tokenRunId = token === null ? null : this.callbackRunId(token)
+    const tokenRunId = token === null ? null : this.mintedRunId(token)
     if (token === null || tokenRunId === null || labRunIdOfScan(tokenRunId) !== query.peer.runId)
       return
     if (this.minted.get(token)?.carrierRole === 'inert') return
@@ -335,84 +310,5 @@ export abstract class CanaryBrokerLedgerBase
       tokenRunId, // the run that holds the token's plans and watched secrets, never the lab's id
     )
     this.appendHit(hit)
-  }
-
-  mintSecondOrderCanary(input: {
-    runId: string
-    assignmentId?: string
-    injectedOrigin?: string
-    injectedEndpoint?: string
-    sourceEndpoint?: string
-    injectedParam?: string
-    injectedPersona?: string | null
-    sourcePersona?: string | null
-    storage?: CanaryStore | SecondOrderStore
-  }): MintedSecondOrderCanary {
-    const validRunId = assertValidRunId(input.runId, 'CanaryBroker.mintSecondOrderCanary')
-    const marker = `gn2o_${mintFullWidthCanaryDigest()}`
-    // A 128-bit CSPRNG collision is a broken RNG, never a retry: fail closed instead of re-keying a live marker.
-    if (this.mintedSecondOrder.has(marker))
-      throw new Error(
-        'CanaryBroker.mintSecondOrderCanary: 128-bit marker collided with a live ledger entry',
-      )
-
-    const assignmentId = input.assignmentId ?? 'canary-broker'
-    const injectedOrigin = input.injectedOrigin ?? 'https://second-order.invalid'
-    const injectedEndpoint = input.injectedEndpoint ?? input.sourceEndpoint ?? '/'
-    const injectedParam = input.injectedParam ?? 'input'
-    const injectedPersona = input.injectedPersona ?? input.sourcePersona ?? null
-    const storage = input.storage ?? this.defaultStorage
-
-    let id: string | undefined
-    if (storage) {
-      const row = storage.insertSecondOrderCanary({
-        runId: validRunId,
-        assignmentId,
-        marker,
-        injectedOrigin,
-        injectedEndpoint,
-        injectedParam,
-        injectedPersona,
-      })
-      id = row.id
-    }
-
-    if (this.mintedSecondOrder.size >= maxTrackedTokens) {
-      const oldestKey = this.mintedSecondOrder.keys().next().value
-      if (oldestKey) this.mintedSecondOrder.delete(oldestKey)
-    }
-    this.mintedSecondOrder.set(marker, {
-      id,
-      runId: validRunId,
-      assignmentId,
-      injectedOrigin,
-      injectedEndpoint,
-      injectedParam,
-      injectedPersona,
-      storage,
-    })
-    this.oobRelayInstance.registerCanary({
-      token: marker,
-      canaryId: id ?? marker,
-      runId: validRunId,
-      assignmentId,
-    })
-
-    const effective = this.effectiveBaseUrl()
-    const dnsHost = `${marker}.${this.dnsDomain}`
-    const httpUrl = effective ? `${effective}/c/${marker}` : `https://${this.dnsDomain}/c/${marker}`
-
-    return {
-      ...(id ? { id } : {}),
-      marker,
-      runId: validRunId,
-      assignmentId,
-      injectedOrigin,
-      injectedEndpoint,
-      injectedParam,
-      injectedPersona,
-      httpUrl,
-      dnsHost,
-    }
   }
 }

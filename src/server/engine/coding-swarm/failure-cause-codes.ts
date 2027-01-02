@@ -11,6 +11,6 @@ const CAUSE_CODES_RE = / \d+ failure\(s\) \[causes: ([^\]\n]*)\]/
 
 /** The `Name[:code]` cause tokens a `SwarmRunFailedError` message heads with (`[]` for any other message). */
 export function failureCauseCodesOf(message: string): readonly string[] {
-  const m = CAUSE_CODES_RE.exec(message)
-  return m ? m[1].split(' ').filter(t => t.length > 0) : []
+  const codes = CAUSE_CODES_RE.exec(message)?.[1]
+  return codes === undefined ? [] : codes.split(' ').filter(t => t.length > 0)
 }

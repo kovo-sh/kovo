@@ -6,6 +6,7 @@
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
@@ -60,7 +61,7 @@ type Cite = { readonly path: string; readonly startLine: number; readonly endLin
 const verdictArgs = (label: string, cites: readonly Cite[]) => {
   return {
     reasoning: 'The handler runs with no check.',
-    confidence: label,
+    ...statedAs(label),
     citations: cites.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
   }
 }

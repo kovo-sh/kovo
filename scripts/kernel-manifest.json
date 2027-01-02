@@ -158,6 +158,7 @@
     "src/server/kernel/causal/ruled-out.ts",
     "src/server/kernel/causal/run-grant-custody-input.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
+    "src/server/kernel/causal/sign-in-grace.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/state-transition-stage.ts",
     "src/server/kernel/causal/state-transition-types.ts",
@@ -352,6 +353,7 @@
     "src/server/kernel/support/entity-handle.ts",
     "src/server/kernel/support/evidence-binding-types.ts",
     "src/server/kernel/support/evidence-binding.ts",
+    "src/server/kernel/support/factor-challenge.ts",
     "src/server/kernel/support/fetch-cors-safelist.ts",
     "src/server/kernel/support/field-scope-anon-control.ts",
     "src/server/kernel/support/field-scope-membership.ts",
@@ -2741,10 +2743,12 @@
     {
       "file": "src/server/kernel/causal/ruled-out.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
     },
     {
       "file": "src/server/kernel/causal/run-grant-custody-input.ts",
@@ -2761,6 +2765,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/sign-in-grace.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
     },
     {
       "file": "src/server/kernel/causal/small-domain-diff.ts",
@@ -5336,6 +5350,16 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/factor-challenge.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

@@ -38,6 +38,7 @@
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
+import { statedAs } from '../helpers/stated-verdict.ts'
 import { repoPath } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -555,7 +556,7 @@ type VerdictArgs = Record<string, unknown>
 function convictionArgs(rng: Rng): VerdictArgs {
   return {
     reasoning: 'Production code restricts this operation to a narrower role or owner.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: Array.from({ length: rng.int(1, 3) }, () => {
       const startLine = rng.int(1, 200)
       const path = `src/${rng.pick(RESOURCES)}.js`
@@ -577,9 +578,9 @@ interface Poison {
 type PoisonFamily = 'medium' | 'low' | 'open' | 'unresolved_citation' | 'uncited'
 
 const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => Poison>> = {
-  medium: () => ({ args: { confidence: 'medium' }, reason: 'label_insufficient_evidence' }),
-  low: () => ({ args: { confidence: 'low' }, reason: 'label_insufficient_evidence' }),
-  open: () => ({ args: { confidence: 'open' }, reason: 'label_intentionally_open' }),
+  medium: () => ({ args: { ...statedAs('medium') }, reason: 'label_insufficient_evidence' }),
+  low: () => ({ args: { ...statedAs('low') }, reason: 'label_insufficient_evidence' }),
+  open: () => ({ args: { ...statedAs('open') }, reason: 'label_intentionally_open' }),
   unresolved_citation: rng => ({
     args: {},
     checksOf: citations => {

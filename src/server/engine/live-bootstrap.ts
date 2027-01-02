@@ -126,9 +126,8 @@ export interface LiveRunSessionClose {
   readonly turnsUsed: number
   readonly partialReport: boolean
   readonly runStatus: 'complete' | 'failed' | 'budget_paused' | null
-  readonly threatModel: {
-    readonly confirmedOrigins: ReadonlySet<string>
-  } | null
+  /** `rank_hosts`: the report ranks each approved host by the run's stored confirmed findings. */
+  readonly threatModel: 'rank_hosts' | null
   readonly sweep: {
     readonly exchanges: readonly RecordedRequestExchange[]
     readonly completed: boolean
@@ -317,8 +316,8 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
     const cls = classifyPersonaMetadata({
       handle: p.handle,
       roleLabel: p.roleLabel,
-      privilege: p.privilege,
-      tenantRef: p.tenantRef,
+      privilege: p.privilege ?? null,
+      tenantRef: p.tenantRef ?? null,
     })
     return {
       id: p.handle,

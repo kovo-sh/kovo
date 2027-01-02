@@ -157,7 +157,11 @@ function TechnicalDetails({ details, label, copy, slot }: { details: string; lab
   )
 }
 
-function Actions({ action, secondaryAction, onDismiss, slot, variant }: Pick<StatePanelProps, 'action' | 'secondaryAction' | 'onDismiss' | 'variant'> & { slot: string }) {
+function Actions({ action, secondaryAction, onDismiss, slot, variant }: Pick<StatePanelProps, 'action' | 'secondaryAction'> & {
+  onDismiss: (() => void) | null
+  slot: string
+  variant: StatePanelVariant
+}) {
   if (!action && !secondaryAction && !onDismiss) return null
   const align = variant === 'page' || variant === 'section' ? 'justify-center' : 'justify-start'
   return (
@@ -223,7 +227,7 @@ export function StatePanel({
           {body}
         </>
       )}
-      <Actions action={action} secondaryAction={secondaryAction} onDismiss={onDismiss} slot={slot} variant={variant} />
+      <Actions action={action} secondaryAction={secondaryAction} onDismiss={onDismiss ?? null} slot={slot} variant={variant} />
       {details ? <TechnicalDetails details={details} label={detailsLabel} copy={copyDetails} slot={slot} /> : null}
     </div>
   )

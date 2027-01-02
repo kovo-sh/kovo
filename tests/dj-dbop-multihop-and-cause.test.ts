@@ -97,10 +97,15 @@ const conn = (file: string): DbConnection => ({ engine: 'sqlite', container: 'la
 const plantOf = (file: string) => createDbPlant(conn(file), sqliteExecutor())
 const signal = (): AbortSignal => new AbortController().signal
 
-async function classify(file: string, table: string, pk: string) {
+async function classify(
+  file: string,
+  table: string,
+  pk: string,
+  { personas = PERSONAS, owner = BOB } = {},
+) {
   const plant = plantOf(file)
-  const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
-  const c = await classifyRowWithFrontier(plant, { table, pk, owner: BOB }, res, signal())
+  const res = await resolveLiveRowOwnership(plant, personas, signal())
+  const c = await classifyRowWithFrontier(plant, { table, pk, owner }, res, signal())
   assert.equal(c.kind, 'classified')
   if (c.kind !== 'classified') throw new Error('unreachable')
   return c.custody
@@ -153,6 +158,36 @@ describe('E1: multi-hop walked LiveOwnershipProof', () => {
     const custody = await classify(seedDb(), 'users', '102')
     assert.equal(custody.kind, 'owned')
     if (custody.kind === 'owned') assert.deepEqual(custody.proof, { kind: 'identity_row' })
+  })
+})
+
+describe('each ownership refusal of hop 1 keeps its own custody', () => {
+  // No `users` row names `dave`, so its identity never resolves.
+  const withDave = [...PERSONAS, { handle: 'dave', tenant: 'tenant_d', identities: ['dave'] }]
+  const DAVE = { principal: 'dave', tenant: 'tenant_d' }
+
+  it('owner_identity_unresolved: the claimed owner has no identity row', async () => {
+    assert.deepEqual(
+      await classify(seedDb(), 'articles', '10', { personas: withDave, owner: DAVE }),
+      { kind: 'unowned', owner: { kind: 'owner_identity_unresolved' } },
+    )
+  })
+
+  it('owner_fk_unproven: the parent tenant may belong to the unresolved persona (U2)', async () => {
+    const file = seedDb(`INSERT INTO tenants (id, name) VALUES (4, 'td');
+      INSERT INTO articles (id, tenant_id, title) VALUES (12, 4, 'a12');`)
+    assert.deepEqual(await classify(file, 'articles', '12', { personas: withDave }), {
+      kind: 'unowned',
+      owner: { kind: 'owner_fk_unproven', reason: 'U2' },
+    })
+  })
+
+  it("owner_fk_foreign: the row's own parent is another persona's tenant", async () => {
+    const file = seedDb(`INSERT INTO articles (id, tenant_id, title) VALUES (13, 1, 'a13');`)
+    assert.deepEqual(await classify(file, 'articles', '13'), {
+      kind: 'unowned',
+      owner: { kind: 'owner_fk_foreign' },
+    })
   })
 })
 

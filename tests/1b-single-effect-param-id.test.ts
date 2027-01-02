@@ -6,6 +6,7 @@
  *           display parameter (`?sort=`) never keys one, and what a later attempt seals never renames a stored one;
  *   EVENT   a lead write that puts another sealed effect in an occupied slot says so.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -41,7 +42,7 @@ const CONVICTS: AttorneyInvocation = {
   args: {
     ...(ACQUITS.args as Record<string, unknown>),
     reasoning: 'A member rotates keys that only an owner may list.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [
       { path: 'src/keys.js', startLine: 1, endLine: 1 },
       { path: 'src/keys.js', startLine: 2, endLine: 2 },

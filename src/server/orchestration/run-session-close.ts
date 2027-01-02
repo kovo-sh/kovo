@@ -451,10 +451,9 @@ export function closeRunSession(
     'seam.frontier.persisted',
     guard('count_persisted_frontier', () => countPersistedFrontier(graph)) ?? 0,
   )
-  const threat = input.threatModel
-  if (threat)
+  if (input.threatModel === 'rank_hosts')
     guard('persist_threat_model', () =>
-      persistV9ThreatModel(storage, run, session.approvedCandidateOrigins, threat.confirmedOrigins),
+      persistV9ThreatModel(storage, run, session.approvedCandidateOrigins),
     )
   const sweep = input.sweep
   if (sweep)

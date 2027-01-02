@@ -83,6 +83,7 @@ async function lab(
       signal: signal(),
     },
     [{ cgroupId: CGROUP_ID, cgroupPath }],
+    async () => ({ kind: 'none' }),
   )
   assert.ok(attachment.kind === 'attached', JSON.stringify(attachment))
   const { collector } = attachment

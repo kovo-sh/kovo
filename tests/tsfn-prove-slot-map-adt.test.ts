@@ -78,7 +78,6 @@ async function diffRound(controlId: string, probeId: string) {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => {},
     crossSite: { kind: 'none' },
   }
   await runDiffArms(deps, newRoundPhaseLedger(), {

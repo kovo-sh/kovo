@@ -77,7 +77,8 @@ Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`)
 git checkout -b release/vX.Y <pinned-sha-or-released-tag>
 git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
 node scripts/check-kernel-review.ts --base <pinned-sha-or-released-tag>
-# Only after the user says yes (kovo-devbox only; takes the full commit):
+# Only after the user says yes (kovo-devbox only; takes the full commit). It first checks every new commit for private
+# content and pushes nothing on a finding:
 kovo-release-push "$(git rev-parse HEAD)" release/vX.Y
 ```
 

@@ -70,7 +70,10 @@ test('twin: a stored session past its end signs nobody in, and its renewal does'
   const session: MintedPersonaSession = {
     ...{ headerType: 'bearer', value: 'opaque-alice-old', adapterUsed: 'json', expiresAt: 1_000 },
   }
-  const refresh = async () => ok(renewed)
+  const refresh = async () => {
+    if (!renewed) throw new Error('The renewal stored no session.')
+    return ok(renewed)
+  }
   lab.pool.register('alice', { session, allowlist: [LAB_ORIGIN], refresh }, lab.runId)
   assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'failed')
   assert.equal(lab.count(HEALED), 0)

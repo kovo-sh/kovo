@@ -123,11 +123,11 @@ export const shellExecResultSchema = z.discriminatedUnion('truncated', [
       truncated: z.literal(false),
       stdout: shellTextSchema,
       stderr: shellTextSchema,
-      head: z.never().optional(),
-      tail: z.never().optional(),
-      omitted: z.never().optional(),
-      outputPath: z.never().optional(),
-      spillTruncated: z.never().optional(),
+      head: z.never().exactOptional(),
+      tail: z.never().exactOptional(),
+      omitted: z.never().exactOptional(),
+      outputPath: z.never().exactOptional(),
+      spillTruncated: z.never().exactOptional(),
     })
     .strict(),
   z

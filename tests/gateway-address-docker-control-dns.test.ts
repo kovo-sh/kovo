@@ -8,7 +8,7 @@ import {
   defaultResolveHost,
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway-address.ts'
-import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
 import { dnsError, systemDns } from './helpers/system-dns.ts'
 
@@ -26,13 +26,17 @@ function dial(url: string, resolveHost?: EgressPolicy['resolveHost']) {
   return { result, audited }
 }
 
+async function addressesOf({ result }: ReturnType<typeof dial>) {
+  const checked = await result
+  assert.ok(isOk(checked))
+  return checked.value.addresses
+}
+
 async function assertRefused({ result, audited }: ReturnType<typeof dial>, message: RegExp) {
-  await assert.rejects(result, (err: unknown) => {
-    assert.ok(err instanceof EgressDeniedError)
-    assert.equal(err.code, 'host_denied')
-    assert.match(err.message, message)
-    return true
-  })
+  const checked = await result
+  assert.ok(isErr(checked))
+  assert.equal(checked.error.code, 'host_denied')
+  assert.match(checked.error.reason, message)
   assert.deepEqual(audited, ['host_denied'])
 }
 
@@ -76,7 +80,7 @@ describe('Docker control hostname lookup', () => {
   test('the resolved Docker control address is refused and another address on its port is not', async t => {
     systemDns(t, PROXY_ADDRESS)
     await assertRefused(dial(`http://${PROXY_ADDRESS}:2375/`), /is a Docker control endpoint/)
-    const { addresses } = await dial(`http://${OTHER_ADDRESS}:2375/`).result
+    const addresses = await addressesOf(dial(`http://${OTHER_ADDRESS}:2375/`))
     assert.deepEqual(addresses, [{ address: OTHER_ADDRESS, family: 4 }])
   })
 
@@ -89,14 +93,14 @@ describe('Docker control hostname lookup', () => {
   test('a Docker control name that does not exist refuses nothing', async t => {
     systemDns(t, dnsError('ENOTFOUND'))
     for (const resolveHost of [undefined, defaultResolveHost]) {
-      const { addresses } = await dial(`http://${OTHER_ADDRESS}:2375/`, resolveHost).result
+      const addresses = await addressesOf(dial(`http://${OTHER_ADDRESS}:2375/`, resolveHost))
       assert.equal(addresses[0]?.address, OTHER_ADDRESS)
     }
   })
 
   test('other ports never depend on the Docker control lookup', async t => {
     const asked = systemDns(t, dnsError('EAI_AGAIN'))
-    const { addresses } = await dial(`http://${OTHER_ADDRESS}:3000/`).result
+    const addresses = await addressesOf(dial(`http://${OTHER_ADDRESS}:3000/`))
     assert.equal(addresses[0]?.address, OTHER_ADDRESS)
     assert.deepEqual(asked, [])
   })

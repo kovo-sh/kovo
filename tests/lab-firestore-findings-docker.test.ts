@@ -14,6 +14,7 @@
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails without an engine. It downloads a pinned Java image and Google's
  * emulator (140 MB, kept in a volume).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -282,7 +283,7 @@ ${script}`,
       reasoning: 'The app keeps this from the actor.',
       ...{},
       ...{ effectDataClass: 'metadata' },
-      ...{ confidence: 'high' },
+      ...{ ...statedAs('high') },
       citations: [at(unguarded), ...(restriction === 'none' ? [] : [at(restriction)])],
     }
   }

@@ -6,6 +6,7 @@
  *   - an undecided reviewer says where the fact it lacks would be found (`MissingFact`), and the abstain records it;
  *   - TP and CLEAN: the same live pass convicts on a restriction read there, and acquits on a grant read there.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -381,7 +382,7 @@ describe('5. the live pass: a reviewer reads what was left out', () => {
 
   test('an undecided review records its reasoning, what was left out and what was read', async t => {
     const reasoning = 'No exchange states the units of this actor.'
-    const hedge = submits({ confidence: 'low', reasoning, citations: [] })
+    const hedge = submits({ ...statedAs('low'), reasoning, citations: [] })
     const r = await reviewed(t, {}, [READS, hedge])
     assert.deepEqual(r.outcomes, { 'abstain.label_insufficient_evidence': 1 })
     assert.equal(r.abstained?.['reasoning'], reasoning)

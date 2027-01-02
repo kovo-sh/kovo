@@ -103,6 +103,10 @@ describe('anonymous control of a binary probe', () => {
         'no anonymous control can be built',
       )
       assert.equal(out.confirmed, false, 'a round without its anonymous control confirms nothing')
+      if (mode === 'write') {
+        assert.equal(out.reasonCode, 'refuter_unsent', 'nobody knows what a visitor gets')
+        assert.match(out.hint ?? '', /binary_substitution_length_mismatch/)
+      }
       const counters = rt.counters()
       assert.ok(
         (counters['coding_prove.anon_control.body_not_built'] ?? 0) > 0,

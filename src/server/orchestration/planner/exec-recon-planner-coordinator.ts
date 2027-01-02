@@ -9,7 +9,7 @@ import {
 import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { UnansweredTurn } from '../../runtime/agent/agent-session.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { redact } from '../../redact.ts'
+import { clipHidden, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import { messages } from '../../storage/schema.ts'
 import { OnStep } from '../../storage/step-machine.ts'
@@ -62,7 +62,7 @@ function coordinatorFailureCause(
   if (err instanceof SecretsUnreadableError) return unreadableCause(err.unreadable)
   if (isErr(runSecrets)) return unreadableCause(runSecrets.error)
   const keys = profiles.filter(p => p.key).map(p => ({ value: p.key, placeholder: '[redacted]' }))
-  const detail = redact(err instanceof Error ? err.message : String(err), [
+  const detail = hideSecrets(err instanceof Error ? err.message : String(err), [
     ...runSecrets.value,
     ...keys,
   ])
@@ -70,7 +70,7 @@ function coordinatorFailureCause(
   return {
     errorName: err instanceof Error ? err.name : typeof err,
     ...(failed.kind === 'threw' ? {} : failureFieldsOf(failed)),
-    detail: truncated ? detail.slice(0, TURN_ERROR_REASON_MAX_CHARS) : detail,
+    detail: truncated ? clipHidden(detail, TURN_ERROR_REASON_MAX_CHARS) : detail,
     ...(truncated
       ? { truncated: true, detailChars: detail.length, detailBudget: 'TURN_ERROR_REASON_MAX_CHARS' }
       : {}),
@@ -105,7 +105,6 @@ export function startReconCoordinatorChat(
     goalRevision: run.goalRevision,
     scopeRevision: run.scopeRevision,
   }
-  host.coordinator.set(run.id, task)
 
   const detail = host.storage.runDetail(run.id)
   const isFollowUp = detail.chainSteps.some(step => step.id === next.id)
@@ -165,7 +164,9 @@ export function startReconCoordinatorChat(
       return { kind: 'threw', error }
     }
   }
+  /** Marks the chat busy itself, so a failed read above or a task that never starts leaves it free for the next wake. */
   const runTurn = async (signal: AbortSignal) => {
+    host.coordinator.set(run.id, task)
     try {
       const failed = await ask(signal)
       if (failed === null || !host.currentCoordinator(run.id, task)) return

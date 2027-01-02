@@ -106,8 +106,8 @@ export async function sendCounted(
   }
 }
 
-/** What a page twin without an answer is recorded with. */
-function twinFailureReasonOf(failure: ControlFailure): string {
+/** What a visitor's request or a page twin without an answer is recorded with. */
+export function twinFailureReasonOf(failure: ControlFailure): string {
   switch (failure.kind) {
     case 'no_answer':
     case 'body_not_built':
@@ -172,7 +172,10 @@ export async function sendPageTwins(
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
     return 'unopened'
   const { madeUpTwins } = state.choreography
-  if (madeUpTwins.has(probe.exchangeId)) return 'unopened'
+  // The twins follow an answered visitor, once: with that answer lost the claim ends unjudged whatever they are served.
+  const held = madeUpTwins.get(probe.exchangeId)
+  if (held !== undefined && (held.kind === 'unobserved' || held.asked !== 'visitor'))
+    return 'unopened'
   if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return 'unopened'
   // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
   if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal')
@@ -189,7 +192,10 @@ export async function sendPageTwins(
   const settle = (e: RecordedRoundExchange): void => {
     const [page, isPublic] = [madeUpTwinPageOf(probe), isShown(e)]
     const { exchangeId } = e
-    madeUpTwins.set(probe.exchangeId, { kind: 'settled', page, exchangeId, isPublic })
+    madeUpTwins.set(probe.exchangeId, {
+      ...{ kind: 'settled', asked: 'page_twin' },
+      ...{ page, exchangeId, isPublic },
+    })
   }
 
   const lane = madeUpTwinLaneOf(core, probe)

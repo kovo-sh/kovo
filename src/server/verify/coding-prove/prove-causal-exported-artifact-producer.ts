@@ -84,7 +84,7 @@ import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { namesFileOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
+import { namesFileOf, repeatedReadsOf, sameRequest } from './prove-exported-artifact-ledger-arms.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
 import {
   citeControl,
@@ -224,11 +224,6 @@ function plantedCanary(state: RoundState, plant: RecordedProveExchange, miss: Ar
   if (carried.length > 1) return miss({ kind: 'canary_ambiguous' })
   return { mintId: mint.mintId, alphabet: mint.alphabet, length: mint.length, value: mint.value }
 }
-
-const sameRequest = (e: RecordedProveExchange, src: RecordedProveExchange): boolean =>
-  e.origin === src.origin &&
-  e.method.toUpperCase() === src.method.toUpperCase() &&
-  e.pathAndQuery === src.pathAndQuery
 
 /** Runs one host control send; a send failure is the slot's typed miss (surfaced verbatim). */
 async function sendControl(

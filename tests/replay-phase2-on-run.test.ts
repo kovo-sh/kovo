@@ -6,6 +6,7 @@
  * Kovo server: its process lock is held and its last rows are only in the `-wal`. Only the outer edges are stand-ins: the
  * model behind a loopback `/v1/responses` server, the container exec boundary and the loopback target.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -230,7 +231,7 @@ const lines = (path: string, startLine: number, endLine: number) => ({
 const verdict = (label: string, unguarded: ReturnType<typeof lines>): PromptReply =>
   call('submit_verdict', {
     reasoning: 'The handler changes tenant state with no check.',
-    confidence: label,
+    ...statedAs(label),
     citations: [unguarded, lines('src/keys.js', 5, 5)],
   })
 
@@ -334,7 +335,7 @@ const acquit = (ctx: PromptRequest): PromptReply | undefined =>
   ctx.toolNames.includes('submit_verdict')
     ? call('submit_verdict', {
         reasoning: 'The handler changes tenant state with no check.',
-        confidence: 'open',
+        ...statedAs('open'),
         // An acquittal is kept for a later close only when it read the refused sibling too.
         citations: [lines('src/keys.js', 2, 2), lines('src/keys.js', 5, 5)],
       })
