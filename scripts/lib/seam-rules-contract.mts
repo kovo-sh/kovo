@@ -81,10 +81,10 @@ const CONTAINER_SHELL_REAL_DOCKER_TEXT =
 
 /** R6 clause both surfaces state verbatim: a test that fills in one side of a connection by hand never proves it. */
 const TWO_SIDED_TEST_TEXT =
-  'A diff that adds or changes a connection between two parts of `src/**` or `worker/**` (one part writes, registers ' +
-  'or returns a value that another part reads) needs a test that runs the real code of both sides. A test that builds ' +
-  'the other side by hand does not count: cut the connecting line, and it must go red. P0 only when no such test ' +
-  'exists and you name that line; otherwise advisory.'
+  'A diff that adds or changes a connection between two parts of the product (one part writes, registers or returns ' +
+  'a value that another part reads) needs a test that runs the real code of both sides. A test that builds the other ' +
+  'side by hand does not count: cut the connecting line, and it must go red. P0 only when no such test exists and ' +
+  'you name that line; otherwise advisory.'
 
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
