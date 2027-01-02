@@ -1,7 +1,8 @@
 /**
  * C101-W1-K2 (M2): the 2-role `role_withheld_projection` entitlement of an `intra_tenant_role` read disclosure
- * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). It is a leaf: every sealed reading
- * comes through the structural {@link WithheldProjectionPort} the evaluator builds, so it imports no kernel-SCC module.
+ * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-wordlist; its one regex is a digit class). It is a leaf:
+ * every sealed reading comes through the structural {@link WithheldProjectionPort} the evaluator builds, so it imports
+ * no kernel-SCC module.
  *
  * An `outranked_peer_denied` entitlement needs a role ABOVE the actor's denied the probe's own request, which a 2-role
  * (admin / member) tenant never has. This entitlement instead reads the app's own projection policy off the wire: on
@@ -16,7 +17,8 @@
  *  - `pairMiss`: the withheld arm is a wire-credited substantive `2xx` (never a credited `403`), the served arm one too;
  *    the served document carries the value (the exact host secret leaf outside any collection row, or a string /
  *    number leaf at the privileged site's field bound to the site's entity handle) without its request sending it; the withheld document binds the
- *    same entity (projection), never shows the value in any form, and IS a projection of the served representation:
+ *    same entity (projection), never shows the value in any form (at the field itself not even a lossy rendering of
+ *    it: case-folded, reformatted or a preview, `rendersValue`), and IS a projection of the served representation:
  *    every withheld scalar leaf but the (masked) field recurs at the same codec path with the same typed value, and
  *    at least one of them the withheld request did not send (an id echoed from the path, or a soft-`200` denial
  *    envelope with its own leaves, is no projection). A role-specific extra leaf fails closed (recall, never a FP).
@@ -254,6 +256,25 @@ function responseShows<A extends WithheldArm>(
 }
 const rootOf = (doc: CodecDocument): unknown => (doc.kind === 'json' ? doc.root : null)
 
+// @syntactic-regex: lexer Unicode UAX #44 `Nd` — one decimal digit of any script (`91,000`, `٩١٬٠٠٠`)
+const DIGIT = /\p{Nd}/u
+/**
+ * Whether the actor's own leaf at the disclosed field renders the served `value` instead of masking it: the field is
+ * then open to the actor's role. A string renders it when the two share, case-folded, the whole value or any slice of
+ * two characters (a preview, a last-digits mask, a reformat keep one; a single shared character is alphabet overlap),
+ * or when both hold a digit (a rounded amount or a reformatted date may share no slice). A number is never a mask.
+ */
+function rendersValue(shown: CodecLeaf, value: string): boolean {
+  if (shown.kind === 'null') return false
+  if (shown.kind !== 'string') return true
+  const text = shown.value.toLowerCase()
+  const secret = value.trim().toLowerCase()
+  if (text.includes(secret) || (DIGIT.test(text) && DIGIT.test(secret))) return true
+  for (let i = 0; i + 2 <= secret.length; i += 1)
+    if (text.includes(secret.slice(i, i + 2))) return true
+  return false
+}
+
 /** The value the served arm shows and where (`fieldKey` may be masked in the withheld projection). */
 type Served = {
   readonly leaf: CodecLeaf
@@ -314,8 +335,11 @@ function pairMiss<A extends WithheldArm>(
   const servedLeaves = scalarLeaves(shown.root)
   let corroborated = false
   for (const [key, { leaf }] of scalarLeaves(kept.root)) {
-    // The disclosed field itself may be masked (it never shows the value, checked above).
-    if (key === value.fieldKey) continue
+    // The disclosed field itself may be masked, never a lossy rendering of the value the actor's role then reads.
+    if (key === value.fieldKey) {
+      if (rendersValue(leaf, text)) return 'withheld_shows_value'
+      continue
+    }
     const twin = servedLeaves.get(key)
     if (twin === undefined || !sameScalar(twin.leaf, leaf)) return 'withheld_not_projection'
     const t = leafText(leaf)
