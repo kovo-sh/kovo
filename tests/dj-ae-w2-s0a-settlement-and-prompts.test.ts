@@ -374,6 +374,7 @@ describe("a seal answers another worker's lead on the same operation and claim",
     const seal: SealedOpRecord = {
       ...{ roundId: 'w2:p1', workerId: 'w2', exchangeIds: [], oracle: ORACLE },
       ...{ origin: null, operationKey: lead.route!, persona: 'mia', claims: [ORACLE] },
+      sentPath: null,
       seals: () => true,
     }
     const sealed = new Map([[REPORT, [seal]]])

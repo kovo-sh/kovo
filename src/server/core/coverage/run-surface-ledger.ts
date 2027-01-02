@@ -300,6 +300,8 @@ export class RunSurfaceLedger {
     string,
     { readonly key: ScopedOperationKey; readonly slot: string }
   >()
+  /** Where each refused (`401` / `403`) exchange of this session was sent; `null`: the host holds no concrete path of it. */
+  private readonly refusedPaths = new Map<string, string | null>()
   /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
   private readonly issuers = new Map<string, string>()
   /** By probe exchange: the review may drop a case before its round's verdict is recorded. */
@@ -440,10 +442,14 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  /** `formPairs`: the declarable pairs of the request's form body (`declarableFormPairsOf`), read here and never kept. */
+  /**
+   * `formPairs`: the declarable pairs of the request's form body (`declarableFormPairsOf`), read here and never kept.
+   * `sentPath`: the concrete path it was sent on, kept for a refusal alone ({@link refusedPathsOf}).
+   */
   recordExchange(
     exchange: SurfaceExchange,
     formPairs: readonly string[] = [],
+    sentPath: string | null = null,
   ): SurfaceExchangeResult {
     const { origin: _o, method: _m, path: _p, liveExemplar, ...sighting } = exchange
     if (sighting.exchangeId.trim() === '') return this.reject('unbound_exchange')
@@ -456,8 +462,27 @@ export class RunSurfaceLedger {
     const { slot, fresh } = addAnswer(entry.answers, withSentAction(answer, exchange, operation))
     if (fresh) this.answerMoves += 1
     this.rowOf.set(sighting.exchangeId, { key, slot })
+    if (sighting.status === 401 || sighting.status === 403)
+      this.refusedPaths.set(sighting.exchangeId, sentPath)
     this.applyLink(sighting.exchangeId)
     return { kind: 'recorded', key, fresh }
+  }
+
+  /**
+   * The concrete paths of every refused exchange on the answer row that `exchangeId` stands on. `null`: one of them has none
+   * on record (an earlier session's has none), so the refusal may be about any object. In memory only, never exported.
+   */
+  refusedPathsOf(exchangeId: string): readonly string[] | null {
+    const row = this.rowOf.get(exchangeId)
+    if (row === undefined || !this.refusedPaths.has(exchangeId)) return null
+    const paths = new Set<string>()
+    for (const [id, path] of this.refusedPaths) {
+      const at = this.rowOf.get(id)
+      if (at?.key !== row.key || at.slot !== row.slot) continue
+      if (path === null) return null
+      paths.add(path)
+    }
+    return [...paths]
   }
 
   /** The first live path of an operation is kept. */
@@ -606,6 +631,7 @@ export class RunSurfaceLedger {
     this.params.clear()
     this.templates.clear()
     this.rowOf.clear()
+    this.refusedPaths.clear()
     this.issuers.clear()
     this.dropped.clear()
     this.mounts.clear()
