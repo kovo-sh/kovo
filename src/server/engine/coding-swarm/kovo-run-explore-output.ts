@@ -11,7 +11,8 @@
  * `afterEach` (`kovo-run-explore-sensors.ts`; JSON: `sensors`, the raw digest).
  *
  * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
- * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
+ * line pointing at the redacted log read (JSON: `hint`); a clean round, an unbound reader or a
+ * round that ran on a lab copy renders none.
  */
 import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
