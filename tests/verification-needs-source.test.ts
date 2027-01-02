@@ -15,6 +15,7 @@ import { insertOldWorker } from './helpers/place-worker.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 /** A run in its verification phase, and the execution that drives it. */
 async function verifying(t: TestContext) {
@@ -44,7 +45,7 @@ test('a baseline check with source completes; without it the check fails and say
     const { dir, store, execution, runId, verifications, settled } = await verifying(t)
     const run = store.run(runId)
     if (!hasSource) rmSync(projectReposDir(dir, run.projectId), { recursive: true })
-    execution.driveVerification(run)
+    execution.driveVerification(run, approvedOriginsSet(run))
     await settled()
     const [check, ...others] = verifications()
     assert.ok(check)
@@ -66,7 +67,7 @@ test('a stored replay that an older Kovo queued ends unrun, and the baseline che
     objective: 'Replay',
     sourceOrigins: [asset.origin],
   })
-  execution.driveVerification(run)
+  execution.driveVerification(run, approvedOriginsSet(run))
   await settled()
   assert.equal(store.worker(replay.id).status, 'canceled')
   assert.match(store.worker(replay.id).outcome ?? '', /no longer replays stored specs/)

@@ -13,6 +13,7 @@ import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 /** Runs one baseline verification that throws, after `beforeThrow` changed what the next storage read sees. */
 async function failVerification(
@@ -56,7 +57,7 @@ async function failVerification(
     attempted.resolve(job.assignment.id)
     throw new Error('replay container exited early')
   }
-  execution.driveVerification(store.run(runId))
+  execution.driveVerification(store.run(runId), approvedOriginsSet(store.run(runId)))
   const workerId = await attempted.promise
   while (execution.active.has(workerId)) await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls, 1)

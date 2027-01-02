@@ -36,6 +36,7 @@ import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { servedBy } from './helpers/served-turn.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const LOST = /(\d+) write\(s\) of a run event failed, so gaps may be missing/
@@ -242,7 +243,11 @@ test('an unmet precondition the store refused is stored when the surface is mapp
   const task = { controller: new AbortController(), goalRevision, scopeRevision }
   const map = async () => {
     storage.client.prepare('UPDATE runs SET phase0_completed_at = NULL WHERE id = ?').run(runId)
-    await reconPlanner.runPhase0IfNeeded(storage.run(runId), task)
+    await reconPlanner.runPhase0IfNeeded(
+      storage.run(runId),
+      task,
+      approvedOriginsSet(storage.run(runId)),
+    )
     return storage.eventsAfter(runId, 0, 1_000).filter(e => e.kind === kind).length
   }
   const lost = warnings(t)

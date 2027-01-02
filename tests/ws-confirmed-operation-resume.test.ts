@@ -31,6 +31,7 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** Confirm one `bola` finding on `method pathAndQuery`; the live ledger's operations and the ones a resume reads back. */
 async function confirmOn(t: TestContext, method: string, pathAndQuery: string, sent = '') {
@@ -61,7 +62,12 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   open.session = session
   const factLog = new HostFactLog({ runId })
   factLog.recordExchange({

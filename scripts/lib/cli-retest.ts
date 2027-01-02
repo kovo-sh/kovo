@@ -36,10 +36,8 @@ import {
 import { classifyHostLiteral } from '../../src/server/boundary/egress/gateway-address.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../../src/server/boundary/transport/request-admission.ts'
-import {
-  requireRunSource,
-  RunIntakeRefusedError,
-} from '../../src/server/orchestration/execution-grants.ts'
+import { runSourceOf, type IntakeRefusal } from '../../src/server/orchestration/execution-grants.ts'
+import { unwrapOrThrow } from '../../src/server/core/fx/result.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
 import {
   labForkDbSnapshots,
@@ -185,17 +183,18 @@ function loadRebasedArtifact(
   }
 }
 
-/** Copies the app's source into the project of the throwaway store; a source that is missing, empty or unreadable ends the retest. */
+/**
+ * Copies the app's source into the project of the throwaway store; a source that is missing, empty or unreadable ends the
+ * retest. A fault of the store itself is thrown as it is.
+ */
 function mountSource(storage: Store, projectId: string, repoPath: string): string {
+  const refuse = (code: IntakeRefusal['code'], why: string) =>
+    new RetestSetupError(code, `--repo ${repoPath}: ${why}`)
   const reposDir = projectReposDir(storage.directory, projectId)
-  try {
-    mountLocalReposReadOnlyCopy([repoPath], reposDir)
-    requireRunSource(storage, projectId)
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    const code = err instanceof RunIntakeRefusedError ? err.code : 'source_unreadable'
-    throw new RetestSetupError(code, `--repo ${repoPath}: ${why}`)
-  }
+  unwrapOrThrow(mountLocalReposReadOnlyCopy([repoPath], reposDir), ({ message }) =>
+    refuse('source_unreadable', message),
+  )
+  unwrapOrThrow(runSourceOf(storage, projectId), ({ code, message }) => refuse(code, message))
   return reposDir
 }
 

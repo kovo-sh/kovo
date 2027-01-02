@@ -55,7 +55,7 @@ import {
 import { listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { LabSensorsHandoff } from '../../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
-import { isErr } from '../../src/server/core/fx/result.ts'
+import { isErr, unwrapOrThrow } from '../../src/server/core/fx/result.ts'
 import { store as operatorStore, Store } from '../../src/server/store.ts'
 import {
   LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
@@ -451,7 +451,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
 
     const mountedRepos =
       opts.repos.length > 0
-        ? mountLocalReposReadOnlyCopy(opts.repos, projectReposDir(dataDir, projectId))
+        ? unwrapOrThrow(
+            mountLocalReposReadOnlyCopy(opts.repos, projectReposDir(dataDir, projectId)),
+            ({ message, cause }) => new Error(message, { cause }),
+          )
         : []
 
     if (diffScopes.length > 0) {
