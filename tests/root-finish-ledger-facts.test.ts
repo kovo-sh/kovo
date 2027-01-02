@@ -142,7 +142,11 @@ function harness(
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     refusedWrites: () =>
-      Array.from({ length: refused }, (_, i) => ({ method: 'POST', pathTemplate: `/api/o${i}` })),
+      Array.from({ length: refused }, (_, i) => ({
+        method: 'POST',
+        pathTemplate: `/api/o${i}`,
+        refusal: { kind: 'shared_recon_destructive' },
+      })),
     spendUsd: () => 4,
     mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,

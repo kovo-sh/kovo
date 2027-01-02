@@ -24,6 +24,7 @@ import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 
 const SHAPE = '/api/items/:id'
 const FORK = { kind: 'fork_available' } as const
+const REFUSAL = { kind: 'shared_recon_destructive' } as const
 
 async function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-authorship-'))
@@ -63,11 +64,13 @@ async function harness(t: TestContext) {
 describe('LeadAuthorship decides the durable source of a board lead', () => {
   it('clean twin: a refused write is a frontier row, never a lead nor review intake', async t => {
     const h = await harness(t)
-    h.sink.refusedWrite('DELETE', SHAPE, FORK)
+    h.sink.refusedWrite('DELETE', SHAPE, FORK, REFUSAL)
     assert.deepEqual(h.sources(), [])
     assert.deepEqual(h.intake(), [])
     assert.equal(h.board.leads.rows().length, 0)
-    assert.deepEqual(h.frontier.rows(), [{ method: 'DELETE', pathTemplate: SHAPE }])
+    assert.deepEqual(h.frontier.rows(), [
+      { method: 'DELETE', pathTemplate: SHAPE, refusal: REFUSAL },
+    ])
   })
 
   it('TP: a kovo-board lead, and its attached route, stay board_lead review intake', async t => {
@@ -84,8 +87,8 @@ describe('LeadAuthorship decides the durable source of a board lead', () => {
 
   it('a host note never swallows a worker lead of the same text; an identical refusal is one frontier row', async t => {
     const h = await harness(t)
-    h.sink.refusedWrite('DELETE', SHAPE, FORK)
-    h.sink.refusedWrite('DELETE', SHAPE, FORK)
+    h.sink.refusedWrite('DELETE', SHAPE, FORK, REFUSAL)
+    h.sink.refusedWrite('DELETE', SHAPE, FORK, REFUSAL)
     assert.deepEqual(h.counters, Array(2).fill('board.refused_write_registered'))
     assert.equal(h.frontier.rows().length, 1)
     const text = 'the DELETE was refused'

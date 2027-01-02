@@ -3,6 +3,7 @@ import type { PersonaSessionStamp } from './persona-session-stamp.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
 import type { HostDerivedJws } from './host-derived-jws.ts'
 import type { JarLineage } from './kernel-host-ports.ts'
+import type { EgressPlane } from './egress-judge.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
 export interface RuntimeMultipartPart {
@@ -307,12 +308,27 @@ export type RefusedWriteForkFact =
   | { readonly kind: 'fork_unavailable'; readonly reason: string }
 
 /**
- * A swarm worker's sink for a write the shared explore/recon hop refused before the wire
- * (`shared_recon_destructive_refused`): the seam bridge hands it the raw method, normalized route shape and the
- * run's fork fact; the engine records it as an open board obligation so the Root routes it to an isolated prove round.
+ * Why the host refused a write before the wire:
+ * - `shared_recon_destructive`: a destructive write on the shared explore/recon hop (`shared_recon_destructive_refused`);
+ * - `live_principal_fork_required`: a hop on `plane` that a live target able to fork may not take, in any round: a write
+ *   to a shared persona's own account, a WebSocket message not proven read-only, or a tunnel the host cannot read.
+ */
+export type PreWireWriteRefusal =
+  | { readonly kind: 'shared_recon_destructive' }
+  | { readonly kind: 'live_principal_fork_required'; readonly plane: EgressPlane }
+
+/**
+ * An agent's one sink for a write the host refused before the wire: the refusing seam hands it the raw method (`WS`: a
+ * WebSocket message, `CONNECT`: an unread tunnel), the normalized route shape (a tunnel's authority), the run's fork fact
+ * and the reason; the engine keeps it as open work so the Root routes it to an isolated prove round.
  */
 export interface RefusedWriteSink {
-  refusedWrite(method: string, routeShape: string, fork: RefusedWriteForkFact): void
+  refusedWrite(
+    method: string,
+    routeShape: string,
+    fork: RefusedWriteForkFact,
+    refusal: PreWireWriteRefusal,
+  ): void
 }
 
 /**
@@ -327,12 +343,12 @@ export type RuntimeRoundCaller =
       readonly signal: AbortSignal
       /** Aborted once the worker's session ended: frees host state it held between rounds, never cancels a round. */
       readonly sessionEnd: AbortSignal
-      /** The host sink for this worker's typed shared-explore write refusals (one open board obligation each). */
+      /** The host sink for this worker's typed pre-wire write refusals (one open obligation each). */
       readonly refusedWrites: RefusedWriteSink
     }
   /**
    * W5-5: the Root agent's own session (one per outer wave). It sends under the run-session assignment and run signal
-   * but its shared-explore write refusals reach the board through `refusedWrites` like a worker's.
+   * but its pre-wire write refusals are kept through `refusedWrites` like a worker's.
    */
   | {
       readonly kind: 'root_agent'

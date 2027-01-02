@@ -720,7 +720,12 @@ export async function openTwoRoleRun(
         refuseWrite: (workerId: string, method: string, routeShape: string) => {
           emitterOf(workerId) // the worker's session is open before any of its rounds runs
           const sink = refusedWriteLeadSink(board, refusedWrites, workerId, () => {})
-          sink.refusedWrite(method, routeShape, { kind: 'fork_available' })
+          sink.refusedWrite(
+            method,
+            routeShape,
+            { kind: 'fork_available' },
+            { kind: 'shared_recon_destructive' },
+          )
         },
         kovoBoard: (workerId: string, ...argv: string[]) =>
           emitterOf(workerId).runBoardCommand(argv, undefined),
