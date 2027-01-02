@@ -23,7 +23,7 @@ import {
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
-import { grantReadingOf } from './helpers/earlier-grants.ts'
+import { grantReadingOf, shownEventsOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -225,7 +225,11 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(hint.includes(QUALIFIES) && !hint.includes('NOT '), why)
     const { refused, shown } = grantReadingOf(capsule)
     assert.equal(refused, null, why)
-    assert.deepEqual(shown?.events, ['PUT /api/members/usr_mia_41c7/role -> 200'], why)
+    assert.deepEqual(
+      shownEventsOf(capsule, shown),
+      ['PUT /api/members/usr_mia_41c7/role -> 200'],
+      why,
+    )
   })
 
   test('neutral: a round no core judged has no capsule to read, so its hint claims neither', async () => {
