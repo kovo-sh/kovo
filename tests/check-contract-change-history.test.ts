@@ -458,6 +458,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // cannot record the split), and the pins citing it run the leaf's code. A row goes when a pin cites the leaf itself.
   // The custody bind's own source was deleted (W0b): its row names the evaluator whose pins run the leaf.
   // The sentinel scan (CC0405-C1) left `file-boundary.ts`, which imports it: that oracle's pins run the scan.
+  // Two leaves are new code, not moves (kernel audit W2-E1): `separate-commits.ts` and `sender-credentials.ts`. The pins of
+  // the one oracle importing each run it and go red when it is broken. No pin yet holds the coalesced-burst rejection of
+  // `separate-commits.ts` (only `kernel-audit-w2e1-fp36-fp38.test.ts` does): the R3-05 review pins it, and the row goes then.
   const LKD_W0A_LEAF_SOURCES: ReadonlyMap<string, string> = new Map([
     ['src/server/core/http/rfc-transport-headers.ts', 'src/server/proof-kernel/reflection.ts'],
     ['src/server/core/receipts/host-minted-seal.ts', 'src/server/evidence-provenance.ts'],
@@ -471,6 +474,8 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     ['src/server/kernel/support/modern-saas-custody-bind.ts', 'src/server/kernel/oracles/signed-url-upload-policy.ts'],
     ['src/server/kernel/support/non-public-wire-stage.ts', 'src/server/proof-kernel/publicness.ts'],
     ['src/server/kernel/support/origin-and-body-primitives.ts', 'src/server/kernel/support/v8-family-evidence.ts'],
+    ['src/server/kernel/support/sender-credentials.ts', 'src/server/kernel/causal/adapters/mixed-op-race-target-order.ts'],
+    ['src/server/kernel/support/separate-commits.ts', 'src/server/kernel/oracles/conservation.ts'],
     ['src/server/kernel/support/wire-carrier-primitives.ts', 'src/server/proof-kernel/reflection.ts'],
   ])
   for (const [leaf, source] of LKD_W0A_LEAF_SOURCES)
