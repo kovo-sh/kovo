@@ -20,6 +20,7 @@ import {
   type OperatorTriage,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
+import { asStoredFinding, storedFindingIdOf, type StoredFindingId } from '../../core/ids/finding-id.ts'
 import * as tables from '../schema.ts'
 import {
   InvariantError,
@@ -105,7 +106,7 @@ export function upsertChainFindingWith(
   replaySpecId: string,
   sourceOrigins: string[],
   options: FindingProvenanceOptions & { originPolicy?: OriginPolicy } = {},
-) {
+): TriagedFinding & { readonly id: StoredFindingId } {
   const originPolicy = host.resolveRunOriginPolicy(run.id, options.originPolicy) // asserts the tenant run; derived before the tx so pending exchanges flush
   return host.session.transaction(
     () => {
@@ -163,13 +164,15 @@ export function upsertChainFindingWith(
       // Pending or static_verified floor rows remain monotonically upgradable once runtime proof arrives.
       const targetIsFloorConfirmed = isConfirmedFloorFinding(targetRow)
       if (targetRow && targetIsFloorConfirmed && options.provenance !== 'floor') {
+        // The row stays as it is, but the new proof is its proof too. An id with a row of its own keeps what it has.
+        if (!byId) moveProofAndChildren(host, run.id, finding.id, storedFindingIdOf(targetRow))
         host.session.event(
           run.id,
           'finding.floor_preserved',
           `Ignored agent re-discovery of floor-confirmed finding "${targetRow.finding.title}" (${targetRow.id}); floor rows are immutable.`,
           { findingId: targetRow.id, suppressedFindingId: finding.id, provenance: 'floor' },
         )
-        return targetRow.finding
+        return asStoredFinding(targetRow.finding)
       }
 
       // Which side wins the assessment: the same pure decision the composite merge applies internally.
@@ -347,7 +350,7 @@ export function upsertChainFindingWith(
           verificationClass,
         },
       )
-      return finalCanonical
+      return asStoredFinding(finalCanonical)
     },
     { behavior: 'immediate' },
   )
@@ -423,6 +426,25 @@ function reparentFindingChildren(
       ),
     )
     .run()
+}
+
+/**
+ * File everything kept under a merged-away id (replay specs, prove artifact, child rows) under the row that holds the
+ * finding, so a merge never leaves a proof under an id no finding has.
+ */
+function moveProofAndChildren(
+  host: FindingsFacadeHost,
+  runId: string,
+  fromId: string,
+  toId: StoredFindingId,
+): void {
+  host.session.db
+    .update(tables.replaySpecs)
+    .set({ findingId: toId })
+    .where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.findingId, fromId)))
+    .run()
+  rekeyFindingProveArtifact(host.session.client, runId, fromId, toId)
+  reparentFindingChildren(host, runId, fromId, toId)
 }
 
 /** Columns + row identity that `upsertChainFindingWith` resolved before persisting one chain finding. */
@@ -509,22 +531,12 @@ function writeChainFindingRow(host: FindingsFacadeHost, write: ChainFindingWrite
     finalCanonical = encoded.canonical
   }
   if (targetRow) {
-    // Every merged-away id (the incoming finding and the redundant duplicate) repoints its replay specs and
-    // prove artifact onto the canonical row, so a merge never orphans run-scoped proof state.
+    // Merged-away ids: the incoming finding and the redundant duplicate.
     const mergedIds = [finding.id, redundantRow?.id].filter(
       (id): id is string => id !== undefined && id !== targetRow.id,
     )
-    for (const mergedId of new Set(mergedIds)) {
-      host.session.db
-        .update(tables.replaySpecs)
-        .set({ findingId: targetRow.id })
-        .where(
-          and(eq(tables.replaySpecs.runId, run.id), eq(tables.replaySpecs.findingId, mergedId)),
-        )
-        .run()
-      rekeyFindingProveArtifact(host.session.client, run.id, mergedId, targetRow.id)
-      reparentFindingChildren(host, run.id, mergedId, targetRow.id)
-    }
+    for (const mergedId of new Set(mergedIds))
+      moveProofAndChildren(host, run.id, mergedId, storedFindingIdOf(targetRow))
   }
   if (redundantRow && redundantRow.id !== targetRow?.id) {
     host.session.db

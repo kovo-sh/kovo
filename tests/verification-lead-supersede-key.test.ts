@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import {
   canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
@@ -29,6 +30,8 @@ const CREATE = 'gql:mutation:createWidget'
 const DELETE = 'gql:mutation:deleteUser'
 /** The finding settles exactly the class every lead of `storeHarness` carries. */
 const isBola = (leadClass: string): boolean => leadClass === 'bola'
+
+const by = (id: string) => storedFindingIdOf({ id })
 
 async function storeHarness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-supersede-key-'))
@@ -86,7 +89,7 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
   const findingKey = mintOperationKey({ method: 'GET', endpoint: '/orgs/org-1/members/{memberId}' })
   assert.equal(findingKey, 'GET /orgs/org-1/members/{memberId}')
   assert.equal(
-    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_1', isBola),
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, by('f_1'), isBola),
     1,
   )
   assert.equal(state(saved.id), 'f_1')
@@ -97,7 +100,7 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
     run.id,
     origin,
     'GET /orgs/{orgId}/members',
-    'f_2',
+    by('f_2'),
     isBola,
   )
   assert.ok(n >= 1)
@@ -111,7 +114,7 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
   const bare = lead('POST', '/graphql')
   const findingKey = mintOperationKey({ method: 'POST', endpoint: '/graphql', opId: CREATE })
   assert.equal(
-    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, 'f_c', isBola),
+    storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, by('f_c'), isBola),
     1,
   )
   assert.equal(state(create.id), 'f_c')
@@ -124,7 +127,7 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
       run.id,
       origin,
       'DELETE /users/:id',
-      'f_r',
+      by('f_r'),
       isBola,
     ),
     1,

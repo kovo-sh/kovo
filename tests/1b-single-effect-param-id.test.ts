@@ -9,6 +9,7 @@
 import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import {
   canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
@@ -155,8 +156,9 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
     ])
     assert.deepEqual(rows.map(l => l.exchangeIds[0]).toSorted(), ['p-doc', 'p-file'])
     assert.deepEqual(detailsOf(s, LEAD_EFFECT_REPLACED_EVENT), [])
+    const by = storedFindingIdOf({ id: 'f_1' })
     assert.equal(
-      s.storage.supersedeVerificationLeadByOperation(s.runId, ORIGIN, PLAIN, 'f_1', () => true),
+      s.storage.supersedeVerificationLeadByOperation(s.runId, ORIGIN, PLAIN, by, () => true),
       2,
     )
   })
