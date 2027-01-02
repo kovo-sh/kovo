@@ -1827,6 +1827,22 @@
             "seq": 8
           },
           {
+            "exchangeId": "v-4",
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-0",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-0\",\"code\":\"0\"}",
+            "seq": 9
+          },
+          {
             "exchangeId": "probe",
             "origin": "https://app.example.test",
             "method": "DELETE",
@@ -1839,7 +1855,7 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"ok\":true}",
-            "seq": 9
+            "seq": 10
           },
           {
             "exchangeId": "after",
@@ -1855,7 +1871,7 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"not found\"}",
-            "seq": 10
+            "seq": 11
           },
           {
             "exchangeId": "twin-after",
@@ -1871,7 +1887,7 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"n-0\",\"code\":\"0\"}",
-            "seq": 11
+            "seq": 12
           }
         ],
         "premises": [],
