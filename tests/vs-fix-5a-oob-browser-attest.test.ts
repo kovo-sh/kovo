@@ -57,6 +57,7 @@ import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -280,7 +281,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
         redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
         oobCustody: stalePort,
-        sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+        sourceRepo: TEST_SOURCE_REPO,
         declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,

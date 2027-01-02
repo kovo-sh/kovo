@@ -46,6 +46,7 @@ import {
 import { replayingKis } from './helpers/self-grant-kis-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 interface C59Pin {
@@ -410,7 +411,7 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
         },
       },
       kis: replayingKis(),
-      source: { kind: 'unavailable', reason: 'the premise reads the published schema alone' },
+      source: TEST_SOURCE_REPO,
       denialLedger: { invalidatePrincipalEpoch: (a, o, g) => void opened.push([a, o, g]) },
       onCounter: () => undefined,
     })

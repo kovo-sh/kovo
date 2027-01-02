@@ -360,6 +360,7 @@ test('sanitizer: every event emits only allowlisted keys; headers, cookies, bodi
     }),
     {},
   )
+  assert.deepEqual(sanitizeTelemetryProperties('kovo_run_completed', { run_mode: 'blackbox' }), {})
   assert.equal(sanitizeTelemetryProperties('kovo_unknown_event', { os_platform: 'linux' }), null)
 })
 
@@ -579,7 +580,7 @@ test('transport failures, non-2xx, and hung requests are bounded and swallowed (
   )
 })
 
-test('kovo_run_completed reports whitebox from the mount count alone (an over-cap tree never downgrades it)', async t => {
+test('kovo_run_completed reports whitebox (an over-cap tree never downgrades it)', async t => {
   const { store, addRun } = openStore(t, 'proj-mounted')
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
@@ -644,7 +645,7 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
   assert.equal(calls[1]!.json.event, 'kovo_run_completed')
   assert.deepEqual(calls[1]!.json.properties, {
     outcome: 'completed',
-    run_mode: 'blackbox',
+    run_mode: 'whitebox',
     duration_sec_bucket: '5-15m',
     total_runs_count: '2-5',
     findings_critical: 1,

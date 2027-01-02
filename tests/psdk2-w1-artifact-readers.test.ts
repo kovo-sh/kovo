@@ -22,7 +22,8 @@ import type {
   PatchLabRetestContext,
 } from '../src/server/remediation/patch-workflow-types.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { SOURCE_REPO_DIR, mountSourceRepo } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 // Loaded after the hook: a static import would link `prove-artifact.ts` before the hook is registered.
 const {
@@ -110,6 +111,8 @@ async function labRun(t: TestContext, stored: (origin: string) => unknown) {
     name: 'Retired artifacts',
     seeds: [origin],
   })
+  mountSourceRepo(storage.directory, project.id)
+  const reposDir = projectReposDir(storage.directory, project.id)
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
@@ -162,11 +165,11 @@ async function labRun(t: TestContext, stored: (origin: string) => unknown) {
     },
     baselineExpectStatus: [200],
   }
-  return { lab, origin, sent, lr }
+  return { lab, origin, sent, lr, reposDir }
 }
 type LabRun = Awaited<ReturnType<typeof labRun>>
 
-const replay = ({ lr }: LabRun, t: TestContext) =>
+const replay = ({ lr, reposDir }: LabRun, t: TestContext) =>
   retestPersistedProveArtifact({
     spec: null,
     broker: lr.broker,
@@ -175,6 +178,7 @@ const replay = ({ lr }: LabRun, t: TestContext) =>
     ...(lr.storage ? { storage: lr.storage } : {}),
     runId: lr.runId,
     findingId: FINDING_ID,
+    reposDir,
   })
 
 async function gate6({ lr, origin }: LabRun) {
@@ -268,7 +272,7 @@ test('retestProveScript: a retired artifact is inconclusive with zero hops; a cu
     const { runId, broker, grant } = lr
     const deps = gate6ProveRetestDeps({
       ...{ runId, broker, grant, artifact },
-      sanitizedRepoDir: null,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
       onCounter: name => void counters.push(name),
     })
     return { result: await retestProveScript(artifact, deps), counters }

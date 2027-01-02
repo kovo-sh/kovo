@@ -200,7 +200,7 @@ export interface CodingProveHostOptions {
   readonly browserPort: ProveBrowserBinding
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
   readonly oobCustody: ProveOobCustodyPort
-  /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
+  /** Host source checkout for AST-attested premises. */
   readonly sourceRepo: ProveSourceRepoPort
   /** The run's declared routes, whose words the anonymous read kernel takes as static (`unavailable` => none). */
   readonly declaredRoutes: ProveDeclaredRoutesPort

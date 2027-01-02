@@ -365,8 +365,7 @@ function projectCellSurface(
   cell: InProcessExecutionSeam,
   rt: CellRuntime,
 ): Promise<ProjectCodingSurfaceResult> {
-  const repo = resolveCodingSwarmSeamContract(cell.seam, opts.target).repo
-  const repoDir = repo.kind === 'mounted' ? repo.repoRoot : null
+  const { repo } = resolveCodingSwarmSeamContract(cell.seam, opts.target)
   return projectCodingSurface({
     outDir,
     targetUrl: opts.target,
@@ -378,8 +377,8 @@ function projectCellSurface(
       role: p.role,
       headers: { credential: p.secret, ...p.extraHeaders },
     })),
-    repoDir,
-    mode: repoDir !== null ? 'accelerated' : 'minimal',
+    repoDir: repo.repoRoot,
+    mode: 'accelerated',
     capturedWireTemplates: rt.vault.listTemplates(),
     readRoleDenials: () => rt.surface.read()?.roleDenials ?? [],
   })

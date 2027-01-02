@@ -37,6 +37,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -161,7 +162,7 @@ async function verifyFix(t: TestContext, artifact: PersistedProveArtifact) {
     rmSync(dir, { recursive: true, force: true })
   })
   const seeds = [artifact.targetOrigin]
-  const { runId } = await setupApprovedRun(storage, { seeds, environment: 'local-lab' })
+  const { runId, projectId } = await setupApprovedRun(storage, { seeds, environment: 'local-lab' })
   const findingId = 'finding-hidden-write'
   storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   const edits: string[] = []
@@ -169,6 +170,7 @@ async function verifyFix(t: TestContext, artifact: PersistedProveArtifact) {
     spec: { kind: 'http_chain', origin: artifact.targetOrigin, steps: [] },
     ...{ broker, grant: grantOf(artifact.targetOrigin), signal: AbortSignal.timeout(4_000) },
     ...{ storage, runId, assignmentId: 'a1', findingId },
+    reposDir: projectReposDir(storage.directory, projectId),
     onExchange: ex => {
       if (ex.method === 'PATCH') edits.push(`${ex.personaHandle ?? 'anonymous'} ${ex.status}`)
       return undefined

@@ -32,6 +32,8 @@ import {
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -121,6 +123,7 @@ const RETEST_ORIGIN = 'https://app.login-scope.example'
 /** Bearer target: shared tokens are live; every minted token is a fresh login; `POST /logout` ends the caller's. */
 function loginScopeHarness(t: TestContext) {
   const stored = realRunStore(close => t.after(close))
+  mountSourceRepo(stored.store.directory, stored.projectId)
   let minted = 0
   const live = new Set(Object.values(SHARED))
   const mints: string[] = []
@@ -206,6 +209,7 @@ function loginScopeHarness(t: TestContext) {
       runId,
       assignmentId: 'a1',
       findingId,
+      reposDir: projectReposDir(storage.directory, stored.projectId),
     })
   }
   return { retest, mints, wire, live, close: () => broker.closeTransport() }

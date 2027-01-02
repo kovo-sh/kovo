@@ -35,6 +35,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
@@ -113,7 +114,7 @@ async function retestOver(t: test.TestContext, size: number) {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, projectId } = await setupApprovedRun(storage, {
     seeds: [target.origin],
     environment: 'local-lab',
   })
@@ -138,6 +139,7 @@ async function retestOver(t: test.TestContext, size: number) {
     storage,
     runId,
     findingId,
+    reposDir: projectReposDir(storage.directory, projectId),
   }
   const out = await retestPersistedProveArtifact(params)
   assert.ok(out, 'artifact loaded')

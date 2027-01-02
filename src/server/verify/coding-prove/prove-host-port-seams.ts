@@ -34,13 +34,11 @@ import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
 import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
 
-/**
- * The run's white-box source checkout for host AST witnesses (e.g. the signed-URL mint handler): `mounted` reads under
- * `repoRoot`; `unavailable` (black-box run, no lab workspace) fails every source-attested settlement closed.
- */
-export type ProveSourceRepoPort =
-  | { readonly kind: 'mounted'; readonly repoRoot: string }
-  | { readonly kind: 'unavailable'; readonly reason: string }
+/** The run's source checkout, which host AST witnesses (e.g. the signed-URL mint handler) read under `repoRoot`. */
+export interface ProveSourceRepoPort {
+  readonly kind: 'mounted'
+  readonly repoRoot: string
+}
 
 /**
  * The routes the run holds, read per settlement. Only those of a spec the host parsed clear a path segment, never a route a

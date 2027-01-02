@@ -84,6 +84,7 @@ import {
 } from '../helpers/sealed-egress-lab.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 import { placeRun } from '../helpers/place-run.ts'
+import { SOURCE_REPO_DIR } from '../helpers/source-repo.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 const SUBMIT = liveViewSubmit('Renamed')
@@ -1039,7 +1040,7 @@ describe('the seal of a multi-origin run', () => {
     const approvedOrigins = [app.origin] as const
     sealRunEgress(broker, RUN, { authority: 'grant', approvedOrigins, personas, forkUniverse })
     const deps = gate6ProveRetestDeps({
-      ...{ runId: RUN, broker, grant, sanitizedRepoDir: null },
+      ...{ runId: RUN, broker, grant, sanitizedRepoDir: SOURCE_REPO_DIR },
       artifact: { targetOrigin: app.origin } as PersistedProveArtifact,
     })
     const patch = (session: string) =>

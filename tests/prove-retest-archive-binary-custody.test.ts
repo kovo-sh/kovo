@@ -28,6 +28,8 @@ import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { SOURCE_REPO_DIR, mountSourceRepo } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const SCRIPT = `
 const k = kovo.mint('archiveEntryCanary')
@@ -161,7 +163,8 @@ async function replayRetest(
   artifact: PersistedProveArtifact,
 ) {
   const [runId, findingId] = ['retest-archive-custody', 'finding-archive-custody']
-  const { store: storage } = realRunStore(close => t.after(close), { runs: [runId] })
+  const { store: storage, projectId } = realRunStore(close => t.after(close), { runs: [runId] })
+  mountSourceRepo(storage.directory, projectId)
   storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin, steps: [] },
@@ -171,6 +174,7 @@ async function replayRetest(
     storage,
     runId,
     findingId,
+    reposDir: projectReposDir(storage.directory, projectId),
   }
   const out = await retestPersistedProveArtifact(params)
   assert.ok(out, 'artifact loaded')
@@ -184,7 +188,7 @@ async function gate6Retest(grant: Grant, artifact: PersistedProveArtifact) {
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     artifact,
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
   })
   const out = await retestProveScript(artifact, deps)
   return { verdict: out.verdict, reasonCode: out.reasonCode }
