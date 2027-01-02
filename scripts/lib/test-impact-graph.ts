@@ -6,6 +6,7 @@ import { mjsSuitesOfShard } from './mjs-suite-shards.mts'
 import type { RepoGuardScan } from './test-impact-repo-guards.mts'
 import { PathLiteralSites } from './test-impact-literal-use.mts'
 import { addRef, takeRuleDirRefs } from './test-impact-named-edges.mts'
+import { filesByName, programsNamed, templateEnds } from './test-impact-named-programs.mts'
 import { dynamicImportResolution, registryScripts } from './test-impact-opaque.mts'
 import { codeMask, type DepKind, type FileScan, scanSource } from './test-impact-scan.mts'
 
@@ -253,6 +254,7 @@ export function buildImportGraph(
     if (!files) scopeFiles.set(dir, (files = listCodeFiles(root, dir)))
     return files
   }
+  const { byName } = filesByName(root, IGNORED_TOP_DIRS, ghosts)
   const queue = [...roots]
   const seen = new Set<string>(roots)
   while (queue.length > 0) {
@@ -293,6 +295,9 @@ export function buildImportGraph(
       return (mask as Uint8Array)[index] === 1
     }
     let dynamicOpaque = false
+    // A test's literals that name no file by its exact path, and where the others stand.
+    const loose: (typeof scan.deps)[number][] = []
+    const exact = new Set<number>()
     for (const dep of scan.deps) {
       if (dep.kind === 'import') {
         const target = resolveImport(file, dep.spec)
@@ -313,13 +318,26 @@ export function buildImportGraph(
         if (inRepo(target)) addEdge(target, 'import')
         continue
       }
-      for (const p of resolvePathLiteral(file, dep.spec)) {
+      const hits = resolvePathLiteral(file, dep.spec)
+      if (hits.some(p => p.kind === 'file')) for (const at of dep.at) exact.add(at)
+      else if (testSide) loose.push(dep)
+      for (const p of hits) {
         if (p.kind === 'file') {
           addEdge(p.rel, 'path')
           sites.add(p.rel, 'file', dep.at)
         } else sites.add(p.rel, 'dir', dep.at)
       }
     }
+    // Longest first: of `join(dir, 'lib', 'x.mts')` the joined path counts, not every `x.mts`.
+    for (const { spec, at } of loose.sort((a, b) => b.at.length - a.at.length)) {
+      if (at.some(i => exact.has(i))) continue
+      const named = programsNamed(byName, spec)
+      for (const f of named) addEdge(f, 'path')
+      if (named.length > 0) for (const i of at) exact.add(i)
+    }
+    if (testSide)
+      for (const end of templateEnds(src))
+        for (const f of programsNamed(byName, end)) addEdge(f, 'path')
     for (const { prefix, index } of scan.dirPrefixes) {
       const dir = posix.normalize(posix.join(posix.dirname(file), prefix))
       if (inRepo(dir) && kindOf(dir) === 'dir') {

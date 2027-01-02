@@ -1,7 +1,7 @@
 /**
  * What a landing decides from the picker's answers, in a scratch repo:
  *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test, also one that loses
- *     its tag, and kernel data take the full merge gate;
+ *     its tag, and kernel data take the full merge gate, and so does a file that leads to no test;
  *   - the search for the branch that broke a batch (`testReaches` + `attributeFailingTests`): a kernel edit is linked to a
  *     test that reads the kernel's files through their manifest, a module to a test that starts its program through a
  *     shell script, and a case file to a test whose helper lists the folder.
@@ -66,6 +66,28 @@ test('a critical landing that edits a kernel test takes the gate that runs the k
   const data = criticalLanding(f, { 'tests/parity/corpus/new.json': '{"id":"new"}\n' })
   assert.match(data.ports.selection.reason, /; added parity corpus: /)
   assert.equal(data.plan.kind, 'full_sync', JSON.stringify(data.plan))
+})
+
+test('a critical landing of a file that leads to no test takes the normal merge check, and says so', t => {
+  const FILE = 'ops/sensor/sensor.bpf.c'
+  // A repo rule test: it reads every file of the repository.
+  const RULE =
+    "import { execFileSync } from 'node:child_process'\nimport { join } from 'node:path'\n" +
+    "import { test } from 'node:test'\nconst ROOT = join(import.meta.dirname, '..')\n" +
+    "test('no tabs', () => void execFileSync('git', ['ls-files'], { cwd: ROOT }))\n"
+  const f = gateLaneFixture(t, { [FILE]: 'int a;\n', 'tests/repo-rule.test.ts': RULE })
+  const NEAR = 'tests/oracle-user.test.ts'
+  for (const files of [
+    { [FILE]: 'int b;\n' },
+    // Also beside a file that has a test.
+    { [FILE]: 'int c;\n', [NEAR]: 'export {}\n' },
+  ]) {
+    const { plan } = criticalLanding(f, files)
+    const reason = `no test is near ${FILE}`
+    assert.deepEqual(plan, { kind: 'full_sync', reason })
+  }
+  const alone = criticalLanding(f, { [NEAR]: 'export const edited = 1\n' })
+  assert.equal(alone.plan.kind, 'fast_impact_p0', JSON.stringify(alone.plan))
 })
 
 /**

@@ -9,10 +9,16 @@
  *   - a file whose path a test puts together from a constant or a template runs that test;
  *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
  *   - an edit to the fast test runner runs everything;
+ *   - in a clone of this checkout, an edited script runs the test that hands its bare name to a path helper;
  *   - the retired no-LLM slice options (`--app` and friends) are refused as unknown.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { gateLaneFixture, type GatePlan } from './helpers/gate-lane-fixture.ts'
 
 const UNRELATED = 'tests/unrelated.test.ts'
@@ -264,3 +270,50 @@ describe('gate lane plan routing', { concurrency: true }, () => {
       await assert.rejects(plan({}, [flag, 'app-a']), new RegExp(`unknown option: ${flag}\\b`))
   })
 })
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+for (const [script, own] of [
+  ['scripts/council-to-wave-ledger.mts', 'tests/council-to-wave-ledger.test.ts'],
+  [
+    'scripts/lib/merge-train-queued-recheck.mts',
+    'tests/merge-train-unverified-recheck-red-main.test.ts',
+  ],
+] as const)
+  test(`the merge check of an edit to ${script} runs the test that uses it`, t => {
+    const scratch = join(homedir(), '.cache', 'kovo', 'tmp')
+    mkdirSync(scratch, { recursive: true })
+    const repo = mkdtempSync(join(scratch, 'gate-lane-clone-'))
+    t.after(() => rmSync(repo, { recursive: true, force: true }))
+    const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+    const run = (cmd: string, args: readonly string[], more: NodeJS.ProcessEnv = {}) => {
+      const r = spawnSync(cmd, args, {
+        cwd: repo,
+        encoding: 'utf8',
+        env: { ...env, ...more },
+        maxBuffer: 1 << 28,
+      })
+      assert.equal(r.status, 0, `${cmd} ${args.join(' ')}\n${r.stderr}`)
+      return r.stdout
+    }
+    run('git', ['clone', '-q', '--shared', ROOT, '.'])
+    run('git', ['checkout', '-q', '-B', 'batch'])
+    run('git', ['branch', '-f', 'gate-base'])
+    symlinkSync(join(ROOT, 'node_modules'), join(repo, 'node_modules'))
+    appendFileSync(join(repo, script), "\nthrow new Error('broken by this change')\n")
+    const who = ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t']
+    run('git', [...who, 'commit', '-qam', 'break it'])
+    const plan = JSON.parse(
+      run('bash', ['scripts/worker-gate.sh', '--print-plan'], {
+        KOVO_GATE_FULL: '0',
+        KOVO_GATE_FORCE_FULL: '0',
+        KOVO_GATE_SLICED: '1',
+        KOVO_GATE_SHARD_NODES: '0',
+        KOVO_GATE_BASE_REF: 'gate-base',
+        KOVO_MERGE_STREAM_BASE: 'gate-base',
+      }),
+    ) as GatePlan
+    assert.ok(
+      plan.mode === 'full' || plan.scopedTestFiles.includes(own),
+      `${own} is not among the ${plan.scopedTestFiles.length} tests: ${plan.reason}`,
+    )
+  })

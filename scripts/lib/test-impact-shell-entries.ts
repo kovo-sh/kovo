@@ -7,24 +7,15 @@
  * `source` command (`node x.mjs`, `bash x.sh`, `. x.sh`). Help text, labels, and `case` arms naming a script do not run
  * it. `package.json` contributes only its npm `scripts` and `bin` values (every word of a command value executes).
  */
-import { readdirSync, readFileSync } from 'node:fs'
-import { posix, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { IGNORED_TOP_DIRS } from './test-impact-graph.ts'
+import { filesByName } from './test-impact-named-programs.mts'
 
 export const NPM_ENTRY = 'package.json'
 
 /** One entrypoint's executing text: a `.sh` file without comments, or `package.json`'s npm command values. */
 type ShellEntry = { readonly file: string; readonly text: string }
-
-function treeFiles(root: string, dir = '', out: string[] = []): string[] {
-  for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
-    const rel = posix.join(dir, e.name)
-    if (e.isFile()) out.push(rel)
-    else if (e.isDirectory() && e.name !== 'node_modules' && !IGNORED_TOP_DIRS.has(rel))
-      treeFiles(root, rel, out)
-  }
-  return out
-}
 
 /**
  * Each file that a shell script or an npm command runs or sources → those scripts (`package.json` for a command). A path
@@ -35,15 +26,14 @@ export function shellRuns(
   root: string,
   deleted: Iterable<string> = [],
 ): ReadonlyMap<string, readonly string[]> {
-  const files = treeFiles(root)
-  const named = Map.groupBy([...files, ...deleted], f => posix.basename(f))
+  const { files, byName } = filesByName(root, IGNORED_TOP_DIRS, deleted)
   const out = new Map<string, string[]>()
   for (const file of files) {
     if (file !== NPM_ENTRY && !file.endsWith('.sh')) continue
     const raw = readFileSync(resolve(root, file), 'utf8')
     const entry = { file, text: file === NPM_ENTRY ? npmCommandText(raw) : stripShellComments(raw) }
     for (const word of new Set(entry.text.match(/\w(?:[\w.-]*\w)?/g))) {
-      const run = (named.get(word) ?? []).filter(f => f !== file)
+      const run = (byName.get(word) ?? []).filter(f => f !== file)
       if (run.length > 0 && invokes(entry, word))
         for (const f of run) out.set(f, [...(out.get(f) ?? []), file])
     }

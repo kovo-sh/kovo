@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deliverGateBatch, PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
+import { forcedFullPrefix } from './forced-full-gate.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -278,10 +279,11 @@ async function dispatchPreEnqueue(
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
     const tree =
       role.kind === 'tests' ? treeTestsCmd(req, role.files, role.stream) : treeCommand(req, role)
+    const forced = forcedFullPrefix(process.env)
     // A tests-only machine runs the whole shard at the lowest priority (pool-remote-gate.mts): no lane there.
     const command = testsOnly(node)
-      ? tree
-      : `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd(preEnqueueCpuLane(process.env), tree)}`
+      ? `${forced}${tree}`
+      : `${forced}${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd(preEnqueueCpuLane(process.env), tree)}`
     const handle = spawnShardProcess(
       treeGateArgv({
         repo: req.repo,

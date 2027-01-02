@@ -25,6 +25,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import { listFastTests } from './fast-test-inventory.mts'
+import { fullGateForced } from './forced-full-gate.mts'
 import {
   buildReverseEdges,
   isCodeFile,
@@ -93,6 +94,8 @@ export interface ImpactResult {
   readonly alwaysOnTests: string[]
   /** The changed tests, the tests near a changed file and the suites its data route names. */
   readonly closureTests: string[]
+  /** The changed files that lead to no fast test: only what always runs can notice them (empty in FULL mode). */
+  readonly unlinkedFiles: string[]
   /** A changed file is a kernel file, one that kernel code imports, kernel data or an edited kernel test (FULL: false). */
   readonly kernelTouched: boolean
   readonly changedFiles: string[]
@@ -206,6 +209,7 @@ export function computeImpactedTests(
     selectedTests: [],
     alwaysOnTests: [],
     closureTests: [],
+    unlinkedFiles: [],
     kernelTouched: false,
     changedFiles: changed,
     fastTestCount,
@@ -213,14 +217,14 @@ export function computeImpactedTests(
     elapsedMs: Math.round(performance.now() - t0),
   })
   const env = opts.env ?? process.env
-  if (env.KOVO_GATE_FULL === '1' || env.KOVO_GATE_FORCE_FULL === '1')
+  if (fullGateForced(env))
     return full('forced full gate (KOVO_GATE_FULL=1 or KOVO_GATE_FORCE_FULL=1)')
   if (changed.length === 0) return full('empty changed-file list')
   const everyTest = everyTestCause(changed)
   if (everyTest !== undefined) return full(everyTest)
   try {
     const graphs = opts.graphs ?? importGraphSession()
-    const { universe } = listFastTests(root)
+    const { universe } = listFastTests(root, changed)
     fastTestCount = universe.length
     if (universe.length === 0) return full('no fast tests discovered')
     const fast = new Set(universe)
@@ -239,12 +243,15 @@ export function computeImpactedTests(
       },
     )
     const cases = corpus.kind === 'case-scoped' ? corpus : undefined
-    const routed: string[] = []
+    const routed = new Map<string, readonly string[]>()
     let kernelData = 0
     for (const f of changed) {
       const route = cases?.routes.get(f)?.route ?? dataFileRoute(f)
       if (route === undefined || route.mode === 'referrers') continue
-      routed.push(...route.tests)
+      routed.set(
+        f,
+        route.tests.filter(t => fast.has(t)),
+      )
       if (route.mode === 'kernel-metadata') kernelData++
     }
     const { graph, sure, kernelFiles } = linksFor(root, changed, graphs)
@@ -263,10 +270,16 @@ export function computeImpactedTests(
     const near = walkLinks(sure, changed, NEAR_IMPORT_STEPS)
     const foreignShards = cases?.partitionedShards ?? new Set<string>()
     const closureTests = [
-      ...new Set([...universe.filter(t => near.has(t)), ...routed.filter(t => fast.has(t))]),
+      ...new Set([...universe.filter(t => near.has(t)), ...[...routed.values()].flat()]),
     ]
       .filter(t => !foreignShards.has(t))
       .sort()
+
+    const unlinkedFiles = changed.filter(
+      f =>
+        !routed.get(f)?.length &&
+        ![...walkLinks(sure, [f], NEAR_IMPORT_STEPS).keys()].some(t => fast.has(t)),
+    )
 
     const guards = graphs.guards(root)
     const repoGuards = new Set(guards.tests.filter(t => fast.has(t)))
@@ -297,10 +310,12 @@ export function computeImpactedTests(
         `${lane}near tests: ${selectedTests.length}/${universe.length} fast tests ` +
         `(${alwaysOnTests.length} always-on, ${closureTests.length} within ${NEAR_IMPORT_STEPS} import steps) ` +
         `for ${changed.length} changed file(s); repo-guards: ${repoGuards.size}` +
-        corpusScopeReason(cases?.routes),
+        corpusScopeReason(cases?.routes) +
+        (unlinkedFiles.length > 0 ? `; no test is near ${unlinkedFiles.join(', ')}` : ''),
       selectedTests,
       alwaysOnTests,
       closureTests,
+      unlinkedFiles,
       kernelTouched: kernel.kind !== 'none',
       changedFiles: changed,
       fastTestCount,

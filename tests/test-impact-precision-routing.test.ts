@@ -178,6 +178,48 @@ describe('the tests near a change', () => {
     assert.deepEqual(closureTests, ['tests/runs-outer.test.ts', ...near])
   })
 
+  test('a test that names a program without its path runs for it, however the path is built', t => {
+    const from = (body: string) => T(`const at = (n: string) => '../scripts/' + n\n${body}`)
+    const root = repo(t, {
+      'scripts/only.mts': "import './lib/core.mts'\n",
+      'scripts/lib/core.mts': 'export const core = 1\n',
+      'scripts/lib/twin.sh': 'echo 1\n',
+      'scripts/other/twin.sh': 'echo 2\n',
+      'tests/by-helper.test.ts': from("export const p = at('only.mts')"),
+      'tests/by-template.test.ts': from('export const p = `${at("")}/only.mts`'),
+      'tests/by-folder.test.ts': from("export const p = at('lib/twin.sh')"),
+      'tests/by-parts.test.ts': from("export const p = [at(''), 'other', 'twin.sh']"),
+      'tests/by-name.test.ts': from("export const p = at('twin.sh')"),
+      // Neither starts anything.
+      'tests/comment.test.ts': T("// see 'only.mts'"),
+      'tests/words.test.ts': T("export const label = 'only'"),
+    })
+    const only = ['tests/by-helper.test.ts', 'tests/by-template.test.ts']
+    assertPicks(root, ['scripts/only.mts'], only)
+    assertPicks(root, ['scripts/lib/core.mts'], only)
+    // Two files have this name: the bare name means both, a folder in front of it one.
+    const one = ['tests/by-name.test.ts', 'tests/by-folder.test.ts']
+    assertPicks(root, ['scripts/lib/twin.sh'], one)
+    const two = ['tests/by-name.test.ts', 'tests/by-parts.test.ts']
+    assertPicks(root, ['scripts/other/twin.sh'], two)
+    rmSync(join(root, 'scripts/only.mts'))
+    assertPicks(root, ['scripts/only.mts'], only)
+  })
+
+  test('a changed file that leads to no test is named, also beside one that does', t => {
+    const root = repo(t, {
+      'src/view.ts': 'export const view = 1\n',
+      'tests/view.test.ts': USES('../src/view.ts'),
+      'ops/sensor.bpf.c': 'int a;\n',
+    })
+    const r = pick(root, ['ops/sensor.bpf.c', 'src/view.ts'])
+    assert.deepEqual(r.unlinkedFiles, ['ops/sensor.bpf.c'])
+    assert.match(r.reason, /; no test is near ops\/sensor\.bpf\.c$/)
+    const led = pick(root, ['src/view.ts'])
+    assert.deepEqual(led.unlinkedFiles, [])
+    assert.doesNotMatch(led.reason, /no test is near/)
+  })
+
   test('a program that another program starts, a module chosen at run time, and a folder that a test names', t => {
     const root = repo(t, {
       // The caller hands over the function that starts it, as `query.ts` does for `sql-child.ts`.

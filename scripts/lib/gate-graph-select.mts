@@ -1,16 +1,14 @@
 /**
  * The fast tests of a check, the same for the check before queueing (`pre-enqueue-test-scope.mts`) and the merge check
- * (`worker-gate.sh`, every diff but a docs-only one): the tests near the change, picked by `test-impact.ts`, plus every
- * changed test file the picker's list of fast tests does not hold (a browser suite below `tests/ui/`). An error runs every
- * fast test.
+ * (`worker-gate.sh`, every diff but a docs-only one): the tests near the change, picked by `test-impact.ts` from the list of
+ * what the fast runner runs (`listFastTests`). A changed test of another tier is not in that list: the reason names it and
+ * where it runs. An error runs every fast test.
  *
  * Only the choice of fast tests is made here: static checks, typecheck, strict-scope and unwired run in full. Workers'
  * `--preflight` and gate shards never come here (`worker-gate.sh` has its own plan for them).
  */
-import { lstatSync } from 'node:fs'
-import { join } from 'node:path'
 import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
-import { TEST_FILE_RE } from './test-impact-kernel-edit.mts'
+import { FAST_TEST_RE, listFastTests, otherTierNote } from './fast-test-inventory.mts'
 import { computeImpactedTests, KERNEL_MANIFEST, type ImpactOptions } from './test-impact.ts'
 
 export type GateTestSelection =
@@ -38,21 +36,23 @@ export function selectGateTests(
       ...opts,
       changeBase: { kind: 'git', ref: baseRef },
     })
-    if (impact.mode === 'full') return { kind: 'full', reason: impact.reason }
-    const picked = new Set(impact.selectedTests)
-    const others = changedFiles.filter(
-      f =>
-        TEST_FILE_RE.test(f) &&
-        !picked.has(f) &&
-        lstatSync(join(root, f), { throwIfNoEntry: false })?.isFile(),
-    )
+    const { excluded } = listFastTests(root)
+    const elsewhere = changedFiles.flatMap(f => {
+      const tier = excluded.get(f)
+      return tier === undefined ? [] : [otherTierNote(f, tier)]
+    })
+    const reason =
+      impact.reason + (elsewhere.length > 0 ? `; not run here: ${elsewhere.join(', ')}` : '')
+    if (impact.mode === 'full') return { kind: 'full', reason }
+    const { selectedTests, fastTestCount } = impact
+    const others = selectedTests.filter(t => !FAST_TEST_RE.test(t))
     return {
       kind: 'graph',
       reason:
-        impact.reason +
+        reason +
         (others.length > 0 ? `; changed suites outside the fast list: ${others.join(', ')}` : ''),
-      selectedTests: [...picked, ...others].sort(),
-      fastTestCount: impact.fastTestCount,
+      selectedTests,
+      fastTestCount,
     }
   } catch (err) {
     return {

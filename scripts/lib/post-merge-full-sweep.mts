@@ -190,6 +190,8 @@ export function planFastImpactGate(i: FastImpactInput): FastImpactPlan {
   const impact = i.impact(i.changedFiles)
   if (impact.mode !== 'scoped') return full(`test-impact: ${impact.reason}`)
   if (impact.kernelTouched) return full(`kernel dependency: ${impact.reason}`)
+  const unlinked = impact.unlinkedFiles
+  if (unlinked.length > 0) return full(`no test is near ${unlinked.join(', ')}`)
   const closure = impact.closureTests.length
   if (closure > FAST_IMPACT_MAX_CLOSURE_SUITES)
     return full(`closure ${closure} suites > ${FAST_IMPACT_MAX_CLOSURE_SUITES} (high fan-out)`)
@@ -278,6 +280,7 @@ function portsOf(v: unknown, changedFiles: readonly string[]): FastImpactPorts |
     typeof impact.reason === 'string' &&
     typeof impact.kernelTouched === 'boolean' &&
     strings(impact.closureTests) &&
+    strings(impact.unlinkedFiles) &&
     Number.isInteger(impact.fastTestCount)
   if (!impactOk || typeof selection.kind !== 'string' || typeof selection.reason !== 'string')
     return null

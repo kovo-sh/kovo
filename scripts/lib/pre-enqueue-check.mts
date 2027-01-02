@@ -89,6 +89,7 @@ import {
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { preEnqueueMergedCommit, trainNormalizedCommit } from './pre-enqueue-merged-commit.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
+import { forcedFullPrefix } from './forced-full-gate.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
@@ -516,7 +517,7 @@ export function runPlacedPreEnqueueCheck(
         })
       if (sharded) return settle(sharded)
       const clean = env.KOVO_NO_TSC_CACHE === '1' || env.KOVO_TSC_INCREMENTAL === '0'
-      const prefix = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
+      const prefix = `${forcedFullPrefix(env)}${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
       const mode = pinned ? ' --pinned' : ''
       const files = pinned ? ` --files ${shellQuote(JSON.stringify(pinned))}` : ''
       const sent = gateFailures ? gateFailureShellArgs(gateFailures) : ''
