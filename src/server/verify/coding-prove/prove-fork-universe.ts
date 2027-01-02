@@ -446,6 +446,17 @@ export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeFork
 export const hopLoginUniverseOf = (dial: HopDial): LoginUniverse =>
   dial.kind === 'fork' ? { kind: 'fork', dial: dial.fork } : CANONICAL_LOGIN
 
+/** The fork scope of one exchange whose prepared hop dialed `dial` (none: the live target). */
+export function forkScopesOf(
+  exchangeId: string,
+  dial: HopDial,
+  session: ForkHopSession,
+): readonly ForkScopedExchange[] {
+  if (dial.kind === 'canonical') return []
+  const { forkId, s0Epoch } = dial.fork
+  return [{ exchangeId, forkId, s0Epoch, role: dial.role, session }]
+}
+
 /** Scope one recorded exchange to the fork its prepared hop dialed, with the session the broker says it rode there. */
 export function recordForkScope(
   state: Pick<RoundState, 'fork'>,
@@ -453,9 +464,7 @@ export function recordForkScope(
   { dial }: { readonly dial: HopDial },
   session: ForkHopSession,
 ): void {
-  if (dial.kind === 'canonical') return
-  const { forkId, s0Epoch } = dial.fork
-  state.fork.scopes.push({ exchangeId, forkId, s0Epoch, role: dial.role, session })
+  state.fork.scopes.push(...forkScopesOf(exchangeId, dial, session))
 }
 
 const ROUND_FORK_SPLIT =

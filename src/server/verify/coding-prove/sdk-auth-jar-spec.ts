@@ -4,7 +4,7 @@
  * the prove host's dispatch stack.
  */
 export const KOVO_AUTH_JAR_DECLARATIONS = [
-  '/** Isolated host-custodied anonymous session for login / step-up transitions: cookies, plus the JSON token at the `bearer` pointer, ride later fetches (no manual cookies or auth headers; user.secret(slot) and disposable placeholders resolve in headers / body on the wire only). */',
+  "/** Isolated host-custodied anonymous session for login / step-up transitions: cookies, plus the JSON token at the `bearer` pointer, ride later fetches (no manual cookies or auth headers; user.secret(slot) and disposable placeholders resolve in headers / body on the wire only). Its session is no configured user's: replay a logged-out session as `kovo.user(id)`. */",
   '/** `kovo.jar()` options. */',
   'interface KovoAuthJarOptions {',
   "  /** JSON Pointer to the response leaf that holds the token (`'/access_token'`). */",
