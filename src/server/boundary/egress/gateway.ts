@@ -35,6 +35,7 @@ import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { untilAborted } from '../../core/async/until-aborted.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -68,6 +69,7 @@ import {
 import type { ConnectWait } from './gateway-http1.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { openedPolicyOf } from './gateway-target-dial.ts'
+import { egressDeniedError } from './gateway-types.ts'
 import { nextRedirectHop } from './redirect-transition.ts'
 import type { LoopbackTargetDial } from '../../core/ports/universe-dial.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
@@ -410,7 +412,10 @@ export async function egressFetch(
       const { pinnedAddresses: _initialHopPins, ...freshHopPolicy } = policy
       const hopPolicy: EgressPolicy = hop === 0 ? policy : freshHopPolicy
       connect = startConnectWait(policy, ksBound.signal)
-      const validated = await untilAborted(resolveAndValidateHost(currentUrl, hopPolicy, method), connect.signal)
+      const validated = unwrapOrThrow(
+        await untilAborted(resolveAndValidateHost(currentUrl, hopPolicy, method), connect.signal),
+        egressDeniedError,
+      )
       ks.assertAllowed(tenantId)
       announcePinnedDial(policy, validated.url, validated.addresses[0]!)
       const response = await dialSinglePinnedHttp1(GATEWAY_HOST, {
@@ -434,20 +439,12 @@ export async function egressFetch(
       if (next.kind === 'final') return response
 
       if (hop >= maxRedirects) {
-        denyWithAudit(
-          policy,
-          validated.url,
-          'redirect_limit',
-          `Egress request exceeded maximum redirect hops (${maxRedirects}).`,
-        )
+        const reason = `Egress request exceeded maximum redirect hops (${maxRedirects}).`
+        throw egressDeniedError(denyWithAudit(policy, validated.url, 'redirect_limit', reason).error)
       }
       if (next.kind === 'malformed_location') {
-        denyWithAudit(
-          policy,
-          validated.url,
-          'redirect_blocked',
-          'Egress redirect contained a malformed Location header.',
-        )
+        const reason = 'Egress redirect contained a malformed Location header.'
+        throw egressDeniedError(denyWithAudit(policy, validated.url, 'redirect_blocked', reason).error)
       }
 
       method = next.method

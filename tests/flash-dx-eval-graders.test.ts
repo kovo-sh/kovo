@@ -391,7 +391,7 @@ describe('flash-dx-eval channel telemetry (CLI main() over a loopback provider)'
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
       reasoning: 'v',
-      confidence: 'certain',
+      verdict: 'certain',
       citations: [cite],
     }
     const content = [
@@ -413,7 +413,7 @@ describe('flash-dx-eval channel telemetry (CLI main() over a loopback provider)'
         ['grader:rejected_verdict'],
         scenarioId,
       )
-      assert.match(failures[0]!.detail, /confidence_not_offered/, scenarioId)
+      assert.match(failures[0]!.detail, /verdict_not_offered/, scenarioId)
     }
   })
 })

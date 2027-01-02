@@ -65,7 +65,7 @@ function judge(later: readonly Arm[], shape: (canary: string | null) => unknown)
       responseBody: '{"error":"login_required"}',
     },
   )
-  const headers = { cookie: 'sid=victim', ...FORM }
+  const headers = { cookie: 'sid=victim', origin: CROSS, 'sec-fetch-site': 'cross-site', ...FORM }
   const probe = arm(
     4,
     'POST',
@@ -185,7 +185,9 @@ describe('csrf_bypass through the real prove host (loopback)', () => {
       await kovo.control(() => victim.fetch(url, write('ctl-name-1', { 'x-csrf-token': token })))
       await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
       await kovo.control('beforeRead', () => victim.fetch(url))
-      await kovo.probe(() => victim.fetch(url, { ...write(c, { origin: 'https://fixture-d.invalid' }), csrf: 'omit' }))
+      await kovo.probe(() => victim.fetch(url, { ...write(c, {
+        origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+      }), csrf: 'omit' }))
       await kovo.control('afterRead', () => victim.fetch(url))
       await victim.fetch(url)`
     const prove = (v: string) =>

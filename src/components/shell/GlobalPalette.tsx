@@ -359,12 +359,13 @@ export function GlobalPalette({
       ]
     }
     const toks = query.split(/\s+/)
+    const [first = query] = toks
     const scored = commands
       .map(c => {
         const hay = (c.label + ' ' + (c.sub ?? '') + ' ' + (c.right ?? '') + ' ' + c.section).toLowerCase()
         if (!toks.every(t => hay.includes(t))) return null
         const lab = c.label.toLowerCase()
-        const score = (lab.startsWith(toks[0]) ? 0 : lab.includes(toks[0]) ? 1 : 2) + SECTION_BIAS[c.section]
+        const score = (lab.startsWith(first) ? 0 : lab.includes(first) ? 1 : 2) + SECTION_BIAS[c.section]
         return { c, score }
       })
       .filter((x): x is { c: GlobalCommand; score: number } => Boolean(x))

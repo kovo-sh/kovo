@@ -107,6 +107,7 @@ import {
   renderPreflightRefusal,
   type PreflightTargetHealth,
 } from './preflight-target-health.ts'
+import { recordRunBrowserStarts } from './run-browser-start-log.ts'
 import { recordRunForkLaunches } from './run-fork-launch-log.ts'
 import {
   disposeRunForksThenDrain,
@@ -235,6 +236,7 @@ export function runOobTargetScope(
   if (lab === undefined) return OOB_DIRECT_TARGET
   return {
     kind: 'lab',
+    labRunId: lab.labRunId,
     origins: new Set(lab.origins.map(o => o.toLowerCase())),
     targetContainers: () => new Set(lab.targetContainerIds()),
     relay: lab.egressRelay,
@@ -462,10 +464,7 @@ export function openRunSession(
     originBudgetBreaker,
     v9TransportDeadOrigins(priorQuarantine),
     approvedOrigins,
-    (msg, detail) => {
-      originBudgetBreaker.takeUnsaid(String(detail.origin))
-      sayPaused(msg, detail)
-    },
+    sayPaused,
   )
   // A site the run's own first requests gave up, or finished giving up, is said here.
   for (const origin of approvedOrigins) {
@@ -721,6 +720,10 @@ async function driveRunSession<R>(
   let stopLaunchLog: (() => void) | null = null
   let releaseLabExt: ReleaseRunLabExt | null = null
   let forkRunId: string | null = null
+  // Before the session opens: its sign-ins may need a browser too.
+  const stopBrowserLog = recordRunBrowserStarts((kind, message, detail) =>
+    graph.storage.event(run.id, kind, message, detail),
+  )
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
     session = openRunSession(graph, source.prepare(graph, run), source)
@@ -758,6 +761,7 @@ async function driveRunSession<R>(
       if (session) await session.dispose()
       else await graph.scope.drainAndDispose()
     } finally {
+      stopBrowserLog()
       stopLaunchLog?.() // the session's teardown ended every launch
       try {
         // After the session: its close still reads the records (the sensor envelope, late proofs).

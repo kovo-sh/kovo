@@ -4,6 +4,7 @@
  *   1. the decoder and the mint, on the credential kinds and their clean twins;
  *   2. one run closed for real over a changed API key, and over the actor's own key.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -37,7 +38,7 @@ const CHANGED: ThinWireSettlement = {
 }
 const CONVICTION = {
   reasoning: 'The handler checks nothing, and the sign-in code accepts the value it touches.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
 }
 

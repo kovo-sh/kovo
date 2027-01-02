@@ -120,7 +120,11 @@ function csrfBase() {
       csrfToken: 'missing',
       requestOrigin: 'https://evil.example.net',
       // EXP-UNIVERSAL-S8: a CORS simple form POST (no preflight) riding a SameSite=None session cookie.
-      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestHeaders: {
+        origin: 'https://evil.example.net',
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
       requestJson: { bio: CANARY },
       responseJson: { ok: true },
     }),

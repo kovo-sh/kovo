@@ -10,6 +10,7 @@
  *   cites settles `abstain.no_citation`. An uncited acquittal is asked once for its line, then settles
  *   `abstain.acquittal_uncited`; a cited one ends the conversation at once.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -114,7 +115,7 @@ async function fixture(t: TestContext) {
 const verdict = (citations: readonly SpanCitation[], confidence = 'high') =>
   JSON.stringify({
     reasoning: 'Rotation is owner-only.',
-    confidence,
+    ...statedAs(confidence),
     citations,
   })
 

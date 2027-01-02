@@ -5,6 +5,7 @@
  * the last attempt owes, then runs the red-revert lane when the lock is there. Real repo, origin, queue, lock and ledger;
  * the gate and the test re-runs read the tree (a test is red wherever its file says `broken`).
  */
+import './private-sources.ts'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

@@ -21,6 +21,7 @@ import {
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { awaitOriginRecovery } from '../src/server/boundary/transport/origin-recovery-probe.ts'
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
@@ -125,12 +126,13 @@ describe('a scan, a proof and a retest', () => {
     const names = nameService(t)
     names.says(WEB, [LAB_ADDRESS], HERE)
     const policy = { allowLocalLab: true, allowedOrigins: [`http://${WEB}:3000`] }
-    const { addresses } = await resolveAndValidateHost(`http://${WEB}:3000/`, policy)
-    assert.deepEqual(addresses, [{ address: LAB_ADDRESS, family: 4 }])
+    const found = await resolveAndValidateHost(`http://${WEB}:3000/`, policy)
+    assert.ok(isOk(found))
+    assert.deepEqual(found.value.addresses, [{ address: LAB_ADDRESS, family: 4 }])
     // No loopback address by its class, and yet this computer.
     for (const answer of ['0.0.0.0', '::', '::ffff:0.0.0.0']) {
       names.says(WEB, [answer])
-      await assert.rejects(resolveAndValidateHost(`http://${WEB}:3000/`, policy), answer)
+      assert.ok(isErr(await resolveAndValidateHost(`http://${WEB}:3000/`, policy)), answer)
     }
   })
 })

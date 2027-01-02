@@ -148,7 +148,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     }
   }
 
-  /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
+  /** Capture the pre-redaction response body. */
   protected scanExchangeSecondOrder(s: ExchangeHopState, _req: BrokerHttpRequest, _g: Grant): void {
     s.rawBody = capturedBodyText(readCompleteBrokerBody(s.response))
   }

@@ -15,10 +15,10 @@ import { circuitScopeText, isBrokerDenied } from '../../boundary/transport/broke
 import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import type {
   HopCustody,
-  KovoScanRuntime,
   ProveHopRequest,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
+  RuntimeSandboxPort,
   RuntimeTranscriptPort,
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -745,11 +745,15 @@ export function bindSeamWorkspace(
   }
 }
 
-/** Engine-facing sandbox fields of a workspace binding (`host_only` = workers use host scratch). */
-export interface SeamWorkspaceFields {
-  readonly sandbox?: KovoScanRuntime['sandbox']
-  readonly workspaces: MinimalSwarmRuntime['workspaces']
-}
+type WorkspacesOf<K extends MinimalSwarmRuntime['workspaces']['kind']> = Extract<
+  MinimalSwarmRuntime['workspaces'],
+  { readonly kind: K }
+>
+
+/** Engine-facing sandbox fields of a workspace binding: a run sandbox comes with its workspaces, or neither exists. */
+export type SeamWorkspaceFields =
+  | { readonly sandbox: RuntimeSandboxPort; readonly workspaces: WorkspacesOf<'provisioned'> }
+  | { readonly workspaces: WorkspacesOf<'host_only'> }
 
 /** The run sandbox + per-worker workspace provider. */
 export function seamWorkspaceFields(binding: SeamWorkspaceBinding): SeamWorkspaceFields {

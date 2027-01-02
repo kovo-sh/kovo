@@ -68,7 +68,7 @@ export function SurfaceView() {
 
 // ---------------------------------------------------------------- summary
 
-function SummaryBlock({ slot, title, count, children }: { slot: string; title: string; count?: number; children: ReactNode }) {
+function SummaryBlock({ slot, title, count, children }: { slot: string; title: string; count: number | null; children: ReactNode }) {
   return <section data-slot={slot} aria-label={title} className="mb-6 min-w-0">
     <h3 className="m-0 mb-1.5 text-[12.5px] font-medium text-fg">
       {title}{count != null && <span className="ml-1.5 font-normal tabular-nums text-fg-subtle">{fmtN(count)}</span>}
@@ -130,7 +130,7 @@ function SurfaceSummary({ modeSeg }: { modeSeg: ReactNode }) {
               title={`${SEV_LABEL[sev] ?? sev} · ${stLabel(normFStatus(f.status))}`}
               onClick={() => links.finding(f.id)}>{f.title}</LinkRow>)}
           </SummaryBlock>
-          <SummaryBlock slot="surface-leads" title="Tier 2 leads" count={failed && !data ? undefined : leads.length}>
+          <SummaryBlock slot="surface-leads" title="Tier 2 leads" count={failed && !data ? null : leads.length}>
             {failed && <LeadsReadError what="the reviewed leads" />}
             {data && !leads.length && <p className={NONE}>No Tier 2 lead passed review.</p>}
             {leads.map(j => <LinkRow key={j.assessmentId} glyph={<StatusGlyph status="needs_review" />}
@@ -141,14 +141,14 @@ function SurfaceSummary({ modeSeg }: { modeSeg: ReactNode }) {
               title="Tier 2 calibrated impact is advisory and does not block CI"
               onClick={openLeads}>{j.writeUp?.title ?? j.operationKey}</LinkRow>)}
           </SummaryBlock>
-          <SummaryBlock slot="surface-routes" title="Requested routes">
+          <SummaryBlock slot="surface-routes" title="Requested routes" count={null}>
             <RequestedRoutes routes={readRoutes(model.report?.body, endpoints)} />
           </SummaryBlock>
         </>}
         <SummaryBlock slot="surface-hosts" title="Hosts" count={hosts.length}>
           {!hosts.length && <p className={NONE}>No hosts yet.</p>}
           {hosts.map(o => <LinkRow key={o.origin} glyph={<Icon name="globe" />} title={o.host} trailing={null}
-            className={nav.sel?.kind === 'host' && nav.sel.id === o.origin ? 'bg-sel' : undefined}
+            className={cn(nav.sel?.kind === 'host' && nav.sel.id === o.origin && 'bg-sel')}
             onClick={() => nav.select({ kind: 'host', id: o.origin })}
             right={[
               o.found > 0 && plural(o.found, 'finding'),

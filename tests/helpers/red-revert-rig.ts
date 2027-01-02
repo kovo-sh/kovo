@@ -3,6 +3,7 @@
  * with the real proof (`lockRig`), and red by two (`twoRedRig`). The tree is the test: a test file fails on any host
  * wherever it says `broken`. Used by tests/merge-train-red-revert-*.test.ts.
  */
+import './private-sources.ts'
 import { execFileSync } from 'node:child_process'
 import {
   cpSync,

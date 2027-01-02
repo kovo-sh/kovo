@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
 import { waitForRunText } from './agent-wait.mjs'
+import { browserStartsNote, browserStartsOf } from './browser-starts.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import {
@@ -225,6 +226,7 @@ export function summarizeRun(data, live, reportable) {
     spentUsd: run.spentUsd ?? run.costUsd,
     judgingUsd: run.judgingUsd ?? null,
     totals: data?.projection?.totals,
+    browserStarts: browserStartsOf(data),
     findings: {
       total: findings.length,
       verified: verified.length,
@@ -257,6 +259,8 @@ function printSummary(ctx, s) {
     ctx.out('')
     ctx.out(table(s.verifiedFindings.map(f => [f.severity.toUpperCase(), f.status, f.origin ?? '', f.title ?? '']), ['SEVERITY', 'STATUS', 'ORIGIN', 'TITLE']))
   }
+  const browser = browserStartsNote(s.browserStarts)
+  if (browser !== '') ctx.out(`Browser   : ${browser}`)
   const live = s.liveVerified
   if (live.count === 0) return
   ctx.out('')
@@ -345,7 +349,8 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
     const turn = runTurn(data).kind
     const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
-      + `${seenLive ? ` ${seenLive}` : ''}${turn === 'working' ? ` ${waitForRunText(runId)}` : ''}`
+      + [browserStartsNote(summary.browserStarts), seenLive, turn === 'working' ? waitForRunText(runId) : '']
+        .filter(Boolean).map(text => ` ${text}`).join('')
     // A run that is still at work has no results to open.
     const link = turn === 'over' ? await dashboardLink(ctx, conn, runId) : null
     if (emit) {
@@ -822,7 +827,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
       ...summary, runId, budget, target: asked.target, personas, failOn, dashboardLink: link.dashboardLink, reports: written,
       export: exported, ...shown,
     }
-    const reached = [routes, leftOut].filter(Boolean).join(' ')
+    const reached = [browserStartsNote(summary.browserStarts), routes, leftOut].filter(Boolean).join(' ')
     const result = scanResultMessage(summary, exitCode, failOn, seenLive, reached, exported)
     const message = refused === '' ? result : `${refused} ${result}`
     return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}${more}${openResults(link)}`, found)

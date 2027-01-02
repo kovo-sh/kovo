@@ -8,6 +8,7 @@
  * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
+import { statedAs } from './stated-verdict.ts'
 import { type PolicyContext, type SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -303,7 +304,7 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
   })
   return toolReply('verdict', 'submit_verdict', {
     reasoning: family.violation,
-    confidence: open ? 'high' : 'open',
+    ...statedAs(open ? 'high' : 'open'),
     citations: [cite(line + 1), cite(line)],
   })
 }

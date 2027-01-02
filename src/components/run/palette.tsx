@@ -111,7 +111,7 @@ function useBaseCommands(): PaletteCommand[] {
     out.push({ id: 'act.pane', section: 'Actions', label: nav.paneCollapsed ? 'Show right panel' : 'Hide right panel', icon: 'panelR', keys: [']'], run: () => nav.togglePane() })
     out.push({ id: 'act.theme', section: 'Actions', label: 'Toggle light / dark theme', icon: theme === 'dark' ? 'sun' : 'moon', keys: ['⇧', 'T'], run: toggle })
     out.push({ id: 'act.help', section: 'Actions', label: 'Show keyboard shortcuts', icon: 'keyboard', keys: ['?'], run: pal.openHelp })
-    model.findings.slice().sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]).forEach(f => out.push({
+    model.findings.slice().sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9)).forEach(f => out.push({
       id: 'f.' + f.id, section: 'Findings', label: f.title, icon: <SevGlyph sev={f.severity} />, right: host(f.origin), run: () => links.finding(f.id),
     }))
     model.detail.assignments.forEach(a => out.push({
@@ -139,11 +139,12 @@ function Palette({ prefill }: { prefill: string }) {
       return src.filter(i => i.section === 'Views' || i.section === 'Runs' || i.section === 'Actions').concat(f)
     }
     const toks = query.split(/\s+/)
+    const [first = query] = toks
     const scored = src.map(i => {
       const hay = (i.label + ' ' + (i.sub ?? '') + ' ' + (i.right ?? '') + ' ' + i.section).toLowerCase()
       if (!toks.every(t => hay.includes(t))) return null
       const lab = i.label.toLowerCase()
-      return { i, score: (lab.startsWith(toks[0]) ? 0 : lab.includes(toks[0]) ? 1 : 2) + (SECTION_BIAS[i.section] ?? 1) }
+      return { i, score: (lab.startsWith(first) ? 0 : lab.includes(first) ? 1 : 2) + (SECTION_BIAS[i.section] ?? 1) }
     }).filter((x): x is { i: PaletteCommand; score: number } => !!x).sort((a, b) => a.score - b.score).map(x => x.i)
     const present = [...new Set(scored.map(i => i.section))]
     const secs = SECTION_ORDER.filter(s => present.includes(s)).concat(present.filter(s => !SECTION_ORDER.includes(s)))

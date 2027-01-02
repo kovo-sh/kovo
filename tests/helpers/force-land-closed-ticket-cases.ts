@@ -15,6 +15,7 @@ import { type TestContext, test } from 'node:test'
 import { dropBranch, enqueueBranch, withQueue } from '../../scripts/lib/merge-train-queue-store.mts'
 import { markLanded } from '../../scripts/lib/merge-train-settlement.mts'
 import { type LandingPath, NEW_HEAD, OTHER, landingRig } from './force-land-during-push.ts'
+import { withoutPrivateSources } from './private-sources.ts'
 import { FORCE_LAND_BRANCH as BRANCH } from './force-land-in-process.ts'
 
 const REFUSED = /agents\/tool is being landed at [0-9a-f]{12} by pid \d+ since \S+/
@@ -72,7 +73,10 @@ export function closedTicketCases(path: LandingPath): void {
     assert.equal(s.ticketOf(OTHER)?.state, 'superseded')
     assert.equal(s.stored().landingBy, undefined)
     // The refusal ends with the landing: the same new head is admitted now.
-    const again = enqueueBranch({ branch: BRANCH, sha: NEW_HEAD }, { file: s.queueFile })
+    const again = enqueueBranch(
+      { branch: BRANCH, sha: NEW_HEAD },
+      { file: s.queueFile, env: withoutPrivateSources() },
+    )
     assert.deepEqual([again.enqueued, again.state], [true, 'queued'])
   })
 

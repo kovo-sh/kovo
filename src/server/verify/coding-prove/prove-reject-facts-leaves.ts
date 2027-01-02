@@ -138,6 +138,10 @@ export function rejectFactsWithLeaves(
       return { ...facts, intruders: facts.intruders.map(i => ({ ...i, path: leaf(i.path) })) }
     case 'canary_echo_exchanges':
       return { ...facts, echoes: facts.echoes.map(e => ({ ...e, path: leaf(e.path) })) }
+    case 'phase_attribution_gap':
+      return facts.refusal.kind === 'mixed_jar_lineage'
+        ? { ...facts, refusal: { ...facts.refusal, jars: facts.refusal.jars.map(leaf) } }
+        : facts
     case 'mutation_canary_unstored':
     case 'session_cookie_custody_gap':
     case 'policy_effect_sealed':

@@ -69,7 +69,7 @@ const queueLib = {
       repairBinding?: RepairBinding
       movedHeadBinding?: MovedHeadBinding
     },
-    o: { file: string; env: Env },
+    o: { file: string; env: Env; repo: string },
   ): { readonly refused?: string }
   readonly QUEUE_LOCK_BUSY: string
   branchLaneFacts(
@@ -205,7 +205,7 @@ function admitHead(cur: QueueEntry, head: string | null, io: HandOffIo): HandOff
   try {
     const facts = queueLib.branchLaneFacts(io.repo, 'main', head) // the head's own lane, as every enqueuer
     const ticket = { branch: cur.branch, sha: head, stream: cur.stream, ...facts, ...binding }
-    r = queueLib.enqueueBranch(ticket, { file: io.file, env: io.env })
+    r = queueLib.enqueueBranch(ticket, { file: io.file, env: io.env, repo: io.repo })
   } catch (err) {
     if (isLockBusy(err)) return { kind: 'lock_busy', why: errText(err) }
     return unqueued(`enqueue_failed: ${errText(err)}`, 'next_sweep')

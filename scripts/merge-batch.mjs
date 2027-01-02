@@ -172,7 +172,8 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
  *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
- *   landingChecks(req, settled) => LandingCheckResult (the lanes of one tip without the container suites of `settled`)
+ *   landingChecks(req, settled, heard) => LandingCheckResult (the lanes of one tip without the container suites of `settled`;
+ *     `heard` gets the record of each suite that ended while the others run)
  *   runSuiteOnBase({ repo, sha, suite }, stop) => BaseAnswer (default: a child on two pool workers; lib/merge-batch-known-red-container.mts)
  *   rerunChecksAtCommits({ repo, baseSha, commits, phases }) (static attribution; default: one pool placement)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)

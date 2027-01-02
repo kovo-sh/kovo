@@ -70,6 +70,7 @@ import * as superseded from './merge-train-superseded-claim.mts'
 import { importOldFailures } from './branch-failure-record.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
+import { PRIVATE_CONTENT_UNCHECKED, runPublicPushEntry } from './public-push-entry.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -434,6 +435,9 @@ export type EnqueueResult = TrainEntry & {
  * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts), but a
  * new head over a ticket that is being landed throws `TICKET_BEING_LANDED`: accepted, it would take the ticket the
  * landing is recorded on. Transient like a busy queue lock: the same enqueue is taken once the landing ended.
+ * Every commit of the head that origin does not have is read for private content first (public-push-entry.mts), before
+ * the queue lock is taken: a find is refused unchanged (`ENQUEUE_REFUSED_PRIVATE_CONTENT`), and a check that could not run
+ * throws `PRIVATE_CONTENT_UNCHECKED`, transient as well. `repo`: the repository that holds the head.
  */
 export function enqueueBranch(
   ticket: EnqueueTicket,
@@ -441,10 +445,12 @@ export function enqueueBranch(
     file = queuePath(),
     now = () => new Date().toISOString(),
     env = process.env,
+    repo = process.cwd(),
   }: {
     readonly file?: string
     readonly now?: () => string
     readonly env?: Record<string, string | undefined>
+    readonly repo?: string
   } = {},
 ): EnqueueResult {
   const { branch, sha } = ticket
@@ -478,6 +484,10 @@ export function enqueueBranch(
     throw new Error(
       'enqueueBranch: movedHeadBinding must bind this branch and excludes repair / remerge bindings',
     )
+  const guard = runPublicPushEntry({ repo, branch, sha }, env)
+  if (guard.kind === 'unchecked')
+    throw Object.assign(new Error(guard.line), { code: PRIVATE_CONTENT_UNCHECKED })
+  if (guard.kind === 'enqueue') log(guard.line)
   return withQueue(file, q => {
     superseded.endEnqueue(q, branch, process.pid) // taken or refused below: this process's enqueue is over
     const at = now()
@@ -491,6 +501,8 @@ export function enqueueBranch(
         ? repairEnqueueRefusal(cur, parkBinding)
         : moved && movedHeadEnqueueRefusal(cur, moved))
     if (refused) return { ...cur, enqueued: false, refused } as EnqueueResult
+    if (guard.kind === 'refused')
+      return { branch, sha, ...cur, enqueued: false, refused: guard.line } as EnqueueResult
     if (cur?.sha !== sha) refuseWhileLanding(cur, `enqueue of ${sha.slice(0, 12)}`)
     const standing = preEnqueueStanding(dirname(file), branch, sha)
     if (standing.kind === 'refused') {

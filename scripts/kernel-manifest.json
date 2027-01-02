@@ -158,6 +158,7 @@
     "src/server/kernel/causal/ruled-out.ts",
     "src/server/kernel/causal/run-grant-custody-input.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
+    "src/server/kernel/causal/sign-in-grace.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/state-transition-stage.ts",
     "src/server/kernel/causal/state-transition-types.ts",
@@ -267,7 +268,6 @@
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/timing-dose.ts",
     "src/server/kernel/oracles/universal-impact.ts",
-    "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
     "src/server/kernel/primitives/index.ts",
     "src/server/kernel/primitives/missing-control-unsat.ts",
     "src/server/kernel/primitives/obligation-core.ts",
@@ -353,6 +353,7 @@
     "src/server/kernel/support/entity-handle.ts",
     "src/server/kernel/support/evidence-binding-types.ts",
     "src/server/kernel/support/evidence-binding.ts",
+    "src/server/kernel/support/factor-challenge.ts",
     "src/server/kernel/support/fetch-cors-safelist.ts",
     "src/server/kernel/support/field-scope-anon-control.ts",
     "src/server/kernel/support/field-scope-membership.ts",
@@ -2742,10 +2743,12 @@
     {
       "file": "src/server/kernel/causal/ruled-out.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
     },
     {
       "file": "src/server/kernel/causal/run-grant-custody-input.ts",
@@ -2762,6 +2765,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/sign-in-grace.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
     },
     {
       "file": "src/server/kernel/causal/small-domain-diff.ts",
@@ -3811,9 +3824,7 @@
       "matchedExports": [
         "evaluateAntiAbuseParity"
       ],
-      "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/app-stated-limits.ts",
@@ -4300,16 +4311,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
-      ]
-    },
-    {
-      "file": "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -5086,12 +5087,10 @@
     {
       "file": "src/server/kernel/support/client-ip.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory"
       ],
       "matchedExports": [],
-      "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/collection-membership.ts",
@@ -5351,6 +5350,16 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/factor-challenge.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {
@@ -6038,8 +6047,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity"
       ]
     },
     {
@@ -6733,6 +6741,7 @@
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
         "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"

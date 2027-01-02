@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, test } from 'node:test'
+import { type CanaryRowId, readCanaryRowId } from '../src/server/core/ids/canary-row-id.ts'
 import type { Candidate } from '../src/domain.ts'
 import { sealedBodyCompleteText } from '../src/server/core/http/sealed-stored-body.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -703,11 +704,11 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  function binding(over: Partial<{ runId: string; assignmentId: string; canaryId: string; token: string; artifact: string }> = {}) {
+  function binding(over: Partial<{ runId: string; assignmentId: string; canaryId: CanaryRowId; token: string; artifact: string }> = {}) {
     return {
       runId: 'run-1',
       assignmentId: 'assign-1',
-      canaryId: 'canary-1',
+      canaryId: readCanaryRowId('canary-1'),
       token: tokenA,
       artifact: 'ex-proof-1',
       ...over,
@@ -727,7 +728,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const clock = new FakeClock()
       const relay = new OobRelay({ allowlist: ['*'], directory: tempDir(), now: clock.now })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1', assignmentId: 'assign-1' })
         const recorded = relay.recordCallback({
           token: tokenA,
           artifact: 'ex-proof-1',
@@ -762,7 +763,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const clock = new FakeClock()
       const relay = new OobRelay({ allowlist: ['*'], directory: tempDir(), now: clock.now })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1', assignmentId: 'assign-1' })
 
         const immediate = await relay.correlate(binding(), {
           immediateMs: 3_000,
@@ -807,7 +808,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const clock = new FakeClock()
       const dir = tempDir()
       const first = new OobRelay({ allowlist: ['*'], directory: dir, now: clock.now })
-      first.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
+      first.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1', assignmentId: 'assign-1' })
       const immediate = await first.correlate(binding(), { immediateMs: 0 })
       assert.equal(immediate.stage, 'pending')
       const subscriptionId = immediate.subscription.id
@@ -842,7 +843,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const clock = new FakeClock()
       const relay = new OobRelay({ allowlist: ['*'], now: clock.now })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1' })
         const input = {
           callbackId: 'cb-dup-1',
           token: tokenA,
@@ -866,7 +867,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     test('awaitAny resolves an already-delivered callback', async () => {
       const relay = new OobRelay({ allowlist: ['*'] })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1' })
         relay.recordCallback({ token: tokenA, artifact: 'ex-1', sourceIp: '198.51.100.3' })
         const result = await relay.awaitAny({ token: tokenA }, { timeoutMs: 200, pollMs: 25 })
         assert.equal(result.matched, true)
@@ -885,10 +886,10 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     test('mismatched token is rejected and logged as oob_rejected', () => {
       const relay = new OobRelay({ allowlist: ['*'] })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1' })
         const result = relay.recordCallback({
           token: tokenB,
-          canaryId: 'canary-1',
+          canaryId: readCanaryRowId('canary-1'),
           artifact: 'ex-1',
           sourceIp: '198.51.100.20',
         })
@@ -908,7 +909,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       const clock = new FakeClock()
       const relay = new OobRelay({ allowlist: ['*'], now: clock.now })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1' })
         relay.subscribe({ ...binding(), allowlist: ['198.51.100.0/24'] })
         const rejected = relay.recordCallback({
           token: tokenA,
@@ -933,7 +934,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     test('callback must carry the causal artifact bound to the subscription', () => {
       const relay = new OobRelay({ allowlist: ['*'] })
       try {
-        relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
+        relay.registerCanary({ token: tokenA, canaryId: readCanaryRowId('canary-1'), runId: 'run-1' })
         relay.subscribe({ ...binding(), artifact: 'ex-proof-1' })
         const missing = relay.recordCallback({ token: tokenA, sourceIp: '198.51.100.8' })
         assert.equal(missing.accepted, false)

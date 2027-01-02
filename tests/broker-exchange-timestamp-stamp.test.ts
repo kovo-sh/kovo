@@ -5,7 +5,7 @@
  * `xff_arm_unattested` ("carries no host clock stamp"). A hop recorded with no `startedAt` stays unstamped: the host
  * fact log is kernel-manifested (no clock reads), so it never mints a stamp and the route still fails closed.
  *
- * Real `RequestBroker` -> real 127.0.0.1 limiter -> real `HostFactLog` -> real `settleRound` -> untouched kernel.
+ * Real `RequestBroker` -> real 127.0.0.1 limiter -> real `HostFactLog` -> real `settleRound`.
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
@@ -229,13 +229,14 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
 const reasonOf = (res: unknown): string => (res as { reasonCode: string }).reasonCode
 
 describe('sendBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass route', () => {
-  test('brokered arms carry timestampMs and pass host clock attestation (confirms)', async t => {
+  test('brokered arms carry timestampMs, pass host clock attestation and go to policy review', async t => {
     const { res, factLog, exchanges } = await brokeredRound(t, 'client_ip_header', true)
     for (const e of exchanges) {
       const ts = factLog.getExchange(e.exchangeId)?.timestampMs
       assert.ok(typeof ts === 'number' && Number.isFinite(ts), `${e.exchangeId} unstamped`)
     }
-    assert.equal(res.confirmed, true, JSON.stringify(res))
+    assert.equal(res.confirmed, false, JSON.stringify(res))
+    assert.equal(reasonOf(res), 'effect_policy_open', JSON.stringify(res))
   })
 
   test('a hop the broker held before its wire send still encloses the instant the target received it', async t => {
@@ -281,10 +282,10 @@ describe('sendBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass rou
     )
   })
 
-  test('clean twin: a peer-socket limiter rejects in the kernel, not at attestation (0 FP)', async t => {
+  test('clean twin: a peer-socket limiter never confirms and passes attestation (0 FP)', async t => {
     const { res } = await brokeredRound(t, 'peer_socket', true)
     assert.equal(res.confirmed, false)
-    assert.equal(reasonOf(res), 'xff_quota_not_reset_to_fresh_bucket', JSON.stringify(res))
+    assert.equal(res.reasonCode, 'effect_policy_open', JSON.stringify(res))
   })
 
   test('an exchange genuinely missing timestampMs still fails closed as xff_arm_unattested', async t => {

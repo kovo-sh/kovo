@@ -337,7 +337,7 @@ function runPrepared(
     } as const
     return { ok: false, ...fail, ...stats(0, 0, 'stale-revert') }
   }
-  // The gate's provider secret-shape check over the branch's own added lines (push protection would reject them).
+  // The gate's provider secret-shape check over every commit of the branch (push protection would reject them).
   const secrets = providerSecretFindings({ cwd: repoRoot, base: main.stdout, head: tip.stdout })
   if (secrets.length) {
     const rows = secrets.map(formatProviderSecretFinding)
@@ -346,7 +346,7 @@ function runPrepared(
       detail: rows.join('\n'),
       firstError: rows[0]!,
     } as const
-    const failedFiles = [...new Set(secrets.map(f => f.file))]
+    const failedFiles = [...new Set(secrets.map(f => f.file).filter(f => !f.startsWith('(')))]
     return { ok: false, ...fail, failedFiles, ...stats(0, 0, 'provider-secrets') }
   }
   // The gate's commit-message guards on the same merged commit (cheap git + manifest reads, this host).

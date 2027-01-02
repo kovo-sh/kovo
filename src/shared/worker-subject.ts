@@ -1,5 +1,5 @@
 /** What a worker works on. Its stored `stepId` holds the id of a plan step, a finding or a stored proof, by phase. */
-import type { WorkerPhase } from '../domain.ts'
+import type { isFixTrial, WorkerPhase } from '../domain.ts'
 import { assertNever } from './run-status.ts'
 
 export type WorkerSubject =
@@ -7,6 +7,17 @@ export type WorkerSubject =
   | { readonly kind: 'finding'; readonly findingId: string }
   | { readonly kind: 'stored_proof'; readonly replaySpecId: string }
   | { readonly kind: 'none' }
+
+/** The phases that check a fix. Each of their workers works on a finding. */
+export type FixPhase = typeof isFixTrial extends ((
+  phase: string,
+) => phase is infer P extends string)
+  ? P
+  : never
+export type FindingSubject = Extract<WorkerSubject, { kind: 'finding' }>
+
+/** The one place that writes the column: only a fix check still gets a subject. */
+export const storedSubjectOf = (subject: FindingSubject): string => subject.findingId
 
 /** The one place that reads the column. */
 export function workerSubjectOf(worker: {

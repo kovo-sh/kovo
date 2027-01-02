@@ -129,7 +129,7 @@ export function extractImports(sourceText: string, filePath = 'module.ts'): Impo
 }
 
 /** `extractImports` over an already-parsed source file (a caller's memoized parse is never repeated). */
-function extractSourceFileImports(sf: ts.SourceFile): ImportEdge[] {
+export function extractSourceFileImports(sf: ts.SourceFile): ImportEdge[] {
   const edges: ImportEdge[] = []
   const push = (specifier: string, kind: ImportEdgeKind, syntax: ImportSyntax, node: ts.Node): void => {
     edges.push({ specifier, kind, syntax, line: lineOf(sf, node), isNodeBuiltin: isNodeBuiltinSpecifier(specifier) })
@@ -315,7 +315,8 @@ export function extractResolvedSourceFileImports(
   return resolveImportEdges(extractSourceFileImports(sf), fileRel, config)
 }
 
-function resolveImportEdges(edges: readonly ImportEdge[], fileRel: string, config: ResolverConfig): ResolvedImportEdge[] {
+/** Resolves raw edges against the files on disk now: never cache its answer with the importing file. */
+export function resolveImportEdges(edges: readonly ImportEdge[], fileRel: string, config: ResolverConfig): ResolvedImportEdge[] {
   return edges.map(edge => {
     if (edge.isNodeBuiltin) return { ...edge, resolved: null, isLocal: false }
     return { ...edge, ...resolveSpecifier(edge.specifier, fileRel, config) }

@@ -103,7 +103,10 @@ const script = (o: { readonly controlToken: boolean; readonly probeCsrf: string 
     csrf: 'omit',
   }))
   // A CORS simple cross-site POST: a text/plain body the app parses as JSON (no preflight).
-  const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
+  const headers = {
+    origin: 'https://fixture-e.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'content-type': 'text/plain',
+  }
   const body = JSON.stringify({ displayName: c })
   await kovo.probe(() => kovo.user('victim').fetch(url, {
     method: 'POST',

@@ -73,6 +73,7 @@ function server(t: TestContext) {
   }
   const queueRetest = (runId: string) =>
     store.makeWorker(store.run(runId), 'retest', undefined, 'retest', 'retest', {
+      subject: { kind: 'finding', findingId: 'f-1' },
       sourceOrigins: [PLAIN],
     })
   const ctx = createActionContext({ store: () => store, execution: () => execution })

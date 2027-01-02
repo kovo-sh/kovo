@@ -359,6 +359,7 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
     case 'false_arm_response':
     case 'grant_window_intruder':
     case 'canary_echo_exchanges':
+    case 'phase_attribution_gap':
     case 'unwitnessed':
       return null
     default:

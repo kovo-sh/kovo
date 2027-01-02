@@ -6,6 +6,7 @@
  *   1. Runs closed for real over the provider transport, down to the stored grade and the lead export.
  *   2. The host's own check of the citation, over spans resolved in a real repository.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -93,7 +94,10 @@ describe('1. a review closed for real', () => {
     ['low', 'abstain.label_insufficient_evidence'],
   ] as const)
     test(`CLEAN: ${confidence} that claims it is no conviction and has no score`, async t => {
-      const { outcomes, grades } = await reviewed(t, verdict({ ...SENSITIVE, confidence }))
+      const { outcomes, grades } = await reviewed(
+        t,
+        verdict({ ...SENSITIVE, ...statedAs(confidence) }),
+      )
       assert.deepEqual([outcomes, grades], [{ [outcome]: 1 }, []])
     })
 })

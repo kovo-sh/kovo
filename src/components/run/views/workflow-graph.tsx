@@ -379,7 +379,16 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
         }
       } else if (!vis) { shown.delete(e.key); el.dataset.rp = 'hidden' }
     }
-    const count = (arr: number[]) => { let lo = 0, hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= t) lo = mid + 1; else hi = mid } return lo }
+    const count = (arr: number[]) => {
+      let lo = 0, hi = arr.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        const at = arr[mid]
+        if (at !== undefined && at <= t) lo = mid + 1
+        else hi = mid
+      }
+      return lo
+    }
     const p = (t - t0) / (t1 - t0 || 1)
     if (rpTimeRef.current) rpTimeRef.current.textContent = fmtRel(t, t0)
     scrubRef.current?.style.setProperty('--p', clamp(p, 0, 1).toFixed(4))
@@ -485,7 +494,8 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
   const showTip = (n: WfNode, x: number, y: number) => {
     const tip = tipRef.current
     if (!tip) return
-    const [b, o] = tip.children as unknown as HTMLElement[]
+    const [b, o] = tip.children
+    if (!b || !o) return
     if (n.kind === 'worker') { b.textContent = n.a!.title; o.textContent = firstSentence(n.a!.objective) }
     else if (n.kind === 'stack') { b.textContent = n.g!.title + ' × ' + n.members!.length; o.textContent = 'Stacked because the workers share one objective template. Click to inspect, Expand to lay them out.' }
     else if (n.kind === 'queue') { b.textContent = plural(n.steps!.length, 'chain step') + ' queued'; o.textContent = 'Planned by the coordinator, not yet dispatched to a worker. Click to review or cancel them.' }
@@ -673,7 +683,7 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
         {allNodes(L).map(n => <NodeCard
           key={n.id}
           n={n}
-          info={info.get(n.id)}
+          info={info.get(n.id) ?? null}
           flags={{
             sel: n.id === selId,
             hot: !!focus?.nodes.has(n.id),

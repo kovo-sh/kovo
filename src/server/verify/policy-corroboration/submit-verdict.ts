@@ -1,13 +1,15 @@
 /**
  * The reviewer's ONE terminal tool:
- * `submit_verdict({ reasoning, confidence, effectDataClass?, citedDefectClass?, presentedValue?, citations })`.
+ * `submit_verdict({ reasoning, verdict, violationConfidence?, effectDataClass?, citedDefectClass?, presentedValue?, citations })`.
  *
- * The schema is minted per call: `confidence` is an enum in the host-drawn per-call order of the four levels. A citation is
- * just a repo-relative `path` and a 1-based inclusive `startLine..endLine`; the host resolves it at the run's pinned intake
- * commit (`span-attestor.ts`), so no hash echo is ever asked of the model.
+ * The schema is minted per call: `verdict` and `violationConfidence` are enums in the host-drawn per-call order. A violation
+ * owes a `violationConfidence`, and any other verdict refuses one, so "high confidence in innocence" cannot be stated. The
+ * pair decodes onto the one stored level (`reviewer-reply.ts#statedVerdictOf`). A citation is just a repo-relative `path` and a
+ * 1-based inclusive `startLine..endLine`; the host resolves it at the run's pinned intake commit (`span-attestor.ts`), so no
+ * hash echo is ever asked of the model.
  *
  * `decodeSubmitVerdict` is the fail-closed decoder of the raw tool arguments: unknown keys, blank reasoning, an unoffered
- * level or a malformed citation reject the call. Optional fields refine a finding, and no dropped level is read for them:
+ * verdict, a wrong `violationConfidence` or a malformed citation reject the call. Optional fields refine a finding, and no dropped level is read for them:
  *   - `effectDataClass` rates impact; left out it is `metadata`;
  *   - `citedDefectClass` names the taxonomy class of the cited defect when it is not the lead's own. A name the taxonomy does
  *     not know is ignored. Only a finding on the actor's own record owes one (`own-record-defect.ts`);
@@ -28,9 +30,13 @@ import {
 import type { SpanCitation } from './span-attestor.ts'
 import {
   PRESENTED_VALUE_KINDS,
+  statedVerdictOf,
   surfacedConfidenceOf,
   type ConfidenceOrder,
   type ParsedReviewerReply,
+  type ReviewPolarity,
+  type VerdictConfidence,
+  type ViolationConfidence,
 } from './reviewer-reply.ts'
 import type { ReviewPremise } from './verdict-facts-shared.ts'
 
@@ -53,8 +59,11 @@ export interface SubmitVerdictToolSchema {
   readonly parameters: Readonly<Record<string, unknown>>
 }
 
-const REQUIRED_KEYS: readonly string[] = ['reasoning', 'confidence', 'citations']
-const ACCEPTED_KEYS: readonly string[] = [...REQUIRED_KEYS, 'effectDataClass', 'citedDefectClass']
+const REQUIRED_KEYS: readonly string[] = ['reasoning', 'verdict', 'citations']
+const ACCEPTED_KEYS: readonly string[] = [
+  ...REQUIRED_KEYS,
+  ...['violationConfidence', 'effectDataClass', 'citedDefectClass'],
+]
 const SPAN_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
 /** The keys this call accepts: what the presented value is, only where the host recorded that one value let the probe in. */
@@ -63,23 +72,32 @@ const acceptedKeysOf = ({
 }: Pick<VerdictOffer, 'gatedCredential'>): readonly string[] =>
   gatedCredential === 'none' ? ACCEPTED_KEYS : [...ACCEPTED_KEYS, 'presentedValue']
 
+/**
+ * Both enums in the order of the host's draw. `medium` shares its verdict with `high`, so `high` alone places `violation`:
+ * each of the six verdict orders is then equally likely.
+ */
+const offeredVerdictsOf = (order: ConfidenceOrder): readonly ReviewPolarity[] =>
+  order.filter(level => level !== 'medium').map(level => statedVerdictOf(level).verdict)
+const offeredViolationConfidencesOf = (order: ConfidenceOrder): readonly ViolationConfidence[] =>
+  order.filter(level => level === 'high' || level === 'medium')
+
 const PRESENTED_VALUE_PROPERTY = {
   type: 'string',
   enum: [...PRESENTED_VALUE_KINDS],
   description:
-    'Only with high or medium: what the value that let the request in is to the code that reads it. secret: the code compares ' +
+    'Only with verdict violation: what the value that let the request in is to the code that reads it. secret: the code compares ' +
     'it with a key, token or code it holds. claimed_identity: the code takes it as who the caller is (a user name or id in a ' +
     'header) and checks no proof that the caller is that user.',
 }
 
-/** The per-call schema: `confidence` offered exactly in `confidenceOrder`. */
+/** The per-call schema: both enums offered in the order of `confidenceOrder`. */
 export const submitVerdictTool = ({
   confidenceOrder,
   gatedCredential,
 }: Pick<VerdictOffer, 'confidenceOrder' | 'gatedCredential'>): SubmitVerdictToolSchema => ({
   name: SUBMIT_VERDICT_TOOL_NAME,
   description:
-    'Submit your final verdict (ends the review). Write the reasoning first, then choose the confidence it supports. Each ' +
+    'Submit your final verdict (ends the review). Write the reasoning first, then choose the verdict it supports. Each ' +
     'citation is a path relative to /repos and a 1-based inclusive line range of executable production source at the ' +
     'committed revision, the handler first.',
   parameters: {
@@ -91,21 +109,27 @@ export const submitVerdictTool = ({
           'Whose data or authority the exchange touched, what the source does and does not check, and the best innocent ' +
           'explanation and why it holds or fails.',
       },
-      confidence: {
+      verdict: {
         type: 'string',
-        enum: [...confidenceOrder],
-        description: 'How sure you are of a violation, as your instructions define each level.',
+        enum: [...offeredVerdictsOf(confidenceOrder)],
+        description: 'What you conclude, as your instructions define each verdict.',
+      },
+      violationConfidence: {
+        type: 'string',
+        enum: [...offeredViolationConfidencesOf(confidenceOrder)],
+        description:
+          'Required with verdict violation: how sure you are of it. Left out with any other verdict.',
       },
       effectDataClass: {
         type: 'string',
         enum: [...EFFECT_DATA_CLASSES],
-        description: 'Only with high or medium; otherwise left out.',
+        description: 'Only with verdict violation; otherwise left out.',
       },
       citedDefectClass: {
         type: 'string',
         enum: [...CITED_DEFECT_CLASSES],
         description:
-          'Only with high or medium: the defect your cited lines show, when it is not the class under review; always when the ' +
+          'Only with verdict violation: the defect your cited lines show, when it is not the class under review; always when the ' +
           'actor is the pre-write owner. Otherwise left out.',
       },
       ...(gatedCredential === 'none' ? {} : { presentedValue: PRESENTED_VALUE_PROPERTY }),
@@ -139,6 +163,32 @@ function citationOf(raw: unknown): SpanCitation | null {
     : null
 }
 
+/** The stored level of the stated verdict, or what is wrong with the pair. Nothing is ever read leniently. */
+function levelOf(
+  raw: Readonly<Record<string, unknown>>,
+  order: ConfidenceOrder,
+): VerdictConfidence | Pick<SubmitVerdictRejection, 'reason' | 'detail'> {
+  const verdict = offeredVerdictsOf(order).find(v => v === raw['verdict'])
+  const stated = raw['violationConfidence']
+  switch (verdict) {
+    case undefined:
+      return { reason: 'verdict_not_offered', detail: String(raw['verdict']) }
+    case 'violation':
+      return (
+        offeredViolationConfidencesOf(order).find(level => level === stated) ?? {
+          ...{ reason: 'violation_confidence_not_offered', detail: String(stated) },
+        }
+      )
+    case 'intentionally_open':
+    case 'inconclusive':
+      if (stated !== undefined)
+        return { reason: 'violation_confidence_without_violation', detail: verdict }
+      return verdict === 'inconclusive' ? 'low' : 'open'
+    default:
+      return assertNever(verdict, 'ReviewPolarity')
+  }
+}
+
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(
   raw: unknown,
@@ -159,9 +209,8 @@ export function decodeSubmitVerdict(
   const { reasoning, citations } = raw
   if (typeof reasoning !== 'string') return malformed('reasoning_not_string', typeof reasoning)
   if (reasoning.trim() === '') return malformed('reasoning_not_string', 'blank')
-  const confidence = confidenceOrder.find(c => c === raw['confidence'])
-  if (confidence === undefined)
-    return malformed('confidence_not_offered', String(raw['confidence']))
+  const confidence = levelOf(raw, confidenceOrder)
+  if (typeof confidence === 'object') return malformed(confidence.reason, confidence.detail)
   if (!Array.isArray(citations)) return malformed('citations_not_array', typeof citations)
   const spans = citations.map(citationOf)
   const broken = spans.indexOf(null)
@@ -212,8 +261,17 @@ export function submitVerdictRejectionText(
       )
     case 'reasoning_not_string':
       return fixed('reasoning must be a non-empty string.')
-    case 'confidence_not_offered':
-      return fixed(`confidence must be exactly one of ${confidenceOrder.join(', ')}.`)
+    case 'verdict_not_offered':
+      return fixed(
+        `verdict must be exactly one of ${offeredVerdictsOf(confidenceOrder).join(', ')}.`,
+      )
+    case 'violation_confidence_not_offered':
+      return fixed(
+        `verdict violation needs violationConfidence, exactly one of ` +
+          `${offeredViolationConfidencesOf(confidenceOrder).join(', ')}.`,
+      )
+    case 'violation_confidence_without_violation':
+      return fixed('violationConfidence goes only with verdict violation; leave it out.')
     case 'effect_data_class_not_offered':
       return fixed(`effectDataClass must be one of ${EFFECT_DATA_CLASSES.join(', ')}, or left out.`)
     case 'presented_value_not_offered':

@@ -49,8 +49,12 @@
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
-#   --push                   After a PASS fast-forward of <base>: `git push origin <base>` (non-fatal warning
-#                            on failure; the local landing stands). Never on --dry-run or a failed gate.
+#   --push                   After a PASS fast-forward of <base>: push <base> to origin through lib/public-push.mts
+#                            (non-fatal warning on failure; the local landing stands). Never on --dry-run or a failed
+#                            gate. Implies --check-push.
+#   --check-push             <base> is pushed after this landing: read its new commits for private content before <base>
+#                            moves. A find is PRIVATE_CONTENT (exit 1), a check that cannot run PRIVATE_UNCHECKED
+#                            (exit 75: no verdict on the branch); either way <base> stays where it is.
 #   --sync-warm-farm         After a PASS fast-forward: `bash scripts/sync-warm-farm.sh --ref <base>` (blocking,
 #                            incremental bundle; offline host / sync failure = non-fatal warning)
 #   --json                   Emit machine-readable JSON summary to stdout
@@ -260,6 +264,7 @@ GATE_CMD="$DEFAULT_GATE_CMD"
 GH_BIN="${KOVO_GH_BIN:-gh}"
 AUTO_PUSH="${KOVO_MERGE_AUTO_PUSH:-0}"
 [[ "$AUTO_PUSH" == "1" ]] || AUTO_PUSH=0
+CHECK_PUSH=0
 AUTO_SYNC_FARM="${KOVO_MERGE_AUTO_SYNC_FARM:-0}"
 [[ "$AUTO_SYNC_FARM" == "1" ]] || AUTO_SYNC_FARM=0
 # Consumed: never let the gate, child tests, or hermetic temp-repo merge-streams inherit the opt-ins.
@@ -357,6 +362,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --push)
       AUTO_PUSH=1
+      shift
+      ;;
+    --check-push)
+      CHECK_PUSH=1
       shift
       ;;
     --sync-warm-farm)
@@ -1340,6 +1349,9 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
 # included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
 # without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# Not so in a landing check that keeps records (KOVO_DOCKER_SUITE_RECORDS): a suite whose failure names its cases stops nothing
+# either, here and in the lanes below, since main may have broken it (lib/merge-batch-known-red-container.mts asks beside them).
+# DOCKER_LANE_WHOLE is 1 when every suite of the diff then ran to its end, and each that did not pass failed so.
 # On a host without a Docker daemon the plain ones (lib/mac-docker-suites.mts) run side by side on one free Mac that the compute
 # pool names for it, and its pass counts; whatever it does not pass goes to a pool node (lib/mac-docker-group.mts).
 # The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
@@ -1353,12 +1365,14 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 files touched wf_touched pool_touched
+  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 only_named=1 files touched wf_touched pool_touched
   # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
   local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
   # shellcheck disable=SC2034 # read by lib/pre-enqueue-docker-suites.mts
   DOCKER_GAVE_WAY=0
+  # shellcheck disable=SC2034 # read by lib/merge-batch-landing.mts
+  DOCKER_LANE_WHOLE=0
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1529,8 +1543,13 @@ run_docker_fidelity() {
     (( rc == 0 )) || { landings=""; echo "merge-stream: cannot tell whether a landing's suites run; this check goes on" >&2; }
     return 1
   }
+  # names_its_cases <suite>: whether its runner left a failure with named cases in the records of this check.
+  names_its_cases() {
+    [[ -n "${KOVO_DOCKER_SUITE_RECORDS:-}" ]] && grep -qsxF -e "$1" "${KOVO_DOCKER_SUITE_RECORDS}/named-suites"
+  }
   # run_docker_suites <what they check> <suite...>: run these (images: suite_images) side by side. 0, or the exit code that
-  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed.
+  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed
+  # without named cases (only_named=0, as after any other end that is no pass).
   # One process beside them runs the plain ones on a free Mac (lib/mac-docker-group.mts); each suite's runner waits for its
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
@@ -1585,11 +1604,14 @@ run_docker_fidelity() {
       if (( suite_rc == 1 )); then
         rc=1
         DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
+        ! names_its_cases "$suite" || continue
+        only_named=0
         (( ${#running[@]} > 0 )) || break
         echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         break
       fi
+      only_named=0
       (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
       # A suite's own failure outranks another's missing verdict (75).
       (( rc != 0 && rc != 75 )) || rc="$suite_rc"
@@ -1598,6 +1620,13 @@ run_docker_fidelity() {
     [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
     [[ -z "$second_dir" ]] || rm -rf "$second_dir"
     return "$rc"
+  }
+  # run_lane <what they check> <suite...>: run these into `rc`, where an earlier failure stays; 0 when the next lane runs too.
+  run_lane() {
+    local lane_rc=0
+    run_docker_suites "$@" || lane_rc=$?
+    (( rc != 0 )) || rc="$lane_rc"
+    (( lane_rc == 0 || (lane_rc == 1 && only_named == 1) ))
   }
   # A diff to a tagged suite runs it as well, whatever else it touches.
   local tests="" test_files=() tagged="" tag_rc=0
@@ -1644,21 +1673,22 @@ run_docker_fidelity() {
       echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
       return 1
     fi
-    run_docker_suites "warm-fork docker resets" "${suites[@]}" || rc=$?
-    (( rc == 0 )) || return "$rc"
+    run_lane "warm-fork docker resets" "${suites[@]}" || return "$rc"
   fi
   if [[ -n "$pool_touched" ]]; then
     echo "== merge-stream: container pool reuse (${pool_touched})" >&2
     suite_images["$CONTAINER_POOL_TEST"]=kovo-worker:tree
-    run_docker_suites "container pool reuse" "$CONTAINER_POOL_TEST" || return
+    run_lane "container pool reuse" "$CONTAINER_POOL_TEST" || return "$rc"
   fi
-  [[ -n "$touched" ]] || return 0
+  [[ -n "$touched" ]] || { DOCKER_LANE_WHOLE=1; return "$rc"; }
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
     suite_images["$DOCKER_FIDELITY_TEST"]=kovo-worker:tree
-    run_docker_suites "docker boundary fidelity" "$DOCKER_FIDELITY_TEST"
-    return
+    run_lane "docker boundary fidelity" "$DOCKER_FIDELITY_TEST" || return "$rc"
+    DOCKER_LANE_WHOLE=1
+    return "$rc"
   fi
+  (( rc == 0 )) || return "$rc" # what runs on this host itself leaves no record
   DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when what follows fails
   local gap
   gap="$(worker_image_gap)"
@@ -1696,6 +1726,21 @@ stamp_merge_gate_note() {
   git -C "$REPO_ROOT" ${id_args[@]+"${id_args[@]}"} notes --ref=refs/notes/merge-gate add -f -m "merge-gate: PASS ${digest} ${tree_sha}" "$merged_sha" >/dev/null 2>&1
 }
 
+# check_push <new_sha>: may the commit that is about to become BASE_REF be pushed? Asked before BASE_REF moves, so a
+# refused commit never stays on it, where it would stop every later landing. Sets FF_STATUS / FF_REASON.
+check_push() {
+  local rc=0
+  (( AUTO_PUSH == 1 || CHECK_PUSH == 1 )) || return 0
+  node "${SCRIPT_DIR}/lib/public-push-cli.mts" --repo "$REPO_ROOT" --branch "$BASE_REF" --check "$1" >&2 || rc=$?
+  (( rc == 0 )) && return 0
+  if (( rc == 3 )); then
+    FF_STATUS="PRIVATE_CONTENT"; FF_REASON="private content in the commits to push (log: LANDING_PUSH_BLOCKED); '${BASE_REF}' untouched, nothing pushed"
+  else
+    FF_STATUS="PRIVATE_UNCHECKED"; FF_REASON="private content not checked, no verdict on the branch (rc=${rc}, log: LANDING_PUSH_BLOCKED); '${BASE_REF}' untouched, nothing pushed"
+  fi
+  return 1
+}
+
 # fast_forward_base <old_sha> <new_sha> <label>: CAS fast-forward of refs/heads/BASE_REF.
 # On failure sets FF_STATUS / FF_REASON and returns 1.
 FF_STATUS=""
@@ -1708,6 +1753,7 @@ fast_forward_base() {
   local old_sha="$1" new_sha="$2" label="$3" lock_fd="" rc=0
   FF_STATUS=""; FF_REASON=""
   [[ "$new_sha" == "$old_sha" ]] && return 0
+  check_push "$new_sha" || return 1
   if [[ -n "$REF_LOCK_FILE" ]] && command -v flock >/dev/null 2>&1; then
     { exec {lock_fd}>>"$REF_LOCK_FILE"; } 2>/dev/null || lock_fd=""
     if [[ -n "$lock_fd" ]] && ! flock -w "${KOVO_REF_LOCK_WAIT_SEC:-10}" "$lock_fd"; then
@@ -1996,12 +2042,16 @@ post_landing_hooks() {
   (( AUTO_PUSH == 1 || AUTO_SYNC_FARM == 1 )) || return 0
   release_merge_lock  # BASE_REF already landed: never hold peers' merge lock across a push / ssh round-trip
   if (( AUTO_PUSH == 1 )); then
-    if git -C "$REPO_ROOT" push origin "$BASE_REF" >&2; then
+    if node "${SCRIPT_DIR}/lib/public-push-cli.mts" --repo "$REPO_ROOT" --branch "$BASE_REF" >&2; then
       HOOK_NOTES+=" push=ok"
     else
       rc=$?
       HOOK_NOTES+=" push=failed"
-      hook_warn "--push: git push origin ${BASE_REF} failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      if (( rc == 3 || rc == 75 )); then
+        hook_warn "--push: refused before the push, private content or no usable sources (log: LANDING_PUSH_BLOCKED); '${BASE_REF}' landed locally — never push it by hand"
+      else
+        hook_warn "--push: push of ${BASE_REF} to origin failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      fi
     fi
   fi
   if (( AUTO_SYNC_FARM == 1 )); then
@@ -2240,6 +2290,12 @@ if (( TRAIN == 1 )); then
   # single-branch invariants). Returns 0 on PASS.
   verify_tip() {
     local label="$1" build_rc=0 gate_target="" rg_rc=0 ran_remote=0 check_rc=0
+    # Private content fails the subset like a failed gate, before one runs for it: bisected, and the branch is ejected.
+    if (( DRY_RUN == 0 )) && ! check_push "$BUILT_TIP"; then
+      echo "TRAIN_CHECK_PUSH ${FF_STATUS} [${label}] (${FF_REASON})" >&2
+      [[ "$FF_STATUS" == "PRIVATE_CONTENT" ]] || { TRAIN_ABORT_STATUS="$FF_STATUS"; TRAIN_ABORT_REASON="$FF_REASON"; }
+      return 1
+    fi
     TRAIN_GATE_RUNS=$(( TRAIN_GATE_RUNS + 1 ))
     gate_log_begin
     resolve_local_gate_state
@@ -2416,7 +2472,7 @@ if (( TRAIN == 1 )); then
     train_status="TRAIN_ABORTED"
     train_ok=false
     train_rc=1
-    [[ "$TRAIN_ABORT_STATUS" != "GATE_UNAVAILABLE" ]] || train_rc=75 # no verdict: retriable, never a failure
+    [[ ! "$TRAIN_ABORT_STATUS" =~ ^(GATE_UNAVAILABLE|PRIVATE_UNCHECKED)$ ]] || train_rc=75 # no verdict: retriable, never a failure
   elif (( not_landed == 0 )); then
     train_status="$([[ $DRY_RUN -eq 1 ]] && echo TRAIN_PASS_DRY_RUN || echo TRAIN_PASS)"
     train_ok=true
@@ -2641,6 +2697,7 @@ if ! fast_forward_base "$BASE_SHA" "$MERGED_SHA" "${STREAM_REF:-$BASE_REF}"; the
   retry_on_base_moved
   elapsed=$(( $(date +%s) - t0 ))
   emit_result "$FF_STATUS" "false" "$FF_REASON" "$BASE_SHA" "$MERGED_SHA" "$elapsed" "false"
+  [[ "$FF_STATUS" != "PRIVATE_UNCHECKED" ]] || exit 75
   exit 1
 fi
 

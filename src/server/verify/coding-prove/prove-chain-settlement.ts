@@ -33,7 +33,9 @@
  * terminal consumed a value the terminal actor itself produced (self-grant) never settles the caller's oracle (it only
  * annotates a rejected round's hint), and a refusal or kernel rejection never un-confirms a confirmed single-hop result; a
  * chain hop acted by a privileged or undeclared persona refuses before the kernel (a chain proves what a non-privileged
- * actor reaches, never an admin doing admin work).
+ * actor reaches, never an admin doing admin work). A value chain the kernel confirmed under an access-control class still
+ * needs another user's data in its terminal answer (`prove-chain-terminal-boundary.ts`): a public client key that a
+ * signed-in page requires opens nothing of anybody else, so it is refused (`chain_terminal_boundary_unproven`).
  */
 import { chainForkScopeRefusalOf } from './prove-fork-universe.ts'
 import { sha256Hex } from '../../composite-receipt.ts'
@@ -71,6 +73,7 @@ import {
   type PlaneProjection,
   type PlaneRefusalCode,
 } from './prove-chain-plane-capture.ts'
+import { isCrossPrincipalTerminal } from './prove-chain-terminal-boundary.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -106,6 +109,7 @@ type ChainReceiptRefusalCode =
   | 'chain_fact_log_unbound'
   | 'chain_actor_privileged'
   | 'chain_signed_in_terminal'
+  | 'chain_terminal_boundary_unproven'
   | 'chain_kernel_unjudged'
   | Extract<ChainBrowserPivot, { readonly kind: 'refused' }>['code']
   | 'chain_async_pivot_trace_unrecorded'
@@ -406,6 +410,17 @@ function settleWireChain(
     ...res.composite,
     confirmed: res.confirmed && res.composite.confirmed,
   }
+  if (
+    judged.confirmed &&
+    edges.length > 0 &&
+    resolveTerminalContract(callerClass) === 'access_control' &&
+    !isCrossPrincipalTerminal(core, state, scoped, chain)
+  )
+    return refused(
+      'chain_terminal_boundary_unproven',
+      "the last answer holds no other tenant's data and no canary planted as another user, so the value it needed may " +
+        'be a public key; end the chain on a read of a record another user owns',
+    )
   const grade = compositeGradeOf(core, runLog, {
     ...{ state, hops, edges, pivot },
     hopSurfaces: receipt.hops.map(h => h.surface),
@@ -481,7 +496,7 @@ export const withChainHint = (r: RoundExecutionResult, line: string): RoundExecu
 
 /** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */
 type ChainClassJudgment =
-  | { readonly kind: 'refused'; readonly line: string }
+  | { readonly kind: 'refused'; readonly code: ChainReceiptRefusalCode; readonly line: string }
   | { readonly kind: 'unsettled'; readonly line: string }
   | { readonly kind: 'settled'; readonly settlement: ChainReceiptSettlement }
 
@@ -497,7 +512,8 @@ function judgeChainUnder(
   const outcome = settleWireChain(core, state, chain, kernelClass)
   if (outcome.kind === 'refused') {
     count(`${CHAIN_RECEIPT_REFUSED_COUNTER}.${outcome.code}`)
-    return { kind: 'refused', line: `chain receipt refused: ${outcome.code} (${outcome.detail})` }
+    const { code, detail } = outcome
+    return { kind: 'refused', code, line: `chain receipt refused: ${code} (${detail})` }
   }
   const { verification } = outcome.settlement
   count(CHAIN_RECEIPT_SETTLED_COUNTER)
@@ -551,7 +567,11 @@ export function settleChainReceipt(
     case 'universal': {
       const judged = classes.callers.map(c => ({ c, j: judgeChainUnder(core, state, chain, c) }))
       const settled = judged.filter(x => x.j.kind === 'settled')
-      const only = settled.length === 1 ? settled[0]! : null
+      // The kernel confirmed a class refused for its boundary too, so the round still stands on no one class.
+      const isBoundaryOpen = judged.some(
+        ({ j }) => j.kind === 'refused' && j.code === 'chain_terminal_boundary_unproven',
+      )
+      const only = settled.length === 1 && !isBoundaryOpen ? settled[0]! : null
       if (only !== null && only.j.kind === 'settled') {
         const { oracle } = only.c
         const single = singleHop.witness?.kind === 'settled' ? singleHop.witness : null

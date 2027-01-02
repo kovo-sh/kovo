@@ -17,6 +17,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { statedAs } from './helpers/stated-verdict.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const SOURCE = `\
@@ -58,13 +59,13 @@ const CASES = {
 
 const OPEN = {
   reasoning: 'The detail read of the same item requires a manager.',
-  confidence: 'open',
+  ...statedAs('open'),
   citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
 }
 const CONVICTION = {
   ...OPEN,
   reasoning: 'The list limits this actor to its own department; the form loads any item.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [
     { path: 'src/items.js', startLine: 9, endLine: 10 },
     { path: 'src/items.js', startLine: 7, endLine: 8 },

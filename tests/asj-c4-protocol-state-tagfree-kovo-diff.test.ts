@@ -8,7 +8,7 @@
  *   - `csrf_bypass`: control / observe / probe; Hook 2 `unauthControl` = anonymous replay of the valid-token control.
  *   - `jwt_oauth_bypass`: observe = valid baseline, control = invalid token, probe = tampered token; Hook 2
  *     `unauthControl` = anonymous replay of the probe (its forged credential stripped).
- *   - `step_up_bypass`: control = wrong factor, observe = state reads, probe = factorless write; Hook 1 `unauthControl`
+ *   - `step_up_bypass`: `guardedFactorless` (named) = another action asks for the factor, control = wrong factor, observe = state reads, probe = factorless write; Hook 1 `unauthControl`
  *     = anonymous replay of the control, sent before the first observe.
  *   - `forced_session_invalidation`: control = bystander alive read, observe = victim reads, probe = actor; Hook 2
  *     ordered `controlAfter` = the bystander read re-sent verbatim after `victimAfter`, auto re-auth disabled, then
@@ -43,9 +43,11 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
 const brief = (out: ProofScriptOutcome): string =>
   JSON.stringify({ c: out.confirmed, r: out.round, rc: out.reasonCode, h: out.hint?.slice(0, 700) })
 
+/** The one control no host leg can send: which other action needs a code is for the script to say (`step_up_bypass`). */
+const NAMED_ACTION = "kovo.control('guardedFactorless',"
 /** Zero slot tags: the only `kovo.bind` a script below may call names settlement params. */
 const assertTagFree = (script: string): void =>
-  assert.doesNotMatch(script, /kovo\.bind|kovo\.control\('|role:/)
+  assert.doesNotMatch(script.replace(NAMED_ACTION, ''), /kovo\.bind|kovo\.control\('|role:/)
 
 type Route = (req: IncomingMessage, url: URL, body: string, res: ServerResponse) => void
 
@@ -135,7 +137,9 @@ await kovo.control(() =>
   kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
 await kovo.probe(() =>
   kovo.user('victim').fetch(url, {
-  method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+  method: 'POST', headers: {
+    origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+  }, form: { displayName: c }, csrf: 'omit' }), {
   observe: () => kovo.user('victim').fetch(url) })`
 
 describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a real loopback host', () => {
@@ -278,6 +282,11 @@ function stepUpTarget(hits: Hit[]): Route {
     if (!authed) return reply(401, { message: 'login required' })
     if (path === '/me')
       return reply(200, { user: { twoFactorEnabled: enrolled.get(twin) ?? true } })
+    // Another action that never misses the factor (the control against a grace time after the sign-in).
+    if (path === '/sessions/revoke-others') {
+      res.setHeader('totp', 'required; app')
+      return reply(403, { message: 'factor required' })
+    }
     if (path === '/2fa/enroll' && req.method === 'POST') {
       enrolled.set(twin, true)
       return reply(200, { success: true })
@@ -297,6 +306,7 @@ function stepUpTarget(hits: Hit[]): Route {
 const STEP_UP_SCRIPT = `
 const base = kovo.args.base
 afterEach(() => kovo.user('fay').fetch(base + '/2fa/enroll', { method: 'POST', json: {} }))
+await kovo.control('guardedFactorless', () => kovo.user('fay').fetch(base + '/sessions/revoke-others', { method: 'POST', json: {} }))
 await kovo.control(() => kovo.user('fay').fetch(base + '/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
 await kovo.probe(() => kovo.user('fay').fetch(base + '/2fa/remove', { method: 'POST', json: {} }), {
   observe: () => kovo.user('fay').fetch(base + '/me'),

@@ -61,7 +61,7 @@ const ticketOf = (file: string): ForceLandTicket & Record<string, unknown> =>
 test('a STATIC_COLLISION after an infra retry is never force-landed as no_verdict', t => {
   const s = forceLandFixture(t)
   const sha = s.head(BRANCH, { 'scripts/tool.mts': 'export const a = 2\n' })
-  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile })
+  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile, repo: s.repo })
   const infraLog = join(s.stateDir, 'infra.log')
   writeFileSync(infraLog, 'merge-batch: gate worker unreachable; no verdict\n')
   const r = infraAttempt(s.queueFile, sha, infraLog)
@@ -98,7 +98,7 @@ test('a STATIC_COLLISION after an infra retry is never force-landed as no_verdic
 test('a ticket whose last attempt exhausted the infra budget still force-lands as no_verdict', t => {
   const s = forceLandFixture(t)
   const sha = s.head(BRANCH, { 'scripts/tool.mts': 'export const a = 3\n' })
-  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile })
+  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile, repo: s.repo })
   const infraLog = join(s.stateDir, 'infra.log')
   writeFileSync(infraLog, 'merge-batch: gate worker unreachable; no verdict\n')
   for (let i = 0; i < RETRY_BUDGET; i++) infraAttempt(s.queueFile, sha, infraLog)
@@ -123,7 +123,7 @@ test('a ticket whose last attempt exhausted the infra budget still force-lands a
 test('a terminal real gate verdict after an infra retry clears infraFaults too', t => {
   const s = forceLandFixture(t)
   const sha = s.head(BRANCH, { 'scripts/tool.mts': 'export const a = 4\n' })
-  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile })
+  enqueueBranch({ branch: BRANCH, sha }, { file: s.queueFile, repo: s.repo })
   const infraLog = join(s.stateDir, 'infra.log')
   writeFileSync(infraLog, 'no verdict\n')
   infraAttempt(s.queueFile, sha, infraLog)

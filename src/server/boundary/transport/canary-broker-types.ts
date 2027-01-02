@@ -3,6 +3,7 @@
  * every public interface here, so callers keep importing from the facade.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { CanaryRowId } from '../../core/ids/canary-row-id.ts'
 import type { CanaryBroker } from './canary-broker.ts'
 import type { OobDnsProvider } from './canary-broker-relay.ts'
 
@@ -249,6 +250,7 @@ export interface CanaryWatchedSecretEcho {
 
 /** Lab peer attribution: bound into the relayed callback stream by the egress sink, or attested by the DNS sinkhole. */
 export interface LabEgressPeerAttribution {
+  /** The id the peer's lab was booted under (`LabRunId`); a scan that adopted the lab has another (`labRunIdOfScan`). */
   runId: string
   containerId: string
   connId: string
@@ -256,7 +258,8 @@ export interface LabEgressPeerAttribution {
 
 /**
  * Verdict on the host-HMAC'd egress preamble header. `missing`: no preamble (any non-lab-egress callback);
- * `forged`: present but malformed / MAC-invalid / duplicated; `foreign_run`: valid MAC naming another run's peer.
+ * `forged`: present but malformed / MAC-invalid / duplicated; `foreign_run`: valid MAC naming a peer of a lab that does
+ * not back the token's run.
  */
 export type CanaryPeerAttestation =
   | ({ kind: 'attested' } & LabEgressPeerAttribution)
@@ -286,7 +289,7 @@ export interface CanaryCallbackCapture {
 }
 
 export interface MintedCanary {
-  id: string
+  id: CanaryRowId
   token: string
   runId: string
   label: string
@@ -371,38 +374,13 @@ export interface CanaryCheckResult {
   detail: Record<string, unknown> | null
 }
 
-export interface MintedSecondOrderCanary {
-  id?: string
-  marker: string
-  runId: string
-  assignmentId: string
-  injectedOrigin: string
-  injectedEndpoint: string
-  injectedParam: string
-  injectedPersona: string | null
-  httpUrl: string
-  dnsHost: string
-}
-
-export interface ScanSecondOrderInput {
-  text: string
-  runId?: string | undefined
-  assignmentId?: string | undefined
-  origin: string
-  endpoint: string
-  persona?: string | null | undefined
-  mediaType?: string | null | undefined
-  exchangeId?: string | null | undefined
-  storage?: SecondOrderStore | undefined
-}
-
-export interface SecondOrderSurface {
-  origin: string
-  endpoint: string
-  persona: string | null
-  mediaType: string | null
-  exchangeId: string | null
-  observedAt: number
+/** One callback the broker saw: the hit, its marker's latest hits, and the row of that marker. */
+export interface OobSighting {
+  readonly hit: CanaryHit
+  readonly hitCount: number
+  readonly hits: readonly CanaryHit[]
+  /** `null`: this broker holds no such marker. */
+  readonly minted: { readonly rowId: CanaryRowId; readonly runId: string } | null
 }
 
 export interface CanaryListenerOptions {

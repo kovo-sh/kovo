@@ -35,6 +35,8 @@
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
  *                                                  [--priority critical|high|normal|low|p0..p3] [--critical-reason r] [--skip-check]
  *                                                  [--drum <id>]  (high only: feeds that value-stream drum lane)
+ *     On a host with a private sources file every commit of the branch is first read for private content
+ *     (public-push-entry.mts; `ENQUEUE_REFUSED_PRIVATE_CONTENT` exit 1, `ENQUEUE_REFUSED_PRIVATE_UNCHECKED` exit 75).
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
  *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
  *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
@@ -61,6 +63,7 @@ import * as lane from './merge-train-priority.mts'
 import { overdueP0Tickets } from './merge-train-overdue-p0.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
 import { TICKET_BEING_LANDED } from './merge-train-landing-note.mts'
+import { PRIVATE_CONTENT_UNCHECKED } from './public-push-entry.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
@@ -431,7 +434,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     },
     err => {
       process.stderr.write(`merge-train-queue: ${err.message}\n`)
-      process.exitCode = err.code === TICKET_BEING_LANDED ? 75 : 1 // retriable: taken once the landing ended
+      // Retriable: taken once the landing ended, or once the private content check can run.
+      process.exitCode = [TICKET_BEING_LANDED, PRIVATE_CONTENT_UNCHECKED].includes(err.code)
+        ? 75
+        : 1
     },
   )
 }

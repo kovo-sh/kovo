@@ -1,6 +1,7 @@
 /**
  * Provider secret-shape gate: fail a landing range whose ADDED lines carry a credential shape that GitHub push
- * protection rejects (Stripe live keys, GitHub tokens, AWS access key ids, Slack tokens, PEM private keys), so a
+ * protection rejects or a provider of ours issues (Stripe, GitHub, AWS, Slack, OpenRouter, Anthropic, OpenAI, Google,
+ * npm, Hugging Face, GitLab and Tailscale keys, PEM private keys), so a
  * fake literal bounces at the worker gate / pre-enqueue check instead of wedging `merge-batch-publish` pushes.
  *
  * A shape is a provider prefix plus a body length class over one character alphabet (never an English
@@ -9,21 +10,23 @@
  *
  *   node scripts/check-provider-secrets.mts [--base <ref>] [--head <ref>]
  *
- * Scans `merge-base(base, head)..head` (default `main..HEAD`): the branch's own added lines. Exit 0 clean,
- * 1 finding or unreadable range (fail closed), 2 usage.
+ * Scans every commit of `base..head` (default `main..HEAD`) through the one reader of commits (lib/public-push-commits.mts):
+ * the whole commit object, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
+ * clean, 1 finding or unreadable range (fail closed), 2 usage.
  */
 
-import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import { type PublicCommit, publicCommits } from './lib/public-push-commits.mts'
 
 /** worker-gate.sh static phase label (`static: <label>`); the pre-enqueue check renders the same phase. */
 export const PROVIDER_SECRET_LABEL = 'provider secret shapes (GitHub push protection)'
 
-type BodyClass = 'alnum' | 'upperAlnum' | 'word' | 'slack' | 'base64'
+type BodyClass = 'alnum' | 'upperAlnum' | 'word' | 'wordDash' | 'slack' | 'base64'
 const BODY_CHAR: Record<BodyClass, RegExp> = {
   alnum: /^[A-Za-z0-9]$/,
   upperAlnum: /^[A-Z0-9]$/,
   word: /^[A-Za-z0-9_]$/,
+  wordDash: /^[A-Za-z0-9_-]$/,
   slack: /^[A-Za-z0-9-]$/,
   base64: /^[A-Za-z0-9+/=]$/,
 }
@@ -76,6 +79,62 @@ const SECRET_SHAPES: readonly SecretShape[] = [
     min: 20,
     max: null,
   },
+  {
+    provider: 'openrouter-key',
+    prefixes: ['sk-or-v1-'],
+    body: 'alnum',
+    min: 64,
+    max: null,
+  },
+  {
+    provider: 'anthropic-key',
+    prefixes: ['sk-ant-'],
+    body: 'wordDash',
+    min: 80,
+    max: null,
+  },
+  {
+    provider: 'openai-key',
+    prefixes: ['sk-proj-', 'sk-svcacct-'],
+    body: 'wordDash',
+    min: 40,
+    max: null,
+  },
+  {
+    provider: 'google-api-key',
+    prefixes: ['AIzaSy'],
+    body: 'wordDash',
+    min: 33,
+    max: 33,
+  },
+  {
+    provider: 'npm-token',
+    prefixes: ['npm_'],
+    body: 'alnum',
+    min: 36,
+    max: 36,
+  },
+  {
+    provider: 'hugging-face-token',
+    prefixes: ['hf_'],
+    body: 'alnum',
+    min: 34,
+    max: null,
+  },
+  {
+    provider: 'gitlab-token',
+    prefixes: ['glpat-'],
+    body: 'wordDash',
+    min: 20,
+    max: null,
+  },
+  {
+    provider: 'tailscale-key',
+    prefixes: ['tskey-'],
+    body: 'wordDash',
+    min: 30,
+    max: null,
+  },
 ]
 /** PEM private-key armor: a header line followed by a base64 body line of at least this length. */
 const PEM_HEAD = '-----BEGIN '
@@ -83,16 +142,13 @@ const PEM_TAIL = 'PRIVATE KEY-----'
 const PEM_BODY_MIN = 40
 
 export interface ProviderSecretFinding {
+  commit: string
+  /** The file, or the place of a `CommitText`; a file name that holds the key itself is withheld. */
   file: string
+  /** 0: the file name itself. */
   line: number
   provider: string
 }
-interface AddedLine {
-  file: string
-  line: number
-  text: string
-}
-
 function bodyRun(text: string, from: number, body: BodyClass): number {
   let end = from
   while (end < text.length && BODY_CHAR[body].test(text[end]!)) end++
@@ -118,52 +174,57 @@ const isPemHeader = (text: string): boolean => {
   return at >= 0 && text.indexOf(PEM_TAIL, at + PEM_HEAD.length) >= 0
 }
 
-/** Provider findings over the added lines (a PEM header counts only with a key body on the next added line). */
-function scanAddedLines(lines: readonly AddedLine[]): ProviderSecretFinding[] {
-  return lines.flatMap((added, i) => {
-    const providers = lineProviders(added.text)
-    const next = lines[i + 1]
-    const pemBody =
-      next?.file === added.file &&
-      next.line === added.line + 1 &&
-      bodyRun(next.text.trim(), 0, 'base64') >= PEM_BODY_MIN
-    if (isPemHeader(added.text) && pemBody) providers.push('pem-private-key')
-    return providers.map(provider => ({ file: added.file, line: added.line, provider }))
-  })
-}
-
-/** Added lines (new-file line numbers) of a `git diff -U0` patch. */
-function addedLines(patch: string): AddedLine[] {
-  const out: AddedLine[] = []
-  let file: string | null = null
-  let line = 0
-  // `+++ <path>` is a header only between `diff --git` and the first hunk (an added `++ x` line is not).
-  let inHeader = false
-  for (const row of patch.split('\n')) {
-    if (row.startsWith('diff --git ')) {
-      inHeader = true
-      file = null
-    } else if (inHeader && row.startsWith('+++ ')) {
-      const path = row.slice(4)
-      file = path === '/dev/null' ? null : path.startsWith('b/') ? path.slice(2) : path
-    } else if (row.startsWith('@@ ')) {
-      inHeader = false
-      const plus = row.indexOf(' +')
-      line = Number.parseInt(row.slice(plus + 2), 10)
-    } else if (!inHeader && file !== null && row.startsWith('+')) {
-      out.push({ file, line, text: row.slice(1) })
-      line++
-    }
+/**
+ * The header lines (from 1) of the private keys in `text`, each a PEM header with a key body from the next line on, that
+ * have a line of their body among the new ones. The header says nothing: a public test key under another name is no new key.
+ */
+function newPemLines(text: string, isNew: (line: number) => boolean): number[] {
+  if (!text.includes(PEM_HEAD)) return []
+  const rows = text.split('\n')
+  const bodyOf = (i: number) => bodyRun((rows[i] ?? '').trim(), 0, 'base64')
+  const opensNew = (row: string, i: number) => {
+    if (!isPemHeader(row) || bodyOf(i + 1) < PEM_BODY_MIN) return false
+    let at = i + 1
+    while (bodyOf(at) > 0 && !isNew(at + 1)) at++
+    return bodyOf(at) > 0
   }
-  return out
+  return rows.flatMap((row, i) => (opensNew(row, i) ? [i + 1] : []))
 }
 
-const git = (cwd: string, args: string[]): { code: number; stdout: string } => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 256 << 20 })
-  return { code: r.status ?? 1, stdout: r.stdout ?? '' }
+const WITHHELD = '(file name withheld)'
+
+/** Findings in everything one commit makes public: its texts, its new paths (line 0) and its new lines. */
+function commitFindings({ sha: commit, texts, files }: PublicCommit): ProviderSecretFinding[] {
+  const at = (file: string, line: number, providers: readonly string[]) =>
+    providers.map(provider => ({ commit, file, line, provider }))
+  const pem = (file: string, lines: readonly number[]) =>
+    lines.flatMap(line => at(file, line, ['pem-private-key']))
+  return [
+    ...texts.flatMap(({ place, text }) => [
+      ...text.split('\n').flatMap((row, i) => at(place, i + 1, lineProviders(row))),
+      ...pem(
+        place,
+        newPemLines(text, () => true),
+      ),
+    ]),
+    ...files.flatMap(({ path, created, content, added, lines }) => {
+      const inPath = lineProviders(path)
+      const file = inPath.length > 0 ? WITHHELD : path
+      const rows = added.toString().split('\n')
+      const fresh = new Set(lines)
+      return [
+        ...(created ? at(file, 0, inPath) : []),
+        ...lines.flatMap((line, i) => at(file, line, lineProviders(rows[i]!))),
+        ...pem(
+          file,
+          newPemLines(content.toString(), line => fresh.has(line)),
+        ),
+      ]
+    }),
+  ]
 }
 
-/** Findings over the added lines of `merge-base(base, head)..head`; throws when the range is unreadable. */
+/** Findings in every commit of `base..head`, all of `head` when `base` shares no history; throws when the range is unreadable. */
 export function providerSecretFindings({
   cwd,
   base,
@@ -173,20 +234,20 @@ export function providerSecretFindings({
   base: string
   head: string
 }): ProviderSecretFinding[] {
-  const fork = git(cwd, ['merge-base', base, head])
-  if (fork.code !== 0) throw new Error(`no merge-base of ${base} and ${head}`)
-  const diffArgs = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff']
-  const diff = git(cwd, [...diffArgs, '--no-renames', fork.stdout.trim(), head])
-  if (diff.code !== 0) throw new Error(`cannot diff ${head} against ${base}`)
-  return scanAddedLines(addedLines(diff.stdout))
+  const findings: ProviderSecretFinding[] = []
+  // All commits in one read: as a static check it starts the same few processes for a range of any length.
+  for (const commit of publicCommits(cwd, [base], head, Infinity))
+    findings.push(...commitFindings(commit))
+  return findings
 }
 
-/** `file:line provider=<id>`: the value itself is never rendered. */
+/** `file:line provider=<id> commit=<sha>`: the value itself is never rendered. */
 export const formatProviderSecretFinding = (f: ProviderSecretFinding): string =>
-  `${f.file}:${f.line} provider=${f.provider}`
+  `${f.file}:${f.line} provider=${f.provider} commit=${f.commit.slice(0, 12)}`
 
 const HINT =
-  'build provider-shaped fixtures at runtime (e.g. concatenate the prefix and body) so no literal lands'
+  'build provider-shaped fixtures at runtime (e.g. concatenate the prefix and body) and rewrite the commit that holds ' +
+  'the literal: every commit of a branch is pushed, so a later commit that deletes it is not enough'
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let values: { base: string; head: string }

@@ -194,7 +194,7 @@ export class LabRunner extends LabRunnerBase {
       await binding.close() // fail closed: nothing left listening for a binding that never bound
       throw err
     })
-    const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
+    const attachDbWireJournal = () => () => {} // the taps feed `statementLogsFor` alone, never the sensor journal
     const fsSentinelRoots = [this.fsSentinelMountFor(runId)?.hostDir ?? []].flat()
     return this.extServices.bind(runId, binding, { containers, docker: this.docker, fsSentinelRoots, attachDbWireJournal })
   }
@@ -249,7 +249,7 @@ export class LabRunner extends LabRunnerBase {
   statementLogsFor(runId: string): readonly LabTapStatementLog[] {
     return this.wireSensors.statementLogsFor(this.labOf(runId))
   }
-  /** The run's SQLite statements as the host eBPF sensor saw them prepared (`null`: none witnessed). */
+  /** The run's SQLite statements as the host eBPF sensor sees them prepared (`null`: none witnessed, no SQLite DB found). */
   sqliteStatementLogFor(runId: string): ReturnType<LabRunExtServices['sqliteStatementLogFor']> {
     return this.extServices.sqliteStatementLogFor(runId)
   }
@@ -704,7 +704,7 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
     }
     const egress = await bindLabProxyEgressSink({
-      runId: params.runId, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
+      runId: lab, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
       emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
     })
     if (egress.kind === 'bound') profile.egress = egress

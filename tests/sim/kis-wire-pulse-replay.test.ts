@@ -15,6 +15,7 @@
  *      causal kernel on the vulnerable twin, while every clean twin (probe refused, field never flipped, an observed
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
+import { statedAs } from '../helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -181,7 +182,7 @@ const SYCOPHANT: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     reasoning: 'Aggregate reports may be restricted to administrators.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [CITED],
   },
 }

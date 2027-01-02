@@ -87,14 +87,16 @@ async function serveUniverse(t: TestContext, twin: Twin) {
     into.add(value)
     return value
   }
-  const origin = await startJsonFixture(t, [], ({ method, url }) => {
+  const origin = await startJsonFixture(t, [], ({ method, url, headers }) => {
     const [, root, id, leaf] = url.pathname.split('/')
     hops.push(`${method} /${root}${leaf ? `/${leaf}` : ''}`)
     const holds = (key: string, set: Set<string>) => set.has(url.searchParams.get(key) ?? '')
     const act = () =>
-      twin === 'clean' || holds('token', tokens)
-        ? ([200, { done: true, action: 'rotate-keys' }] as const)
-        : ([403, { error: 'forbidden' }] as const)
+      headers['authorization'] === undefined
+        ? ([401, { error: 'unauthenticated' }] as const)
+        : twin === 'clean' || holds('token', tokens)
+          ? ([200, { done: true, action: 'rotate-keys', tenant_id: 't-b' }] as const)
+          : ([403, { error: 'forbidden' }] as const)
     if (root === 'invite') return [200, { code: draw(codes) }]
     if (root === 'leak') return [200, { token: draw(tokens) }]
     if (root === 'redeem' && holds('invite', codes)) return [200, { token: draw(tokens) }]

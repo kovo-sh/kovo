@@ -74,7 +74,9 @@ function csrf(o: {
     }),
     crossOriginProbe: ex('csrf-probe', 5, method, 200, {
       ...{ ...victim, credentialCarrier: 'cookie', csrfToken: 'missing', requestOrigin: CROSS },
-      ...{ requestHeaders: { origin: CROSS, ...(o.headers ?? FORM) } },
+      ...{
+        requestHeaders: { origin: CROSS, 'sec-fetch-site': 'cross-site', ...(o.headers ?? FORM) },
+      },
       ...{ requestJson: { name: CANARY }, responseJson: { ok: true } },
     }),
     afterReadback: ex('csrf-after', 6, 'GET', 200, {
@@ -392,7 +394,7 @@ const script = (probe: string): string => `
   const enc = ${probe.startsWith('json') ? "'json'" : "'form'"}
   await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: ctl, [enc]: { name: 'ctl-name-1' } }))
   await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', [enc]: { name: 'anon-name-1' } }))
-  const headers = { origin: 'https://fixture-s8.invalid' }
+  const headers = { origin: 'https://fixture-s8.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
   await kovo.probe(
     () => kovo.user('victim').fetch(url, { method: 'POST', headers, ${probe}, csrf: 'omit' }),
     { observe: () => kovo.user('victim').fetch(url) },

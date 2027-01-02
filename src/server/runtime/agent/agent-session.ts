@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { parseSessionId } from "../../core/ids/custody-ids.ts"
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import { createRegistry, Harness } from "@earendil-works/pi-durable"
-import type { SubmissionDraft } from "@earendil-works/pi-durable"
+import type { RunFailureReason, SubmissionDraft } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
@@ -14,7 +14,7 @@ import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { ProviderFailureError } from '../llm/provider-core-errors.ts'
 import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { resolveSecretSource } from '../llm/provider-stream.ts'
-import { redact } from "../../redact.ts"
+import { hiddenText, hideSecrets, type HiddenText } from '../../core/redact/hidden-text.ts'
 import type { NamedSecret } from "../../redact.ts"
 import { coordinatorInstructions } from "./agent-prompts.ts"
 import type { AgentScenario } from "./agent-prompts.ts"
@@ -62,9 +62,34 @@ export interface AgentTurnJob {
 
 /** Why the model gave no answer; `message` says it for the run's events. */
 export type UnansweredTurn =
-  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError; readonly message: string }
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError; readonly message: HiddenText }
   /** What is left of the run's budget does not pay for the call. */
-  | { readonly kind: 'over_budget'; readonly message: string }
+  | { readonly kind: 'over_budget'; readonly message: HiddenText }
+
+/**
+ * Every word the library ends a turn with. Its record types the reason as plain text, so the words are named here: those of
+ * a run that failed, and the two of an input that no run took.
+ */
+const END_REASONS = new Map<string, HiddenText>(Object.entries({
+  model_error: hiddenText`model_error`,
+  no_model: hiddenText`no_model`,
+  aborted: hiddenText`aborted`,
+  reset: hiddenText`reset`,
+  faulted: hiddenText`faulted`,
+  orphaned: hiddenText`orphaned`,
+  interrupted: hiddenText`interrupted`,
+  restart_limit: hiddenText`restart_limit`,
+  nothing_to_answer: hiddenText`nothing_to_answer`,
+  turn_limit: hiddenText`turn_limit`,
+  stale: hiddenText`stale`,
+  run_failed: hiddenText`run_failed`,
+} satisfies Record<RunFailureReason | 'stale' | 'run_failed', HiddenText>))
+
+function endReason(reason: string): HiddenText {
+  const word = END_REASONS.get(reason)
+  if (word === undefined) throw new Error('The model session ended with a reason that END_REASONS does not name.')
+  return word
+}
 
 /** Prepare the durable transcript file (`agent-sessions/<sessionId>.sqlite`, owner-only). */
 function ensureSessionFile(baseDirectory: string, rawSessionId: string): string {
@@ -128,7 +153,7 @@ async function waitOrAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise
 }
 
 /** The model's answer. An abort, a missing profile and an answer that is empty are thrown. */
-export async function agentTurn(job: AgentTurnJob): Promise<Result<string, UnansweredTurn>> {
+export async function agentTurn(job: AgentTurnJob): Promise<Result<HiddenText, UnansweredTurn>> {
   job.signal.throwIfAborted()
 
   const role = job.roleAffinity
@@ -146,7 +171,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
     const dynamic = resolveSecretSource(job.secrets)
     return dynamic.length ? [...dynamic, ...staticKeySecrets] : staticKeySecrets
   }
-  const scrubForDisplay = (value: string) => redact(value, liveSecrets())
+  const scrubForDisplay = (value: string): HiddenText => hideSecrets(value, liveSecrets())
 
   const providerOpts: ProviderOptions = {
     signal: job.signal,
@@ -190,7 +215,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
     job.signal.throwIfAborted()
 
     // Durable submit + resume loop: interrupted/aborted submissions continue on the same transcript.
-    const input = { type: 'input' as const, content: scrubForDisplay(job.prompt) }
+    const input: { readonly type: 'input'; readonly content: HiddenText } = { type: 'input', content: scrubForDisplay(job.prompt) }
     const submitAndWait = async (draft: SubmissionDraft) => {
       const submission = await conversation.submit(draft, context)
       return waitOrAbort(submission.wait(context), job.signal)
@@ -214,8 +239,9 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
 
     if (result.status !== 'done' || !result.answer) {
       const detail = result.status === 'unanswered' && 'detail' in result && typeof result.detail === 'string' ? result.detail.trim() : ''
-      const reason = result.status === 'unanswered' ? result.reason : 'unknown'
-      const message = `The model did not finish the requested turn (${reason})${detail ? `: ${scrubForDisplay(detail)}` : '.'}`
+      const reason = result.status === 'unanswered' ? endReason(result.reason) : hiddenText`unknown`
+      const ending = detail ? hiddenText`: ${scrubForDisplay(detail)}` : hiddenText`.`
+      const message = hiddenText`The model did not finish the requested turn (${reason})${ending}`
       const failed = lastCallFailure()
       // This turn sets no `maxCalls`, so it never ends on `call_limit`.
       if (failed === null || failed.kind === 'call_limit') throw new Error(message)

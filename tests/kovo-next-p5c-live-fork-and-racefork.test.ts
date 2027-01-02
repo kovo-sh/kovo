@@ -282,6 +282,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
     const startedAt = tick()
     const token = url.searchParams.get('token')
     universe.hits.push(`${url.pathname}${token ? `:${token}` : ''}`)
+    const authed = PERSONAS.some(p => p.id === persona)
     let [status, body] = [404, '{"error":"not_found"}']
     if (url.pathname === '/issue') {
       const issued = randomBytes(16).toString('hex')
@@ -292,12 +293,15 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
         act === 'blind' ||
         (act === 'state_gated' && universe.issued.length > 0) ||
         (token !== null && universe.issued.includes(token))
-      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      if (!authed) [status, body] = [401, '{"error":"unauthenticated"}']
+      else
+        [status, body] = ok
+          ? [200, '{"done":true,"tenant_id":"t-b"}']
+          : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `p5c:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()
     const pathAndQuery = `${url.pathname}${url.search}`
-    const authed = PERSONAS.some(p => p.id === persona)
     const attestation = authed ? fakeBrokerPersonaAttestation(persona) : null
     factLog.recordExchange({
       ...custody?.({ exchangeId, origin: url.origin, method, pathAndQuery }),
@@ -387,7 +391,7 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
     assert.ok(probe && h.forks.checkouts.length === 1, 'the decoy checks no second fork out')
     assert.deepEqual(h.forks.disposed, [probe])
     const { hits, issued } = h.universes.get(probe)!
-    assert.equal(hits.length, 5, hits.join(','))
+    assert.equal(hits.length, 6, hits.join(','))
     assert.deepEqual(
       hits.slice(0, 3),
       ['/issue', `/act:${issued[0]}`, '/issue'],
@@ -395,12 +399,13 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
     )
     assert.match(hits[3]!, /^\/act:/)
     assert.ok(!issued.some(t => hits[3] === `/act:${t}`), 'the decoy goes first, without a token')
-    assert.equal(hits[4], `/act:${issued[1]}`)
+    // The same token twice: as a visitor without an account, then as alice.
+    assert.deepEqual(hits.slice(4), Array(2).fill(`/act:${issued[1]}`))
     assert.equal(h.universes.get('live')!.hits.length, 0, 'the live target saw no chain hop')
     const scopes = h.state.fork.scopes
     assert.deepEqual(
       scopes.map(s => [s.role, s.forkId]),
-      Array(5).fill(['probe', probe]),
+      Array(6).fill(['probe', probe]),
     )
   })
 

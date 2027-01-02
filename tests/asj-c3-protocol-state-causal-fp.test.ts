@@ -215,7 +215,7 @@ function csrfScript(
   ${extra.unauth ?? ''}
   await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   ${extra.before ?? ''}
-  const headers = { origin: 'https://fixture-d.invalid' }
+  const headers = { origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
   await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${extra.probe ?? ''}
   await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`

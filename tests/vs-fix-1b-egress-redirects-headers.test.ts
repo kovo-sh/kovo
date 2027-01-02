@@ -26,7 +26,7 @@ import {
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { createLoopbackProxy, type EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
-import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   isLocalLabRedirectTargetOrigin,
@@ -78,13 +78,8 @@ after(() => {
 const loopbackResolve = async (): Promise<string[]> => ['127.0.0.1']
 
 async function denialCode(url: string, policy: EgressPolicy): Promise<string> {
-  try {
-    await resolveAndValidateHost(url, policy)
-  } catch (err) {
-    if (err instanceof EgressDeniedError) return err.code
-    throw err
-  }
-  return 'allowed'
+  const checked = await resolveAndValidateHost(url, policy)
+  return isErr(checked) ? checked.error.code : 'allowed'
 }
 
 function grantFor(allowLocalLab: boolean, tier: 1 | 3 = 3): Grant {

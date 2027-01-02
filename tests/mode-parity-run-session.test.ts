@@ -132,12 +132,13 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
   assert.equal(noLlm.session.turnSource, 'null')
   assert.deepEqual(noLlm.digest, agentic.digest, 'identical session in both modes')
 
-  // The declared-spec pass reached both modes: one OpenAPI route record and the disk SDL mutation.
+  // The declared-spec pass reached both modes: one OpenAPI route record and, in each, the disk SDL mutation.
   assert.equal(agentic.digest.routeIrRecords, 1)
-  assert.deepEqual(
-    agentic.session.staticSurface.diskSdlOperations.map(o => `${o.type}.${o.field}`),
-    ['Mutation.archiveNote'],
-  )
+  const sdlCounts = storage
+    .eventsAfter(runId, 0)
+    .filter(e => e.kind === 'session.static_surface.built')
+    .map(e => (e.detail as { readonly sdlOperations?: unknown }).sdlOperations)
+  assert.deepEqual(sdlCounts, [1, 1])
   assert.deepEqual(noLlm.session.staticSurface, agentic.session.staticSurface)
   assert.deepEqual(agentic.digest.personas, ['member-b', 'owner-a'])
   assert.deepEqual(agentic.digest.approvedOrigins, [ORIGIN])

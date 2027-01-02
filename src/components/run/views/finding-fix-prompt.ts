@@ -19,9 +19,9 @@ import { reproScriptFor } from './finding-evidence.tsx'
 /** Oracle-aware proof: the proof family, its parsed evidence and how the finding is worded from it. */
 export function findingProofOf(f: FindingRow, model: RunModel) {
   const { replaySpecs, retestRuns } = model.detail
-  const replay = replaySpecs.find(
-    r => (f.replaySpecId && r.id === f.replaySpecId) || r.findingId === f.id,
-  )
+  const replay =
+    replaySpecs.find(r => (f.replaySpecId && r.id === f.replaySpecId) || r.findingId === f.id) ??
+    null
   const retests = retestRuns
     .filter(r => r.findingId === f.id)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -33,8 +33,8 @@ export function findingProofOf(f: FindingRow, model: RunModel) {
   const view = presentFinding(f, family, {
     upload,
     rateLimit,
-    steps: compositeDag?.hops.length,
-    claimedImpact: compositeDag?.claimedImpact,
+    steps: compositeDag?.hops.length ?? null,
+    claimedImpact: compositeDag?.claimedImpact ?? null,
     proofReceipt: receipt,
   })
   const reproId = reproExchangeIdFor(family, { upload, rateLimit }, f.exchangeIds ?? [], id =>
@@ -58,7 +58,7 @@ export function findingProofOf(f: FindingRow, model: RunModel) {
 export async function findingCurl(
   f: FindingRow,
   model: RunModel,
-  { reproId, reproFallback }: { reproId?: string; reproFallback: ReproTarget | null },
+  { reproId, reproFallback }: { reproId: string | null; reproFallback: ReproTarget | null },
 ): Promise<string | null> {
   if (reproId) return reproScriptFor(model.run.id, f.id, reproId, model.exchangeById.get(reproId))
   return receiptTargetCurl(reproFallback)

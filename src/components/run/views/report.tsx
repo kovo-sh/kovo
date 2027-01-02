@@ -35,6 +35,7 @@ import { recordedRoutes } from '../route-reading.ts'
 import { useToast } from '../toast.tsx'
 import { LocalTime } from '../turn-format.ts'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
+import { BrowserStartsNotice } from './browser-starts-notice.tsx'
 import { PatchOverBudgetNotice } from './finding-footer-actions.tsx'
 import {
   canGeneratePatch,
@@ -293,7 +294,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
-      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      const repo = f.codeLocations?.[0]?.repo
+      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, ...(repo !== undefined ? { repo } : {}) } })
       notePatchAnswer(detail.run.id, answer)
       await refresh()
       if (answer.kind === 'over_budget') return
@@ -338,6 +340,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     </div>
     <h1 className="m-0 mb-1.5 mt-2 text-[22px] font-semibold leading-[29px] tracking-[-0.02em] text-fg">{hed}</h1>
     <p className="m-0 mb-[22px] line-clamp-3 text-[13px] leading-5 text-fg-muted">{b.goal}</p>
+    <BrowserStartsNotice starts={detail.browserStarts} />
     <div data-slot="report-tiles" className={cn('grid grid-cols-2 gap-x-4 border-y border-line tabular-nums sm:grid-cols-3', staticCount > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')}>
       <Tile l="Findings" v={reportableCount}
         s={latest && verdict.openReviewed ? ` · ${plural(verdict.openReviewed, 'reviewed lead')} not counted` : undefined} />
@@ -436,7 +439,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
             <td colSpan={3} className={cn(TD_EXP, '[overflow-wrap:anywhere]')}>
               <div className="mb-2.5 mt-0.5 flex flex-wrap gap-[5px]">
                 <Tag><SevGlyph sev={sev} />{SEV_LABEL[sev] ?? safeReportText(sev)}</Tag>
-                <Tag tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : undefined}><StatusGlyph status={st} />{stLabel(st)}</Tag>
+                <Tag tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : 'default'}>
+                  <StatusGlyph status={st} />{stLabel(st)}</Tag>
               </div>
               {f.check && <div className={RW.cmp}>
                 <div className="grid grid-cols-[84px_minmax(0,1fr)] text-[12px] leading-[18px]">

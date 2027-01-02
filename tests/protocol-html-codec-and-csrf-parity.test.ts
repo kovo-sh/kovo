@@ -188,7 +188,10 @@ async function runtimeFor(t: TestContext) {
         await kovo.control(() =>
           kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit' }))
         await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', json: { displayName: 'anon-name-1' } }))
-        const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
+        const headers = {
+          origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+          'content-type': 'text/plain',
+        }
         await kovo.probe(() =>
           kovo.user('victim').fetch(url, { method: 'POST', headers, body: JSON.stringify({ displayName: c }), csrf: 'omit' }),
           { observe: () => kovo.user('victim').fetch(url) })`,
