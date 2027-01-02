@@ -202,12 +202,12 @@ function train(t: TestContext) {
   }
 }
 
-test('control: a branch without a failure shares a group for each fact as before', async t => {
+test('control: which facts let a branch without a failure share a group with checked ones', async t => {
   for (const [what, result, rides] of [
     ['verified', PASS, true],
     ['unchecked', null, true],
     ['containers left', LEFT, true],
-    ['no machine took its check', UNPLACED, true],
+    ['no machine took its check', UNPLACED, false], // it groups with its like: see the never-checked test below
     ['its check reached no verdict', NO_HOST, false],
   ] as const) {
     const x = train(t)

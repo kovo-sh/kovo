@@ -174,7 +174,7 @@ test('re-checks run by queue priority, then oldest first, whatever the list orde
     const ticket = { branch: `agents/${name}`, sha: shaOf(minute + 1), nonKernel: true, priority }
     // An operator reason other than main-red: a critical ticket the emergency lane leaves to the re-check.
     const reason = priority === 'critical' ? { criticalReason: 'merge-infra' } : {}
-    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST })
+    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST, askedAt: now() })
     q.enqueueBranch({ ...ticket, ...reason }, { file, now })
   }
   enqueue('low-old', 'low', 0)

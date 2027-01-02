@@ -244,7 +244,10 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
 
   test('(e3) a ticket whose branch has a failure on record goes alone, so it parks nobody', async t => {
     const sha = 'a'.repeat(40)
-    const old = ticket('agents/failed-once', 90, 'queued', { sha, preEnqueue: { kind: 'unchecked' } })
+    const old = ticket('agents/failed-once', 90, 'queued', {
+      sha,
+      preEnqueue: { kind: 'unchecked' },
+    })
     const s = sandbox(t, [old, ticket('agents/new', 3)])
     assert.equal((await admit(REQ, s.env, process.pid)).kind, 'park', 'control: without a record')
     noteBranchFailure(s.env.KOVO_STATE_DIR, 'agents/failed-once', { sha, at: iso(Date.now()) })

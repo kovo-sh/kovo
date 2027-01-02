@@ -266,7 +266,12 @@ function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
       throw new Error(
         `merge-train queue ${file}: queued ticket ${e.branch} without a parseable enqueue time`,
       )
-    live.push({ ...ticket, state: 'queued', waitsFor: waitsFor(q, e, e.branch, dirname(file)), sinceMs })
+    live.push({
+      ...ticket,
+      state: 'queued',
+      waitsFor: waitsFor(q, e, e.branch, dirname(file)),
+      sinceMs,
+    })
   }
   return live
 }
