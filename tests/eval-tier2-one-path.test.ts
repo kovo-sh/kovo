@@ -5,6 +5,7 @@
  *   - a decoy the reviewer calls open, and a true case whose cited source commits the token, settle alike;
  *   - so does a finding that only the shipped-credential check refuses: its cited source reads the token from the environment.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -174,7 +175,7 @@ function writeBundle(dir: string): void {
 /** What the model answers; `turn` keeps a corrected call from repeating the rejected one word for word. */
 const answerOf = (name: CaseName, turn: number) => {
   const { confidence, citations } = CASES[name]
-  return { reasoning: `The cited lines decide it (${turn}).`, confidence, citations }
+  return { reasoning: `The cited lines decide it (${turn}).`, ...statedAs(confidence), citations }
 }
 
 /** How a real scan settles the case once its reviewer gave that answer: `judged`, or the reason it abstains. */

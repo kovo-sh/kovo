@@ -17,6 +17,7 @@ import {
   evaluateCsrfBypass,
   evaluateStepUpFactorBypass,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import {
   jwtCausalRequestOf,
   jwtCausalVerdict,
@@ -123,7 +124,7 @@ function stepUp(unauth: Patch = {}) {
       ...alice,
       responseJson: { mfa: { factorActive: active, kind: 'totp' } },
     })
-  return {
+  const round = {
     effect: 'factor_removal',
     statePath: ['mfa', 'factorActive'],
     wrongFactorControl: arm('wrong', 1, 'POST', p, 403, {
@@ -154,7 +155,8 @@ function stepUp(unauth: Patch = {}) {
     }),
     afterStateReadback: read('after', 5, false),
     transcript: [],
-  } as never
+  }
+  return withFactorlessElsewhere(round as never, 'code') as never
 }
 
 // ---- step_up_bypass (credential rotation): reference = the rotation probe (canary folded) ----

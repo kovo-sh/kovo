@@ -30,6 +30,7 @@ import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transpo
 import type { RuntimeBrowserDocumentLoad } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 
@@ -175,6 +176,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     if (!runtime) throw new Error('runtime unbound')
     recorded.length = 0
     return runtime.visitPage('anonymous', `${origin}${path}`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       timeoutMs: 15_000,
       signal: undefined,

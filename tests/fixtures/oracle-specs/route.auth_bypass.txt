@@ -1,0 +1,77 @@
+{
+  "summary": "A client-supplied identity header / cookie turns a bare anonymous denial into a 2xx.",
+  "note": "Single-request bypass:
+ a `control` the target denies anonymously (401/403,
+ or a 3xx redirect leaving the probed path) plus a `probe` on the same method + route differing only in a client-supplied identity header/cookie that the target answers 2xx.
+ It confirms only on proof of whose data the probe reached:
+ a signed-in persona first writes a fresh value (kovo.mint('victimCanary'),
+ or any unique id it then reads back on this route) that the probe is served,
+ or,
+ for a write,
+ reads the target before and after the probe.
+ Without that proof the bypass goes to policy review.
+ A proxy client-IP or URL-rewrite header (`X-Forwarded-For`,
+ `X-Original-URL`) can confirm on that proof.
+ Any other identity header (`Remote-User`,
+ `X-User-Id`) may look like a secret on the wire,
+ so it can go to source review instead:
+ send the `control` with no added header (401/403) and still show the owner value served or the write read back.",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "publicServe": {
+    "auth_bypass": "immaterial"
+  },
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "auth_bypass",
+  "sealedAs": "auth_bypass",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "auth_bypass_client_identity",
+      "mode": "client_supplied_identity",
+      "personas": "any",
+      "requiredRoles": [
+        "control",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "control",
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { anon } = kovo.users\n
+await kovo.control(() => anon.fetch('/fixture-a/admin'))\n
+await kovo.probe(() => anon.fetch('/fixture-a/admin',
+ { headers:
+ { 'X-User-Id':
+ '1' } }))"
+    }
+  ]
+}

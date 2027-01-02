@@ -17,6 +17,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app-a.example.test'
@@ -108,8 +109,8 @@ function input(
     'omitted',
   )
   const after = arm('after', 5, 'GET', 200, 'fay', null, null, `{"user":{"mfa":${!ok}}}`)
-  return {
-    effect: 'factor_removal',
+  const round = {
+    effect: 'factor_removal' as const,
     statePath: ['user', 'mfa'],
     wrongFactorControl: wrong,
     unauthControl: unauth,
@@ -118,6 +119,7 @@ function input(
     afterStateReadback: after,
     transcript: [wrong, unauth, before, probe, after],
   }
+  return withFactorlessElsewhere(round, 'otp')
 }
 
 /** `i` with `fields` in place of the persona's token field on the wrong-factor control and the probe. */

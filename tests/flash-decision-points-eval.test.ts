@@ -9,6 +9,7 @@
  *   - `--if-changed` sees the scenario files and review fixtures no static import names;
  *   - a malformed decision point, or a role without an arm, fails closed at load.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -87,7 +88,7 @@ const verdict = (label: string, citations: readonly SpanCitation[]): StandInRepl
   json(
     JSON.stringify({
       reasoning: 'v',
-      confidence: label,
+      ...statedAs(label),
       citations,
     }),
   )

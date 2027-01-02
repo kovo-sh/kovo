@@ -43,8 +43,13 @@ function route(
 ) {
   if (path === '/reset') return (live.set(variant, true), sendJson(res, 200, {}))
   const authed = (req.headers.cookie ?? '').includes(`sid=${MEMBER_SID}`)
-  if (path !== '/items/7') return sendJson(res, 404, {})
+  if (path !== '/items/7' && path !== '/sessions/others') return sendJson(res, 404, {})
   if (!authed) return sendJson(res, 401, { error: 'login_required' })
+  // Another action that never misses the factor (the control against a grace time after the sign-in).
+  if (path === '/sessions/others') {
+    res.setHeader('otp', 'required; app')
+    return sendJson(res, 403, { error: 'step_up' })
+  }
   if (req.method === 'GET') {
     return live.get(variant) === false
       ? sendJson(res, 404, { error: 'gone' })
@@ -108,6 +113,7 @@ const brief = (out: ProofScriptOutcome): string =>
 const stepUpScript = (wrong: string, probe = `{ reason: 'cleanup' }`): string => `
   const url = kovo.args.base + '/items/7'
   await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
+  await kovo.control('guardedFactorless', () => kovo.user('member').fetch(kovo.args.base + '/sessions/others', { method: 'DELETE' }))
   await kovo.control('wrongFactor', () => kovo.user('member').fetch(url, { method: 'DELETE', ...(${wrong}) }))
   await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'DELETE', json: ${probe} }))
   await kovo.probe(() => kovo.user('member').fetch(url, {

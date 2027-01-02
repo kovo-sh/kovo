@@ -56,6 +56,7 @@ import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
@@ -386,6 +387,7 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
     const visit = (path: string, opts: { attest?: boolean; attestationNonce?: string } = {}) =>
       runtime.visitPage('owner', `${APP}${path}`, {
         ...opts,
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         signal: undefined,
       })

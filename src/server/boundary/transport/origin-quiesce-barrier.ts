@@ -16,6 +16,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
+import { err, isErr, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import {
   ORIGIN_QUIESCE_HOLD_MAX_MS,
@@ -82,30 +83,50 @@ export type OriginQuiesceHoldDeadline =
   | { readonly kind: 'holding'; readonly deadlineMs: number }
   | { readonly kind: 'not_holding'; readonly state: 'open' | 'released' | 'revoked' }
 
-export type OriginQuiesceErrorCode =
-  | 'wait_timeout'
-  | 'aborted'
-  | 'unknown_lease'
-  | 'lease_revoked'
-  | 'lease_released'
-  | 'lease_origin_mismatch'
-  | 'lease_worker_mismatch'
-  | 'invalid_origin'
-  | 'barrier_disposed'
+/** The lease is gone: it was released, or the run ended and took it along (`unknown_lease` once a late hop asks again). */
+export interface LeaseGone {
+  readonly kind: 'no_turn'
+  readonly code: 'unknown_lease' | 'barrier_disposed'
+  readonly detail: string
+}
 
-const quiesceError = (code: OriginQuiesceErrorCode, detail: string) =>
-  new OriginQuiesceError(code, detail)
+/** Why a hop got no turn at its origin: it never left Kovo, so it says nothing of the app. */
+export type NoOriginTurn =
+  | LeaseGone
+  | {
+      readonly kind: 'no_turn'
+      /** It waited as long as a hop may; its `signal` ended the wait; its hold ran out, or was given back meanwhile. */
+      readonly code: 'wait_timeout' | 'aborted' | 'lease_revoked' | 'lease_released'
+      readonly detail: string
+    }
 
+const noTurn = <C extends NoOriginTurn['code']>(code: C, detail: string) =>
+  ({ kind: 'no_turn', code, detail }) as const
+
+const barrierText = (code: string, detail: string): string =>
+  `origin quiesce barrier: ${code}: ${detail}`
+
+export const noTurnText = ({ code, detail }: NoOriginTurn): string => barrierText(code, detail)
+
+/** Only host code names origins and workers here, and the registry hands out live barriers alone: a bug of Kovo. */
+const misuse = (
+  what: 'lease_origin_mismatch' | 'lease_worker_mismatch' | 'invalid_origin' | 'barrier_disposed',
+  detail: string,
+): Error => new Error(barrierText(what, detail))
+
+/** A {@link NoOriginTurn} as the broker's public methods throw it. */
 export class OriginQuiesceError extends Error {
   static {
     brandAcrossModuleCopies(this, 'OriginQuiesceError')
   }
 
-  readonly code: OriginQuiesceErrorCode
-  constructor(code: OriginQuiesceErrorCode, detail: string) {
-    super(`origin quiesce barrier: ${code}: ${detail}`)
+  readonly code: NoOriginTurn['code']
+  readonly noTurn: NoOriginTurn
+  constructor(noTurn: NoOriginTurn) {
+    super(noTurnText(noTurn))
     this.name = 'OriginQuiesceError'
-    this.code = code
+    this.code = noTurn.code
+    this.noTurn = noTurn
   }
 }
 
@@ -141,7 +162,7 @@ interface Waiter {
   readonly exclusive: QuiesceHoldKind | null
   readonly mutating: boolean
   readonly enqueuedAt: number
-  readonly settle: (outcome: OriginQuiesceHop | OriginQuiesceError) => void
+  readonly settle: (outcome: Result<OriginQuiesceHop, NoOriginTurn>) => void
   detach: () => void
 }
 
@@ -178,9 +199,9 @@ function normalizeOrigin(raw: string): string {
   try {
     origin = new URL(raw).origin
   } catch (error) {
-    throw quiesceError('invalid_origin', `${JSON.stringify(raw)}: ${(error as Error).message}`)
+    throw misuse('invalid_origin', `${JSON.stringify(raw)}: ${(error as Error).message}`)
   }
-  if (origin === 'null') throw quiesceError('invalid_origin', `${JSON.stringify(raw)} is opaque`)
+  if (origin === 'null') throw misuse('invalid_origin', `${JSON.stringify(raw)} is opaque`)
   return origin
 }
 
@@ -207,7 +228,7 @@ class OriginQuiesceBarrier {
 
   /** Opens a lease window on `origin`; every hop of that worker's probe passes the returned token explicitly. */
   openLease(input: { readonly origin: string; readonly workerId: string }): string {
-    this.#assertLive()
+    if (this.#disposed) throw misuse('barrier_disposed', 'run barrier already disposed')
     const origin = normalizeOrigin(input.origin)
     const lane = this.#lane(origin)
     const lease: LeaseState = {
@@ -231,7 +252,7 @@ class OriginQuiesceBarrier {
     return lease.token
   }
 
-  enterHop(request: OriginQuiesceHopRequest): Promise<OriginQuiesceHop> {
+  enterHop(request: OriginQuiesceHopRequest): Promise<Result<OriginQuiesceHop, NoOriginTurn>> {
     return this.#enter(request, request.mode === 'EXCLUSIVE_PROVE' ? 'exclusive_prove' : null)
   }
 
@@ -239,34 +260,34 @@ class OriginQuiesceBarrier {
   async #enter(
     request: OriginQuiesceHopRequest,
     exclusive: QuiesceHoldKind | null,
-  ): Promise<OriginQuiesceHop> {
-    const lease = this.#requireLease(request.leaseToken)
+  ): Promise<Result<OriginQuiesceHop, NoOriginTurn>> {
+    const found = this.#leaseOf(request.leaseToken)
+    if (isErr(found)) return found
+    const lease = found.value
     const lane = lease.lane
     if (lease.state === 'revoked')
-      throw quiesceError('lease_revoked', `${lease.token} held > ${this.#holdMaxMs}ms`)
+      return err(noTurn('lease_revoked', `${lease.token} held > ${this.#holdMaxMs}ms`))
     const origin = normalizeOrigin(request.origin)
-    if (origin !== lane.origin)
-      throw quiesceError('lease_origin_mismatch', `${origin} != ${lane.origin}`)
+    if (origin !== lane.origin) throw misuse('lease_origin_mismatch', `${origin} != ${lane.origin}`)
     const { workerId, signal, mode } = request
     if (workerId !== lease.workerId)
-      throw quiesceError('lease_worker_mismatch', `${workerId} != ${lease.workerId}`)
-    if (signal?.aborted) throw quiesceError('aborted', `signal aborted before ${mode} hop`)
+      throw misuse('lease_worker_mismatch', `${workerId} != ${lease.workerId}`)
+    if (signal?.aborted) return err(noTurn('aborted', `signal aborted before ${mode} hop`))
     const mutating =
       request.mode === 'EXCLUSIVE_PROVE' ? request.mutating : mode === 'EXPLORE_MUTATION'
     const passive = mode === 'PASSIVE_READ'
     const readPasses = passive && admitsForeignRead(lane.holder) && !burstQueued(lane, lease)
     if (lane.holder === lease || readPasses) {
       this.#count(lease, lane.holder === lease ? 'reentrant_hits' : 'shared_grants')
-      return this.#admit(lease, mutating, passive)
+      return ok(this.#admit(lease, mutating, passive))
     }
-    return new Promise<OriginQuiesceHop>((resolve, reject) => {
+    return new Promise(resolve => {
       const waiter: Waiter = {
         lease,
         exclusive,
         mutating,
         enqueuedAt: this.#runtime.monotonicNow(),
-        settle: outcome =>
-          outcome instanceof OriginQuiesceError ? reject(outcome) : resolve(outcome),
+        settle: resolve,
         detach: () => {},
       }
       const expire = () => this.#failWaiter(waiter, 'wait_timeout')
@@ -290,7 +311,7 @@ class OriginQuiesceBarrier {
 
   /**
    * Open a lease and wait (bounded by the wait ceiling and `signal`) for its exclusive `hold` on `origin`; returns the
-   * token its hops re-enter with. A refused drain releases the half-open lease and rethrows.
+   * token its hops re-enter with. A refused drain releases the half-open lease and throws {@link OriginQuiesceError}.
    */
   async acquireHoldLease(input: {
     readonly origin: string
@@ -299,20 +320,16 @@ class OriginQuiesceBarrier {
     readonly hold: QuiesceHoldKind
   }): Promise<string> {
     const leaseToken = this.openLease({ origin: input.origin, workerId: input.workerId })
-    try {
-      const hold = await this.#enter(
-        {
-          ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
-          ...{ mode: 'EXCLUSIVE_PROVE', mutating: false },
-        },
-        input.hold,
-      )
-      hold.release()
-      return leaseToken
-    } catch (err) {
-      releaseHopLease(this, leaseToken)
-      throw err
-    }
+    const entered = await this.#enter(
+      {
+        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: false },
+      },
+      input.hold,
+    )
+    if (isErr(entered)) releaseHopLease(this, leaseToken)
+    unwrapOrThrow(entered, why => new OriginQuiesceError(why)).release()
+    return leaseToken
   }
 
   /**
@@ -320,8 +337,10 @@ class OriginQuiesceBarrier {
    * grace) retires them as uncertain before closing its window: they stop blocking the next exclusive drain and every
    * overlapping window reports `uncertainEpoch: true` (settlement fails closed). Returns the hops retired (0 = clean).
    */
-  retireUncertainEpoch(leaseToken: string): number {
-    const lease = this.#requireLease(leaseToken)
+  retireUncertainEpoch(leaseToken: string): Result<number, LeaseGone> {
+    const found = this.#leaseOf(leaseToken)
+    if (isErr(found)) return found
+    const lease = found.value
     const lane = lease.lane
     let retired = 0
     for (const record of lane.liveMutations) {
@@ -330,19 +349,20 @@ class OriginQuiesceBarrier {
       lane.uncertainLive += 1
       retired += 1
     }
-    if (retired === 0) return 0
+    if (retired === 0) return ok(0)
     for (const open of lane.leases) open.uncertain = true
     this.#count(lease, 'uncertain_retirements')
     this.#pump(lane)
-    return retired
+    return ok(retired)
   }
 
   /** Read-only: the revocation deadline of the lease's live exclusive hold (never mutates the lane or the lease). */
-  holdDeadlineMs(leaseToken: string): OriginQuiesceHoldDeadline {
-    const lease = this.#requireLease(leaseToken)
-    if (lease.lane.holder !== lease || lease.holdDeadlineAt === null)
-      return { kind: 'not_holding', state: lease.state }
-    return { kind: 'holding', deadlineMs: lease.holdDeadlineAt }
+  holdDeadlineMs(leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
+    return mapResult(this.#leaseOf(leaseToken), lease =>
+      lease.lane.holder !== lease || lease.holdDeadlineAt === null
+        ? { kind: 'not_holding', state: lease.state }
+        : { kind: 'holding', deadlineMs: lease.holdDeadlineAt },
+    )
   }
 
   /**
@@ -350,9 +370,10 @@ class OriginQuiesceBarrier {
    * lease that holds nothing (revoked included) stays `not_holding`. For a lane no other worker can queue on (a round's
    * private fork); on a shared lane a renewed hold would outlast its waiters' own ceiling.
    */
-  renewHold(leaseToken: string): OriginQuiesceHoldDeadline {
-    const lease = this.#requireLease(leaseToken)
-    if (lease.lane.holder === lease && lease.holdDeadlineAt !== null) this.#armHoldClock(lease)
+  renewHold(leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
+    const lease = this.#leases.get(leaseToken)
+    if (lease && lease.lane.holder === lease && lease.holdDeadlineAt !== null)
+      this.#armHoldClock(lease)
     return this.holdDeadlineMs(leaseToken)
   }
 
@@ -361,13 +382,15 @@ class OriginQuiesceBarrier {
     return this.#leases.get(leaseToken)?.state === 'open'
   }
 
-  snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
-    return this.#snapshot(this.#requireLease(leaseToken))
+  snapshotLease(leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
+    return mapResult(this.#leaseOf(leaseToken), lease => this.#snapshot(lease))
   }
 
   /** Closes the lease window (dropping exclusivity) and returns its final snapshot; the lease state is deleted. */
-  releaseLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
-    const lease = this.#requireLease(leaseToken)
+  releaseLease(leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
+    const found = this.#leaseOf(leaseToken)
+    if (isErr(found)) return found
+    const lease = found.value
     const lane = lease.lane
     this.#rejectLeaseWaiters(lease, 'lease_released')
     this.#endWindow(lease, lease.state === 'revoked' ? 'revoked' : 'released')
@@ -375,7 +398,7 @@ class OriginQuiesceBarrier {
     lane.leases.delete(lease)
     this.#leases.delete(leaseToken)
     this.#pump(lane)
-    return snapshot
+    return ok(snapshot)
   }
 
   /** Per-worker counters; workers past the bucket ceiling fold into `overflow` (`foldedEvents` = truncation). */
@@ -393,22 +416,17 @@ class OriginQuiesceBarrier {
     this.#disposed = true
     for (const lane of this.#lanes.values())
       for (const waiter of lane.queue.splice(0))
-        this.#settleWaiter(waiter, quiesceError('barrier_disposed', lane.origin))
+        this.#settleWaiter(waiter, err(noTurn('barrier_disposed', lane.origin)))
     for (const lease of this.#leases.values()) lease.holdTimer?.dispose()
     this.#lanes.clear()
     this.#leases.clear()
     this.#workerBuckets.clear()
   }
 
-  #assertLive(): void {
-    if (this.#disposed) throw quiesceError('barrier_disposed', 'run barrier already disposed')
-  }
-
-  #requireLease(leaseToken: string): LeaseState {
-    this.#assertLive()
+  #leaseOf(leaseToken: string): Result<LeaseState, LeaseGone> {
+    if (this.#disposed) return err(noTurn('barrier_disposed', 'run barrier already disposed'))
     const lease = this.#leases.get(leaseToken)
-    if (!lease) throw quiesceError('unknown_lease', leaseToken)
-    return lease
+    return lease ? ok(lease) : err(noTurn('unknown_lease', leaseToken))
   }
 
   #lane(origin: string): Lane {
@@ -501,7 +519,7 @@ class OriginQuiesceBarrier {
     } else {
       this.#count(lease, 'shared_grants')
     }
-    this.#settleWaiter(waiter, this.#admit(lease, waiter.mutating, isPassive(waiter)))
+    this.#settleWaiter(waiter, ok(this.#admit(lease, waiter.mutating, isPassive(waiter))))
   }
 
   #armHoldClock(lease: LeaseState): void {
@@ -520,7 +538,7 @@ class OriginQuiesceBarrier {
     lease.lockWaitMs += this.#runtime.monotonicNow() - waiter.enqueuedAt
     if (drainStalled) this.#retireUncertain(lane, lease)
     const detail = `${lane.origin} exclusive=${waiter.exclusive} max=${this.#waitMaxMs}ms drain_stalled=${drainStalled}`
-    this.#settleWaiter(waiter, quiesceError(code, detail))
+    this.#settleWaiter(waiter, err(noTurn(code, detail)))
     this.#pump(lane)
   }
 
@@ -568,11 +586,11 @@ class OriginQuiesceBarrier {
       const waiter = lane.queue[index]!
       if (waiter.lease !== lease) continue
       lane.queue.splice(index, 1)
-      this.#settleWaiter(waiter, quiesceError(code, lease.token))
+      this.#settleWaiter(waiter, err(noTurn(code, lease.token)))
     }
   }
 
-  #settleWaiter(waiter: Waiter, outcome: OriginQuiesceHop | OriginQuiesceError): void {
+  #settleWaiter(waiter: Waiter, outcome: Result<OriginQuiesceHop, NoOriginTurn>): void {
     waiter.detach()
     waiter.settle(outcome)
   }
@@ -626,13 +644,19 @@ function admitsForeignRead(holder: LeaseState | null): boolean {
 
 /**
  * Release a per-hop lease the caller opened; a run teardown that already disposed the barrier (run torn down mid-hop)
- * dropped the lease with it, so `barrier_disposed` is the only refusal tolerated — every other error propagates.
+ * dropped the lease with it. Nobody else knows the lease, so one released before is a bug.
  */
 export function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: string): void {
-  try {
-    barrier.releaseLease(leaseToken)
-  } catch (err) {
-    if (!(err instanceof OriginQuiesceError && err.code === 'barrier_disposed')) throw err
+  const released = barrier.releaseLease(leaseToken)
+  if (!isErr(released)) return
+  const { code } = released.error
+  switch (code) {
+    case 'barrier_disposed':
+      return
+    case 'unknown_lease':
+      throw new Error(noTurnText(released.error))
+    default:
+      return assertNever(code, 'LeaseGone')
   }
 }
 

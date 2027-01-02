@@ -6,7 +6,9 @@
  *   (c) clean twins: a question the app did answer is asked once;
  *   (d) a request that is held back after the app answered its first hop is never called unsent;
  *   (e) two identity pages, one held back: the answered one is settled at once and never asked again, and the held one
- *       is asked once, when the hold ends.
+ *       is asked once, when the hold ends;
+ *   (f) a read whose turn never came while a proof held the app was not sent either, so it is asked again;
+ *   (g) a bug of Kovo is no stop of Kovo: the baseline that met it is reported as failed and not asked again and again.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -21,12 +23,15 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   IDENTITY_BASELINE_EVENT,
+  IDENTITY_BASELINE_FAILED_EVENT,
   type IdentityBaselineInput,
   IdentityBaselines,
 } from '../src/server/boundary/transport/broker-identity-baseline.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { err, ok } from '../src/server/core/fx/result.ts'
 import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
+import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../src/server/run-safety-budgets.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
@@ -43,7 +48,10 @@ function startRun(
   let clock = 1_800_000_000_000
   const runId = `run-${randomUUID()}`
   const wire: string[] = []
+  const stored = realRunStore(t.after.bind(t), { runs: [runId] })
+  const live = liveRuntimeAtWall(() => clock)
   let isLimited = true
+  let isHeld = false
   const persona = (handle: User): ResolvedPersona => ({
     ...{ id: `persona-${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: TOKENS[handle], canaryMarkers: [] },
@@ -60,6 +68,7 @@ function startRun(
       ['owner', persona('owner')],
       ['member', persona('member')],
     ]),
+    storage: stored.store,
   }
   const address: PublicAddress = { address: '93.184.216.34', family: 4 }
   const reauth = async () => {
@@ -68,7 +77,12 @@ function startRun(
   }
   const broker = new SealedRunBroker({
     reauth,
-    runtime: liveRuntimeAtWall(() => clock),
+    // Once a proof holds the app, the longest wait for a turn is over at once.
+    runtime: {
+      ...live,
+      schedule: (ms, fire, liveness) =>
+        live.schedule(isHeld && ms === ORIGIN_QUIESCE_WAIT_MAX_MS ? 20 : ms, fire, liveness),
+    },
     resolve: async () => [address],
     circuit5xxThreshold: 3,
     transport: async (url, _address, _signal, options) => {
@@ -92,11 +106,17 @@ function startRun(
     },
   })
   t.after(() => broker.disposeRun(runId))
-  const send = async (who: User | null, method: 'GET' | 'PATCH', pathAndQuery: string) => {
+  const send = async (
+    who: User | null,
+    method: 'GET' | 'PATCH',
+    pathAndQuery: string,
+    lease: { readonly leaseToken?: string } = {},
+  ) => {
     const { status } = await broker.executeHttp(
       {
         ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
         ...{ origin: ORIGIN, method, pathAndQuery, runId, assignmentId: 'a1', timeoutMs: 1_000 },
+        ...lease,
         ...(who === null ? {} : { persona: who }),
       },
       grant,
@@ -119,7 +139,15 @@ function startRun(
   /** How often `line` reached the app since the last look at it. */
   const sent = (line: string) => wire.splice(0).filter(one => one === line).length
   const wait = (ms: number) => void (clock += ms)
-  return { send, holds, sent, wire, wait, liftLimit: () => void (isLimited = false) }
+  /** A proof of another worker keeps every other request away from the app until `end`. */
+  const proof = async () => {
+    const scope = { runId, assignmentId: 'proof', origin: ORIGIN }
+    const leaseToken = await broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
+    isHeld = true
+    return { leaseToken, end: () => void broker.releaseQuiesceLease(runId, leaseToken) }
+  }
+  const liftLimit = () => void (isLimited = false)
+  return { send, holds, sent, wire, wait, events: stored.events, proof, liftLimit }
 }
 
 const HELD = { throttled: BrokerThrottled, circuit_open: BrokerCircuitOpen } as const
@@ -186,6 +214,41 @@ describe('a question of the host that was held back stays open', () => {
       (e: unknown) => e instanceof BrokerThrottled && e.wire === 'sent',
     )
     assert.equal(run.sent('GET /api/expired'), 1)
+  })
+
+  it('(f) the read of an own record that got no turn is asked again', async t => {
+    const run = startRun(t)
+    for (const who of ['owner', 'member'] as const)
+      assert.equal(await run.send(who, 'GET', '/api/users/me'), 200)
+    const proof = await run.proof()
+    await assert.rejects(run.send('member', 'PATCH', '/api/timesheets/3'), BrokerDenied)
+    assert.equal(run.sent('GET /api/users/3'), 0, 'nothing reached the app')
+    proof.end()
+    assert.equal(await run.send('member', 'PATCH', '/api/timesheets/3'), 200)
+    assert.equal(run.sent('GET /api/users/3'), 1)
+  })
+
+  it('(f) the identity baseline that got no turn is asked once the proof is over', async t => {
+    const run = startRun(t, { verifyPath: '/api/users/me' })
+    const proof = await run.proof()
+    await assert.rejects(run.send('member', 'GET', '/api/items'), { code: 'wait_timeout' })
+    assert.equal(run.wire.length, 0, 'nothing reached the app')
+    assert.equal(run.events(IDENTITY_BASELINE_FAILED_EVENT).length, 0)
+    proof.end()
+    assert.equal(await run.send('member', 'GET', '/api/items'), 200)
+    assert.equal(run.sent('GET /api/users/me'), 6)
+  })
+
+  it('(g) the hold of another worker on a request is a bug, reported once by the baseline', async t => {
+    const run = startRun(t, { verifyPath: '/api/users/me' })
+    const { leaseToken } = await run.proof()
+    for (const _ of [1, 2])
+      await assert.rejects(
+        run.send('member', 'GET', '/api/items', { leaseToken }),
+        /lease_worker_mismatch/,
+      )
+    assert.equal(run.events(IDENTITY_BASELINE_FAILED_EVENT).length, 1)
+    assert.equal(run.wire.length, 0)
   })
 
   for (const held of ['member', 'owner'] as const)

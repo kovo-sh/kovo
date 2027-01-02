@@ -1,0 +1,296 @@
+{
+  "summary": "An attacker writes / deletes a victim-tenant object;
+ victim readbacks show it.",
+  "defaultMode": "write",
+  "note": "singleton_subresource_write settles as mode write:
+ an id-less /<collection>/<id>/<sub> sub-resource binds through its victim-created parent (created before the beforeRead).",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "sealedAs": "tenancy_canary",
+  "personas": "cross_tenant",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "cross_tenant_write",
+  "settlement": "tenancy",
+  "kernelVulnClass": "bola",
+  "aliases": [
+    "singleton_subresource_write"
+  ],
+  "modes": [
+    {
+      "dialectId": "tenancy_write",
+      "mode": "write",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [
+        "attackerBaseline",
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary",
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const c = kovo.mint('victimCanary')\n
+const r = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ c } }))\n
+const id = (await r.json()).id\n
+const item = '/fixture-a/items/' + id\n
+await kovo.probe(() => a.fetch(item,
+ { method:
+ 'PATCH',
+ json:
+ { name:
+ kovo.mint('mutationCanary') } }),
+ { observe:
+ () => b.fetch(item) })"
+    },
+    {
+      "dialectId": "tenancy_delete",
+      "mode": "delete",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [
+        "attackerBaseline",
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const c = kovo.mint('victimCanary')\n
+const r = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ c } }))\n
+const id = (await r.json()).id\n
+const item = '/fixture-a/items/' + id\n
+await kovo.probe(() => a.fetch(item,
+ { method:
+ 'DELETE' }),
+ { observe:
+ () => b.fetch(item) })"
+    },
+    {
+      "dialectId": "tenancy_secondary_fk_write",
+      "mode": "secondary_fk_write",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "beforeRead",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [
+        "attackerBaseline",
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "fkLeafPath",
+          "type": "json_path",
+          "summary": "Probe body leaf carrying the other tenant's FK id:
+ kovo.probe(fn,
+ { params:
+ { fkLeafPath:
+ '/field' } })."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "beforeRead"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const v = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/projects',
+ { method:
+ 'POST',
+ json:
+ { name:
+ 'v' } }))\n
+const pid = (await v.json()).id\n
+const t = { projectId:
+ pid,
+ title:
+ kovo.mint('mutationCanary') }\n
+await kovo.probe(() => a.fetch('/fixture-a/tasks',
+ { method:
+ 'POST',
+ json:
+ t }),
+ {\n
+  observe:
+ () => b.fetch('/fixture-a/projects/' + pid),\n
+  params:
+ { fkLeafPath:
+ '/projectId' },\n
+})"
+    },
+    {
+      "dialectId": "tenancy_derived_copy",
+      "mode": "derived_copy",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "probe",
+        "afterRead"
+      ],
+      "optionalRoles": [
+        "attackerBaseline",
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "probe"
+        ],
+        [
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const c = kovo.mint('victimCanary')\n
+const r = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ c } }))\n
+const id = (await r.json()).id\n
+const item = '/fixture-a/items/' + id\n
+await kovo.control(() => a.fetch(item)) // the direct read is refused\n
+const { probe } = await kovo.probe(() => a.fetch(item + '/clone',
+ { method:
+ 'POST',
+ json:
+ {} }))\n
+const copy = (await probe.json()).id\n
+await kovo.control('afterRead',
+ () => a.fetch('/fixture-a/items/' + copy))\n
+await kovo.users.anon.fetch(item)"
+    }
+  ]
+}

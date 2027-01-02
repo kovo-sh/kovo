@@ -165,7 +165,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     )
     // Before the quiesce lease: a request waiting for its turn must not hold a lease an earlier one still needs.
     await req.slotTurn?.before
-    const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
+    const turn = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
+    if (isErr(turn)) return turn
+    const quiesce = turn.value
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // its turn has come: the wait for it cost no time

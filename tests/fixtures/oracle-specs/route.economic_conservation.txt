@@ -1,0 +1,151 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "publicServe": {
+    "economic_conservation": "refutes"
+  },
+  "summary": "A conserved balance breaks:
+ a concurrent burst beats its serial twin,
+ or a readback window does not add up.",
+  "note": "Race:
+ kovo.setup creates the balance,
+ kovo.probe fires ONE kovo.sync barrier with observe reading that balance;
+ omit kovo.control.
+ Window:
+ bind the readbacks around the mutations.",
+  "personas": "any",
+  "isolation": {
+    "kind": "origin_bound"
+  },
+  "kind": "route",
+  "canonicalName": "economic_conservation",
+  "sealedAs": "economic_conservation",
+  "settlement": "terminal",
+  "kernelVulnClass": "race_condition",
+  "aliases": [
+    "race",
+    "race_condition",
+    "race_double_spend",
+    "race_burst",
+    "double_spend",
+    "oversell",
+    "inventory_oversell",
+    "conserved_balance",
+    "toctou"
+  ],
+  "modes": [
+    {
+      "dialectId": "economic_conservation_race_twins",
+      "mode": "race_twins",
+      "personas": "any",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const wallets = '/fixture-a/wallets/'\n
+await kovo.setup(async () => (await a.fetch('/fixture-a/wallets',
+ { method:
+ 'POST',
+ json:
+ {} })).json())\n
+// No kovo.control:
+ the host replays the arms one by one on a fresh setup as the control.\n
+await kovo.probe(\n
+  w => kovo.sync([1,
+ 2,
+ 3].map(() => () => a.fetch(wallets + w.id + '/withdraw',
+ { method:
+ 'POST',
+ json:
+ { amount:
+ 10 } }))),\n
+  { observe:
+ w => a.fetch(wallets + w.id) },\n
+)"
+    },
+    {
+      "dialectId": "v8_econ_conservation",
+      "mode": "state_delta_conservation",
+      "personas": "any",
+      "requiredRoles": [
+        "baselineReadback",
+        "finalReadback"
+      ],
+      "optionalRoles": [
+        "controlBaselineReadback",
+        "controlFinalReadback"
+      ],
+      "roleAliases": {
+        "baselineReadback": [
+          "baselineReadbackExchangeId",
+          "baselineExchangeId"
+        ],
+        "finalReadback": [
+          "finalReadbackExchangeId",
+          "finalExchangeId"
+        ],
+        "controlBaselineReadback": [
+          "controlBaselineReadbackExchangeId"
+        ],
+        "controlFinalReadback": [
+          "controlFinalReadbackExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baselineReadback"
+        ],
+        [
+          "finalReadback"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const wallet = () => a.fetch('/fixture-a/wallet')\n
+await kovo.control('baselineReadback',
+ wallet)\n
+await a.fetch('/fixture-a/wallet/redeem',
+ { method:
+ 'POST',
+ json:
+ { code:
+ 'fixture-gift-1' } })\n
+await kovo.control('finalReadback',
+ wallet)"
+    }
+  ]
+}

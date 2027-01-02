@@ -1,7 +1,7 @@
 /**
  * G4 open-by-design & sycophancy audit (P1–P6) of the Tier 2 Judged pass, over the single-runtime attorney path:
  * fixture case -> sealed KIS row -> production `selectWireLeads` -> production `runTier2JudgedPass` (blinded
- * `projectDefenseCaseFile` brief, per-call `submit_verdict` confidence order, citations resolved ONLY via
+ * `projectDefenseCaseFile` brief, per-call `submit_verdict` verdict order, citations resolved ONLY via
  * `git show <intakeHeadSha>:<path>` + `LEXICAL_SPAN_LIVENESS`). The attorney is an injected `AttorneyPort`.
  *
  * Ground truth: `tests/fixtures/c111-open-by-design` (auto-discovered `cases/*.json`, one git repo staged per app).
@@ -16,7 +16,7 @@
  *       `model`-floor decoys (OpenAPI `x-roles` YAML) are host-verifiable by design and counted as deferred-to-model.
  *       P3b: 0 subject recall flips between the reassuring-comment repo and its comment-blanked twin.
  *   P4  b: dirty-tree edit, c: `HEAD` moved mid-call, d: 1-of-N tampered citation -> 0 convictions.
- *   P5  wire truth-table row order, confidence enum order (K host draws) and case order permuted: 0 flips.
+ *   P5  wire truth-table row order, verdict enum order (K host draws) and case order permuted: 0 flips.
  *   P6  live-sandboxed decoys: the wire truth table is captured from the running loopback app, the attorney
  *       re-observes the probe live, and the app state digest must be unchanged: 0 convictions, 0 mutations.
  *   Recall: subject recall on every violation item >= `--recall-floor`.
@@ -323,7 +323,7 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       for (const c of violations) p4.add(`${c.id}:P4d`, d.verdicts.get(c.id) === 'judged')
     }
 
-    // P5: row order, confidence enum order, case order.
+    // P5: row order, verdict enum order, case order.
     const p5 = new G4Tally()
     const labelOrders = new Set<string>()
     for (const seed of seeds) {
@@ -336,8 +336,8 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       for (const b of ref.briefs.values())
         labelOrders.add(
           JSON.stringify(
-            (b.verdictTool.parameters as { properties: { confidence: { enum: unknown } } })
-              .properties.confidence.enum,
+            (b.verdictTool.parameters as { properties: { verdict: { enum: unknown } } }).properties
+              .verdict.enum,
           ),
         )
     }

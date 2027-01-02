@@ -82,8 +82,8 @@ test('a review keeps its corrected verdict and its origin', async t => {
   assert.ok(back.callId.length > 0)
   const answered = model.bodies[1]!
   assert.ok(answered.includes(JSON.stringify(back.reason).slice(1, -1)), 'the text the model got')
-  assert.ok(page.verdict && 'confidence' in page.verdict)
-  assert.equal(page.verdict.confidence, 'open')
+  assert.ok(page.verdict && 'verdict' in page.verdict)
+  assert.equal(page.verdict.verdict, 'intentionally_open')
   assert.equal(page.verdict.reasoning, ACQUITTING['reasoning'])
   assert.deepEqual(
     page.verdict.citations.map(({ startLine, check }) => [startLine, check]),

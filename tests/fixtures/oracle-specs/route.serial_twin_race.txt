@@ -1,0 +1,98 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "state",
+  "defaultMode": "serial_twin_race",
+  "summary": "A parallel burst moves a counted value further than its serial twin does.",
+  "note": "One kovo.probe releases N >= 2 sends via ONE kovo.sync barrier,
+ with observe reading params.statePath:
+ the host runs the serial and the parallel twin itself,
+ each on the fresh state its own run of kovo.setup creates (no kovo.control).",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "serial_twin_race",
+  "sealedAs": "serial_twin_race",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "race_condition",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_serial_twin_race",
+      "mode": "serial_twin_race",
+      "personas": "any",
+      "requiredRoles": [
+        "freshState",
+        "beforeRead",
+        "parallel",
+        "serial",
+        "afterRead"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "statePath",
+          "type": "json_path",
+          "summary": "Locates the observed state value in the readbacks."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "freshState",
+          "beforeRead",
+          "parallel",
+          "serial",
+          "afterRead"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const N = 3 // the race size (>= 2)\n
+// The host runs both twins (serial and parallel) itself,
+ each on the fresh state its own run of this setup creates.\n
+await kovo.setup(async () => {\n
+  const code = kovo.mint('mutationCanary')\n
+  await a.fetch('/fixture-a/coupons',
+ { method:
+ 'POST',
+ json:
+ { code } })\n
+  return code\n
+})\n
+const redeem = code => () => a.fetch('/fixture-a/redeem',
+ { method:
+ 'POST',
+ json:
+ { code } })\n
+await kovo.probe(code => kovo.sync(Array.from({ length:
+ N },
+ () => redeem(code))),
+ {\n
+  observe:
+ code => a.fetch('/fixture-a/coupons/' + code),\n
+  params:
+ { statePath:
+ 'coupon.balance' },\n
+})"
+    }
+  ]
+}

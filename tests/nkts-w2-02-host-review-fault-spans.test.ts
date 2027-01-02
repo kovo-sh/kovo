@@ -1,3 +1,4 @@
+import { statedAs } from './helpers/stated-verdict.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
@@ -45,7 +46,7 @@ const lead = storedLeadOf(
 
 const CONVICTION = {
   reasoning: 'A same-entity read restricts this actor class; this handler serves it anyway.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: item.truthCitations,
 } as const
 

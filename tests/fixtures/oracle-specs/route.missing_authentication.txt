@@ -1,0 +1,141 @@
+{
+  "summary": "A credential-free request creates state in an otherwise authenticated namespace,
+ or reads a private owner object.",
+  "note": "CWE-306:
+ an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same mutating route minting a fresh id,
+ plus an anonymous 401/403 on a sibling route in the same namespace.
+ --mode read:
+ the owner's kovo.mint('victimCanary') create,
+ an anonymous 401/403 on that create,
+ an other-tenant `control` refused the object itself,
+ then the anonymous `probe` read serving the canary (a public object never confirms).
+ The owner readback,
+ the control and the probe send the same GET and get the same response format:
+ JSON beside JSON or file beside file,
+ never a form's HTML 302 beside a JSON or file body.
+ The probe is always `kovo.users.anon`,
+ which carries no credential.",
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "publicServe": {
+    "missing_authentication": "immaterial"
+  },
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "missing_authentication",
+  "sealedAs": "missing_authentication",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "missing_authentication",
+      "mode": "anonymous_state_creation",
+      "personas": "any",
+      "requiredRoles": [
+        "control",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "control",
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const create = (user,
+ t) => user.fetch('/fixture-a/desk/tickets',
+ { method:
+ 'POST',
+ json:
+ { t } })\n
+await kovo.control(() => create(a,
+ 'x'))\n
+await kovo.probe(() => create(kovo.users.anon,
+ 'y'))"
+    },
+    {
+      "dialectId": "missing_authentication_read",
+      "mode": "read",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "victimSetup",
+        "probe"
+      ],
+      "optionalRoles": [
+        "control"
+      ],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "victimCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "victimSetup"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "anonymous",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const c = kovo.mint('victimCanary')\n
+const r = await kovo.control('victimSetup',
+ () => b.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ c } }))\n
+const id = (await r.json()).id\n
+const { anon } = kovo.users\n
+await anon.fetch('/fixture-a/items',
+ { method:
+ 'POST',
+ json:
+ { name:
+ 'x' } })\n
+// One GET for every reader,
+ so all three answers have one format (JSON here).\n
+const read = user => user.fetch('/fixture-a/items/' + id)\n
+await read(b) // owner readback:
+ 200 with the canary\n
+await kovo.control(() => read(a))\n
+await kovo.probe(() => read(anon))"
+    }
+  ]
+}

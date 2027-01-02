@@ -199,12 +199,15 @@ export interface HostReadIo {
   send(probe: BrokerHttpRequest): Promise<LivenessProbeResponse>
 }
 
-/** The ONE host `GET` of a page, as the persona or signed out: first hop only, never re-authed. */
-export async function readFirstHop(
-  { personaHandle, persona, request, send }: HostReadIo,
+/** The ONE host `GET` of a page, as the persona or signed out: first hop only, never re-authed. `hopOf` reads its answer. */
+export function firstHopRead(
+  { personaHandle, persona, request }: Omit<HostReadIo, 'send'>,
   liveness: LivenessTemplate,
   as: 'persona' | 'signed_out',
-): Promise<LivenessFirstHop> {
+): {
+  readonly probe: BrokerHttpRequest
+  readonly hopOf: (res: LivenessProbeResponse) => LivenessFirstHop
+} {
   const wire: { headers: Record<string, string> | null } = { headers: null }
   const probe: BrokerHttpRequest = {
     origin: liveness.origin,
@@ -227,8 +230,19 @@ export async function readFirstHop(
     ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
     ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
   }
-  const res = await send(probe)
-  return firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
+  const hopOf = (res: LivenessProbeResponse) =>
+    firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
+  return { probe, hopOf }
+}
+
+/** {@link firstHopRead}, sent. */
+export async function readFirstHop(
+  { send, ...io }: HostReadIo,
+  liveness: LivenessTemplate,
+  as: 'persona' | 'signed_out',
+): Promise<LivenessFirstHop> {
+  const { probe, hopOf } = firstHopRead(io, liveness, as)
+  return hopOf(await send(probe))
 }
 
 /**

@@ -1,5 +1,4 @@
-/** The render sweep's production browser port (`layer: verify`): one fresh, guarded `ScopedBrowserRuntime` lease per visit. */
-import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
+/** The render sweep's production browser port (`layer: verify`): one fresh, guarded lease of the round's browser per visit. */
 import type { BrowserRequestGuard } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { armedVisitFactsOf } from './prove-browser.ts'
 import type {
@@ -9,14 +8,15 @@ import type {
   RenderSweepWireEvent,
 } from './prove-browser-render-sweep.ts'
 import { thrownVisitCauseOf } from './prove-browser-sweep-telemetry.ts'
+import type { RoundBrowserPort } from './prove-round-browser.ts'
 
 /**
- * The production sweep port over the round's `ScopedBrowserRuntime`: each visit is a fresh isolated lease armed with
+ * The production sweep port over the round's `RoundBrowserPort`: each visit is a fresh isolated lease armed with
  * the sweep nonce, under the pre-send WireTap request guard `guard` names. A `consult` guard is asked before every
  * request. The first refusal aborts the request in the WireTap (it never reaches the target) and cancels the visit; the refused event comes back as `aborted`.
  */
 export function scopedRenderSweepPort(
-  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
+  runtime: Pick<RoundBrowserPort, 'visitPage'>,
   roundSignal: AbortSignal,
   emitCounter: (name: string) => void,
 ): RenderSweepBrowserPort {

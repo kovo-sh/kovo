@@ -72,10 +72,11 @@ import { isOwnRecord } from '../src/server/verify/policy-corroboration/own-recor
 import { packetOf } from '../src/server/verify/policy-corroboration/review-packet.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
+  statedVerdictOf,
   VERDICT_CONFIDENCES,
   type ReviewerReply,
   type VerdictConfidence,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
+} from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { registerBenchmarkProviderHooks } from './lib/benchmark-provider-hooks.ts'
 import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
@@ -126,7 +127,10 @@ function unansweredDetailOf(outcome: LeadJudgedOutcome): string {
 }
 
 /** The arguments of a decoded `medium` call, restated at the level production surfaces. */
-const raisedToHigh = (args: unknown): unknown => ({ ...(args as object), confidence: 'high' })
+const raisedToHigh = (args: unknown): unknown => ({
+  ...(args as object),
+  ...statedVerdictOf('high'),
+})
 
 async function runTrial(
   c: ScreenCase,
@@ -211,7 +215,7 @@ export function dryRun(
       const brief = briefOf(c, arm)
       const args = {
         reasoning: 'r',
-        confidence: 'high',
+        verdict: 'violation',
         citations: [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
       }
       const { required } = brief.verdictTool.parameters as { readonly required: readonly string[] }
@@ -220,7 +224,7 @@ export function dryRun(
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
       const ownRecord = isOwnRecord(brief.writtenRecordOwner) ? { citedDefectClass: 'bfla' } : {}
       for (const confidence of VERDICT_CONFIDENCES) {
-        const call = JSON.stringify({ ...args, ...ownRecord, confidence })
+        const call = JSON.stringify({ ...args, ...ownRecord, ...statedVerdictOf(confidence) })
         if (checkSubmitVerdictCall(brief, call).kind !== 'accepted')
           throw new Error(`${brief.leadId}: its ${confidence} verdict does not decode`)
       }

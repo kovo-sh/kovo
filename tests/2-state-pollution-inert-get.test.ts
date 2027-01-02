@@ -8,6 +8,7 @@
  * A peer denial recorded on that other fork is evidence about the policy, never the probe's own state: it does not pull
  * its fork into the probe's scope, and a grant that moved it counts only when the witness rests on it alone.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
@@ -325,7 +326,7 @@ describe('the production close over a real store', () => {
     kind: 'submitted',
     args: {
       reasoning: 'The handler never checks the role.',
-      confidence: 'high',
+      ...statedAs('high'),
       citations: [cite(1), cite(2)],
     },
   }

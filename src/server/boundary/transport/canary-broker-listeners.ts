@@ -203,8 +203,6 @@ export abstract class CanaryBrokerListenerBase {
   protected abstract appendHit(hit: CanaryHit, options?: { ipRateLimitChecked?: boolean }): void
   /** Run that minted `token`, or null for unknown tokens. */
   protected abstract mintedRunId(token: string): string | null
-  /** Run a callback token belongs to (minted canary or second-order marker), or null for unknown tokens. */
-  protected abstract callbackRunId(token: string): string | null
 
   /**
    * Base URL the internal routes (simulated IMDS tree, internal sentinel) are minted under: the configured internal
@@ -607,7 +605,7 @@ export abstract class CanaryBrokerListenerBase {
         const source = { kind: 'dns', token, rawQname, queryType, peer } as const
         const hit = captureEvaluatedProductHit(
           { ...source, plans: this.responsePlans, remoteIp: remoteIp ?? '', receivedAtMs: now },
-          this.callbackRunId(token),
+          this.mintedRunId(token),
         )
         this.appendHit(hit, { ipRateLimitChecked: true })
       }
@@ -700,7 +698,7 @@ export abstract class CanaryBrokerListenerBase {
                 ...{ body, plans: this.responsePlans },
                 receivedAtMs: this.now(),
               },
-              this.callbackRunId(token),
+              this.mintedRunId(token),
             )
             const receipt = redirect?.receipt ?? reply?.receipt ?? {}
             this.appendHit({ ...plainHit, ...receipt }, { ipRateLimitChecked: true })

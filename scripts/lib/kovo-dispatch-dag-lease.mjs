@@ -110,11 +110,6 @@ const KERNEL_ORACLE_GLOB = 'src/server/kernel/oracles/*.ts'
  */
 const PRE_DISPATCH_COMPANION_RULES = Object.freeze([
   {
-    trigger: 'src/server/verify/coding-prove/oracle-spec-*.ts',
-    adds: false,
-    files: ['tests/oracle-spec-registry-split-parity.test.ts'],
-  },
-  {
     trigger: KERNEL_ORACLE_GLOB,
     adds: true,
     files: [

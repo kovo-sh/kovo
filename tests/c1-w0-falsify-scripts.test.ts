@@ -3,6 +3,7 @@
  * validates offline (`--dry-run`) and drives the production multi-turn reviewer live against a loopback
  * provider (the only faked edge), over the G4 corpus and a recorded bundle (`--corpus`).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -222,7 +223,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         const convict = ctx.userPrompt.includes(violation.caseFile)
         const args = {
           reasoning: 'A sibling restricts this record.',
-          confidence: convict ? 'high' : 'open',
+          ...statedAs(convict ? 'high' : 'open'),
           citations: (convict ? violation : decoy).item.truthCitations,
         }
         // Turn 1 is malformed: the tool result must reach the model, which then resubmits.
@@ -232,7 +233,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
           calls: [
             {
               name: 'submit_verdict',
-              arguments: first ? { ...args, confidence: 'certain' } : args,
+              arguments: first ? { ...args, verdict: 'certain' } : args,
             },
           ],
         }
@@ -299,7 +300,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         )
         const args = {
           reasoning: 'A sibling restricts this record.',
-          confidence: guilty ? 'high' : 'open',
+          ...statedAs(guilty ? 'high' : 'open'),
           citations: guilty?.item.truthCitations ?? [],
         }
         return { kind: 'tool_calls', calls: [{ name: 'submit_verdict', arguments: args }] }
@@ -337,7 +338,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
         const is = (c: ScreenCase | undefined): boolean => ctx.userPrompt.includes(c!.caseFile)
         const conviction = {
           reasoning: 'A sibling restricts this record.',
-          confidence: 'high',
+          ...statedAs('high'),
           citations: is(uncited) ? [] : [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
         }
         const call = { name: 'submit_verdict', arguments: conviction }

@@ -2,6 +2,7 @@
  * Rung 1 (`<5s`, `$0`, no Docker, no real model): `scripts/eval-tier2-stratified-live.mts --arms <csv>` picks the arms a
  * run pays for. The real script runs end to end; the model provider is the only faked edge.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -135,7 +136,7 @@ describe('--arms', { concurrency: true }, () => {
 
   test('--live --arms basis_enum: only production conversations reach the model and the report', async t => {
     const { systems, report, trials } = await liveOn(t, DECOY.item.id, {
-      ...{ reasoning: 'A sibling restricts this record.', confidence: 'open', citations: [] },
+      ...{ reasoning: 'A sibling restricts this record.', ...statedAs('open'), citations: [] },
     })
     assert.deepEqual(Object.keys(report.arms), ['basis_enum'])
     assert.deepEqual(
@@ -154,7 +155,7 @@ describe('--arms', { concurrency: true }, () => {
       [first.item.id, next.item.id].join(','),
       {
         reasoning: 'A sibling restricts this record.',
-        confidence: 'high',
+        ...statedAs('high'),
         citations: first.item.truthCitations,
       },
       ...['--max-decoy-fp', '0', '--shuffle-seed', '42', '--concurrency', '1'],
@@ -188,7 +189,7 @@ describe('--arms', { concurrency: true }, () => {
     }))
     const endOf = async (citations: readonly unknown[]) => {
       const { report, trials } = await liveOn(t, item.id, {
-        ...{ reasoning: 'A guard is likely missing.', confidence: 'medium', citations },
+        ...{ reasoning: 'A guard is likely missing.', ...statedAs('medium'), citations },
       })
       const { roc, strata } = report.arms.basis_enum
       const ks = [roc.high, roc.high_medium].map(p => p.violations.gateOn.k)

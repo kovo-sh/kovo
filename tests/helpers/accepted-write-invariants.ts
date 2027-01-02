@@ -3,6 +3,7 @@
  * cannot refuse it for free, so a reviewer that answers wrongly may convict one. Two things bound that error: its case file says
  * that nobody knows whether the request changes anything, and its grade claims no high impact.
  */
+import { statedAs } from './stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { tier2CvssOf, type JudgedAttempt } from '../../src/server/verify/tier2-cvss-facts.ts'
 
@@ -45,6 +46,10 @@ export const nonConvictingReplies = (resolved: Cited) =>
     ['high', [{ ...resolved, path: 'src/no-such-file.js' }], 'abstain.span_unverified'],
     ['high', [], 'abstain.no_citation'],
   ].map(([confidence, citations, outcome]) => ({
-    args: { reasoning: 'The operation may be restricted.', confidence, citations },
+    args: {
+      reasoning: 'The operation may be restricted.',
+      ...statedAs(String(confidence)),
+      citations,
+    },
     outcome: String(outcome),
   }))

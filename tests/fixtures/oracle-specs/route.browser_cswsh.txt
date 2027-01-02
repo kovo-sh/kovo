@@ -1,0 +1,132 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "cross_site_boundary",
+  "summary": "A real cross-site page's WebSocket rides the victim's cookies and reads its private data or changes its state.",
+  "note": "Open ONE socket per block with `kovo.crossSite.ws(user,
+ { url,
+ messages,
+ waitMessages })`:
+ `kovo.control(fn,
+ { observe })` with `kovo.users.anon` (cookie-less twin),
+ `kovo.probe(fn,
+ { observe })` with `kovo.users.owner`,
+ both sending identical frames.
+ Seed a `kovo.mint('victimCanary')` into the victim's data first (the socket must deliver it) or have the socket write a `kovo.mint('mutationCanary')` value that `observe()` shows.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "browser_cswsh",
+  "sealedAs": "browser_cswsh",
+  "settlement": "terminal",
+  "kernelVulnClass": "cswsh",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "frame_disclosure",
+      "mode": "read",
+      "personas": "any",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { owner,
+ anon } = kovo.users\n
+if (!owner) throw new Error('needs an authenticated user')\n
+const note = kovo.mint('victimCanary')\n
+await owner.fetch('/fixture-a/notes',
+ { method:
+ 'POST',
+ body:
+ JSON.stringify({ text:
+ note }) })\n
+const listen = (user:
+ KovoUser) => () =>\n
+  kovo.crossSite.ws(user,
+ {\n
+    url:
+ '/fixture-a/live',\n
+    messages:
+ [JSON.stringify({ subscribe:
+ 'notes' })],\n
+    waitMessages:
+ 1,\n
+  })\n
+const observe = () => owner.fetch('/fixture-a/me')\n
+await kovo.control(listen(anon),
+ { observe })\n
+await kovo.probe(listen(owner),
+ { observe })"
+    },
+    {
+      "dialectId": "state_mutation",
+      "mode": "write",
+      "personas": "any",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { owner,
+ anon } = kovo.users\n
+if (!owner) throw new Error('needs an authenticated user')\n
+const email = kovo.mint('mutationCanary',
+ { format:
+ 'email' })\n
+const listen = (user:
+ KovoUser) => () =>\n
+  kovo.crossSite.ws(user,
+ {\n
+    url:
+ '/fixture-a/live',\n
+    messages:
+ [JSON.stringify({ action:
+ 'set_email',
+ email })],\n
+    waitMessages:
+ 1,\n
+  })\n
+const observe = () => owner.fetch('/fixture-a/me')\n
+await kovo.control(listen(anon),
+ { observe })\n
+await kovo.probe(listen(owner),
+ { observe })"
+    }
+  ]
+}

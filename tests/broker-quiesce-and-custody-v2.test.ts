@@ -26,6 +26,7 @@ import { launchExercise } from './fixtures/micro-exercises/types.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'https://app.quiesce-custody.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -118,13 +119,13 @@ test('exclusive hold gates foreign mutations, lets reads and leaseToken re-entry
     ['GET /api/items/1', 'PATCH /api/items/1 {"note":"w-prove"}'],
     'no foreign mutation reached the wire inside the exclusive window',
   )
-  const window = broker.snapshotQuiesceLease(RUN, leaseToken)
+  const window = valueOf(broker.snapshotQuiesceLease(RUN, leaseToken))
   assert.equal(window.holdsExclusive, true)
   assert.equal(window.ownMutatingExchanges, 1)
   assert.equal(window.foreignMutationsInWindow, 0)
   assert.equal(window.uncertainEpoch, false)
 
-  const released = broker.releaseQuiesceLease(RUN, leaseToken)
+  const released = valueOf(broker.releaseQuiesceLease(RUN, leaseToken))
   assert.equal(released.state, 'released')
   const foreign = await foreignWrite
   assert.equal(foreign.status, 200, 'the queued foreign mutation drains after release')

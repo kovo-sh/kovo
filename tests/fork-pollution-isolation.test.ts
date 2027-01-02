@@ -7,6 +7,7 @@
  *   4. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
  *   5. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -339,7 +340,7 @@ describe('5. the production close', () => {
     kind: 'submitted',
     args: {
       reasoning: 'The handler never checks the role.',
-      confidence: 'high',
+      ...statedAs('high'),
       citations: [cite(1), cite(2)],
     },
   }

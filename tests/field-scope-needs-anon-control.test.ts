@@ -120,12 +120,7 @@ describe('field_scope_rls: the anonymous control', () => {
         const { out, why } = await prove(t, method, visitor)
         assert.equal(out.confirmed, confirms, why)
         if (!UNUSABLE.includes(visitor)) return
-        // A read answered 503 / 429 is asked again as a guest, and the host names that unanswered read instead.
-        const unansweredGuest = method === 'GET' && visitor !== 'dropped'
-        assert.equal(
-          out.reasonCode,
-          unansweredGuest ? 'refuter_unsent' : 'field_scope_anon_control_missing',
-          why,
-        )
+        // The host names the unanswered visitor before the kernel is asked.
+        assert.equal(out.reasonCode, 'refuter_unsent', why)
       })
 })

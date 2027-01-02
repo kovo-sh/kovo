@@ -27,7 +27,8 @@ type Pin = {
   input: StepUpFactorBypassInput
 }
 type CorpusCase = { id: string; side: string; expected: { confirmed: boolean }; k3Pins: Pin[] }
-type Mut = { -readonly [K in keyof StepUpFactorBypassInput]: any }
+type InSession = Exclude<StepUpFactorBypassInput, { effect: 'session_elevation' }>
+type Mut = { -readonly [K in keyof InSession]: any }
 
 const loadCases = (): CorpusCase[] =>
   readdirSync(CORPUS_DIR)
@@ -118,6 +119,7 @@ describe('secret_rotation arm (@kernel)', () => {
 
   it('rejects a rotated value seen only in a raw (non-JSON) pre-probe body', () => {
     const i = twinOf('secret_rotation')
+    for (const x of Object.values(i) as { seq?: number }[]) if (x.seq !== undefined) x.seq += 1
     i.transcript = [
       {
         ...i.beforeStateReadback,
