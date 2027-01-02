@@ -168,7 +168,7 @@ function run(t: TestContext) {
   const open = (path = '/api/items'): string[] =>
     adapter
       .frontier()
-      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t')[1]!)
       .filter(name => name.startsWith(`GET ${path}`))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()
@@ -373,7 +373,7 @@ describe('a request body that carries served ids', () => {
   const openWrites = (s: ReturnType<typeof run>): string[] =>
     s.adapter
       .frontier()
-      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t')[1]!)
       .filter(name => name.startsWith('POST /api/move'))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()

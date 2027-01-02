@@ -27,6 +27,7 @@
  *   node scripts/eval-tier2-stratified-live.mts --dry-run [--corpus <dir> | --real-corpus <root>] [--json]
  *   node scripts/eval-tier2-stratified-live.mts --census [--trials <trials.jsonl>] [--json]   (`$0`, offline)
  *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs bwrap + a Flash profile)
+ * @merge-gate-offline-argv --dry-run
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */

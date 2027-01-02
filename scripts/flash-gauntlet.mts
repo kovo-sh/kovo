@@ -5,6 +5,7 @@
  * 45-80 file repo with 40-100 benign decoy routes (`scripts/lib/flash-gauntlet/repo-noise.mts`); the server imports
  * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
  *
+ * @merge-gate-offline-argv --mode smoke
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 17 nasty cases (NASTY_PRESET)

@@ -20,8 +20,8 @@
  * `transitionLead` is the one table of these steps; this module decides which leads an event is about, any route of a lead.
  *
  * Every transition is one synchronous step on the host, so two workers never both win a claim (`takeLease` decides each
- * one). An operation is also held while another worker holds a lead on it; a lead is a narrower hypothesis than its
- * operation, so it stays claimable by whoever proves it. An acquittal retires only the lead its holder claimed: a sibling
+ * one). A lead is a narrower hypothesis than its operation, so the two are claimed apart: a held lead never holds the
+ * operation's row, nor the row its leads. An acquittal retires only the lead its holder claimed: a sibling
  * naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says, or read in source,
  * never retires a lead: a wire basis needs host-recorded exchanges the holder's own round sent to the route after the claim
  * (an explore round, or a proof round whose control the target enforced), answered in a way that refutes the lead's class of
@@ -53,7 +53,7 @@ import {
   type FrontierClaimResult,
   type FrontierLease,
 } from './active-frontier.ts'
-import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
+import { claimNameOf, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { leadsOfDropped, type ReportedDrop, type SealedProof } from './dropped-cases.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
@@ -188,15 +188,6 @@ const isUnsettled = (s: BoardLeadState) => isLive(s) || s.kind === 'reproduced_u
 
 const holdsClaim = (s: BoardLeadState, workerId: string): boolean =>
   s.kind === 'claimed' && s.workerId === workerId
-
-/** Whether a lead is on an operation of the open work: by the path it was posted with, or by any further route it names. */
-const namesOperation = (
-  lead: BoardLeadEvent,
-  on: Parameters<typeof leadNamesOperation>[1],
-): boolean =>
-  leadOnEachRoute(lead).some(at =>
-    leadNamesOperation(at.route === lead.route ? at : { ...at, routePath: null }, on),
-  )
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -517,13 +508,14 @@ export class BoardLeadLifecycle {
     host: Pick<BoardLeadHost, 'readWire'>,
   ): FrontierClaimResult {
     const name = claimNameOf(claim)
-    const holder = this.frontierHolderOf(claim, workerId)
-    if (takeLease(holder, workerId) === 'contended') {
+    const holder = this.frontierHolderOf(claim)
+    const lease = takeLease(holder, workerId)
+    if (lease === 'contended') {
       this.count('board.frontier_claim_contended')
       return refused(`${name} is claimed by ${holder}`)
     }
     let released: string | null = null
-    if (this.frontier.holderOf(name) === null) {
+    if (lease === 'taken') {
       released = this.frontier.take(claim, workerId)?.name ?? null
       if (released !== null) this.count('board.frontier_claim_released')
       this.count(`board.frontier_claimed_${claim.kind}`)
@@ -535,26 +527,16 @@ export class BoardLeadLifecycle {
   /** Give back the row a worker is on while it works on. A lead it claimed on the same operation stays claimed. */
   releaseFrontier(claim: BoardClaimTarget, workerId: string): LeadReleaseResult {
     const name = claimNameOf(claim)
-    if (this.frontier.holderOf(name) !== workerId)
-      return refused(notOnRowReason(name, this.frontierHolderOf(claim, workerId), workerId))
+    const holder = this.frontierHolderOf(claim)
+    if (holder !== workerId) return refused(notOnRowReason(name, holder))
     this.frontier.release(workerId)
     this.count('board.frontier_claim_released')
     return { kind: 'released' }
   }
 
-  /**
-   * Who holds a frontier row (`null`: nobody): its own lease, or a claimed lead on the operation. `reader` counts as the
-   * holder only when no other worker is one.
-   */
-  frontierHolderOf(claim: BoardClaimTarget, reader: string): string | null {
-    const onRow = this.frontier.holderOf(claimNameOf(claim))
-    if (onRow !== null) return onRow
-    if (claim.kind !== 'operation') return null
-    const on = { origin: claim.origin, key: claim.route }
-    const holders = this.rows().flatMap(({ lead, state }) =>
-      state.kind === 'claimed' && namesOperation(lead, on) ? [state.workerId] : [],
-    )
-    return holders.find(h => h !== reader) ?? holders[0] ?? null
+  /** The worker on a frontier row (`null`: nobody). A claimed lead on its operation holds only itself. */
+  frontierHolderOf(claim: BoardClaimTarget): string | null {
+    return this.frontier.holderOf(claimNameOf(claim))
   }
 
   /** Every held operation and GraphQL root field, in claim order. */

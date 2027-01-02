@@ -205,9 +205,10 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
   const { runId } = query
   if (!id.safeParse(runId).success) return refuse(400, 'Invalid run ID.')
   const store = openStore()
-  let run: ReturnType<Store['run']>
+  const found = store.findRun(runId) // a failed read is thrown: a page that hears "not found" stops asking
+  if (!found.ok) return refuse(404, 'Run not found.')
+  const run = found.value
   try {
-    run = store.run(runId)
     store.getRunTenant(runId)
   } catch {
     return refuse(404, 'Run not found.') // same answer for a missing run and another tenant's run
