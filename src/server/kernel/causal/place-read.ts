@@ -29,6 +29,7 @@ import {
   outcomeAdmits,
   projectFactEvidence,
   responseMediaType,
+  SERVED_2XX_JSON_FAMILY,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
@@ -140,6 +141,7 @@ export function judgePlaceRead({ reader, owner }: PlaceRead, claim: PlaceReadCla
           p,
           { dimension: 'cross_tenant', probe: served },
           { kind: 'peer_denied', ctrl: asked, tenancy: 'cross_tenant' },
+          SERVED_2XX_JSON_FAMILY,
         ).ok)
   return isPlaceRefused ? 'excludes' : 'unclear'
 }

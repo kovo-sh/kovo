@@ -22,7 +22,9 @@ import {
   foldSealedOutcome,
   outcomeAdmits,
   projectFactEvidence,
+  SERVED_2XX_JSON_FAMILY,
   type CustodyArm,
+  type DenialPremise,
   type FactEvidenceProjection,
   type SealedOutcome,
 } from '../src/server/kernel/support/typed-outcome.ts'
@@ -428,7 +430,7 @@ describe('bound-denial control premise', () => {
     ['text/html, application/hal+json', 'application/problem+json', false],
     ['application/json, application/json', 'application/json, application/json', false],
   ] as const)
-    test(`a ${served} answer and a 403 in ${refused ?? 'no type'}: ${agrees ? 'bound denial' : 'edge challenge'}`, () => {
+    test(`a ${served} answer and a 403 in ${refused ?? 'no type'}: ${agrees ? 'bound denial of a place read' : 'edge challenge'}`, () => {
       const control = restRead({
         status: 403,
         requestHeaders: { ...restRead({}).requestHeaders, cookie: 'sid=member' },
@@ -436,11 +438,12 @@ describe('bound-denial control premise', () => {
         responseBody: '{"title":"Forbidden"}',
       })
       const { p, c, q } = armsOf(control, restRead({ responseHeaders: { 'content-type': served } }))
-      const premise = assessBoundDenialControl(p, c, q)
-      assert.equal(
-        premise.kind === 'no_premise' ? premise.gap : premise.kind,
-        agrees ? 'bound_denial' : 'edge_challenge_not_authz',
-      )
+      const answerOf = (d: DenialPremise) => (d.kind === 'no_premise' ? d.gap : d.kind)
+      const placeRead = assessBoundDenialControl(p, c, q, null, SERVED_2XX_JSON_FAMILY)
+      assert.equal(answerOf(placeRead), agrees ? 'bound_denial' : 'edge_challenge_not_authz')
+      // Every other caller takes the refusal as evidence: a problem document may be an edge filter's.
+      if (served !== refused)
+        assert.equal(answerOf(assessBoundDenialControl(p, c, q)), 'edge_challenge_not_authz')
     })
 
   test('a 401 / login-redirect wall, a 410 Gone and a 200 control are never bound denials', () => {
