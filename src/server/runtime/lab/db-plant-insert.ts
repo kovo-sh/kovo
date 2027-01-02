@@ -539,7 +539,13 @@ function cellsOf(
   const columns = graph.tables.get(req.table)!.columns
   for (const [name, fill] of plan.templated) {
     if (sibling !== null) {
-      const copied = siblingCopy(d, name, columns.get(name)!, mintFormattedCanary(plan.format), ledger)
+      const copied = siblingCopy(
+        d,
+        name,
+        columns.get(name)!,
+        mintFormattedCanary(plan.format),
+        ledger,
+      )
       cells.set(
         name,
         `(SELECT ${copied} FROM ${readFrom(d, graph, req.table)} WHERE ${d.equals(pk, sibling)})`,
