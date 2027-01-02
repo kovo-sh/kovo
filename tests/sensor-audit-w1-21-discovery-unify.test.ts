@@ -233,7 +233,8 @@ describe('discovery counters', () => {
     const { maxFileBytes } = resolveDataAccessObligationScanBudgets()
     const repoRoot = write(tmp(t), {
       'app/main.php': '<?php\nfunction home() { return 1; }\n',
-      'views/home.blade.php': '@if ($user->ok)\n<p class="{{ $a }}">{{ $b }}</p>\n@endif <?php (( ?>\n',
+      'views/home.blade.php':
+        '@if ($user->ok)\n<p class="{{ $a }}">{{ $b }}</p>\n@endif <?php (( ?>\n',
       'app/Orders.kt': 'class Orders\n',
       'gen/.gitignore': `#${' '.repeat(maxFileBytes)}\n`,
     })

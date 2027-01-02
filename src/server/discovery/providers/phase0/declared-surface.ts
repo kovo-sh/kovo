@@ -187,7 +187,9 @@ export function declaredReadWarnings(read: DeclaredReadCompleteness): string[] {
       if (read.serverMountGaps.length > 0)
         notes.push(`some spec servers were not fully read: ${read.serverMountGaps.join(', ')}`)
       if (read.refusedPathKeys > 0)
-        notes.push(`${read.refusedPathKeys} spec path(s) are not well-formed routes and were refused`)
+        notes.push(
+          `${read.refusedPathKeys} spec path(s) are not well-formed routes and were refused`,
+        )
       if (read.unreadSdlDocuments > 0)
         notes.push(`${read.unreadSdlDocuments} GraphQL schema file(s) could not be read`)
       return notes

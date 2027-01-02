@@ -9,7 +9,10 @@ import { join } from 'node:path'
 import test, { describe } from 'node:test'
 import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
 import { readSdlDocuments } from '../src/server/discovery/providers/phase0/static-routes.ts'
-import { buildSurfaceTopology, readSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
+import {
+  buildSurfaceTopology,
+  readSurfaceTopology,
+} from '../src/server/discovery/surface-topology.ts'
 
 function walkOf(root: string) {
   const topology = buildSurfaceTopology(root, null)

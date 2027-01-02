@@ -2,7 +2,15 @@
 import { lstatSync, readdirSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 
-const MOUNT_SEGMENT_RE = /^[a-zA-Z0-9_.-]{1,128}$/
+/** Characters that would end the host path early in a bind-mount option list. */
+const MOUNT_PATH_BREAKERS: readonly string[] = ['\0', ',', '\r', '\n']
+
+/** A real (non-symlink), non-hidden directory whose name can be one mount path segment. */
+function isMountSegment(entry: Dirent): boolean {
+  if (entry.name.startsWith('.') || !entry.isDirectory() || entry.isSymbolicLink()) return false
+  // @syntactic-regex: wire-grammar POSIX portable filename character set
+  return /^[a-zA-Z0-9_.-]{1,128}$/.test(entry.name)
+}
 
 /** A folder's entries; none when it does not exist. */
 function entriesIfPresent(dir: string): Dirent[] {
@@ -20,18 +28,14 @@ function entriesIfPresent(dir: string): Dirent[] {
  * Empty only when nothing is there: a folder that cannot be read throws its file-system error.
  */
 export function listMountedRepos(reposDir: string): string[] {
-  if (!reposDir || /[\0,\r\n]/.test(reposDir)) return []
+  if (!reposDir || MOUNT_PATH_BREAKERS.some(ch => reposDir.includes(ch))) return []
   if (!lstatSync(reposDir, { throwIfNoEntry: false })?.isDirectory()) return []
 
   const mounted: string[] = []
   for (const ownerEntry of entriesIfPresent(reposDir)) {
-    if (ownerEntry.name.startsWith('.') || !MOUNT_SEGMENT_RE.test(ownerEntry.name)) continue
-    if (!ownerEntry.isDirectory() || ownerEntry.isSymbolicLink()) continue
-    for (const repoEntry of entriesIfPresent(join(reposDir, ownerEntry.name))) {
-      if (repoEntry.name.startsWith('.') || !MOUNT_SEGMENT_RE.test(repoEntry.name)) continue
-      if (!repoEntry.isDirectory() || repoEntry.isSymbolicLink()) continue
-      mounted.push(`/repos/${ownerEntry.name}/${repoEntry.name}`)
-    }
+    if (!isMountSegment(ownerEntry)) continue
+    for (const repoEntry of entriesIfPresent(join(reposDir, ownerEntry.name)))
+      if (isMountSegment(repoEntry)) mounted.push(`/repos/${ownerEntry.name}/${repoEntry.name}`)
   }
   return mounted.sort()
 }

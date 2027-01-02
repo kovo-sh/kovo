@@ -31,14 +31,7 @@ export type DeclaredMultiplex =
  * Declared request-parameter location. `body` is a JSON request-body key; `form` is a Swagger 2 `formData` parameter
  * or a form-body (urlencoded / multipart) key; `xml` is an XML request-body key.
  */
-export type RouteIRParamLocation =
-  | 'path'
-  | 'query'
-  | 'header'
-  | 'cookie'
-  | 'form'
-  | 'body'
-  | 'xml'
+export type RouteIRParamLocation = 'path' | 'query' | 'header' | 'cookie' | 'form' | 'body' | 'xml'
 
 export interface RouteIRParamSlot {
   readonly name: string

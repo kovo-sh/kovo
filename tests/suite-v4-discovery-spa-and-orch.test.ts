@@ -89,7 +89,8 @@ components:
       assert.equal(op.method, 'PATCH')
       assert.equal(op.routePath, '/v2/profiles/{profileId}', 'servers base path is prefixed; {param} preserved')
       assert.deepEqual(op.params, [{ name: 'profileId', location: 'path' }])
-      assert.deepEqual([...declaredBodyFieldPaths(op.bodies).map(b => b.name)].sort(), ['address', 'address.city', 'displayName'], 'allOf + $ref body keys resolve')
+      const keys = declaredBodyFieldPaths(op.bodies).map(b => b.name).sort()
+      assert.deepEqual(keys, ['address', 'address.city', 'displayName'], 'allOf + $ref body keys resolve')
     })
 
     test('extracts Swagger 2 body and formData parameters through definitions', () => {
