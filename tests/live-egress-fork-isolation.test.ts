@@ -170,6 +170,8 @@ describe("a proof round's own fork ledger", () => {
     assert.equal(await h.send('mia', 'canonical'), 403)
     assert.equal(await h.send('mia', 'fork'), 403)
     assert.equal(own.witnesses.witnesses().length, 0)
+    const vetoes = own.witnesses.vetoWitnesses().map(w => w.memberExchange.persona)
+    assert.deepEqual(vetoes, ['mia'], 'the live denial may only veto')
     const seen = own.witnesses.sameOriginExchanges(h.origin)
     assert.ok(seen.kind === 'complete')
     assert.equal(seen.exchanges.length, 3)

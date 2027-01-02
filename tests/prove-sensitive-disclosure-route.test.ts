@@ -20,7 +20,13 @@ import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/p
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { recordedDenials, type RecordedDenial } from './helpers/real-prove-host-b.ts'
+import {
+  forkRecordedDenials,
+  recordedDenials,
+  type RecordedDenial,
+} from './helpers/real-prove-host-b.ts'
+import { FRESH_FORK_POD, FORK_IDLE } from './helpers/fork-db-ports.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
 
 const CAUSAL_ORIGIN = 'https://app.example.test'
 const HEX = '0123456789abcdef'
@@ -339,6 +345,62 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
       { kind: 'unarmed', reason: { kind: 'arm_unrecorded', exchangeId: 'nope' } },
     )
     assert.deepEqual(stray.taps, [])
+  })
+})
+
+describe('the role order of a round on its own fork, two roles off the declared ladder', () => {
+  const ROLES: Readonly<Record<string, string>> = {
+    owner: 'export_manager',
+    viewer: 'retention_officer',
+    admin: 'auditor',
+  }
+  const denial = (path: string, served: string, refused: string): RecordedDenial => ({
+    ...{ tenant: TENANT, origin: CAUSAL_ORIGIN },
+    ...{ path, served, refused },
+  })
+  /** The fork saw the owner served where the viewer was refused; `live` is what the live target showed before. */
+  const settledOnFork = async (live: readonly RecordedDenial[]) => {
+    const { core, state, taps } = causalRound(projectionSteps(), [])
+    for (const [id, role] of Object.entries(ROLES))
+      core.personaMap.set(id, causalPersona(id, role))
+    const fork = {
+      forkId: 'fork-1',
+      origin: 'http://127.0.0.1:4101',
+      dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
+      ...FRESH_FORK_POD,
+      ...FORK_IDLE,
+      fsSentinel: { kind: 'not_armed' },
+      dispose: async () => undefined,
+    } as const
+    const witnesses = forkRecordedDenials(live, [denial('/api/exports', 'owner', 'viewer')])
+    const forked = { ...state, fork: settlingForkLedger(fork, CAUSAL_ORIGIN, null, 0, witnesses) }
+    return { out: await settleSensitiveDisclosureCausal(core, forked, PROJECTION_SPEC), taps }
+  }
+
+  it('clean twin: a live refusal of the owner where the viewer is served leaves the two unordered', async () => {
+    const { out, taps } = await settledOnFork([
+      denial('/api/retention-policies', 'viewer', 'owner'),
+    ])
+    const reason = { kind: 'outranked_peer_denial_missing' }
+    assert.deepEqual(out, { kind: 'unarmed', reason })
+    assert.deepEqual(taps, [], 'the kernel judged no role boundary')
+  })
+
+  it('clean twin: a live capability of the viewer the owner never showed leaves them unordered', async () => {
+    const { out } = await settledOnFork([denial('/api/retention-policies', 'viewer', 'admin')])
+    assert.equal(out.kind, 'unarmed', JSON.stringify(out))
+  })
+
+  it('TP twin: live denials that agree with the fork, or none, still confirm', async () => {
+    const agreeing = [
+      denial('/api/audit', 'viewer', 'admin'),
+      denial('/api/audit', 'owner', 'admin'),
+    ]
+    for (const live of [[], agreeing]) {
+      const { out } = await settledOnFork(live)
+      assert.ok(out.kind === 'evaluated', JSON.stringify(out))
+      assert.equal(out.result.ok, true, JSON.stringify(out.result))
+    }
   })
 })
 
