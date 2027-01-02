@@ -16,7 +16,7 @@ export const SHARED_LOGIN: VaultCookieCredential['login'] = {
 }
 
 /** An account's page, and the run whose answers about it count: a sign-in check outside any scan names that key itself. */
-export interface RunPage {
+export interface PageAt {
   readonly runKey: string
   readonly persona: ResolvedPersona
   readonly url: URL

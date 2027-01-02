@@ -46,7 +46,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
-import { credentialDigest, hopPlace, type RunPage, SHARED_LOGIN } from './broker-credential-place.ts'
+import { credentialDigest, hopPlace, type PageAt, SHARED_LOGIN } from './broker-credential-place.ts'
 import { readFirstHop } from './persona-custody-host.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -544,13 +544,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
   }
 
   /** What a `method` request of `persona` to `url` carries now in that run, for a host check that sends none itself. */
-  credentialPlaceAt(at: RunPage & { readonly method: string }): CredentialPlace {
+  credentialPlaceAt(at: PageAt & { readonly method: string }): CredentialPlace {
     const headers = buildPersonaHeader(at.persona, requireCanonicalOrigin(at.url.origin))
     return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
   }
 
   /** What the app answered in that run when it was asked which of `persona`'s present credentials it takes at `url`. */
-  credentialAnswersAt({ runKey, persona, url }: RunPage): readonly CredentialAnswer[] {
+  credentialAnswersAt({ runKey, persona, url }: PageAt): readonly CredentialAnswer[] {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
     return this.credentialPlaces.answersAt(runKey, persona, url, credentialDigest(headers))
   }
