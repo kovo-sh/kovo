@@ -165,11 +165,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
       const opts = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
       assert.equal((await runtime.visitPage(alias, `${app}/home`, opts)).title, 'Public')
       assert.deepEqual(trace.visit, ['-'], 'the visit request carries no persona')
-      assert.deepEqual(
-        trace.broker,
-        ['-', '-'],
-        'no request on the wire carries a credential',
-      )
+      assert.deepEqual(trace.broker, ['-', '-'], 'no request on the wire carries a credential')
       assert.deepEqual(trace.routes, OK_ROUTES, 'nothing is aborted')
       await visitLivePage(runtime, alias, `${app}/home`, { kind: 'none' })
       await visitLivePage(runtime, 'owner', `${app}/home`, { kind: 'none' })

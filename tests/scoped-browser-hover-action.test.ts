@@ -10,9 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 
 import { runInteractiveActions } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
-import type {
-  PlaywrightPage,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'

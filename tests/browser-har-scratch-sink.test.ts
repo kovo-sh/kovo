@@ -592,7 +592,6 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
     await assert.rejects(runtime.visitPage('owner', offScope, options), /refused off-scope origin/)
     assert.equal(seen.length, visits, 'the refused origin never opened a page')
   })
-
 })
 
 describe('browser request policy: Operation IR read-only check', () => {
