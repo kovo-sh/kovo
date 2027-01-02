@@ -142,9 +142,13 @@ async function headerProof(t: TestContext, meets: (replay: number) => 'send' | '
           const sent = await transport.credentialFetch(url, init, target, ...rest)
           return met === 'send'
             ? sent
-            : flatMapResult(sent, () => ({
-                ...{ ok: false, error: { kind: 'cut_off', message: 'lost' } },
-              } as const))
+            : flatMapResult(
+                sent,
+                () =>
+                  ({
+                    ...{ ok: false, error: { kind: 'cut_off', message: 'lost' } },
+                  }) as const,
+              )
         },
       },
       candidates: {
@@ -168,6 +172,9 @@ test('session headers: a lost replay never proves anything, whichever it is, and
     assert.ok(proof.kind === 'unproven', `replay ${lost} of ${whole.replays}: ${proof.kind}`)
     assert.equal(proof.reason, 'replay_failed')
     const bug = new TypeError('x is not a function')
-    await assert.rejects(headerProof(t, replay => (replay === lost ? bug : 'send')), bug)
+    await assert.rejects(
+      headerProof(t, replay => (replay === lost ? bug : 'send')),
+      bug,
+    )
   }
 })

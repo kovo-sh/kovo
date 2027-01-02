@@ -126,7 +126,9 @@ export function unansweredOf(error: unknown): CredentialUnanswered {
 }
 
 /** The body of an answer whose headers came. What ends it on the network has cut it off, whatever its code. */
-export async function readAnswer<T>(read: () => Promise<T>): Promise<Result<T, CredentialUnanswered>> {
+export async function readAnswer<T>(
+  read: () => Promise<T>,
+): Promise<Result<T, CredentialUnanswered>> {
   try {
     return ok(await read())
   } catch (error) {

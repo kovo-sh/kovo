@@ -297,8 +297,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
   const signal = AbortSignal.any([dial.signal, clock.signal])
   return new Promise<Response>((resolve, reject) => {
     let settled = false
-    let phase: WirePhase = 'connect'
-    let inHandshake = false
+    let phase: WirePhase | 'tls_handshake' = 'connect'
     const fail = (err: unknown) => {
       if (settled) return
       settled = true
@@ -355,20 +354,19 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
     const req = requestPinnedHttp1(host, dial, onResponse)
     const isHttps = dial.url.protocol === 'https:'
     req.once('socket', socket => {
-      if (isHttps) socket.once('connect', () => (inHandshake = true))
+      if (isHttps) socket.once('connect', () => (phase = 'tls_handshake'))
       socket.once(isHttps ? 'secureConnect' : 'connect', () => {
-        inHandshake = false
         phase = 'headers'
         dial.onConnected()
       })
     })
     // Stays attached: a socket error after the response settled must never escape as an uncaught 'error'.
     req.on('error', err =>
-      fail(dial.transportFailure(inHandshake ? stampWireFailure(err, 'tls_failed') : err)),
+      fail(dial.transportFailure(phase === 'tls_handshake' ? stampWireFailure(err, 'tls_failed') : err)),
     )
     req.setTimeout(timeoutMs, () => {
       const late = new Error(`Egress request timed out after ${timeoutMs}ms.`)
-      clock.abort(stampWireFailure(late, PHASE_TIMEOUT[phase]))
+      clock.abort(stampWireFailure(late, PHASE_TIMEOUT[phase === 'tls_handshake' ? 'connect' : phase]))
     })
     if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
