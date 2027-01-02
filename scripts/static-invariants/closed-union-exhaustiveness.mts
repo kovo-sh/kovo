@@ -27,7 +27,7 @@
  * Kernel files declare the unions but are not judged here (the kernel has its own review lane).
  */
 import ts from 'typescript-v6'
-import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type { FileScan, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SERVER = 'src/server/'
@@ -53,6 +53,8 @@ export const CLOSED_MODULES: readonly string[] = [
   'src/server/runtime/llm/provider-core-errors.ts', // FrameFailure
   'src/server/verify/coding-prove/prove-oracle-routing.ts', // RoleArm
 ]
+/** The persisted-capsule gates (rule 6). */
+const GATES = `${REPLAY}kis-`
 const PROVE_HOST = 'src/server/verify/coding-prove/'
 const BUILDERS = `${PROVE_HOST}projector/builders/`
 
@@ -134,35 +136,71 @@ function tagPlace(text: string): TagPlace {
   return hasTagLine(text.slice(0, headerEnd)) ? 'header' : 'misplaced'
 }
 
+/** A {@link ClosedUnion} as it is stored and as it stands in a scan's id. */
+interface UnionText {
+  readonly discriminant: string | null
+  readonly tags: readonly string[]
+}
+const textOfUnion = ({ discriminant, tags }: ClosedUnion): UnionText => ({
+  discriminant,
+  tags: [...tags],
+})
+const unionOfText = ({ discriminant, tags }: UnionText): ClosedUnion => ({
+  discriminant,
+  tags: new Set(tags),
+})
+
+/** The closed unions one file declares, by name. */
+const declaredUnions: FileScan<(readonly [string, UnionText])[]> = (_rel, _text, sourceFile) =>
+  sourceFile().statements.flatMap(s => {
+    const union = ts.isTypeAliasDeclaration(s) ? closedUnionOf(s.type) : null
+    return union === null
+      ? []
+      : [[(s as ts.TypeAliasDeclaration).name.text, textOfUnion(union)] as const]
+  })
+
 function closedUnions(ctx: RepoInvariantContext, closed: ReadonlySet<string>): UnionIndex {
   const index = new Map<string, ClosedUnion[]>()
-  for (const rel of closed) {
-    for (const s of ctx.sourceFile(rel).statements) {
-      const union = ts.isTypeAliasDeclaration(s) ? closedUnionOf(s.type) : null
-      if (union === null) continue
-      const { name } = s as ts.TypeAliasDeclaration
-      index.set(name.text, [...(index.get(name.text) ?? []), union])
-    }
-  }
+  for (const rel of closed)
+    for (const [name, union] of ctx.scan(import.meta.url, 'unions', rel, declaredUnions))
+      index.set(name, [...(index.get(name) ?? []), unionOfText(union)])
   return index
 }
 
-/** Local name -> exported name of everything `rel` imports from a closed module, plus its own declarations. */
+/** A type name of a file: declared there (`from` is null) or imported by name from the module `from`. */
+interface TypeName {
+  readonly local: string
+  readonly exported: string
+  readonly from: string | null
+}
+
+const typeNames: FileScan<TypeName[]> = (_rel, _text, sourceFile) =>
+  sourceFile().statements.flatMap((s): TypeName[] => {
+    if (ts.isTypeAliasDeclaration(s))
+      return [{ local: s.name.text, exported: s.name.text, from: null }]
+    if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) return []
+    const from = s.moduleSpecifier.text
+    const bindings = s.importClause?.namedBindings
+    if (bindings === undefined || !ts.isNamedImports(bindings)) return []
+    return bindings.elements.map(e => ({
+      local: e.name.text,
+      exported: (e.propertyName ?? e.name).text,
+      from,
+    }))
+  })
+
+/** Local name -> the closed unions it can mean, for all `rel` imports from a closed module and its own declarations. */
 function closedNames(
   ctx: RepoInvariantContext,
   rel: string,
   closed: ReadonlySet<string>,
-): ReadonlyMap<string, string> {
-  const names = new Map<string, string>()
+  index: UnionIndex,
+): UnionIndex {
+  const names = new Map<string, readonly ClosedUnion[]>()
   const resolved = new Map(ctx.imports(rel).map(e => [e.specifier, e.isLocal ? e.resolved : null]))
-  for (const s of ctx.sourceFile(rel).statements) {
-    if (ts.isTypeAliasDeclaration(s) && closed.has(rel)) names.set(s.name.text, s.name.text)
-    if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue
-    const from = resolved.get(s.moduleSpecifier.text)
-    const bindings = s.importClause?.namedBindings
-    if (!from || !closed.has(from)) continue
-    if (bindings === undefined || !ts.isNamedImports(bindings)) continue
-    for (const e of bindings.elements) names.set(e.name.text, (e.propertyName ?? e.name).text)
+  for (const { local, exported, from } of ctx.scan(import.meta.url, 'names', rel, typeNames)) {
+    const module = from === null ? rel : resolved.get(from)
+    if (module && closed.has(module)) names.set(local, index.get(exported) ?? [])
   }
   return names
 }
@@ -215,21 +253,16 @@ function declaredType(id: ts.Identifier): ts.TypeNode | null {
 }
 
 /** The closed unions the switched expression is declared as (several when kernel modules share a type name). */
-function switchedUnions(
-  expression: ts.Expression,
-  names: ReadonlyMap<string, string>,
-  index: UnionIndex,
-): readonly ClosedUnion[] {
+function switchedUnions(expression: ts.Expression, names: UnionIndex): readonly ClosedUnion[] {
   const e = unwrapExpression(expression)
   const base = unwrapExpression(ts.isPropertyAccessExpression(e) ? e.expression : e)
   if (!ts.isIdentifier(base)) return []
   const type = declaredType(base)
   const ref = type === null ? null : typeRefOf(type)
-  const exported = ref === null ? undefined : names.get(ref.name)
-  if (ref === null || exported === undefined) return []
+  if (ref === null) return []
   const read = ts.isPropertyAccessExpression(e) ? e.name.text : null
   if (read !== null && ref.member !== null) return []
-  return (index.get(exported) ?? []).filter(u => u.discriminant === (read ?? ref.member))
+  return (names.get(ref.name) ?? []).filter(u => u.discriminant === (read ?? ref.member))
 }
 
 /** The default arm proves exhaustiveness: it hands the value to an `assertNever*` or a `never`-typed binding. */
@@ -341,10 +374,9 @@ function coercesParam(n: ts.Node): boolean {
 /** Rule 6, one gate file: every (function, value) whose compared tags are a strict part of some closed union. */
 function partialTagGates(
   sf: ts.SourceFile,
-  index: UnionIndex,
+  unions: readonly ClosedUnion[],
   flag: (n: ts.Node, why: string) => void,
 ): void {
-  const unions = [...index.values()].flat()
   const judge = (fn: ts.SignatureDeclaration): void => {
     const unknowns = new Set(
       fn.parameters.flatMap(p =>
@@ -391,6 +423,76 @@ function partialTagGates(
   visit(sf)
 }
 
+const namesDenied = (rel: string, text: string): boolean =>
+  rel !== CLASSIFIER && text.includes(DENIED) && text.includes('instanceof')
+
+/** Whether `text` can hold anything to judge (a file that cannot is never parsed). */
+const isJudged = (rel: string, text: string): boolean =>
+  namesDenied(rel, text) ||
+  rel.startsWith(PROVE_HOST) ||
+  rel.startsWith(GATES) ||
+  text.includes('switch')
+
+/** What is wrong in one file that is no kernel file. `names`: its type names that mean closed unions; `all`: every union. */
+function judgeFile(
+  rel: string,
+  text: string,
+  sourceFile: () => ts.SourceFile,
+  names: UnionIndex,
+  all: readonly ClosedUnion[],
+): string[] {
+  const out: string[] = []
+  const judgesDenied = namesDenied(rel, text)
+  const inProveHost = rel.startsWith(PROVE_HOST)
+  const sf = sourceFile()
+  const at = (n: ts.Node): string =>
+    `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
+  const flag = (n: ts.Node, why: string): void => void out.push(`${at(n)} ${why}`)
+  if (rel.startsWith(BUILDERS)) roleArmReads(sf, flag)
+  if (rel.startsWith(GATES)) partialTagGates(sf, all, flag)
+  const neverFns = neverFunctions(sf)
+  const denied = deniedNames(sf)
+  const judgeSwitch = (n: ts.SwitchStatement): void => {
+    const clause = n.caseBlock.clauses.find(ts.isDefaultClause)
+    if (rel.startsWith(REPLAY) && clause !== undefined && returnsFalse(clause)) {
+      out.push(
+        `${at(clause)} \`default: return false\` in a replay decoder: use closedTagOf + assertNever`,
+      )
+      return
+    }
+    const unions = switchedUnions(n.expression, names)
+    if (unions.length === 0 || (clause !== undefined && isNeverCheck(clause, neverFns))) return
+    const cases = new Set(
+      n.caseBlock.clauses.flatMap(c =>
+        ts.isCaseClause(c) && ts.isStringLiteralLike(c.expression) ? [c.expression.text] : [],
+      ),
+    )
+    const missing = unions.map(u => [...u.tags].filter(t => !cases.has(t)))
+    if (clause === undefined && missing.some(m => m.length === 0)) return
+    const [first] = missing.sort((a, b) => a.length - b.length)
+    const gap = first && first.length > 0 ? ` (unnamed: ${first.join(', ')})` : ''
+    out.push(`${at(n)} partial switch over a closed union${gap}: name every arm and assertNever`)
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isSwitchStatement(n)) judgeSwitch(n)
+    if (inProveHost && coercesParam(n))
+      flag(n, 'coerces a raw param onto a closed union: a misspelled value must be refused')
+    if (
+      judgesDenied &&
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
+    ) {
+      const right = unwrapExpression(n.right)
+      const name = ts.isPropertyAccessExpression(right) ? right.name : right
+      if (ts.isIdentifier(name) && denied.has(name.text))
+        out.push(`${at(n)} ad-hoc instanceof ${DENIED}: use isBrokerDenied (${CLASSIFIER})`)
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
 function check(ctx: RepoInvariantContext): readonly string[] {
   const files = ctx.files('src').filter(f => f.startsWith(SERVER) && /\.[cm]?tsx?$/.test(f))
   const tags = new Map(files.map(f => [f, tagPlace(ctx.read(f))]))
@@ -408,59 +510,23 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     .filter(f => tags.get(f) === 'misplaced' && !closed.has(f))
     .map(f => `${f} ${TAG} below the first statement closes nothing: move it to the file header`)
   for (const rel of files) {
-    if (rel.startsWith(KERNEL)) continue
-    const text = ctx.read(rel)
-    const judgesDenied = rel !== CLASSIFIER && text.includes(DENIED) && text.includes('instanceof')
-    const inProveHost = rel.startsWith(PROVE_HOST)
-    const isGate = rel.startsWith(`${REPLAY}kis-`)
-    if (!judgesDenied && !inProveHost && !isGate && !text.includes('switch')) continue
-    const sf = ctx.sourceFile(rel)
-    const at = (n: ts.Node): string =>
-      `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
-    const flag = (n: ts.Node, why: string): void => void out.push(`${at(n)} ${why}`)
-    if (rel.startsWith(BUILDERS)) roleArmReads(sf, flag)
-    if (isGate) partialTagGates(sf, index, flag)
-    const names = closedNames(ctx, rel, closed)
-    const neverFns = neverFunctions(sf)
-    const denied = deniedNames(sf)
-    const judgeSwitch = (n: ts.SwitchStatement): void => {
-      const clause = n.caseBlock.clauses.find(ts.isDefaultClause)
-      if (rel.startsWith(REPLAY) && clause !== undefined && returnsFalse(clause)) {
-        out.push(
-          `${at(clause)} \`default: return false\` in a replay decoder: use closedTagOf + assertNever`,
-        )
-        return
-      }
-      const unions = switchedUnions(n.expression, names, index)
-      if (unions.length === 0 || (clause !== undefined && isNeverCheck(clause, neverFns))) return
-      const cases = new Set(
-        n.caseBlock.clauses.flatMap(c =>
-          ts.isCaseClause(c) && ts.isStringLiteralLike(c.expression) ? [c.expression.text] : [],
+    if (rel.startsWith(KERNEL) || !isJudged(rel, ctx.read(rel))) continue
+    // What the scan reads of other files is part of its id: the unions its names mean, and every union for a gate.
+    const names = [...closedNames(ctx, rel, closed, index)].map(
+      ([name, unions]) => [name, unions.map(textOfUnion)] as const,
+    )
+    const all = rel.startsWith(GATES) ? [...index.values()].flat().map(textOfUnion) : []
+    out.push(
+      ...ctx.scan(import.meta.url, `judge:${JSON.stringify([names, all])}`, rel, (_, text, sf) =>
+        judgeFile(
+          rel,
+          text,
+          sf,
+          new Map(names.map(([name, unions]) => [name, unions.map(unionOfText)])),
+          all.map(unionOfText),
         ),
-      )
-      const missing = unions.map(u => [...u.tags].filter(t => !cases.has(t)))
-      if (clause === undefined && missing.some(m => m.length === 0)) return
-      const [first] = missing.sort((a, b) => a.length - b.length)
-      const gap = first && first.length > 0 ? ` (unnamed: ${first.join(', ')})` : ''
-      out.push(`${at(n)} partial switch over a closed union${gap}: name every arm and assertNever`)
-    }
-    const visit = (n: ts.Node): void => {
-      if (ts.isSwitchStatement(n)) judgeSwitch(n)
-      if (inProveHost && coercesParam(n))
-        flag(n, 'coerces a raw param onto a closed union: a misspelled value must be refused')
-      if (
-        judgesDenied &&
-        ts.isBinaryExpression(n) &&
-        n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
-      ) {
-        const right = unwrapExpression(n.right)
-        const name = ts.isPropertyAccessExpression(right) ? right.name : right
-        if (ts.isIdentifier(name) && denied.has(name.text))
-          out.push(`${at(n)} ad-hoc instanceof ${DENIED}: use isBrokerDenied (${CLASSIFIER})`)
-      }
-      ts.forEachChild(n, visit)
-    }
-    visit(sf)
+      ),
+    )
   }
   return out
 }

@@ -178,6 +178,7 @@ export function proveHostTestPorts(
   evidence: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' },
 ): Pick<
   import('../../src/server/verify/coding-prove/prove-host.ts').CodingProveHostOptions,
+  | 'accountStanding'
   | 'evidence'
   | 'runtime'
   | 'kernel'
@@ -203,6 +204,7 @@ export function proveHostTestPorts(
   | 'runHorizon'
 > {
   return {
+    accountStanding: { kind: 'incomplete', why: 'no_set_up_record' },
     evidence,
     runtime: liveHostRuntime,
     kernel: createKernel(),

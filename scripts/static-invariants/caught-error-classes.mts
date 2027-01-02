@@ -49,7 +49,6 @@ const LISTED: readonly string[] = [
   'FailedReturnError',
   'FormNotSentError',
   'H2UnavailableError',
-  'HostQuarantinedError',
   'KisExchangeIntegrityError',
   'LabBootError',
   'LlmCallOverBudgetError',
@@ -132,6 +131,14 @@ interface Import extends Place {
   readonly name: string
   readonly specifier: string
 }
+/** What one file declares, builds and checks. */
+interface FileFacts {
+  readonly classes: readonly ClassDecl[]
+  readonly built: readonly Use[]
+  readonly checked: readonly Use[]
+  /** What it imports, by local name. */
+  readonly imports: readonly (readonly [string, Import])[]
+}
 interface Scan {
   readonly classes: ClassDecl[]
   readonly built: Use[]
@@ -174,7 +181,10 @@ function someWithin(marks: readonly number[], from: number, to: number): boolean
   return low < marks.length && marks[low]! < to
 }
 
-function scanFile(file: string, sf: ts.SourceFile, out: Scan): void {
+function scanFile(file: string, sf: ts.SourceFile): FileFacts {
+  const classes: ClassDecl[] = []
+  const built: Use[] = []
+  const checked: Use[] = []
   const at = (n: ts.Node): Place => ({
     file,
     line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1,
@@ -189,7 +199,6 @@ function scanFile(file: string, sf: ts.SourceFile, out: Scan): void {
       imports.set(e.name.text, { ...at(e), name, specifier: s.moduleSpecifier.text })
     }
   }
-  out.imports.set(file, imports)
 
   // Only the branches of the tree that hold one of these words are walked.
   const marks = [...sf.text.matchAll(MARKS)].map(m => m.index)
@@ -200,23 +209,24 @@ function scanFile(file: string, sf: ts.SourceFile, out: Scan): void {
       const name = n.name?.text ?? givenName(n)
       const heritage = n.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword)
       const base = heritage?.types[0] && className(heritage.types[0].expression)
-      if (name !== null && base) out.classes.push({ ...at(n), name, base })
+      if (name !== null && base) classes.push({ ...at(n), name, base })
     } else if (ts.isNewExpression(n)) {
       const name = className(n.expression)
-      if (name !== null) out.built.push({ ...at(n), name, helper })
+      if (name !== null) built.push({ ...at(n), name, helper })
     } else if (ts.isBinaryExpression(n)) {
       const name =
         n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword ? className(n.right) : null
-      if (name !== null) out.checked.push({ ...at(n), name, helper })
+      if (name !== null) checked.push({ ...at(n), name, helper })
     } else if (ts.isCallExpression(n) && isHelperName(className(n.expression) ?? '')) {
       for (const arg of n.arguments) {
         const name = ts.isIdentifier(arg) ? arg.text : null
-        if (name !== null) out.checked.push({ ...at(arg), name, helper })
+        if (name !== null) checked.push({ ...at(arg), name, helper })
       }
     }
     ts.forEachChild(n, c => visit(c, helper))
   }
   visit(sf, null)
+  return { classes, built, checked, imports: [...imports] }
 }
 
 interface Caught extends Declared {
@@ -227,12 +237,21 @@ interface Caught extends Declared {
 /** Every error class of `src/**`. */
 function errorClasses(ctx: RepoInvariantContext): readonly Caught[] {
   const scan: Scan = { classes: [], built: [], checked: [], imports: new Map() }
+  const add = (file: string): void => {
+    const facts = ctx.scan(import.meta.url, 'facts', file, (_rel, _text, sf) =>
+      scanFile(file, sf()),
+    )
+    scan.classes.push(...facts.classes)
+    scan.built.push(...facts.built)
+    scan.checked.push(...facts.checked)
+    scan.imports.set(file, new Map(facts.imports))
+  }
   const files = ctx
     .files('src')
     .filter(f => /\.[cm]?tsx?$/.test(f) && !/\.(?:test|d)\.[cm]?tsx?$/.test(f))
   const rest: string[] = []
   for (const file of files)
-    if (DECLARES_OR_CHECKS.test(ctx.read(file))) scanFile(file, ctx.sourceFile(file), scan)
+    if (DECLARES_OR_CHECKS.test(ctx.read(file))) add(file)
     else rest.push(file)
 
   /** What `name` means in `file` among the declarations `all`: its own, else what it imports, else every one so named. */
@@ -267,7 +286,7 @@ function errorClasses(ctx: RepoInvariantContext): readonly Caught[] {
   for (const file of rest)
     for (const [, built, renamed, helper] of ctx.read(file).matchAll(NAMED))
       if (names.has(built ?? renamed ?? helper ?? '')) {
-        scanFile(file, ctx.sourceFile(file), scan)
+        add(file)
         break
       }
 

@@ -14,6 +14,7 @@
  *     tenant-less one, stays at hop 1); a row multi-row holders of >= 2 tenant keys also hold is a shared role row,
  *     never promoted, while one other tenant's multi-row holder of a root row leaves it promoted (that holder spans tenants, `shared`);
  *   - a persona holding >= 2 rows of a proven root table is refused `shared` (its identity spans tenants);
+ *   - each account's organisations are read off the same walk's direct links (`lab-db-account-organisations.ts`);
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
 import type {
@@ -25,6 +26,13 @@ import type {
   DbTableSchema,
 } from './db-plant.ts'
 import { type DbSingleForeignKey, singleFksOf } from './db-plant-reads.ts'
+import {
+  type DirectLink,
+  type OrganisationReading,
+  organisationsOf,
+  type RowOrganisations,
+  withHomeRows,
+} from './lab-db-account-organisations.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 
 /** One persona whose identity row resolved. */
@@ -37,9 +45,10 @@ export interface TenantRootWalkInput {
  * A persona's proven exclusive tenant-root rows (possibly none), or its identity spanning several rows of the proven
  * root table `rootTable` (the first such table in catalog order).
  */
-export type TenantRootOutcome =
+export type TenantRootOutcome = { readonly organisations: OrganisationReading } & (
   | { readonly kind: 'roots'; readonly roots: readonly DbRowRef[] }
   | { readonly kind: 'shared'; readonly rootTable: string }
+)
 
 /** One declared hop from an identity table to a candidate root table. */
 type RootPath =
@@ -119,6 +128,8 @@ interface ParentHop {
   readonly fk: DbSingleForeignKey
   readonly value: string | null
   readonly depth: number
+  /** The declared hop from the identity row itself; `null` beyond the first hop. */
+  readonly link: Pick<DirectLink, 'kind' | 'path'> | null
 }
 
 /** Every resolved persona's exclusive tenant roots (aligned with `resolved`): one batched read per walk level. */
@@ -129,6 +140,7 @@ export async function resolveTenantRoots(
   signal: AbortSignal,
 ): Promise<TenantRootOutcome[]> {
   const reached = resolved.map(() => new Map<string, Reach>())
+  const links = resolved.map((): DirectLink[] => [])
   /** Records `pk` of `table` at `depth`; true only when it is new at the table's (first) depth. */
   const reach = (at: number, table: string, pk: string | null, depth: number): boolean => {
     if (pk === null) return false
@@ -166,7 +178,8 @@ export async function resolveTenantRoots(
       const cell = (column: string): string | null => rows[0]![req.columns.indexOf(column)] ?? null
       for (const path of paths) {
         if (path.kind === 'outbound') {
-          pending.push({ at, fk: path.fk, value: cell(path.fk.column), depth: 1 })
+          const link = { kind: 'outbound', path: JSON.stringify([path.fk.column]) } as const
+          pending.push({ at, fk: path.fk, value: cell(path.fk.column), depth: 1, link })
           continue
         }
         const value = cell(path.from.refColumn)
@@ -175,8 +188,11 @@ export async function resolveTenantRoots(
         const columns = [to0!.column, ...toRest.map(f => f.column)] as const
         hops.add({ table: path.via, key: [[path.from.column, value]], columns }, found => {
           for (const hop of found)
-            for (const [i, fk] of path.to.entries())
-              pending.push({ at, fk, value: hop[i] ?? null, depth: 1 })
+            for (const [i, fk] of path.to.entries()) {
+              const hopPath = JSON.stringify([path.via, path.from.column, fk.column])
+              const link = { kind: 'membership', path: hopPath } as const
+              pending.push({ at, fk, value: hop[i] ?? null, depth: 1, link })
+            }
         })
       }
     })
@@ -187,7 +203,7 @@ export async function resolveTenantRoots(
     const level = pending
     pending = []
     const parents = new SelectBatch()
-    for (const { at, fk, value, depth } of level) {
+    for (const { at, fk, value, depth, link } of level) {
       const pk = singlePk(graph.tables.get(fk.refTable))
       if (value === null || pk === null) continue
       const next = onward(at, fk.refTable)
@@ -196,25 +212,31 @@ export async function resolveTenantRoots(
       parents.add(req, rows => {
         for (const parent of rows) {
           const cells = new Map(columns.map((c, i) => [c, parent[i] ?? null] as const))
+          if (link !== null && parent[0] != null)
+            links[at]!.push({ ...link, table: fk.refTable, pk: parent[0] })
           if (!reach(at, fk.refTable, parent[0] ?? null, depth)) continue
           for (const up of next)
-            pending.push({ at, fk: up, value: cells.get(up.column) ?? null, depth: depth + 1 })
+            pending.push({
+              ...{ at, fk: up, value: cells.get(up.column) ?? null },
+              ...{ depth: depth + 1, link: null },
+            })
         }
       })
     }
     await parents.run(plant, signal)
   }
-  return classify(resolved, reached)
+  return classify(resolved, reached, links)
 }
 
 /** Proven root tables (see the module header), then each persona's anchors or its `shared` refusal. */
 function classify(
   resolved: readonly TenantRootWalkInput[],
   reached: readonly ReadonlyMap<string, Reach>[],
+  links: readonly (readonly DirectLink[])[],
 ): TenantRootOutcome[] {
   const tables = [...new Set(reached.flatMap(m => [...m.keys()]))].sort()
   const roots = resolved.map((): DbRowRef[] => [])
-  const proven: string[] = []
+  const proven = new Map<string, RowOrganisations>()
   for (const table of tables) {
     const single: { at: number; tenant: string; pk: string; depth: number }[] = []
     /** The tenant keys of the multi-row holders of each row of `table`. */
@@ -233,19 +255,28 @@ function classify(
       single.every(q => (p.tenant === q.tenant) === (p.pk === q.pk)),
     )
     if (!exclusive) continue
-    proven.push(table)
+    const sharedRow = (pk: string): boolean => (multiTenants.get(pk)?.size ?? 0) >= 2
+    const alone = single.map(
+      s => [s.pk, sharedRow(s.pk) ? null : resolved[s.at]!.persona.tenant] as const,
+    )
+    const accounts = resolved.map(({ persona }, at) => ({
+      own: persona.tenant,
+      held: [...(reached[at]!.get(table)?.rows.keys() ?? [])],
+    }))
+    proven.set(table, withHomeRows(new Map(alone), accounts))
     for (const { at, pk, depth } of single) {
       // A row multi-row holders of >= 2 tenant keys also hold is a shared role row, never a single-tenant root.
-      if ((multiTenants.get(pk)?.size ?? 0) >= 2) continue
+      if (sharedRow(pk)) continue
       const witnesses = single.filter(q => q.pk === pk && resolved[q.at]!.persona.tenant !== null)
       if (depth === 1 || (resolved[at]!.persona.tenant !== null && witnesses.length >= 2))
         roots[at]!.push({ table, pk })
     }
   }
-  return resolved.map((_, at): TenantRootOutcome => {
-    const rootTable = proven.find(table => (reached[at]!.get(table)?.rows.size ?? 0) > 1)
+  return resolved.map(({ persona }, at): TenantRootOutcome => {
+    const organisations = organisationsOf(persona.tenant, links[at]!, proven)
+    const rootTable = [...proven.keys()].find(t => (reached[at]!.get(t)?.rows.size ?? 0) > 1)
     return rootTable === undefined
-      ? { kind: 'roots', roots: roots[at]! }
-      : { kind: 'shared', rootTable }
+      ? { kind: 'roots', roots: roots[at]!, organisations }
+      : { kind: 'shared', rootTable, organisations }
   })
 }

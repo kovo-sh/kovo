@@ -25,7 +25,7 @@ import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { hostSystem, macWords, readMacCommands } from './host-counters.mts'
 import { type RedLock, ciHealMayWaiveRedLock, readRedLock } from './main-red-lock-ownership.mts'
 import { redLockProofDue } from './main-red-lock-proof.mts'
-import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
+import { LANDING_GIT_TIMEOUT_MS, pushFaultKind } from './merge-batch-publish.mts'
 import { readLandingPushIncident } from './merge-batch-push-incident.mts'
 import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { spawnGroup } from './merge-queue-consumer.mts'
@@ -157,8 +157,8 @@ export function pinnedGateRuns(branch: string, sha: string): boolean {
 /**
  * The infra fault behind merge-batch's row for the revert, or null when the row judges the revert itself. An
  * `infra_fault` row says so. `FF_FAILED` means the gate passed and only the publish was refused: a verdict when origin's
- * push protection refused this branch's content (merge-batch's typed push incident), else a fault of the host or of
- * origin, whatever kind the row carries (a busy ref lock or a long outage is a `violation` there so that a ticket spends
+ * push protection or our private-content guard refused this branch's content (merge-batch's typed push incident), else a
+ * fault of the host or of origin, whatever kind the row carries (a busy ref lock or a long outage is a `violation` there so that a ticket spends
  * an attempt; a revert has no attempts, and `main` stays red until it lands).
  */
 export function rowFault(row: MergeBatchRow, stateDir: string): string | null {
@@ -166,9 +166,9 @@ export function rowFault(row: MergeBatchRow, stateDir: string): string | null {
   if (raw.outcome === 'infra_fault') return String(raw.fault ?? 'setup')
   if (row.status !== MERGE_STATUS.FF_FAILED) return null
   const push = readLandingPushIncident(stateDir)
-  return push?.reason === 'push_protection' && push.branches.includes(row.branch)
-    ? null
-    : (push?.reason ?? 'ref_update')
+  if (push === null) return 'ref_update'
+  const content = pushFaultKind(push.reason) === 'push_protection'
+  return content && push.branches.includes(row.branch) ? null : push.reason
 }
 
 export type BaseObservation =

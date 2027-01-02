@@ -287,12 +287,13 @@ export function seedV9BreakerFromTransportDeadOrigins(breaker: OriginBudgetBreak
   const approved = new Set(approvedOrigins.map(normalizeBreakerOrigin))
   for (const d of dead) {
     const key = normalizeBreakerOrigin(d.origin)
-    if (!transportDeadInheritsTimeouts(d.cause) || !approved.has(key) || breaker.check(key).quarantined) continue
-    let rec: ReturnType<OriginBudgetBreaker['recordTimeout']> | undefined
-    for (let i = 0; i < breaker.maxConsecutiveTimeouts; i += 1) rec = breaker.recordTimeout(key, `inherited from ${d.source}: ${d.reason}`)
-    if (rec?.newlyQuarantined) emit(`Quarantined ${key} before the v9 sweep (${d.source}: ${d.reason.slice(0, 120)}); further probes fail fast.`,
-      { origin: key, consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts', source: d.source,
-        requestTimeoutMs: breaker.requestTimeoutMs })
+    if (!transportDeadInheritsTimeouts(d.cause) || !approved.has(key)) continue
+    // Phase-0's own timeouts count in this breaker: what is still missing to the limit is added, often nothing.
+    for (let i = 0; i < breaker.maxConsecutiveTimeouts && !breaker.check(key).quarantined; i += 1)
+      breaker.recordTimeout(key, `inherited from ${d.source}: ${d.reason}`)
+    const unsaid = breaker.takeUnsaid(key)
+    if (unsaid) emit(`Quarantined ${key} before the v9 sweep (${d.source}: ${d.reason.slice(0, 120)}); further probes fail fast.`,
+      { ...unsaid.detail, source: d.source })
   }
 }
 

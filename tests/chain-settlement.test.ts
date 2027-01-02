@@ -96,7 +96,9 @@ function harness(
     } else if (url.pathname === '/act') {
       const token = url.searchParams.get('token')
       const ok = act === 'served' || (token !== null && issued.includes(token))
-      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+      ;[status, body] = ok
+        ? [200, '{"done":true,"tenant_id":"t-b"}']
+        : [403, '{"error":"forbidden"}']
     }
     const exchangeId = `chain-settlement:x${++seq}`
     const method = (req.method ?? 'GET').toUpperCase()

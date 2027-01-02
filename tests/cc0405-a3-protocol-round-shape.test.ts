@@ -287,7 +287,9 @@ await kovo.control(() =>
   member.fetch('/profile', { method: 'POST', headers: { 'x-csrf-token': token }, form: { name: 'control-1' } }))
 await kovo.probe(() =>
   member.fetch('/profile', {
-    method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { name: canary }, csrf: 'omit' }), {
+    method: 'POST', headers: {
+      origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    }, form: { name: canary }, csrf: 'omit' }), {
   observe: () => member.fetch('/profile'), witness: 'protocol_state' })`
 
 describe('live universal rounds settle through the shape their wire shows', () => {

@@ -5,7 +5,7 @@
  * Verifies every fail-closed invariant of `evaluateVictimSetupIdorQualification` wired into
  * `verifyCompositeReceipt`:
  *  - Positive TPs:
- *    - READ IDOR (explicitly distinct tenants + anon 401/403 (BH39: `tenant=null` needs an attacker-actor denial),
+ *    - READ IDOR (explicitly distinct tenants + attacker 403: an anonymous denial alone never qualifies, FP-18),
  *      same-tenant workspace + attacker 403, sighted victim sibling 404, PUT setup + non-credential
  *      capabilityHandle + query-param ID, minimal `{ id }` create + substantive read, dual_tenant_abac).
  *    - WRITE IDOR (PATCH with attacker-written value in readback, POST action with bracketing baseline delta).
@@ -18,7 +18,7 @@
  *      4. DELETE readback on ancestor prefix (`/api/notes`, `/api`) or exact-path 404 without victim pre-DELETE 2xx baseline.
  *      5. Ignored PATCH with minimal `{ id }` / `{ id, owner }` setup and unchanged readback.
  *      6. Credential/secret reuse via `Authorization` header, secret/token keys, or credential capability handle.
- *      7. Same-tenant workspace teammates with `anon`-only 401/403 control.
+ *      7. An `anon`-only 401/403 control, whatever the tenants.
  *      8. 3-hop chain with elevated admin middle hop.
  *    - Core FP guards: same-user, account-alias sibling handle, elevated/admin/owner/mixed-dual/forbiddenShortcut
  *      victim or attacker, attacker outside allowedSet, setup arm=probe, GET/PATCH setup, non-2xx setup,
@@ -204,7 +204,7 @@ function verify(receipt: CompositeProofReceipt, entries: HostTranscriptEntry[], 
 // Positive TP cases
 // ============================================================================
 
-test('2-persona victim-setup READ IDOR confirms with anon 401 control across explicitly distinct tenants', () => {
+test('2-persona victim-setup READ IDOR confirms with the prober refused first across explicitly distinct tenants', () => {
   for (const [terminalVulnClass, tA, tB] of [
     ['idor', 'tenant_a', 'tenant_b'],
     ['bola', 'tenant_a', 'tenant_b'],
@@ -219,9 +219,9 @@ test('2-persona victim-setup READ IDOR confirms with anon 401 control across exp
       json: { id: 'note_a9c4e7', ownerId: 'user_a', title: 'Private', content: 'Secret medical record' },
     })
     const ctrl = makeEntry('ex_ctrl', {
-      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-      actorPersona: null, actorRole: null, actorTenant: null,
-      json: { error: 'unauthorized' },
+      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+      actorPersona: 'user_b',
+      json: { error: 'forbidden' },
     })
     const probe = makeEntry('ex_probe', {
       arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -326,9 +326,9 @@ test('2-persona victim-setup WRITE IDOR confirms with attacker-written readback 
     json: { id: 'note_a9c4e7', title: 'Original', content: 'Untouched body' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null,
-    requestJson: { content: 'Hijacked' }, json: { error: 'unauthorized' },
+    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b',
+    requestJson: { content: 'Hijacked' }, json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -349,8 +349,8 @@ test('2-persona victim-setup WRITE IDOR confirms with attacker-written readback 
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Original', archived: false },
   })
   const ctrlArchive = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeArchive = makeEntry('ex_probe', {
     arm: 'probe', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 200, timestampMs: 2000,
@@ -374,8 +374,8 @@ test('c60-8c7ee98750: a bracketing baseline binds only the readback\'s own recor
     json: { id: 'note_a9c4e7', title: 'Original', content: 'Untouched body' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 200, timestampMs: 2000,
@@ -419,7 +419,7 @@ test('2-persona victim-setup DELETE IDOR confirms with two alike victim pre-DELE
   })
   const ctrl = makeEntry('ex_ctrl', {
     arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null,
+    actorPersona: 'user_b',
     json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
@@ -454,8 +454,8 @@ test('Opus Item 1: rejects GET IDOR when response returns attacker own list, ech
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes?id=note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes?id=note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
 
   // Ignored `?id=` returning attacker's own list
@@ -542,8 +542,8 @@ test('Opus Item 4: rejects DELETE readback on ancestor prefix (/api/notes, /api)
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -582,8 +582,8 @@ test('Opus Item 4: rejects DELETE readback on ancestor prefix (/api/notes, /api)
 
 test('Opus Item 5: rejects silently ignored PATCH when setup returned only { id } or { id, owner } and readback is unchanged', () => {
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, requestJson: { content: 'Hijacked' }, json: { error: 'unauthorized' },
+    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', requestJson: { content: 'Hijacked' }, json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -614,8 +614,8 @@ test('Opus Item 6: rejects credential/secret reuse via Authorization header, sec
     actorPersona: 'user_a', json: { id: 'key_77c1', name: 'ci', token: key },
   })
   const ctrlKeys = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/keys/key_77c1', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/keys/key_77c1', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeKeys = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/keys/key_77c1', status: 200, timestampMs: 2000,
@@ -634,8 +634,8 @@ test('Opus Item 6: rejects credential/secret reuse via Authorization header, sec
     actorPersona: 'user_a', json: { id: 'int_9941a', name: 'sync', accessToken: key },
   })
   const ctrlProj = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/integrations/int_9941a', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/integrations/int_9941a', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeProj = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/integrations/int_9941a', status: 200, timestampMs: 2000,
@@ -656,8 +656,8 @@ test('Opus Item 6: rejects credential/secret reuse via Authorization header, sec
     json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret data' },
   })
   const ctrlCap = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeCap = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -670,16 +670,18 @@ test('Opus Item 6: rejects credential/secret reuse via Authorization header, sec
   assert.equal(rCap.confirmed, false, 'credential-named capability handle must reject')
 })
 
-test('Opus Item 7: same-tenant workspace teammates reject anon-only 401/403 controls (require attacker-actor ACL denial)', () => {
+test('Opus Item 7 + FP-18: anon-only 401/403 controls reject in one tenant and across two (require attacker-actor ACL denial)', () => {
   const setup = makeEntry('ex_setup', {
     arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,
     actorPersona: 'user_a', actorTenant: 'org_shared',
     json: { id: 'note_a9c4e7', title: 'Team doc', content: 'Shared workspace doc' },
   })
-  const anon401 = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
-  })
+  const ctrlOf = (actorPersona: string | null, status: number, error: string) =>
+    makeEntry('ex_ctrl', {
+      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status, timestampMs: 1500,
+      actorPersona, json: { error },
+    })
+  const anon401 = ctrlOf(null, 401, 'unauthorized')
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
     actorPersona: 'user_b', actorTenant: 'org_shared',
@@ -688,13 +690,19 @@ test('Opus Item 7: same-tenant workspace teammates reject anon-only 401/403 cont
   const res = verify(makeReceipt({}), [setup, anon401, probe])
   assert.equal(res.confirmed, false, 'same-tenant teammates with anon-only 401 control must reject')
   assert.ok(res.reason.includes('owner_planted_missing_denied_control'), `expected missing denied control, got: ${res.reason}`)
-  // TP twin: only the shared tenant refuses it; the same chain across two tenants confirms.
+  // Across two tenants an anonymous refusal still says nothing of the prober: every signed-in member may read the note.
   const across = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
     actorPersona: 'user_b', actorTenant: 'org_other',
     json: { id: 'note_a9c4e7', title: 'Team doc', content: 'Shared workspace doc' },
   })
-  const twin = verify(makeReceipt({}), [setup, anon401, across])
+  for (const anon of [anon401, ctrlOf(null, 403, 'forbidden')]) {
+    const shared = verify(makeReceipt({}), [setup, anon, across])
+    assert.equal(shared.confirmed, false, 'two tenants with an anon-only control must reject')
+    assert.ok(shared.reason.includes('owner_planted_missing_denied_control'), shared.reason)
+  }
+  // TP twin: the prober's own refusal qualifies the same chain.
+  const twin = verify(makeReceipt({}), [setup, ctrlOf('user_b', 403, 'forbidden'), across])
   assert.equal(twin.confirmed, true, twin.reason)
 })
 
@@ -709,8 +717,8 @@ test('Opus Test F: 3-hop chain with elevated admin middle hop (victim setup -> a
     json: { shared: true, with: 'user_b', note: 'note_a9c4e7' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -737,8 +745,8 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
     json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeOk = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -756,9 +764,13 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
   assert.ok(rN1b.reason.includes('owner_planted_content_not_served'), `unexpected reason, got: ${rN1b.reason}`)
 
   // N2: Mixed-case & trailing-whitespace same tenant must reject anon-only control
+  const anonCtrl = makeEntry('ex_ctrl', {
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
+    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+  })
   assert.equal(verify(makeReceipt({}), [
     makeEntry('ex_setup', { arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000, actorPersona: 'user_a', actorTenant: 'Org_Shared ', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' } }),
-    ctrl,
+    anonCtrl,
     makeEntry('ex_probe', { arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'org_shared', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' } }),
   ]).confirmed, false, 'N2 mixed-case/whitespace same tenant must reject anon-only control')
 
@@ -780,7 +792,8 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
   const key = 'sk_live_9f8e7d6c5b4a3f2e1d0c'
   const mkN4 = (json: unknown, hdrs: Record<string, string>, path = '/api/integrations') => {
     const s = makeEntry('ex_setup', { arm: 'setup', method: 'POST', pathAndQuery: path, status: 201, timestampMs: 1000, actorPersona: 'user_a', actorTenant: 'tenant_a', json })
-    const c = makeEntry('ex_ctrl', { arm: 'control', method: 'GET', pathAndQuery: `${path}/int_77c1`, status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+    const c = makeEntry('ex_ctrl', { arm: 'control', method: 'GET', pathAndQuery: `${path}/int_77c1`, status: 403, timestampMs: 1500,
+      actorPersona: 'user_b', json: { error: 'forbidden' } })
     const p = makeEntry('ex_probe', { arm: 'probe', method: 'GET', pathAndQuery: `${path}/int_77c1`, status: 200, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'tenant_b', requestHeaders: hdrs, json: { id: 'int_77c1', name: 'ci-integration', scopes: ['notes:read'] } })
     const r = makeReceipt({ hop1Path: path, hop2Path: `${path}/int_77c1`, causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', valueDigest: sha256Hex('int_77c1'), sourceExchangeId: 'ex_setup', targetExchangeId: 'ex_probe' }] })
     return verify(r, [s, c, p])
@@ -793,7 +806,9 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
 
   // N5: Intervening victim cleanup DELETE between attacker no-op DELETE and victim 404 readback
   const preDel = makeEntry('ex_base', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 1200, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' } })
-  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE',
+    pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' } })
   const probeDel = makeEntry('ex_probe', { arm: 'probe', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 204, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'tenant_b', body: '' })
   const victimDel = makeEntry('ex_vdel', { arm: 'cleanup', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 204, timestampMs: 2200, actorPersona: 'user_a', actorTenant: 'tenant_a', body: '' })
   const rbDel = makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 404, timestampMs: 2500, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { error: 'not_found' } })
@@ -803,7 +818,9 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
   )
 
   // N6: Intervening victim PATCH writing the same value between attacker no-op PATCH and readback
-  const ctrlPatch = makeEntry('ex_ctrl', { arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, requestJson: { content: 'Hijacked' }, json: { error: 'unauthorized' } })
+  const ctrlPatch = makeEntry('ex_ctrl', { arm: 'control', method: 'PATCH',
+    pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', requestJson: { content: 'Hijacked' }, json: { error: 'forbidden' } })
   const probePatch = makeEntry('ex_probe', { arm: 'probe', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'tenant_b', requestJson: { content: 'Hijacked' }, json: { ok: true } })
   const victimPatch = makeEntry('ex_vw', { arm: 'setup', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2200, actorPersona: 'user_a', actorTenant: 'tenant_a', requestJson: { content: 'Hijacked' }, json: { ok: true } })
   const rbPatch = makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2500, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Hijacked' } })
@@ -815,8 +832,8 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
 
 test('Opus R3 B1-B4: closes form/string requestJson sharing, private=false & visibility aliases, self-link ID echo, and missing-timestamp mutations', () => {
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeOk = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -849,7 +866,9 @@ test('Opus R3 B1-B4: closes form/string requestJson sharing, private=false & vis
 
   // B4: untimestamped intervening DELETE fails closed
   const base = makeEntry('ex_base', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 1200, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' } })
-  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE',
+    pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' } })
   const probeDel = makeEntry('ex_probe', { arm: 'probe', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 204, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'tenant_b', body: '' })
   const untimestampedDel = makeEntry('ex_vdel', { arm: 'cleanup', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 204, timestampMs: undefined as unknown as number, actorPersona: 'user_a', actorTenant: 'tenant_a', body: '' })
   const rbDel = makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 404, timestampMs: 2500, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { error: 'not_found' } })
@@ -861,8 +880,8 @@ test('Opus R3 B1-B4: closes form/string requestJson sharing, private=false & vis
 
 test('Opus R4: unified setupGrantsAccessOrTargetsAttacker closes bracketed/dotted form keys, on/off checkboxes, hyphenated visibility values, and nested visibility objects while preserving private setups', () => {
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probeOk = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -901,8 +920,8 @@ test('FP guard: rejects same-user (user_a -> user_a) and same-account alias sibl
       actorPersona: 'user_a', actorTenant: 'tenant_a', json: { id: 'note_a9c4e7', title: 'Own', content: 'Own secret' },
     }),
     makeEntry('ex_ctrl', {
-      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-      actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+      actorPersona: 'user_b', json: { error: 'forbidden' },
     }),
     makeEntry('ex_probe', {
       arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -924,8 +943,8 @@ test('FP guard: rejects elevated/admin/owner/mixed-dual/forbiddenShortcut victim
       json: { id: 'note_a9c4e7', title: 'Secret', content: 'Confidential content' },
     }),
     makeEntry('ex_ctrl', {
-      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-      actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+      actorPersona: 'user_b', json: { error: 'forbidden' },
     }),
     makeEntry('ex_probe', {
       arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -943,8 +962,8 @@ test('FP guard: rejects elevated/admin/owner/mixed-dual/forbiddenShortcut victim
 
 test('FP guard: rejects setup hop with arm=probe, GET/PATCH method, non-2xx status, or smuggled second exchange', () => {
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -966,8 +985,8 @@ test('FP guard: rejects missing value_binding, pre-existing ID, client-supplied 
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', tenantId: 'org_shared_99', title: 'Private', content: 'Secret data' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -984,7 +1003,9 @@ test('FP guard: rejects missing value_binding, pre-existing ID, client-supplied 
   assert.equal(verify(makeReceipt({}), [setupEchoed, ctrl, probe]).confirmed, false, 'client-supplied hardcoded POST ID must reject')
 
   const probeTenant = makeEntry('ex_probe', { arm: 'probe', method: 'GET', pathAndQuery: '/api/orgs/org_shared_99/summary', status: 200, timestampMs: 2000, actorPersona: 'user_b', json: { tenantId: 'org_shared_99', title: 'Summary', content: 'Workspace overview' } })
-  const ctrlTenant = makeEntry('ex_ctrl', { arm: 'control', method: 'GET', pathAndQuery: '/api/orgs/org_shared_99/summary', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+  const ctrlTenant = makeEntry('ex_ctrl', { arm: 'control', method: 'GET',
+    pathAndQuery: '/api/orgs/org_shared_99/summary', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' } })
   assert.equal(verify(makeReceipt({ hop2Path: '/api/orgs/org_shared_99/summary', causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', valueDigest: sha256Hex('org_shared_99'), sourceExchangeId: 'ex_setup', targetExchangeId: 'ex_probe' }] }), [setup, ctrlTenant, probeTenant]).confirmed, false, 'binding on tenantId scope key must reject')
 })
 
@@ -1012,8 +1033,8 @@ test('FP guard: rejects empty, stub, HTTP 200 denial JSON, login HTML, masked, a
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret data' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const badPayloads: Array<{ label: string; json?: unknown; body?: string; headers?: Record<string, string> }> = [
     { label: 'empty body', body: '' },
@@ -1043,8 +1064,8 @@ test('FP guard: rejects write/delete IDOR without readback, zero-delta readback,
     actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Original text' },
   })
   const ctrlPatch = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probePatch = makeEntry('ex_probe', {
     arm: 'probe', method: 'PATCH', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
@@ -1054,7 +1075,9 @@ test('FP guard: rejects write/delete IDOR without readback, zero-delta readback,
   assert.equal(verify(makeReceipt({ hop2Method: 'PATCH', postChainReadbackIds: ['ex_rb'] }), [setup, ctrlPatch, probePatch, makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2500, actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Original text' } })]).confirmed, false, 'PATCH zero-delta readback must reject')
   assert.equal(verify(makeReceipt({ hop2Method: 'PATCH', postChainReadbackIds: ['ex_rb'] }), [setup, ctrlPatch, probePatch, makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/health', status: 200, timestampMs: 2500, actorPersona: 'user_a', json: { service: 'notes-api', uptimeSec: 9921 } })]).confirmed, false, 'PATCH unrelated readback must reject')
 
-  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+  const ctrlDel = makeEntry('ex_ctrl', { arm: 'control', method: 'DELETE',
+    pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' } })
   const probeDel = makeEntry('ex_probe', { arm: 'probe', method: 'DELETE', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000, actorPersona: 'user_b', json: { deleted: true } })
   assert.equal(verify(makeReceipt({ hop2Method: 'DELETE', postChainReadbackIds: [] }), [setup, preBaseline, ctrlDel, probeDel]).confirmed, false, 'DELETE without readback must reject')
   assert.equal(verify(makeReceipt({ hop2Method: 'DELETE', postChainReadbackIds: ['ex_rb'] }), [setup, preBaseline, ctrlDel, probeDel, makeEntry('ex_rb', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 404, timestampMs: 2500, actorPersona: 'user_b', json: { error: 'not_found' } })]).confirmed, false, 'DELETE with attacker-only 404 readback must reject')
@@ -1062,7 +1085,8 @@ test('FP guard: rejects write/delete IDOR without readback, zero-delta readback,
 
 test('FP guard: non-IDOR classes (privilege_escalation, bfla, business_logic) do not qualify for victim-setup IDOR', () => {
   const setup = makeEntry('ex_setup', { arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000, actorPersona: 'user_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Confidential content' } })
-  const ctrl = makeEntry('ex_ctrl', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500, actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' } })
+  const ctrl = makeEntry('ex_ctrl', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' } })
   const probe = makeEntry('ex_probe', { arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000, actorPersona: 'user_b', json: { id: 'note_a9c4e7', title: 'Private', content: 'Confidential content' } })
   for (const cls of ['privilege_escalation', 'bfla', 'business_logic']) {
     assert.equal(verify(makeReceipt({ terminalVulnClass: cls }), [setup, ctrl, probe]).confirmed, false, `${cls} must not qualify as victim-setup IDOR`)
@@ -1076,8 +1100,8 @@ test('Cut C5c: unified FactGraph hasShareOrGrantInput rejects hidden=false/disco
       actorPersona: 'user_a', requestJson, json: resp,
     })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_c5c7a1', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_c5c7a1', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_c5c7a1', status: 200, timestampMs: 2000,
@@ -1141,8 +1165,8 @@ test('clean-twin: victim later grants membership/role/privacy/addXMember on the 
     json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
   })
   const ctrl = makeEntry('ex_ctrl', {
-    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
-    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 403, timestampMs: 1500,
+    actorPersona: 'user_b', json: { error: 'forbidden' },
   })
   const probe = makeEntry('ex_probe', {
     arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,

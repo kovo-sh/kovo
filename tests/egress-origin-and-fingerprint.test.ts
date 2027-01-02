@@ -35,6 +35,7 @@ import {
   factCredentialFingerprintOf,
 } from '../src/server/verify/fact-credential-custody.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -92,7 +93,7 @@ async function sendOnce(t: TestContext, path: string, originKind: ExchangeOrigin
     { origins: [origin], personas: [{ handle: 'holder', authKind: 'bearer', secret: SECRET }] },
     { reports: BINARY_REPORTS[path] ?? [] },
   )
-  const res = await createV9BrokerTransport(egress)({
+  const res = await answering(createV9BrokerTransport(egress))({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,

@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { refusedAnonymous } from './helpers/composite-owner-planted.ts'
 
 const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const PIN = corpus.find(
@@ -31,7 +32,7 @@ interface Shape {
   /** The prober is refused the record. */
   readonly refused?: true
 }
-/** The pinned chain on a flat collection: create, anonymous refusal, the owner's write of a sibling id, the probe. */
+/** The pinned chain on a flat collection: create, the prober's refusal on a sibling, the owner's write of a sibling id, the probe. */
 const chainOf = (s: Shape): CorpusCase =>
   ({
     ...PIN,
@@ -47,9 +48,18 @@ const chainOf = (s: Shape): CorpusCase =>
         const body = JSON.stringify({ ...JSON.parse(String(e.body)), ...s.answered })
         return { ...e, pathAndQuery: s.create ?? '/api/invoices', body }
       }
+      const read = s.read ?? OWN
+      if (e.id === 'hop2_ctl')
+        return {
+          ...e,
+          pathAndQuery: read.replace('inv_7Kq2Lm5x', 'inv_4Hd8Ws3n'),
+          persona: 'user_b',
+          status: 403,
+          body: '{"error":"forbidden"}',
+        }
       const isRefused = s.refused && e.arm === 'probe'
       const refusal = isRefused ? { status: 403, body: '{"error":"forbidden"}' } : {}
-      return { ...e, pathAndQuery: s.read ?? OWN, ...refusal }
+      return { ...e, pathAndQuery: read, ...refusal }
     }),
   }) as CorpusCase
 
@@ -83,6 +93,8 @@ for (const [name, shape] of Object.entries(TWINS))
   test(`TP twin: confirms beside a sibling share after a create that answers ${name}`, () => {
     const r = replayCase(chainOf(shape))
     assert.equal(r.confirmed, true, r.reason)
+    // FP-18: with an anonymous refusal alone, nothing denies the prober.
+    assert.equal(replayCase(refusedAnonymous(chainOf(shape))).confirmed, false)
   })
 
 const SUSPECTS: Readonly<Record<string, Shape>> = {
@@ -131,5 +143,6 @@ const SUSPECTS: Readonly<Record<string, Shape>> = {
 }
 for (const [name, shape] of Object.entries(SUSPECTS))
   test(`clean twin: rejects ${name}`, () => {
-    assert.equal(replayCase(chainOf(shape)).confirmed, false)
+    for (const c of [chainOf(shape), refusedAnonymous(chainOf(shape))])
+      assert.equal(replayCase(c).confirmed, false)
   })

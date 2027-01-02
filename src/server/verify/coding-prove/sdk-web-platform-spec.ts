@@ -8,6 +8,12 @@
  *
  * Documentation only: nothing here admits, routes, or settles anything.
  */
+
+/** The one rule of `redirect: 'follow'`: `KovoFetchInit` documents it and a proof round refuses with it. */
+export const REDIRECT_FOLLOW_RULE =
+  "redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response " +
+  "(send a second user.fetch of its 'location')"
+
 export const KOVO_WEB_PLATFORM_DECLARATIONS = `
 /** An array that is also an iterator over itself (one shared cursor: \`next()\`, \`take\` / \`drop\` / \`toArray\`). */
 type KovoIterableList<T> = T[] & HeadersIterator<T>
@@ -24,7 +30,7 @@ type KovoResponseHeaders = Readonly<Record<string, string>> & {
  * \`await res.formData()\`. The async readers are repeatable (they never consume the body); \`res.body\` is a one-shot byte
  * stream and reading or cancelling it sets \`bodyUsed\`. Read HTML with
  * \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with \`res.headers.get('location')\`
- * (redirects are never followed: \`redirected\` is false, a 3xx is the response). Kovo adds \`trailers\`,
+ * (by default a 3xx is the response: see \`redirect\` of \`KovoFetchInit\`). Kovo adds \`trailers\`,
  * \`bodyTruncated\` and \`exchangeId\`: a helper typed \`(res: Response)\` works, \`(res: KovoResponse)\` also reads those.
  */
 interface KovoResponse extends Response {
@@ -60,12 +66,13 @@ type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> |
 /**
  * The init of every sender, \`user.fetch(...)\` and \`kovo.jar().fetch\` (a DOM \`RequestInit\` is assignable): the
  * Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
- * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). \`credentials: 'include' | 'same-origin'\`, \`cache\` (not
- * \`'only-if-cached'\`), \`mode: 'cors'\`, \`keepalive\`, \`priority\` and \`referrerPolicy\` are accepted and change nothing
- * (the jar always sends its cookies; nothing is cached; \`Referer\` is framed the same way for every policy). Any other value or \`RequestInit\` key (\`credentials: 'omit'\`, \`signal\`) is
+ * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). \`credentials: 'include' | 'same-origin'\`, every \`cache\` and
+ * \`mode\`, \`keepalive\`, \`priority\` and \`referrerPolicy\` are accepted and change nothing (the jar always sends its cookies;
+ * every send reaches the target; every response is readable; \`Referer\` is framed the same way for every policy). A key set
+ * to \`undefined\` is absent. Any other value or \`RequestInit\` key (\`credentials: 'omit'\`, \`signal\`) is
  * refused at run time: a request without the session is \`kovo.users.anon.fetch\`.
- * \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'error'\` rejects a 3xx with a TypeError; \`'follow'\` is
- * explore-only (a proof exchange pairs one request with its own response).
+ * \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'error'\` rejects a 3xx with a TypeError.
+ * ${REDIRECT_FOLLOW_RULE}.
  */
 type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'> & {
   headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: RequestRedirect

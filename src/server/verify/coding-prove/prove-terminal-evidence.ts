@@ -343,9 +343,7 @@ function settled(
     })
   }
   const failedStage = failedKernelStage ?? 'terminal_oracle'
-  const specific = [res.evidence?.['rejectedBy'], res.modernSaasVerdict?.rejectedBy].filter(
-    c => c !== failedStage,
-  )
+  const specific = [res.evidence?.['rejectedBy']].filter(c => c !== failedStage)
   const reasonCode = machineCode(
     `${failedStage}_rejected` as const,
     ...specific,

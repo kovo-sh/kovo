@@ -677,6 +677,56 @@ describe('overview / report consistency: triage-aware top list, stacked phases, 
   )
 
   it(
+    'a run whose browser could not start shows the notice on both pages, and one without that none',
+    { timeout: 120_000 * CI_MULT },
+    async t => {
+      if (!ready(t)) return
+      const views = ['overview', 'report'] as const
+      for (const view of views) {
+        const { page, ctx } = await open(COMBOS[0]!, view)
+        assert.equal(await page.locator('[data-run-browser-notice]').count(), 0)
+        await ctx.close()
+      }
+      withDb(kovo!.dataDir, db =>
+        db
+          .prepare(
+            `INSERT INTO events (workspace_id, run_id, kind, message, detail, created_at)
+             SELECT workspace_id, id, 'browser.start_failed', 'Kovo could not start its browser.', '{"cause":"sandbox_blocked"}', ?
+             FROM runs WHERE id = ?`,
+          )
+          .run(Date.now(), runId),
+      )
+      try {
+        for (const combo of COMBOS)
+          for (const view of views) {
+            const { page, ctx } = await open(combo, view)
+            try {
+              const notice = page.locator('[data-run-browser-notice]')
+              const text = await notice.innerText()
+              assert.match(text, /^Browser checks did not run: .*kovo doctor.*kovo setup --json/)
+              const box = await notice.evaluate(el => ({
+                clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 2,
+                bottom: el.getBoundingClientRect().bottom,
+              }))
+              assert.equal(box.clipped, false)
+              assert.ok(box.bottom <= combo.height, `above the fold: ${box.bottom}`)
+              assert.deepEqual(await geometryOffenders(page), [])
+              await shot(page, `orc-browser-notice-${view}-${size(combo)}-${combo.theme}`)
+            } finally {
+              await ctx.close()
+            }
+          }
+      } finally {
+        withDb(kovo!.dataDir, db =>
+          db
+            .prepare("DELETE FROM events WHERE run_id = ? AND kind = 'browser.start_failed'")
+            .run(runId),
+        )
+      }
+    },
+  )
+
+  it(
     'Report: Tab + Enter expands a finding row and structured Observed pretty-prints',
     { timeout: 60_000 * CI_MULT },
     async t => {

@@ -100,7 +100,7 @@ const script = (midWindow: string): string => `
   await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
   await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote (a CORS simple form POST).
-  const headers = { origin: 'https://fixture-d.invalid' }
+  const headers = { origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }
   await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${midWindow}
   await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`

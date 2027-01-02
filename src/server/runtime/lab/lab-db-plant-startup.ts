@@ -72,8 +72,10 @@ import {
   type IdentityOutcome,
   type IdentitySharedCause,
   identityRefusalOf,
-  resolveIdentities,
+  readIdentities,
 } from './lab-db-plant-identity.ts'
+import type { AccountStanding } from './account-standing.ts'
+import { standingOfDatabase, standingOfDatabases } from './lab-db-account-organisations.ts'
 import { anchorTargets, plantOwnedWaves } from './lab-db-plant-targets.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -144,6 +146,8 @@ export interface LabDbPlantReport {
   readonly identityRefusals: readonly LabPlantIdentityRefusal[]
   /** The DB's integer key counters raised to their high-entropy floor before planting (upward only). */
   readonly sequenceFloor: SequenceFloorReport
+  /** Which organisations this database places each account in, read before the plant's first insert. */
+  readonly standing: AccountStanding
 }
 
 /**
@@ -175,6 +179,8 @@ export type LabDbPlantStartupOutcome =
       /** Host custody only (persona files / seed custody); never printed. Each owner's planted row handles. */
       readonly plantedRowsByPersona: ReadonlyMap<string, readonly PersonaPlantedRow[]>
       readonly telemetry: LabDbPlantTelemetry
+      /** Host custody only: the one record of all databases found (`account-standing.ts`). */
+      readonly standing: AccountStanding
     }
   | { readonly kind: 'skipped'; readonly reason: LabDbPlantSkipReason; readonly detail: string }
 
@@ -385,7 +391,9 @@ async function plantDatabase(
   const sequenceFloor = await plant.raiseSequenceFloors(floorBase, signal)
   const identityRefusals: LabPlantIdentityRefusal[] = []
   const identities = new Map<LabPlantPersona, Extract<IdentityOutcome, { kind: 'row' }>>()
-  const resolved = await resolveIdentities(plant, graph, personas, signal)
+  const { outcomes: resolved, organisations } = await readIdentities(
+    ...([plant, graph, personas, signal] as const),
+  )
   for (const [at, persona] of personas.entries()) {
     const outcome = resolved[at]!
     if (outcome.kind === 'refused')
@@ -433,6 +441,7 @@ async function plantDatabase(
     rowsWithCustody,
     identityRefusals,
     sequenceFloor,
+    standing: standingOfDatabase(personas, organisations),
   }
 }
 
@@ -605,6 +614,10 @@ export async function runLabDbPlantStartup(
     kind: 'planted',
     databases,
     plantedRowsByPersona,
+    standing: standingOfDatabases(
+      databases.map(d => d.standing),
+      unreachable.length,
+    ),
     telemetry: {
       rowsPlanted: all.filter(r => r.status === 'planted').length,
       rowsRefused: all.filter(r => r.status === 'refused').length,

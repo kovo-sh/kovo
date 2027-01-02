@@ -21,9 +21,10 @@
  *
  * `evaluateBlindExecEffect`: a host-minted challenge whose evaluated value (>= 128 bits, disjoint from every sent
  * fragment) is absent from every recorded request plane reached the attested channel strictly after the probe was
- * sent, while a literal control (the control literal sent verbatim in the slot, control-first) never reached it over a
- * watch covering the probe latency, nor did the evaluated value before the probe (quiet window). An echo (the value or a
- * fragment-free form of it on the wire), a truncated plane or observation, or a fired literal control fails closed.
+ * sent, while a literal control (the control literal sent verbatim in the slot, control-first on sealed host order, so a
+ * 0 ms loopback pair orders too) never reached it over a watch covering the probe latency and one more latency past the
+ * drop, nor did the evaluated value before the probe (quiet window). An echo (the value or a fragment-free form of it on
+ * the wire), a truncated plane or observation, or a fired literal control fails closed.
  * Lab-only `host_exec_observer` channel (A5#2): the lab's eBPF `execve` records (digest-only, `lab-ebpf-sensor-
  * collector.ts`) on the one shared host order clock. It credits only an exec record whose filename carried exactly
  * the evaluated value's watched digest (`canaryDigest`, unique per exec) inside the probe's own causal bracket
@@ -303,9 +304,6 @@ const spanOf = (x: HostExchangeSpan): HostOrderArm => ({
 /** Instant `a` strictly precedes instant `b`. */
 const instantBefore = (a: number, b: number): boolean =>
   strictlyBeforeByHostOrder(at(a), at(b), STAMPED_ONLY)
-/** `a` completed strictly before `b` was sent. */
-const doneBefore = (a: HostExchangeSpan, b: HostExchangeSpan): boolean =>
-  strictlyBeforeByHostOrder(spanOf(a), spanOf(b), STAMPED_ONLY)
 const okInstant = (ms: number): boolean =>
   Number.isSafeInteger(ms) && typeof hostInstantOf(ms) === 'object'
 const okSpan = (x: HostExchangeSpan): boolean =>
@@ -562,10 +560,11 @@ function evaluateBlindExecRound(i: BlindExecRoundInput): BlindExecEffectResult {
   const fired = whole.filter(o => o.peer === 'external' && o.value.toLowerCase().includes(needle))
   if (fired.length === 0) return m('causal_effect_unwitnessed', 'blind_exec_not_observed')
   const observedAt = Math.min(...fired.map(o => o.atMs))
-  if (!doneBefore(control, probe))
+  if (!msNotReversed(control, probe))
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
   if (whole.some(o => mayHold(o, literal)))
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_fired')
+  // Any drop, one inside the probe's own request too, could be a batch pass that reaches what the control left next.
   const covered =
     latencyCovered(control, probe, observedAt, i.observedUntilMs) &&
     !instantBefore(i.observedUntilMs, observedAt + (observedAt - probe.startedAtMs))
@@ -865,23 +864,32 @@ function oobBoundaryStage(
 }
 
 /**
- * P2-2B-Pre-5k3: the leaf's causal order on sealed host order (the view's `sent < done` stamps, never whole ms): each
- * stored write completed before its trigger was sent, and the control twin's last arm before the probe's first. An arm
- * the seal did not admit, or one without host order stamps (no seq fallback), never orders (fail closed). `null`: ok.
+ * Exchange `a` completed before `b` was sent on sealed host order (the view's `sent < done` stamps, never whole ms). An
+ * arm the seal did not admit, or one without host order stamps (no seq fallback), never orders (fail closed).
  */
-function oobSealedOrderStage(
+function sealedBefore(
   p: FactEvidenceProjection,
-  i: OobCallbackEffectInput,
-): EffectReject | null {
+  a: HostExchangeSpan,
+  b: HostExchangeSpan,
+): boolean {
   const armOf = (s: HostExchangeSpan): CustodyArm | null => {
     const f = p.facts.find(x => x.exchangeId === s.exchangeId)
     const arm = f === undefined ? null : p.arm(f)
     return arm !== null && arm.fact.hostOrder !== null ? arm : null
   }
-  const before = (a: HostExchangeSpan, b: HostExchangeSpan): boolean => {
-    const [x, y] = [armOf(a), armOf(b)]
-    return x !== null && y !== null && p.view.order(x.ref, y.ref) === 'before'
-  }
+  const [x, y] = [armOf(a), armOf(b)]
+  return x !== null && y !== null && p.view.order(x.ref, y.ref) === 'before'
+}
+
+/**
+ * P2-2B-Pre-5k3: the leaf's causal order on sealed host order (`sealedBefore`): each stored write completed
+ * before its trigger was sent, and the control twin's last arm before the probe's first. `null`: ok.
+ */
+function oobSealedOrderStage(
+  p: FactEvidenceProjection,
+  i: OobCallbackEffectInput,
+): EffectReject | null {
+  const before = (a: HostExchangeSpan, b: HostExchangeSpan) => sealedBefore(p, a, b)
   const shaped = (s: OobTriggerShape) => s.kind === 'direct_trigger' || before(s.write, s.trigger)
   if (!shaped(i.arms))
     return miss('oob_callback', 'causal_effect_unwitnessed', 'oob_write_not_before_trigger')
@@ -890,6 +898,21 @@ function oobSealedOrderStage(
   return shaped(ctrl) && before(lastArm(ctrl), firstArm(i.arms))
     ? null
     : miss('oob_callback', 'causal_boundary_uncontrolled', 'oob_control_unordered')
+}
+
+/** The literal control completed before every probe of the round (a privileged actor's lower-tier replay included). */
+function blindExecSealedOrderStage(
+  p: FactEvidenceProjection,
+  i: BlindExecEffectInput,
+): EffectReject | null {
+  const b = i.actorBoundary
+  const lower =
+    b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? [b.lowerReplay.probe] : []
+  const c = i.control
+  return c.kind === 'observed' &&
+    [i.probe, ...lower].every(x => sealedBefore(p, c.exchange, x.exchange))
+    ? null
+    : miss('blind_exec', 'causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
 }
 
 /** The discovered `oob_callback` module (`generated-effects-index.ts`): its benign canary twin is its own control. */
@@ -913,8 +936,12 @@ export const oobCallbackEffectModule = definePureEffectModule({
 export const blindExecEffectModule = definePureEffectModule({
   kind: 'blind_exec',
   boundary: 'effect_controlled',
-  evaluate: (_ctx, input: BlindExecEffectInput): EffectDischarge<EffectMiss> => {
+  evaluate: (ctx, input: BlindExecEffectInput): EffectDischarge<EffectMiss> => {
     const r = evaluateBlindExecEffect(input)
-    return r.ok ? Object.freeze({ ok: true, entropyBits: r.entropyBits }) : r
+    if (!r.ok) return r
+    return (
+      blindExecSealedOrderStage(ctx.projection, input) ??
+      Object.freeze({ ok: true, entropyBits: r.entropyBits })
+    )
   },
 })

@@ -19,6 +19,7 @@
  *   reviewQueue     KOVO_REVIEW_QUEUE_FILE       <state>/review-queue.json
  *   warmFarmState   KOVO_WARM_FARM_STATE_DIR     <state>/warm-farm-state
  *   labState        KOVO_LAB_STATE_DIR           <state>/lab-state
+ *   privateSources  KOVO_PRIVATE_SOURCES         ~/.config/kovo/private-sources.json   (private-sources.mts)
  *
  * `suiteStateEnv(dir)` points the root and every override above into one sandbox dir: the fast-test runner gives each
  * behavioral suite child a fresh one so a gate suite can never read the host's live merge/review state

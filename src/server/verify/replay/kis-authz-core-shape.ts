@@ -431,9 +431,7 @@ const EFFECTS: Tags<AuthzEffectClaim> = {
 const RBAC_CLAIMS: Tags<Rbac<string>> = { canonical_refusal: true, role_defining_mutation: true }
 const FRAMINGS: Readonly<Record<FramingDeltaKind, true>> = {
   path_normalization: true,
-  method_override: true,
   graphql_alias_or_batch: true,
-  duplicate_json_key: true,
   content_type_or_next_action_framing: true,
 }
 const SESSIONS: Readonly<Record<ArmOf<StateUniverse, 'hermetic_s0_fork'>['sessionCustody'], true>> =

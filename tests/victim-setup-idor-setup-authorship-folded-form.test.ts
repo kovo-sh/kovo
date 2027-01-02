@@ -83,7 +83,7 @@ function ex(
 
 const NOTICE = 'This workspace is managed by your administrator'
 
-/** user_a creates a note with a wire form body; user_b's terminal read returns `probeJson` while anon is denied. */
+/** user_a creates a note with a wire form body; user_b's terminal read returns `probeJson` after its own control is denied. */
 function run(setupBody: string, probeJson: unknown) {
   const termPq = `/api/notes/${NOTE}`
   const entries: HostTranscriptEntry[] = [
@@ -102,10 +102,10 @@ function run(setupBody: string, probeJson: unknown) {
       arm: 'control',
       method: 'GET',
       pq: termPq,
-      status: 401,
+      status: 403,
       ts: 1500,
-      actor: null,
-      json: { error: 'unauthorized' },
+      actor: 'user_b',
+      json: { error: 'forbidden' },
     }),
     ex('ex_probe', {
       arm: 'probe',

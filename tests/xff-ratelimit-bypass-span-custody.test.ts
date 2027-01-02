@@ -1,17 +1,13 @@
 /**
- * pmr-ed5643612575: xff_ratelimit_bypass orders its sequence on host spans (`startedAt`/`endedAt`). Through the
- * registry's modern_saas custody path those spans must come from the HostFactLog fact: a pointer that omits them
- * must not fall back to legacy `ts` order over recorded overlapping spans, and a pointer span that disagrees with
- * (or is absent from) custody fails closed.
+ * Recorded host spans and the deleted `xff_ratelimit_bypass` oracle: no `modern_saas` pointer over them reaches a verdict,
+ * whether the recorded spans are serial (the trace it confirmed), overlap, or were never recorded.
  */
-import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { computeHostExchangeContentDigest } from '../src/server/kernel/support/modern-saas-custody-bind.ts'
-import type { XffRateLimitExchange } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
-import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 const T0 = Date.UTC(2026, 5, 1, 12, 0, 0)
 const ORIGIN = 'https://api.example.test'
@@ -37,10 +33,7 @@ const tight = (r: Rec): Span => ({
   endedAt: T0 + r.offsetMs + 100,
 })
 
-function evaluate(
-  spanOf: (r: Rec) => Span | undefined,
-  forge: (id: string, ex: XffRateLimitExchange) => XffRateLimitExchange = (_id, ex) => ex,
-) {
+function assertRoundUnconfirmable(spanOf: (r: Rec) => Span | undefined): void {
   const log = new HostFactLog()
   const parts = RECS.map((r, i) => {
     const requestHeaders = {
@@ -69,8 +62,7 @@ function evaluate(
       ...spanOf(r),
     })
     const digest = computeHostExchangeContentDigest(log.getExchange(r.id)!)
-    // The pointer never carries spans: the honest caller lets custody fill them.
-    const ex: XffRateLimitExchange = {
+    return {
       hostWitness: createHostVerifiedExchangeWitness(r.id, 'broker_transcript', digest),
       origin: ORIGIN,
       method: 'POST',
@@ -84,48 +76,17 @@ function evaluate(
       requestHeaders,
       responseHeaders,
     }
-    return forge(r.id, ex)
   })
-  return defaultTerminalOracleRegistry.evaluate(log, {
-    kind: 'modern_saas',
-    oracle: 'xff_ratelimit_bypass',
-    input: {
-      baseline: parts.slice(0, 3),
-      spoofed: parts[3]!,
-      spoofedFollowUp: parts[4]!,
-      postSpoofControl: parts[5]!,
-    },
-  })
+  const [b1, b2, b3, s1, s2, c1] = parts
+  const input = { baseline: [b1, b2, b3], spoofed: s1, spoofedFollowUp: s2, postSpoofControl: c1 }
+  assertXffCaseUnconfirmable(input, 'span custody', log)
 }
 
-describe('xff_ratelimit_bypass host-span custody via the modern_saas registry (@kernel)', () => {
-  it('clean twin: recorded, non-overlapping spans confirm the bypass', () => {
-    const res = evaluate(tight)
-    assert.equal(res.confirmed, true, res.reason)
-  })
-
-  it('rejects when the recorded final-baseline span overlaps the spoofed span (pointer omits spans)', () => {
-    const res = evaluate(r =>
+describe('xff_ratelimit_bypass over recorded host spans has no Tier-1 evaluator (@kernel)', () => {
+  it('recorded, non-overlapping spans', () => assertRoundUnconfirmable(tight))
+  it('a final baseline still in flight when the spoofed request left', () =>
+    assertRoundUnconfirmable(r =>
       r.id === 'b3' ? { startedAt: T0 + 1900, endedAt: T0 + 3500 } : tight(r),
-    )
-    assert.equal(res.confirmed, false, res.reason)
-    assert.equal(res.modernSaasVerdict?.rejectedBy, 'xff_spoof_before_baseline')
-  })
-
-  it('rejects a pointer span that disagrees with the recorded span', () => {
-    const res = evaluate(tight, (id, ex) =>
-      id === 's1' ? { ...ex, startedAt: T0 + 2950, endedAt: T0 + 3050 } : ex,
-    )
-    assert.equal(res.confirmed, false)
-    assert.equal(res.modernSaasVerdict?.rejectedBy, 'host_fact_log_field_mismatch')
-  })
-
-  it('rejects a pointer span that host custody never recorded', () => {
-    const res = evaluate(
-      () => undefined,
-      (_id, ex) => ({ ...ex, startedAt: ex.ts - 50, endedAt: ex.ts + 50 }),
-    )
-    assert.equal(res.confirmed, false)
-    assert.equal(res.modernSaasVerdict?.rejectedBy, 'host_fact_log_field_mismatch')
-  })
+    ))
+  it('no recorded spans', () => assertRoundUnconfirmable(() => undefined))
 })

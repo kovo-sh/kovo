@@ -8,8 +8,12 @@ import type {
   BrokerWebsocketSend,
   Grant,
 } from '../boundary/transport/broker.ts'
+import type { HostNotAsked } from '../boundary/transport/origin-budget-breaker.ts'
+import { circuitOfNotAsked } from '../boundary/transport/origin-outage-recovery.ts'
 import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
+import type { BrokerCircuitOutcome } from '../core/coverage/broker-circuit-outcome.ts'
+import { assertNever } from '../run-status.ts'
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {
   stripSyntheticOperationFragment,
@@ -77,6 +81,34 @@ export interface V9WebSocketCapableBroker {
     grant: Grant,
     signal: AbortSignal,
   ): Promise<BrokerWebsocketResult>
+}
+/** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
+export class V9WebSocketRefused extends Error {
+  readonly code: string
+  /** The open circuit that refused it (`brokerCircuitOutcomeIn` reads it); `null`: none did. */
+  readonly circuit: BrokerCircuitOutcome | null
+  constructor(code: string, message: string, circuit: BrokerCircuitOutcome | null) {
+    super(message)
+    this.name = 'V9WebSocketRefused'
+    this.code = code
+    this.circuit = circuit
+  }
+}
+/** A conversation whose address Kovo did not ask, as the port refuses it. */
+export function wsNotAsked(why: HostNotAsked): V9WebSocketRefused {
+  const { kind, origin, reason } = why
+  const refused = (code: string, text: string) =>
+    new V9WebSocketRefused(code, `${text}: ${origin}`, circuitOfNotAsked(why))
+  switch (kind) {
+    case 'quarantined':
+      return refused('HOST_QUARANTINED', 'Host quarantined after consecutive timeouts')
+    case 'untracked':
+      return refused('BROKER_CIRCUIT_OPEN', `Host not asked (${reason})`)
+    case 'unreadable':
+      return refused('BROKER_DENIED', `Host not asked (${reason})`)
+    default:
+      return assertNever(kind, 'HostNotAsked')
+  }
 }
 export function buildPathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
   const raw = typeof path === 'string' ? path.trim() : ''

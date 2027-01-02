@@ -14,6 +14,8 @@ const HOST = {
   kernel_class_unresolved: 'inconclusive',
   evidence_not_in_fact_log: 'inconclusive',
   missing_authentication_rejected: 'inconclusive',
+  // `same_tenant_refused_then_done`: the alternate write was sent under another credential, so the claim was not judged.
+  credential_fingerprint_mismatch: 'inconclusive',
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /** Shared settlement reject codes (closed union): a settlement typing its fallback against it cannot emit an
@@ -127,7 +129,6 @@ const KERNEL = {
   round_ledger_unsealed: 'script_defect',
   round_arms_unbound: 'flash_suppliable',
   in_fork_intervening_mutation: 'flash_suppliable',
-  in_fork_intervening_safe_read: 'flash_suppliable',
   canonical_unlisted_hop: 'flash_suppliable',
   canonical_window_unquiesced: 'flash_suppliable',
   canonical_sibling_control_unproven: 'flash_suppliable',

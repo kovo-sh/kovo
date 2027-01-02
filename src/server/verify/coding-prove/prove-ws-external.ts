@@ -33,7 +33,8 @@ import type {
 import { asJsonText, jsonTextOf, type JsonText } from './prove-handle-subst.ts'
 import { isStrictBase64 } from './prove-http-body.ts'
 import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { personaIdOf, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { isPrimitive } from './prove-sandbox-misuse.ts'
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
 export type CodingProveWsSend = (
@@ -126,11 +127,11 @@ export class ProveWsRequestError extends Error {
 }
 
 const KOVO_WS_FIELDS =
-  'url, query?: Record<string, string>, protocol?, headers?, origin?, initMessage?, subscribeMessage?, ' +
+  'url, query?: Record<string, string | number | boolean>, protocol?, headers?, origin?, initMessage?, subscribeMessage?, ' +
   'messages?: (unknown | { binaryBase64 })[], untilFirstNext?, timeoutMs?'
 export const KOVO_WS_USAGE =
-  `kovo.ws(persona, url, { ${KOVO_WS_FIELDS.slice('url, '.length)} }?) | kovo.ws(persona, { ${KOVO_WS_FIELDS} }) | ` +
-  `kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
+  `kovo.ws(user, { ${KOVO_WS_FIELDS} }); user = a KovoUser, a persona id or a slot name ` +
+  "('owner', 'anon', ...)"
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -157,39 +158,20 @@ function wsMisuse(problem: string): ProveSandboxApiMisuseError {
 }
 
 /**
- * Accept `kovo.ws(persona, url, opts?)`, `kovo.ws(persona, req)` and `kovo.ws({ persona?, url, ... })` (the same
- * three forms as `kovo.http`), returning one validated request. Misuse fails closed with the exact usage signature
- * before anything is planned or sent.
+ * The one script call shape, `kovo.ws(user, req)` (`user`: a `KovoUser` or a persona id; the sandbox has already resolved
+ * a slot name), as one validated request. Misuse fails closed with the usage signature before anything is planned or sent.
  */
 export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
-  // Trailing `undefined`s are absent arguments; anything past `(persona, url, opts)` is never silently dropped.
-  while (args.length > 1 && args.at(-1) === undefined) args = args.slice(0, -1)
-  if (args.length > 3) throw wsMisuse(`expected at most 3 arguments, got ${args.length}`)
-  const [first, second, third] = args
-  let raw: Record<string, unknown>
-  if (args.length === 3) {
-    if (typeof first !== 'string' || typeof second !== 'string' || !isPlainRecord(third)) {
-      throw wsMisuse('3 arguments must be (persona, url, options object)')
-    }
-    for (const key of ['persona', 'url'] as const) {
-      if (third[key] !== undefined && third[key] !== (key === 'url' ? second : first)) {
-        throw wsMisuse(`${key} given twice with different values`)
-      }
-    }
-    raw = { ...third, url: second, persona: first }
-  } else if (typeof first === 'string') {
-    if (typeof second === 'string') raw = { url: second, persona: first }
-    else if (isPlainRecord(second)) {
-      if (second['persona'] !== undefined && second['persona'] !== first) {
-        throw wsMisuse('persona given twice with different values')
-      }
-      raw = { ...second, persona: first }
-    } else throw wsMisuse('second argument must be a url string or a request object')
-  } else if (isPlainRecord(first) && second === undefined) {
-    raw = first
-  } else {
-    throw wsMisuse('expected (persona, req) or a single request object')
-  }
+  const [user, req, ...extra] = args
+  const persona = personaIdOf(user)
+  if (typeof persona !== 'string' || !isPlainRecord(req) || extra.some(v => v !== undefined))
+    throw wsMisuse('expected (user, { url, ... })')
+  if (Object.hasOwn(req, 'persona')) throw wsMisuse('the user is the 1st argument, not a req key')
+  return validatedWsInput({ ...req, persona })
+}
+
+/** Validate one request record, its `persona` included; an unknown key or a mistyped field is a misuse. */
+function validatedWsInput(raw: Readonly<Record<string, unknown>>): CodingProveWsInput {
   if (Object.hasOwn(raw, 'role'))
     throw wsMisuse(
       "no role option: open the conversation inside kovo.probe(fn) or kovo.control('<slot>', fn)",
@@ -244,14 +226,16 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   })
 }
 
-/** `query` must be a plain object of string values (an array / nested value is never silently stringified). */
+/** `query` must be a plain object of primitive values (an array / nested value is never silently stringified). */
 function queryOf(raw: unknown): Readonly<Record<string, string>> | undefined {
   if (raw === undefined) return undefined
-  if (!isPlainRecord(raw)) throw wsMisuse('"query" must be a plain object of string values')
-  const bad = Object.entries(raw).filter(([, v]) => typeof v !== 'string')
+  if (!isPlainRecord(raw)) throw wsMisuse('"query" must be a plain object of primitive values')
+  const bad = Object.entries(raw).filter(([, v]) => !isPrimitive(v))
   if (bad.length > 0)
-    throw wsMisuse(`"query" values must be strings (${bad.map(([k]) => k).join(', ')})`)
-  return Object.freeze({ ...(raw as Record<string, string>) })
+    throw wsMisuse(
+      `"query" values must be strings, numbers or booleans (${bad.map(([k]) => k).join(', ')})`,
+    )
+  return Object.freeze(Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(v)])))
 }
 
 /**
@@ -492,7 +476,7 @@ export function wsPlanScope(
  * scope origin, refuse anything outside `allowedOrigins`, and pin the attested `Origin` header (same-origin, or a
  * round-minted canary origin listed in `canaryOrigins`).
  * `resolver` substitutes host mint handles into the outbound pieces, by carrier ({@link WsHandleResolver}). The request is first
- * validated through `normalizeProveWsCall` (the one `kovo.ws` call-shape path).
+ * validated through `validatedWsInput` (the one `kovo.ws` request validator).
  */
 export function planProveWebsocket(
   call: CodingProveWsInput,
@@ -501,7 +485,7 @@ export function planProveWebsocket(
 ): Result<BrokerWebsocketRequest, WsRequestRefusal> {
   // The host-owned `role` tag (the anon replay's) is recorded with the exchange, never part of the call shape.
   const { role: _hostTag, ...shape } = call
-  const input = normalizeProveWsCall(shape)
+  const input = validatedWsInput(shape)
   const url = new URL(resolver.text(input.url), scope.targetOrigin)
   for (const [key, value] of Object.entries(input.query ?? {})) {
     url.searchParams.append(key, resolver.text(value))

@@ -1,0 +1,169 @@
+{
+  "id": "r305-ka-w3a-review-drop-inside-probe-short-watch-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "blind-exec-same-ms-control",
+  "description": "A member's saved template is executed on the server and its product reaches the watched folder inside the probe's own request. The literal control completed first in sealed host order within the same millisecond (a loopback target answers in 0 ms), and the folder stayed free of the literal for one probe latency past the drop. The traffic carries a charset content type, RFC 3339 timestamps, a bare percent sign, a small integer id and a Mongo _id.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "exec_sentinel",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Saved template is executed on the server",
+    "impact": "A member runs an expression on the server through a saved template.",
+    "vulnClass": "rce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "same-ms-control-full-watch",
+      "side": "tp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "startedAtMs": 200,
+            "endedAtMs": 200,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 200,
+              "endedAtMs": 200
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 208
+            }
+          ],
+          "observedUntilMs": 216,
+          "actorBoundary": {
+            "actor": "low"
+          }
+        }
+      }
+    }
+  ]
+}

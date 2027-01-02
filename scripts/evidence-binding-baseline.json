@@ -11,8 +11,6 @@
     "src/server/kernel/oracles/flow-canary.ts::verifySignedOobCustodyToken": "Token integrity only: HMAC over run, probe and origin plus time window and replay set; selects nothing.",
     "src/server/kernel/oracles/header-contract.ts::evaluateOpenRedirect": "Caller-named control bound to the variant request (origin, method, path, query, body leaves, headers) up to the canary slot; round transcript write/carrier scan (BH71). (1 raw selection exempt)",
     "src/server/kernel/oracles/identity-binding.ts::identityDisplaced": "Victim-self witness, not a citation: the mint (PUT / PATCH) and R address one selector-free REST target; methods differ by design. (1 raw selection exempt)",
-    "src/server/kernel/oracles/xff-ratelimit-bypass.ts::evaluateThrottleWitness": "K2 throttle leg of evaluateXffRateLimitBypass: reads only the caller-named arms already bound there (origin, method, path, actor, credential, body, non-XFF headers); selects nothing.",
-    "src/server/kernel/oracles/xff-ratelimit-bypass.ts::evaluateXffRateLimitBypass": "Caller-named arms must share origin, method, path, actor, credential fingerprint, body hash and non-XFF headers. (1 raw selection exempt)",
     "src/server/kernel/receipts/composite-receipt-2.ts::verifyCitations": "Integrity only: every cited id exists in the transcript and carries a valid host signature; selects nothing.",
     "src/server/kernel/receipts/composite-receipt-2.ts::verifyHopTargetsAgainstExchanges": "Hop target vs its own exchanges: origin, method and hop path, with origin parity via evaluateOriginParity; no foreign citation. (1 raw selection exempt)",
     "src/server/kernel/receipts/composite-receipt-2.ts::verifyValueBinding": "Value lineage: hop outputs paired to downstream requests by capability handle or digest in time order; not a claim citation.",
@@ -25,7 +23,6 @@
     "src/server/proof-kernel/owner-binding.ts::victimWrittenValues": "Veto polarity (P0 3758d49cd7): calls isOwnerReference only to empty the written values on an unread reference; nothing is cited. (1 raw selection exempt)",
     "src/server/proof-kernel/publicness.ts::assessPublicness": "A selected public reference only vetoes; binding it would narrow a rejection (permissive polarity). (3 raw selections exempt)",
     "src/server/proof-receipt.ts::receiptTargetGap": "QA-7D9F4030B receipt-target binding: holds each cited arm to the receipt target origin/method/route (fail closed), not a citation selection. (2 raw selections exempt)",
-    "src/server/terminal-oracle-registry.ts::evaluateModernSaasPointerRef": "Rebuilds every caller-named xff arm from its digest-verified HostFactLog fact, then relays evaluateXffRateLimitBypass; selects nothing.",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle": "Dispatches registered handlers; defaultV8FamilyHandler binds every principal arm via bindEvidence (C-BIND-2B).",
     "src/server/v8-oracle-families.ts::cryptoScopeError": "Veto only: issuance/replay route equality picks which same-resource or same-principal rejection applies; it never licenses a replay. (2 raw selections exempt)",
     "src/server/v8-oracle-hydrate.ts::diagnoseRejectedTerminalControls": "Diagnostic only: explains why candidate terminal controls were rejected (message text); selects no citation, decides no verdict. (6 raw selections exempt)",
@@ -125,7 +122,6 @@
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/timing-dose.ts",
-    "src/server/kernel/oracles/universal-impact.ts",
-    "src/server/kernel/oracles/xff-ratelimit-bypass.ts"
+    "src/server/kernel/oracles/universal-impact.ts"
   ]
 }
