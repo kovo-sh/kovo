@@ -473,7 +473,7 @@ function bindSnapshotPort({
       if (here.length === 0) return refusedRead(tables, 'lab_db_tables_unmatched')
       return captureDbRowSnapshot(at.plant, here, ownership, signal, at.graph)
     },
-    locate: async (canaries, ownership, signal, cells): Promise<readonly CanaryLocation[]> => {
+    locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       const isAbsent = (at: CanaryLocation): boolean =>
         at.kind === 'refused' && at.reason === 'row_absent'
       // What the databases verified so far hold: a later failure takes back none of it.
@@ -493,7 +493,6 @@ function bindSnapshotPort({
           canaries,
           ownership,
           signal,
-          cells,
           plants.map(p => p.graph),
         )
       // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the

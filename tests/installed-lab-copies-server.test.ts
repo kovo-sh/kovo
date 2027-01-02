@@ -255,7 +255,6 @@ test('the rows of a copy tell its readers what a client in its container would',
         ],
         personas,
         never,
-        'one',
       ),
     ])
   const [ofCopy, ofClient] = [await answers(copy), await answers(client)]

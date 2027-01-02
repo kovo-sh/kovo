@@ -1016,7 +1016,7 @@ async function proveRecords(
       }
       return lab.capture(targets, ownership, signal)
     },
-    locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
+    locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
     captureScope: signal => lab.captureScope(signal),
     streamScope: signal => lab.streamScope(signal),
     digestScope: signal => lab.digestScope(signal),

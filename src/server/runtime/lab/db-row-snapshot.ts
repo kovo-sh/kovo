@@ -118,13 +118,6 @@ export interface DbSnapshotReadOutcome {
   readonly unresolvedParties: readonly string[]
 }
 
-/**
- * How many of one row's cells may hold a canary for the row to be named: `one` (a read bracket: exactly one cell), or
- * `any_in_one_row` (a write bracket: ONE fresh row may carry its canary in several cells, e.g.
- * a title and a body). Several rows refuse under either; the kernel re-judges the row.
- */
-export type CanaryCellPolicy = 'one' | 'any_in_one_row'
-
 /** Where one host canary sits: the ONE keyed row holding it and its lab database, or why no single row can be named. */
 export type CanaryLocation =
   | {
@@ -134,7 +127,7 @@ export type CanaryLocation =
       readonly plantIndex: number
     }
   | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_unkeyed' }
-  /** Several rows / cells / databases hold it: `cause` types why (still refused, never narrowed by the cause). */
+  /** Several rows / databases hold it, or no cell reads it back: `cause` types why (still refused whatever the cause). */
   | { readonly kind: 'refused'; readonly reason: 'row_ambiguous'; readonly cause: AmbiguousCause }
   /** No verified database could answer: `detail` names why (the failed candidates, discovery or read error). */
   | { readonly kind: 'refused'; readonly reason: 'database_unverified'; readonly detail: string }
@@ -251,7 +244,6 @@ export type DbSnapshotPort =
         canaries: readonly DbCanary[],
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
-        cells: CanaryCellPolicy,
       ) => Promise<readonly CanaryLocation[]>
       /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeWithKeyless` each). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
