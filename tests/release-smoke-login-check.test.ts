@@ -247,7 +247,10 @@ test('hard gate: a scan that never called the model fails, and each thing it lac
   const all = await failedRows(rc3)
   assert.equal(all.length, 3, all.join('\n'))
   assert.match(all[0]!, /cost .*costUsd > 0.*: costUsd=0 budgetUsd=0\.5$/)
-  assert.match(all[1]!, /turnsUsed > 0, .*: turnsUsed=0 durableTranscriptTurns=0 transcriptsMissing=0$/)
+  assert.match(
+    all[1]!,
+    /turnsUsed > 0, .*: turnsUsed=0 durableTranscriptTurns=0 transcriptsMissing=0$/,
+  )
   assert.match(all[2]!, /endpointsCount >= 1.*: endpointsCount=0 phase0Completed=true$/)
 
   // Each one alone is enough.
@@ -329,7 +332,7 @@ test('the seeded profile carries the prices and limits of the host profile, so o
   assert.deepEqual(named.sort(), [...sent.keys()].sort())
 
   const llm = await createSynthLlmServer({
-    policy: { id: 'idle', plan: () => finishReply('done') },
+    policy: { id: 'scripted', plan: () => finishReply('done') },
     seed: 'release-smoke-seed',
   })
   t.after(() => llm.close())
@@ -392,6 +395,7 @@ Server.prototype.listen = function (port) {
 `
   const app = startForTest(t, process.execPath, ['-e', loopback + source, '0', 'user', 'pass'], {
     cwd: dir,
+    env: process.env,
   })
   while (!app.output().includes('port=')) {
     assert.equal(app.child.exitCode, null, app.output())
