@@ -38,6 +38,7 @@ import {
 } from './predicates.ts'
 import {
   isFactExchangeArm,
+  sealWsCommitCustody,
   sessionEvidenceTagsOf,
   type BuildEvidenceFactGraphInput,
   type ControlFact,
@@ -641,6 +642,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     cleanSession: raw.cleanSession !== false,
     wireAuthCustody,
     armIdentity: armIdentityOfRecord(raw.armIdentity),
+    wsCommitCustody: sealWsCommitCustody(method, raw.wsCommitCustody),
     semanticOutcome,
     semanticOutcomeBasis,
     status,

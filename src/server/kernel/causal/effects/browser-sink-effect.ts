@@ -147,8 +147,11 @@ function samePageRoute(
  * `202` or a `204` carrying bytes), or the kernel's own Post-Redirect-Get (a same-origin `302` / `303` of a decoded
  * non-read, never a login sink). A PRG or a `204` alone may be a validation flash re-rendered to its writer:
  * `storedViewGate`'s writer != viewer seals rule that out, exactly as for a `2xx` write.
+ * A WebSocket write has no such status: its `101` comes before any frame, so only a conversation the host sealed as
+ * `settled` commits. A cut, broken, partly sent or refused one, or a bare `101`, never does.
  */
 function writeCommitted(p: FactEvidenceProjection, write: CustodyArm): boolean {
+  if (write.fact.method === 'WS') return write.fact.wsCommitCustody?.kind === 'settled'
   // `writeLanded` admits a PRG without decoding it, so every PRG is settled here: an undecodable one never commits.
   if (exchangeIsPostRedirectGet(write.fact)) {
     const op = p.view.decodedOperation(write.ref)

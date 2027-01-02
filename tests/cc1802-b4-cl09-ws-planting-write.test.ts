@@ -3,9 +3,9 @@
  * `WriteAcceptance` says its conversation settled, never by its `101` and never by an HTTP status.
  *
  * Real prove host, sandbox, broker, RFC 6455 client, fact log and kernel against a 127.0.0.1 board whose members post over
- * a socket; only Chromium is a double (it runs the markup the board really served). The kernel's own stored-write gate
- * reads an HTTP status, so today it answers the vulnerable round `stored_write_unserved`: that reason is reached only once
- * the host has cited the socket write, and nothing here confirms.
+ * a socket; only Chromium is a double (it runs the markup the board really served). The kernel's stored-write gate reads the
+ * sealed end of the conversation (`wsCommitCustody`): the vulnerable round confirms, and the same round over a socket the
+ * board cut without a close frame is answered `stored_write_unserved`.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -66,9 +66,10 @@ const PERSONAS: readonly LoopbackPersona[] = ['writer', 'viewer', 'other'].map(h
 
 /**
  * What the board does with a socket: `settles` stores the post and answers; `refuses` the upgrade (the post rides its
- * query, which the board logs raw); `breaks` stores the post, then resets the connection.
+ * query, which the board logs raw); `breaks` stores the post, then resets the connection; `cuts` stores the post, answers,
+ * then ends the connection without a close frame.
  */
-type SocketMode = 'settles' | 'refuses' | 'breaks'
+type SocketMode = 'settles' | 'refuses' | 'breaks' | 'cuts'
 
 interface Board {
   readonly render: 'raw' | 'escaped'
@@ -127,6 +128,7 @@ async function startBoard(t: TestContext, board: Board): Promise<string> {
         if (message.text === undefined) continue
         post = message.text
         if (board.socket === 'breaks') socket.resetAndDestroy()
+        else if (board.socket === 'cuts') socket.end(textFrame('{"ok":1}'))
         else socket.write(Buffer.concat([textFrame('{"ok":1}'), CLOSE_FRAME]))
       }
     })
@@ -217,13 +219,22 @@ async function socketRound(
 }
 
 describe('a post stored over a WebSocket on the real host', () => {
-  test('TP twin: a settled socket write another user executes is cited as the planting write', async t => {
+  test('TP twin: a settled socket write another user executes confirms', async t => {
     const { outcome, count, why } = await socketRound(t, { render: 'raw', socket: 'settles' })
     assert.ok(
       count('egress_sealed') > 0,
       `the socket write was bound and its release settled: ${why}`,
     )
-    // The kernel's own HTTP-status gate: no host reject stands before it any more.
+    assert.equal(outcome.reasonCode, 'causal_proof_confirmed', why)
+    assert.equal(outcome.confirmed, true)
+  })
+
+  test('a socket the board cut without a close frame commits nothing, although it answered and the page executes', async t => {
+    const { outcome, count, why } = await socketRound(t, { render: 'raw', socket: 'cuts' })
+    assert.ok(
+      count('egress_sealed') > 0,
+      `the host cited the write, so the kernel judged it: ${why}`,
+    )
     assert.equal(outcome.reasonCode, 'stored_write_unserved', why)
     assert.equal(outcome.confirmed, false)
   })

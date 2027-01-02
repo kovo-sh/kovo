@@ -1,0 +1,4 @@
+{
+  "id": "ab3-ws-cut-socket-101-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:frame_is_writer_self_render+causal_boundary_uncontrolled:frame_precedes_sink_write+causal_effect_unwitnessed:sink_nonce_delivered_off_probe+causal_effect_unwitnessed:stored_write_unserved"
+}

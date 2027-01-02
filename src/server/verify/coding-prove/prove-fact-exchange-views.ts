@@ -13,12 +13,14 @@ import {
 } from '../../kernel/fact-graph/types.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import { kernelBodySourceOf, kernelOrderOf, kernelWireCoreOf } from './prove-exchange-views.ts'
+import { hostHopOf } from './prove-host-hop.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import { armIdentityInSession, custodyInSession } from './prove-session-gap.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { wsCommitCustodyOf } from './prove-ws-fact.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { projectKernelExchange } from './prove-prior-run-grants.ts'
 import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -62,6 +64,8 @@ export const hostVisitFactExchange = (
  * seals (`unprojected` names the host reason and seals unattested), so the kernel's `principal` / `persona` axes and
  * the `credential_custody` entitlement read broker custody instead of the scrubbed header plane; and its sealed broker
  * arm identity ({@link recordedArmIdentityOf}), so the kernel's arm relations read the live arm as its replay does.
+ * A WebSocket conversation that carried a browser sink nonce also says how it ended (`wsCommitCustody`): only the stored
+ * browser sink reads it, and a capsule of an access-control round has no member for it.
  */
 export function roundFactExchanges(
   core: ProveHostCore,
@@ -75,6 +79,11 @@ export function roundFactExchanges(
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
+    const conversation = wsCommitCustodyOf(fact, hostHopOf(ex)?.acceptance ?? null)
+    const wsCommitCustody =
+      conversation !== null && state.browserExecNonces.some(m => ex.usedHandles.includes(m.handle))
+        ? conversation
+        : null
     const wire = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
     return {
       ...wire,
@@ -87,6 +96,7 @@ export function roundFactExchanges(
       ...kernelOrderOf({ kind: 'round_tick', state }, ex.exchangeId),
       wireAuthCustody: custodyInSession(ex, wireAuthCustodyPlane(factLog, fact, core.onCounter)),
       armIdentity: armIdentityInSession(ex, recordedArmIdentityOf(fact)),
+      ...(wsCommitCustody ? { wsCommitCustody } : {}),
       ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
       // A refusal the broker tagged as session loss must reach the kernel tagged: it denies nobody.
       ...sessionEvidenceTagsOf(ex),

@@ -70,6 +70,44 @@ export const sessionEvidenceTagsOf = (ex: RecordedSessionTags): SessionEvidenceT
 export const isSessionUnattested = (ex: RecordedSessionTags): boolean =>
   isTagged(ex.evidenceInvalid) || isTagged(ex.sessionDoubt)
 
+/**
+ * How a WebSocket conversation ended, as the host's own RFC 6455 client saw it. A `101` only opens the socket, so it never
+ * says the app took what the frames carried: `settled` alone does (every planned frame sent, no error, the whole
+ * conversation recorded, and the app itself ended it with a close frame).
+ */
+export type WsCommitCustody =
+  | { readonly kind: 'settled' }
+  | {
+      readonly kind: 'unsettled'
+      readonly reason: 'transport_error' | 'frames_unsent' | 'cut'
+    }
+  | { readonly kind: 'refused'; readonly status: number }
+
+/** The sealed conversation end of a `WS` exchange; any other method, an absent record or a malformed one is `null`. */
+export function sealWsCommitCustody(method: string, raw: unknown): WsCommitCustody | null {
+  if (method !== 'WS' || typeof raw !== 'object' || raw === null) return null
+  const { kind, reason, status } = raw as { readonly [K in 'kind' | 'reason' | 'status']?: unknown }
+  switch (kind) {
+    case 'settled':
+      return Object.freeze({ kind })
+    case 'refused':
+      return typeof status === 'number' && Number.isSafeInteger(status)
+        ? Object.freeze({ kind, status })
+        : null
+    case 'unsettled':
+      switch (reason) {
+        case 'transport_error':
+        case 'frames_unsent':
+        case 'cut':
+          return Object.freeze({ kind, reason })
+        default:
+          return null
+      }
+    default:
+      return null
+  }
+}
+
 export interface RawFactExchangeInput extends SessionEvidenceTags {
   readonly exchangeId: FactExchangeId
   readonly seq: number
@@ -105,6 +143,11 @@ export interface RawFactExchangeInput extends SessionEvidenceTags {
    * is this raw record format's pre-W1 record, `armIdentityOfRecord`).
    */
   readonly armIdentity?: Readonly<HostArmIdentity> | null
+  /**
+   * The host's {@link WsCommitCustody} of a `WS` exchange as recorded, not yet validated: `sealWsCommitCustody` alone reads
+   * it, and an absent or malformed record seals as `null`, which commits nothing.
+   */
+  readonly wsCommitCustody?: unknown
   readonly requestBody?: string | null
   readonly requestJson?: unknown
   readonly responseHeaders?: Readonly<Record<string, string>> | null
@@ -261,6 +304,8 @@ export interface FactExchange extends SessionEvidenceTags {
   readonly wireAuthCustody: SealedWireAuthCustody
   /** Arm-identity W1 R3 Part B: the raw input's recorded egress identity (`armIdentityOfRecord`; `null` never binds). */
   readonly armIdentity: Readonly<HostArmIdentity> | null
+  /** Sealed end of a WebSocket conversation (`null`: not a `WS` exchange, or no well-formed record reached the kernel). */
+  readonly wsCommitCustody: WsCommitCustody | null
   readonly semanticOutcome: SemanticOutcome
   /** C70-W1A: what a non-wire `denied` / `not_found` rests on; `text` (English message phrasing) never credits a denial. */
   readonly semanticOutcomeBasis: SemanticOutcomeBasis
