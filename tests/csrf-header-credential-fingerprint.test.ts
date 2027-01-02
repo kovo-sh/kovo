@@ -9,7 +9,7 @@ import {
   buildWireCredentialProvenance,
   computeWireCredentialFingerprint,
 } from '../src/server/boundary/transport/broker-types.ts'
-import { computeCredentialFingerprint } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/credential-fingerprint.ts'
 import { isPrincipalCredentialHeader } from '../src/server/core/http/credential-headers.ts'
 
 const VAULT_HEADERS = ['x-csrf-token', 'private-token'] as const

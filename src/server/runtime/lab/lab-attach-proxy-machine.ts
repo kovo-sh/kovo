@@ -32,7 +32,7 @@ export interface ProxyCaller {
 }
 type Callers = ReadonlySet<ProxyCaller>
 
-export const ProxyFailure = failures({
+export const ProxyFailure = failures('runtime.lab.lab-attach-proxy.ProxyFailure', {
   NotOpened: { error: cause },
   NotRemoved: { error: cause },
   Crashed: { error: cause },
@@ -41,7 +41,7 @@ type ProxyFailure = AnyOf<typeof ProxyFailure>
 type Failure<K extends ProxyFailure['kind']> = Extract<ProxyFailure, { kind: K }>
 
 const held = live<ProxyHoldings>('ledger')
-export const Proxy = states({
+export const Proxy = states('runtime.lab.lab-attach-proxy.Proxy', {
   None: {},
   Opening: { held, callers: live<Callers>('size') },
   Open: { held, binding: live<AttachProxyBinding>('proxyContainer') },
@@ -54,7 +54,7 @@ export type Proxy = AnyOf<typeof Proxy>
 type In<K extends Proxy['kind']> = Extract<Proxy, { kind: K }>
 
 const caller = live<ProxyCaller>('runId')
-export const On = events({
+export const On = events('runtime.lab.lab-attach-proxy.On', {
   Ask: { caller },
   /** The proxy behind `binding` does not run any more. */
   Died: { caller, binding: live<AttachProxyBinding>('proxyContainer') },

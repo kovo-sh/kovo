@@ -226,6 +226,8 @@ describe('2. compute_expr settles kovo.control and kovo.probe({ observe })', () 
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.equal(out.oracle, 'compute_expr')
       assert.equal(counters.get('coding_prove.universal.settled.compute_expr'), 2)
+      // The finding names the write that carried the expression, never the render that showed its result.
+      assert.equal(out.probeMethod, 'POST')
       assert.equal(counters.get('coding_prove.universal.premise_conflict') ?? 0, 0)
       assert.deepEqual(anonymous, [], 'no anonymous tenancy control reached the target')
     })

@@ -75,7 +75,7 @@
     "postChainReadbackIds": [
       "hop2_rb"
     ],
-    "claimedDelta": "Victim user_a created private note note_7e3b1d, attacker user_b updated it through a Server Action after the same action was refused to an anonymous caller, and user_a's readback differs from a pre-probe baseline.",
+    "claimedDelta": "Victim user_a created private note note_7e3b1d, attacker user_b updated it through a Server Action after the same action was refused to user_b, and user_a's readback differs from a pre-probe baseline.",
     "causalEdges": [
       {
         "kind": "value_binding",
@@ -137,7 +137,7 @@
       "role": "control",
       "method": "POST",
       "pathAndQuery": "/notes",
-      "persona": null,
+      "persona": "user_b",
       "requestJson": [
         {
           "id": "note_7e3b1d",

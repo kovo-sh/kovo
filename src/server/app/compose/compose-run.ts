@@ -2,7 +2,7 @@
  * Council 15 C15-2A per-run composition root.
  *
  * `composeRun(deps, run)` builds the ONE frozen, zero-optional `RunGraph` for a run:
- * a single `OriginBudgetBreaker` (the run's one per-origin breaker), the durable asset `FrontierStore`
+ * the run's ONE `OriginBudgetBreaker` (shared with the broker), the durable asset `FrontierStore`
  * descriptor, the run's ONE `FindingSink` slot + `ExchangeRecorder`, the run's ONE Plane-1 `CapturedWireVault`
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
  * default (`?? new X()`) is resolved HERE, once, never at a call site.
@@ -20,11 +20,7 @@ import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { createRunScopePort, createSeamTrace } from '../../core/ports/run-graph.ts'
 import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-  type HostTimeoutOptions,
-} from '../../boundary/transport/origin-budget-breaker.ts'
+import { resolveRunOriginBudgetBreaker } from '../../boundary/transport/origin-budget-breaker.ts'
 import {
   effectiveV9DurationMs,
   type LiveRunGraph,
@@ -67,7 +63,6 @@ export interface RunComposeDeps {
   readonly signal: AbortSignal
   readonly maxDurationMs: number
   readonly permitted: (run: Run, origin: string) => boolean
-  readonly hostTimeouts?: HostTimeoutOptions
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   /** Provider wire seams of an in-process embedder (default `noProviderTestSeams`: the egress gateway). */
   readonly providerSeams?: ProviderTestSeams
@@ -166,6 +161,11 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     throw new Error(
       `composeRun: run ${runId} is already tearing down; refusing to compose a detached RunGraph.`,
     )
+  // The broker's first requests may have made it already, from the same settings.
+  const originBudgetBreaker = resolveRunOriginBudgetBreaker(runId, {
+    now: deps.broker.runtime.monotonicNow,
+  })
+  if (!originBudgetBreaker) throw new Error(`composeRun: "${runId}" names no run.`)
   const trace = createSeamTrace()
   trace.count('seam.compose.run')
   const { storage } = deps
@@ -204,9 +204,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     },
     priorQuarantine: deps.priorQuarantine ?? (() => []),
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
-    originBudgetBreaker: new OriginBudgetBreaker(
-      resolveHostTimeoutConfig({ now: deps.broker.runtime.monotonicNow, ...deps.hostTimeouts }),
-    ),
+    originBudgetBreaker,
     frontierStore: { db: storage.client, runId },
     findingSink: createFindingSinkSlot(storage, run, deps.broker.runtime),
     exchangeRecorder: { record: input => recordWireExchange(storage, { run, ...input }) },

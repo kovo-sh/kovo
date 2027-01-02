@@ -20,6 +20,7 @@ import {
   type StoredSessionFile,
 } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
+import { providerAccountIdText } from '../src/server/core/ids/provider-account-id.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { writeFileDurable } from '../src/server/core/fs/durable-file.ts'
 import { type PersonaSidecar, PERSONA_SIDECARS } from '../src/server/core/ports/persona-sidecars.ts'
@@ -208,7 +209,8 @@ for (const version of [published[0]!, published.at(-1)!])
       const store = new Store(dir)
       if (given === 'since') await saveModelProfile({ ...MODEL, key: secret() }, store, skip)
       const [provider] = store.modelProviderRows.list()
-      const replacing = { requestId: randomUUID(), providerId: provider!.id, key: secret() }
+      const providerId = providerAccountIdText(provider!.id)
+      const replacing = { requestId: randomUUID(), providerId, key: secret() }
       if (given === 'before and since') rotateModelProviderKey(replacing, store)
       store.close()
 

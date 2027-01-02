@@ -162,7 +162,10 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   const ended = new AbortController()
   const canaryBroker = new CanaryBroker({ storage: store })
   // Real TLS to an app of a test never has a certificate that this computer trusts.
-  const broker = new RequestBroker({ storage: store, canaryBroker, rejectUnauthorized: false })
+  const broker = new RequestBroker({
+    ...{ storage: store, canaryBroker, rejectUnauthorized: false },
+    originBudgetBreaker: {}, // as `createBroker` of the product sets it
+  })
   t.after(async () => {
     ended.abort()
     await broker.closeTransport()

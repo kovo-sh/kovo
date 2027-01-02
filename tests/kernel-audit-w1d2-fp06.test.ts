@@ -19,6 +19,7 @@ import {
   type FieldScopeMembershipClaim,
 } from '../src/server/kernel/support/field-scope-membership.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const APP = 'https://app.example'
 const FULL = 'application/vnd.app.full+json'
@@ -170,7 +171,7 @@ test('TP twin: a route that serves the outsider the hidden number itself still c
   ].map((e, i): RawFactExchangeInput => ({ ...e, seq: i + 1 }))
   const v = evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges,
+      exchanges: withAnonControl(exchanges, 'leak'),
       mintedCanaries: [
         {
           ...{ value: canary, tenant: 'org-a', persona: 'alice' },

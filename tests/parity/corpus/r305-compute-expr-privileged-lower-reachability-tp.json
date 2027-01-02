@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "r3-05-compute-expr-privileged-lower-reachability-tp",
-  "description": "Symmetric noisy-TP boundary pin beside r305-compute-expr-privileged-lower-reachability-fp. Covers five confirming shared-reachability privileged rounds carrying ordinary production noise: a stored 303 Post/Redirect/Get whose render shows the lower tier fresh product beside a sidebar of privileged products, an RFC 3339 timestamp, a bare percent sign, a small integer id, a Mongo object id and a varying request header; an inbox render where the lower persona read is denied and the privileged actor read renders the lower tier product; a 204-style empty ok stored acceptance; a shared 302 redirect plane solved with comma-grouped digits; and a shared 404 body plane solved beside noisy text.",
+  "description": "Symmetric noisy-TP boundary pin beside r305-compute-expr-privileged-lower-reachability-fp. Covers four confirming shared-reachability privileged rounds carrying ordinary production noise: a stored 303 Post/Redirect/Get whose render shows the lower tier fresh product beside a sidebar of privileged products, an RFC 3339 timestamp, a bare percent sign, a small integer id, a Mongo object id and a varying request header; an inbox render where the lower persona read is denied and the privileged actor read renders the lower tier product; a shared 302 redirect plane solved with comma-grouped digits; and a shared 404 body plane solved beside noisy text. One rejecting variant sits beside them: a 204-style empty ok stored acceptance with no render, which shows storage but no evaluation.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -1320,10 +1320,10 @@
     },
     {
       "id": "stored-lower-store-204-ok",
-      "side": "tp",
+      "side": "fp",
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:privileged_actor_arithmetic_only"
       },
       "effect": "algebraic_eval",
       "runId": "run-r305-privileged-lower-reachability-tp",

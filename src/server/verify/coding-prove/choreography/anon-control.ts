@@ -100,7 +100,8 @@ export function writeCanaryToSwap(
 ):
   | { readonly kind: 'swap'; readonly mint: ProveCanaryMint }
   | { readonly kind: 'none' | 'body_addressed' } {
-  if (read) return { kind: 'none' }
+  // `any`: the plan's kernel judges what the answer shows, never the written state, and binds the probe's exact body.
+  if (read || plan.placement === 'any') return { kind: 'none' }
   const kept = new Set(plan.keepSecrets)
   const mint = state.canaries.find(c => c.kind === 'mutationCanary' && kept.has(c.plaintext))
   if (mint === undefined) return { kind: 'none' }

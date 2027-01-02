@@ -464,6 +464,7 @@ describe('fast-test warm executor', { concurrency: true }, () => {
         mode: string
         ok: boolean
         limitMs: number
+        cpuLimitMs: number | null
         loadPerCore: number | null
       }>
       scheduling: {
@@ -482,9 +483,14 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       signal: t.signal,
     })
     const budgets = printed.stdout.split('\n').find(l => l.includes('"fileTimeoutMs"'))
-    const { fileTimeoutMs } = JSON.parse(budgets ?? '{}') as { fileTimeoutMs: number }
+    const { fileTimeoutMs, isCi } = JSON.parse(budgets ?? '{}') as {
+      fileTimeoutMs: number
+      isCi: boolean
+    }
     for (const f of p.files) {
       assert.equal(f.limitMs, fileTimeoutMs, f.file)
+      // What the pre-queue check allows in processor time (pre-enqueue-test-cpu.mts): without GitHub's longer time.
+      assert.equal(f.cpuLimitMs, isCi ? fileTimeoutMs / 2 : fileTimeoutMs, f.file)
       assert.ok(typeof f.loadPerCore === 'number' && f.loadPerCore >= 0, JSON.stringify(f))
     }
     // Host test slots are claimed per lane (--jobs 2) and reused across every warm, isolated and re-queued file.

@@ -22,7 +22,7 @@ const text: Field<string> = {
   },
 }
 
-const Row = states({
+const Row = states('scripts.coord-backlog-row.Row', {
   Open: {},
   Claimed: { by: text },
   /** Claimed in a row that does not say by whom. */
@@ -34,7 +34,7 @@ const Row = states({
 })
 type Row = AnyOf<typeof Row>
 
-export const On = events({
+export const On = events('scripts.coord-backlog-row.On', {
   Claim: { by: text },
   /** The claimer, or the drainer for a claim of its own that nothing works on, gives it back. */
   Release: { by: text },

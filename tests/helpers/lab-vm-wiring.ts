@@ -42,9 +42,9 @@ import { labExtServicesBinding } from '../../src/server/runtime/lab/lab-ext-bind
 import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-external-host.ts'
 import { mintLabFsSentinel } from '../../src/server/runtime/lab/oss-onboarder.ts'
 import { cachedWorkerPortabilityPlan } from '../../src/server/runtime/sandbox/worker-backend-portability.ts'
-import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { holdEnv } from './env-hold.ts'
 import { FRESH_STATE, databasesOf } from './fork-db-ports.ts'
+import { PREDICTED_REF, PREDICTED_REF_PERSONAS } from './predicted-ref-loopback.ts'
 import { createSeamScanRuntime } from './seam-scan-runtime.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
@@ -65,18 +65,16 @@ if (REQUIRE_KVM) {
   })
   after(() => held.dispose())
 }
-const PERSONAS = {
-  member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
-  owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
-}
 const NEEDS_SENTINEL = {
   kind: 'independent_boot',
   why: 'host_bound_sensor_or_fs_sentinel',
 } as const
 
-/** `app-a`: hands its item ids out in sequence, and serves an item to whoever knows its id. */
+/** `app-a`, as `predictedRefApp`: mails its recovery references in sequence, and takes one from whoever sends it. */
 const serverApp = (port: number, hello: string): string => `
-const http = require('http'), net = require('net'), items = new Map()
+const http = require('http'), net = require('net')
+const sessions = { 'tok-mia': 'mia', 'tok-olga': 'olga' }, bios = {}, mailed = new Map()
+let signedInAs = {}
 const reachDb = () => new Promise((resolve, reject) => {
   const socket = net.connect(${port}, 'db', () => socket.write(Buffer.from('${hello}', 'hex')))
   socket.once('data', () => { resolve(); socket.destroy() }).once('error', reject)
@@ -93,14 +91,23 @@ http.createServer((req, res) => {
   req.on('data', chunk => (body += chunk)).on('end', async () => {
     if (req.url === '/') return reachDb().then(() => answer(200, {}), e => answer(500, String(e)))
     if (req.url === '/mail') return mailBanner().then(b => answer(200, b), e => answer(500, String(e)))
-    if (!['tok-a', 'tok-b'].includes(req.headers['x-session'])) return answer(401, {})
-    if (req.method === 'POST') {
-      const id = String(773000001 + items.size), { name = '' } = JSON.parse(body || '{}')
-      items.set(id, name)
-      return answer(201, { id, name })
+    const session = sessions[req.headers['x-session']]
+    if (session === undefined) return answer(401, {})
+    const op = req.method + ' ' + req.url, doc = JSON.parse(body || '{}')
+    if (op === 'POST /api/recovery') {
+      signedInAs = {}
+      mailed.set('ref-' + (773000001 + mailed.size), session)
+      return answer(202, { sent: true })
     }
-    const id = req.url.split('/').at(-1)
-    return items.has(id) ? answer(200, { id, name: items.get(id) }) : answer(404, {})
+    if (op === 'GET /api/status') return answer(200, { mailed: mailed.size })
+    if (op === 'POST /api/recovery/confirm') {
+      if (!mailed.has(doc.ref)) return answer(400, { error: 'invalid_ref' })
+      signedInAs[session] = mailed.get(doc.ref)
+      return answer(200, { ok: true })
+    }
+    const who = signedInAs[session] ?? session
+    if (op === 'PATCH /api/me') bios[who] = doc.bio
+    return answer(200, { id: 'usr_' + who + '_41c7', bio: bios[who] ?? '' })
   })
 }).listen(3000, '0.0.0.0')
 `
@@ -112,7 +119,7 @@ FILE = os.environ["DATABASE_URL"].split("sqlite:", 1)[1]
 with sqlite3.connect(FILE) as c:
     c.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)")
     c.execute("INSERT OR IGNORE INTO notes VALUES (1, 'first')")
-items = {}
+sessions, bios, mailed, signed_in_as = {"tok-mia": "mia", "tok-olga": "olga"}, {}, {}, {}
 class App(http.server.BaseHTTPRequestHandler):
     def answer(self, status, doc):
         body = json.dumps(doc).encode()
@@ -121,15 +128,26 @@ class App(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             with sqlite3.connect(FILE) as c: return self.answer(200, c.execute("SELECT count(*) FROM notes").fetchone())
-        if self.headers.get("x-session") not in ("tok-a", "tok-b"): return self.answer(401, {})
-        key = self.path.split("/")[-1]
-        self.answer(200, {"id": key, "name": items[key]}) if key in items else self.answer(404, {})
-    def do_POST(self):
-        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
-        if self.headers.get("x-session") not in ("tok-a", "tok-b"): return self.answer(401, {})
-        key, name = str(773000001 + len(items)), json.loads(raw or b"{}").get("name", "")
-        items[key] = name
-        self.answer(201, {"id": key, "name": name})
+        self.serve()
+    def do_POST(self): self.serve()
+    def do_PATCH(self): self.serve()
+    def serve(self):
+        doc = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        session = sessions.get(self.headers.get("x-session"))
+        if session is None: return self.answer(401, {})
+        op = self.command + " " + self.path
+        if op == "POST /api/recovery":
+            signed_in_as.clear()
+            mailed["ref-" + str(773000001 + len(mailed))] = session
+            return self.answer(202, {"sent": True})
+        if op == "GET /api/status": return self.answer(200, {"mailed": len(mailed)})
+        if op == "POST /api/recovery/confirm":
+            if doc.get("ref") not in mailed: return self.answer(400, {"error": "invalid_ref"})
+            signed_in_as[session] = mailed[doc["ref"]]
+            return self.answer(200, {"ok": True})
+        who = signed_in_as.get(session, session)
+        if op == "PATCH /api/me": bios[who] = doc["bio"]
+        self.answer(200, {"id": "usr_" + who + "_41c7", "bio": bios.get(who, "")})
 http.server.ThreadingHTTPServer(("0.0.0.0", 3000), App).serve_forever()
 `
 
@@ -350,16 +368,17 @@ export function registerVmWiringSuite(engine: keyof typeof LABS): void {
       )
       const forkUniverse = universe.kind === 'bound' ? universe : assert.fail(universe.kind)
       const target = lab.handle.origin
-      const rt = await createSeamScanRuntime({ target, personas: PERSONAS, forkUniverse })
+      const rt = await createSeamScanRuntime({
+        target,
+        personas: PREDICTED_REF_PERSONAS,
+        forkUniverse,
+      })
       t.after(() => rt.dispose())
-      const script = `return (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).status`
+      const script = `return (await kovo.user('mia').fetch('/api/recovery', { method: 'POST', json: {} })).status`
       const explored = await rt.kernel.runExploreScript({ script })
       assert.equal(explored.ok, true, JSON.stringify(explored))
-      const [oracle, mode] = ['tenancy_handle_squat', 'sequential_prediction'] as const
-      const spec = resolveOracleRoute(oracle)?.spec.modes.find(m => m.mode === mode)
-      const out = await rt.kernel.runProofScript({
-        ...{ oracle, mode, script: spec?.exampleScript ?? assert.fail(mode) },
-      })
+      const proof = { oracle: 'identity_binding', script: PREDICTED_REF } as const
+      const out = await rt.kernel.runProofScript(proof)
       assert.equal(out.confirmed, true, JSON.stringify(out))
       const count = (name: string) => rt.counters()[`coding_prove.fork.${name}`]
       assert.deepEqual([count('r1_snapshot_clone'), count('r2_independent_boot')], [1, 1])

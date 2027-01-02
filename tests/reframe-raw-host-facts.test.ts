@@ -97,8 +97,11 @@ function caseOf({ steps, beside = [], anchor, canaries = [] }: Round) {
   return { doc, text: projectDefenseCaseFile(doc), keys: shownDenialKeysOf(input) }
 }
 
+/** The answers shown as an attested party's: an account that nothing ties to the object is no counterparty. */
 const ownersOf = (round: Round): readonly string[] =>
-  caseOf(round).doc.ownerIdentity.map(r => JSON.stringify(r.response))
+  caseOf(round).doc.ownerIdentity.flatMap(r =>
+    r.relationToProbedObject === undefined ? [JSON.stringify(r.response)] : [],
+  )
 
 describe('1. the self-reads of an attested counterparty', () => {
   test('TP: the creator of the probed object, whose record states no principal id', () => {
@@ -190,8 +193,8 @@ describe('1. the self-reads of an attested counterparty', () => {
     const again = { ...CREATE, who: PEER }
     assert.deepEqual(ownersOf({ steps: [CREATE, again, me(OWNER), me(PEER), PROBE] }), [], 'two')
     const late = [me(OWNER), PROBE, CREATE]
-    const { doc } = caseOf({ steps: [...late, { ...PROBE, path: '/records/6' }] })
-    assert.deepEqual(doc.ownerIdentity, [], 'the create of another object')
+    const steps = [...late, { ...PROBE, path: '/records/6' }]
+    assert.deepEqual(ownersOf({ steps }), [], 'the create of another object')
   })
 
   test('P2: the harness states neither a handle nor a configured role', () => {

@@ -1,6 +1,7 @@
 /**
  * A `merge-train-check` pick on a CPU-saturated pool is placed on the least loaded node (pool-profiles `cpuFloor`,
  * lib/pool-cpu-floor.mts) with reason `floor`, instead of waiting for the train's own gates to end:
+ *  - so is `preflight-review`, the check of a finished job that joins a branch; urgent, it then holds no node back;
  *  - every other job kind still waits, and a node with real headroom is chosen exactly as before;
  *  - a node refused for RAM, memory / IO pressure, disk, lifecycle, capability or being offline is never a floor pick;
  *  - consecutive floor picks spread over the qualifying nodes;
@@ -37,12 +38,13 @@ const { JOB_PROFILES, pickWithLeases, selectNode } = (await import(
   pickWithLeases: (
     nodes: Row[],
     opts: object,
-    leaseOpts: { store: unknown; env: Record<string, string> },
+    leaseOpts: { store: unknown; board?: unknown; env: Record<string, string> },
   ) => { decision: Decision; lease: { node: string } | null }
 }
 
 const GB = 1024 * 1024
 const CHECK = 'merge-train-check'
+const JOINING = 'preflight-review'
 const [A, B, C] = ['kovo-worker-1', 'kovo-worker-2', 'kovo-worker-3'] // C is merge_checks_first
 const psi = (o: Record<string, number>) => {
   const some = (v?: number) => (v === undefined ? null : { avg10: v, avg60: v, peak: v })
@@ -85,8 +87,9 @@ describe('merge-train-check on a CPU-saturated pool', () => {
     assert.deepEqual([d.action, d.node, d.reason], ['place', B, 'floor'])
     assert.equal(d.cpuFloor, undefined)
     for (const kind of Object.keys(JOB_PROFILES)) {
-      assert.equal(JOB_PROFILES[kind].cpuFloor, kind === CHECK, kind)
-      if (kind === CHECK) continue
+      const floors = kind === CHECK || kind === JOINING
+      assert.equal(JOB_PROFILES[kind].cpuFloor, floors, kind)
+      if (floors) continue
       const other = selectNode(fleet, kind)
       assert.deepEqual([other.action, other.cpuFloor], ['wait', undefined], kind)
     }
@@ -166,6 +169,35 @@ describe('merge-train-check on a CPU-saturated pool', () => {
         ['floor', B],
       ],
     )
+  })
+})
+
+describe('the check of a finished job that joins a branch (preflight-review)', () => {
+  // C is merge_checks_first: it takes no such check, however free it is.
+  const full = [node(A, 40), node(B, 30), node(C, 28)]
+
+  it('takes the least loaded node of a full pool, and one with room first', () => {
+    const d = selectNode(full, JOINING)
+    assert.deepEqual([d.action, d.node, d.reason], ['place', B, 'floor'])
+    const room = selectNode([node(A, 2), node(B, 30)], JOINING)
+    assert.deepEqual([room.action, room.node, room.reason], ['place', A, undefined])
+  })
+
+  it('still waits for RAM and behind a waiting merge gate', () => {
+    const lowRam = { memAvailKb: 9 * GB }
+    const short = selectNode([node(A, 40, lowRam), node(B, 30, lowRam)], JOINING)
+    assert.equal(short.action, 'wait')
+    const gateDemand = { ts: Date.now(), label: 'merge-gate' }
+    assert.equal(selectNode(full, JOINING, {}, { gateDemand }).action, 'wait')
+  })
+
+  it('urgent on a full pool, it starts and holds no node back from other jobs', () => {
+    const store = createMemoryLeaseStore()
+    const posted: unknown[] = []
+    const board = { list: () => [], put: (...e: unknown[]) => posted.push(e), drop: () => {} }
+    const urgent = { job: JOINING, priority: 'critical', leasePid: process.pid }
+    const d = pickWithLeases(full, urgent, { store, board, env: {} })
+    assert.deepEqual([d.decision.reason, d.lease?.node, posted], ['floor', B, []])
   })
 })
 

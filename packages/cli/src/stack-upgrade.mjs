@@ -10,7 +10,7 @@ import { ServerMismatchError, assertImagePin, assertServerNotOutdated, describeP
 import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
 import { labEngine } from './lab-engine.mjs'
-import { emitWithNews } from './lab-news.mjs'
+import { emitWithNews, tellLabNews } from './lab-news.mjs'
 import { holdAndTell } from './lab-without-record.mjs'
 import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
@@ -66,7 +66,7 @@ const sameVersion = ({ healthy, tag }) =>
   `No change of version: Kovo ${healthy ? 'runs' : 'is starting at'} ${tag}, as before. The server follows the version of this CLI.`
 
 /**
- * `kovo upgrade`: refuse while scans are active (unless --force), refresh the CLI-managed stack files
+ * `kovo upgrade`: refuse while scans are at work (unless --force; one that only waits is kept), refresh the CLI-managed stack files
  * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), pull
  * the pinned kovo + kovo-worker images the engine does not have, recreate the containers with `docker compose up -d`, and wait
  * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
@@ -184,8 +184,10 @@ async function upgradeStack(ctx, flags) {
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
   await assertDockerPreflights(ctx, config)
 
-  const words = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', say: log }
-  const scans = await refuseWhileScanning(ctx, config, flags, words)
+  const said = new Set()
+  const say = (/** @type {string} */ line) => void (said.has(line) || (said.add(line), log(line)))
+  const words = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', keeps: true, say }
+  const early = await refuseWhileScanning(ctx, config, flags, words)
   // Before anything else of Kovo starts, also when Docker was on. It can stop a lab, and a scan can be at work on that one.
   await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
 
@@ -195,6 +197,9 @@ async function upgradeStack(ctx, flags) {
   // pin is refused before the stack files name it or anything restarts.
   const pulled = await pullStackImages(ctx, config, flags)
   await assertImagePin(ctx, config, flags)
+  // The download can take long: a scan can have started or gone on since.
+  const scans = await refuseWhileScanning(ctx, config, flags, words, early)
+  tellLabNews(ctx, scans.kept)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))

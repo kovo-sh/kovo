@@ -424,12 +424,20 @@ test('force-land takes a passed receipt whichever machine ran its tests, and sti
     loadBuildTip: () => Promise.reject(new Error('reached the compose step')),
   }
   const skipped = 'infra-inconclusive:no_verdict the machine was lost'
-  recordPreEnqueueVerdict(s.queueDir, { ...head, result: { ...PASSED, skipped, ran: [] } })
+  recordPreEnqueueVerdict(s.queueDir, {
+    ...head,
+    result: { ...PASSED, skipped, ran: [] },
+    askedAt: new Date().toISOString(),
+  })
   const refused = await forceLand(s, deps)
   assert.notEqual(refused.code, 0)
   assert.match(refused.err, /reason=no_passing_receipt.*fact=unverified/)
 
-  recordPreEnqueueVerdict(s.queueDir, { ...head, result: { ...PASSED, ran: [...FILES] } })
+  recordPreEnqueueVerdict(s.queueDir, {
+    ...head,
+    result: { ...PASSED, ran: [...FILES] },
+    askedAt: new Date().toISOString(),
+  })
   const reach = () =>
     forceLand(s, deps).then(
       r => r.err,
@@ -462,7 +470,11 @@ test('a failed check whose flake recovered is a passed one', t => {
     failedFiles: [FILES[1]!],
     firstError: 'e',
   }
-  recordPreEnqueueVerdict(dir, { ...head, result: { ok: false, ...failure, ...stats } })
+  recordPreEnqueueVerdict(dir, {
+    ...head,
+    result: { ok: false, ...failure, ...stats },
+    askedAt: new Date().toISOString(),
+  })
   const passed = { kind: 'passed' } as const
   const outcome = recordFlakeRecheckOutcome(dir, head, { files: [FILES[1]!] }, passed)
   assert.deepEqual(outcome, { kind: 'ledgered' })

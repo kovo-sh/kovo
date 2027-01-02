@@ -20,6 +20,7 @@ import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-reg
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -67,7 +68,7 @@ async function shop(
     secret: 'memberToken0815',
   } as const
   const { egress } = watchedRun(t, { origins: [origin], personas: [persona] })
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const now = Date.now()
   t.mock.method(Date, 'now', () => now)
   const send = async (method: 'GET' | 'POST', path = ORDER): Promise<string> => {

@@ -3,6 +3,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { describe, test } from 'node:test'
 
 import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
+import { PrincipalCustodyStore } from '../src/server/boundary/custody/principal.ts'
 import { createEgressSanitizer, redactSecrets } from '../src/server/boundary/egress/sanitizer.ts'
 import {
   DEFAULT_MAX_EXACT_SECRETS,
@@ -193,8 +194,9 @@ describe('WS-11 R2-H-28: compiled secret matcher cache, dedupe, bounds, and brow
     assert.equal(dupMatcher.secretCount, 1)
     assert.equal(dupMatcher.redact('hit dup_secret_alpha_1234'), 'hit [redacted:first]')
 
-    // Bounded capacity (providerKey + capabilityVaults stay protected even when secrets exceed cap)
+    // Bounded capacity (providerKey + the run's custody, which comes last, stay protected even when secrets exceed the default cap)
     const vault = new DerivedCapabilityVault({ runId: 'run-ws11-cap' })
+    const custody = new PrincipalCustodyStore({ runId: 'run-ws11-cap', vault })
     vault.seal({ hopReceiptId: '1', slot: 'otp6', rawValue: '482910' })
     const overflowSecrets: NamedSecret[] = Array.from({ length: DEFAULT_MAX_EXACT_SECRETS + 500 }, (_, i) => ({
       value: `overflow_tok_${i}_xxxxxxxx`,
@@ -205,9 +207,7 @@ describe('WS-11 R2-H-28: compiled secret matcher cache, dedupe, bounds, and brow
 
     const sanitizer = createEgressSanitizer({
       providerKey: 'sk-provider-must-survive-overflow-99',
-      capabilityVaults: [vault],
-      secrets: overflowSecrets,
-      maxSecrets: 100,
+      secrets: () => [...overflowSecrets, ...custody.scrubDescriptors()],
     })
     const scrubbed = sanitizer.redactSecrets('p=sk-provider-must-survive-overflow-99 otp=482910 s=overflow_tok_0_xxxxxxxx')
     assert.equal(scrubbed, 'p=[redacted] otp=[redacted:cap:hop_1:otp6] s=[redacted:o0]')

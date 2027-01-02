@@ -49,7 +49,6 @@ const LISTED: readonly string[] = [
   'FailedReturnError',
   'FormNotSentError',
   'H2UnavailableError',
-  'HostQuarantinedError',
   'KisExchangeIntegrityError',
   'LabBootError',
   'LlmCallOverBudgetError',

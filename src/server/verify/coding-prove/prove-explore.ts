@@ -483,7 +483,7 @@ export interface OpenedExploreRound {
   /** The round's owner-attributed canary mints (read after the script phase, like `redirectCanaryOrigins`). */
   personaCanaries(): readonly OwnedPersonaCanary[]
   /** What the round's physical sensors saw so far (read once: after the script phase, before `afterEach`). */
-  sensors(): ExploreSensorFacts
+  sensors(): Promise<ExploreSensorFacts>
   /** The logs `kovo.targetLogs` may read now (read once the round drained, for the outcome's `targetLogs` fact). */
   logsOf(): RoundLogsPort
   scrub(text: string): string
@@ -632,7 +632,7 @@ export async function runExploreRound(
     settled = await readSettledInRealm(round, timeoutMs, read)
     if (settled === UNREAD) onCounter?.('coding_prove.explore.outcome_read_timeout')
     // Before `afterEach`: a cleanup may trigger, or undo, the very effect the script armed a sensor for.
-    sensors = round.sensors()
+    sensors = await round.sensors()
   } finally {
     await runDeferredCleanups(round.deferred, timeoutMs, onCounter, {
       realm: round.vmContext,

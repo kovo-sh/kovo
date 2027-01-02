@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { noteBranchFailure } from '../scripts/lib/branch-failure-record.mts'
 import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
 import { e2lMedianMin, latestEnqueueMs, measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -239,6 +240,19 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
       const over = await admit(REQ, s.env, process.pid)
       assert.equal(over.kind === 'park' && over.prediction.oldestWaitMin, 25, JSON.stringify(extra))
     }
+  })
+
+  test('(e3) a ticket whose branch has a failure on record goes alone, so it parks nobody', async t => {
+    const sha = 'a'.repeat(40)
+    const old = ticket('agents/failed-once', 90, 'queued', {
+      sha,
+      preEnqueue: { kind: 'unchecked' },
+    })
+    const s = sandbox(t, [old, ticket('agents/new', 3)])
+    assert.equal((await admit(REQ, s.env, process.pid)).kind, 'park', 'control: without a record')
+    noteBranchFailure(s.env.KOVO_STATE_DIR, 'agents/failed-once', { sha, at: iso(Date.now()) })
+    const d = await admit({ ...REQ, stream: 'feat-2' }, s.env, process.pid)
+    assert.equal(d.kind === 'admit' && d.why.kind, 'under_target')
   })
 
   test('(f) a held run that writes tests only never parks; one that lands, or writes more, does', async t => {

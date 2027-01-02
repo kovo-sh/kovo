@@ -29,6 +29,7 @@ export function caseAccessFactsOf(
       return { authorityGain: 'none', presentedValueSources: sources(), acceptedWrite: 'none' }
     case 'credential_takeover':
     case 'stored_sink_execution':
+    case 'cross_site_redirect_open':
       return { authorityGain: 'none', presentedValueSources: [], acceptedWrite: 'none' }
     default:
       return assertNever(effect, 'LiveEffectWitness')

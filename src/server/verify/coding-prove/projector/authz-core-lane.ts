@@ -524,6 +524,7 @@ export function settleOnAuthzCore(
       oracle: family,
       via: verdict.reason,
       ...(reading.input.claimKind === 'db_row_diff' ? { plane: reading.input.claimKind } : {}),
+      decidingExchangeId: round.probe.ex.exchangeId,
       exchangeIds: round.hops.map(h => h.ex.exchangeId),
     },
   })

@@ -20,6 +20,7 @@ import {
 import { TEXT_WITHHELD } from '../src/server/observability/step-record.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   closeScan,
   onPath,
@@ -158,6 +159,7 @@ test('coverage shows every target, the quarantined one, and a failed save', asyn
   )
   assert.equal(detail.targets[1]!.timeouts, breaker.maxConsecutiveTimeouts)
 
+  await disposeRunScope(s.runId) // as the product does between a paused session and the resumed one
   const broken = s.open()
   broken.graph.originBudgetBreaker.recordSuccess(ORIGIN, 5)
   refuseInsert(s, 'facts', 'refused')

@@ -590,6 +590,25 @@
               "body": "draft",
               "published": false
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
           }
         ],
         "mintedCanaries": [
@@ -746,6 +765,25 @@
               "authorId": "ucc5ffb9846",
               "body": "draft",
               "published": false
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
             }
           }
         ],
@@ -1055,6 +1093,25 @@
               "title": null,
               "body": "draft",
               "published": false
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
             }
           }
         ],

@@ -51,6 +51,7 @@ export function isWitnessedEffect({ kind }: Pick<LiveEffectWitness, 'kind'>): bo
     case 'credential_takeover':
     case 'minted_credential_reach':
     case 'stored_sink_execution':
+    case 'cross_site_redirect_open':
       return true
     default:
       return assertNever(kind, 'LiveEffectWitness')

@@ -47,18 +47,35 @@ export const number: Field<number> = {
 export const cause: Field<unknown> = { read: raw => raw }
 
 /**
- * Every state and event is one of these. The private field makes it impossible to write one by hand: an object literal or a changed copy
- * (`{ ...state, pass: 9 }`) has the wrong type, and `madeBy` also catches one that was forced through with a cast.
+ * Who made what, for the whole process. `kovo serve` loads this file twice, natively and inside the SSR bundle, and one copy
+ * decides on events that the other made. So a family is known by its name and not by its object. The marks are kept here and
+ * never on the state or event, where a copy or an object written by hand could carry them along.
+ */
+interface Brands {
+  /** The makers of a family (`Lab`, `On`), and its tag. */
+  readonly makers: WeakMap<object, string>
+  /** Every state and event, and the tag of the family that made it. */
+  readonly instances: WeakMap<object, string>
+}
+const BRANDS = Symbol.for('kovo.interlockBrands')
+const brands = ((globalThis as Record<symbol, Brands | undefined>)[BRANDS] ??= {
+  makers: new WeakMap(),
+  instances: new WeakMap(),
+})
+
+/**
+ * Every state and event is one of these. The protected field exists only as a type and makes it impossible to write one by hand:
+ * an object literal or a changed copy (`{ ...state, pass: 9 }`) has the wrong type, and `madeBy` also catches one that was forced
+ * through with a cast.
  */
 class Made {
-  readonly #by: object
+  declare protected readonly made: never
   constructor(
-    by: object,
+    tag: string,
     kind: string,
     shape: Readonly<Record<string, Field<unknown>>>,
     data: object,
   ) {
-    this.#by = by
     Object.assign(
       this,
       { kind },
@@ -67,9 +84,13 @@ class Made {
       ),
     )
     Object.freeze(this)
+    brands.instances.set(this, tag)
   }
   static madeBy(all: object, x: unknown): boolean {
-    return typeof x === 'object' && x !== null && #by in x && x.#by === all
+    const tag = brands.makers.get(all)
+    return (
+      tag !== undefined && typeof x === 'object' && x !== null && brands.instances.get(x) === tag
+    )
   }
 }
 export type Kind = Made & { readonly kind: string }
@@ -88,22 +109,35 @@ export type AnyOf<M> = {
   [K in keyof M]: M[K] extends (...a: never[]) => infer R ? Extract<R, Kind> : never
 }[keyof M]
 
-/** Names every state once, with its data. `Lab.Stopping({ … })` is the only way to make one. */
-export const states = <const D extends Readonly<Record<string, Shape>>>(defs: D): Makers<D> => {
-  const all: object = Object.freeze(
-    Object.fromEntries(
-      Object.entries(defs).map(([kind, shape]) => [
-        kind,
-        (data: object = {}) => new Made(all, kind, shape, data),
-      ]),
-    ),
-  )
-  return all as Makers<D>
-}
+/** The families of this copy of the file. Another copy names the same ones again. */
+const declared = new Set<string>()
+const family =
+  (role: 'states' | 'events' | 'failures') =>
+  <const D extends Readonly<Record<string, Shape>>>(name: string, defs: D): Makers<D> => {
+    const tag = `${role}:${name}`
+    if (name.trim() === '') throw new Error(`These ${role} need a name`)
+    if (declared.has(tag)) throw new Error(`Two families have the same name: ${tag}`)
+    declared.add(tag)
+    const all: object = Object.freeze(
+      Object.fromEntries(
+        Object.entries(defs).map(([kind, shape]) => [
+          kind,
+          (data: object = {}) => new Made(tag, kind, shape, data),
+        ]),
+      ),
+    )
+    brands.makers.set(all, tag)
+    return all as Makers<D>
+  }
+/**
+ * Names every state once, with its data. `Lab.Stopping({ … })` is the only way to make one. `name` is the path of the file and
+ * the constant, such as `runtime.lab.Lab`: no other family has it, and every copy of the code gives the same one.
+ */
+export const states = family('states')
 /** Names everything that can happen, in the same way. */
-export const events = states
+export const events = family('events')
 /** Names every way a tool can fail that we expect. Anything else a tool throws is a bug. */
-export const failures = states
+export const failures = family('failures')
 
 export const ignore = 'ignore'
 type Cell<S, E, No> = typeof ignore | No | ((state: S, event: E) => S | typeof ignore | No)

@@ -53,6 +53,7 @@ import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
 import { ensureLabHelperImage } from './runtime/lab/lab-image-presence.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
+import { incompleteStanding } from './runtime/lab/account-standing.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtCloneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
@@ -729,6 +730,8 @@ export class LabRunner extends LabRunnerBase {
     provisionLabPersonasAndCustody({
       runId: params.runId,
       seeded: seededPersonas,
+      seededStanding: incompleteStanding('no_set_up_record'), // the boot makes no account
+      operatorAccounts: 0,
       ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
       emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
     })

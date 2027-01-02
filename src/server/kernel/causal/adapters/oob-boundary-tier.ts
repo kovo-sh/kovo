@@ -431,7 +431,8 @@ const msStrictlyBefore = (a: number, b: number): boolean =>
  * probe's observed HTTP(S) callback latency from the control's own send, so a run-shared IMDS hit before the probe or
  * at the control's latency-matched instant still overlaps (the assembly's `controlArm` rule). A stored trigger (its
  * queued delivery may lag the control trigger arbitrarily), a control that overlapped or followed the probe, or any
- * unordered pair keeps the full watch; `internal_hit` / `redirect_served` receipts always keep it.
+ * unordered pair keeps the full watch; `internal_hit` / `redirect_served` receipts always keep it (only
+ * `probeExclusiveSentinel` lifts an `internal_hit` out of it).
  */
 function imdsControlWatchCloseMs(x: TierCtx): number {
   const { control, probe } = x
@@ -445,17 +446,20 @@ function imdsControlWatchCloseMs(x: TierCtx): number {
 }
 
 /**
- * The planes a stored trigger's control-first exemption must find both probe tokens absent from, or `null` when it does
- * not apply: a `direct_trigger`, an unsealed carrier writer, or a control not strictly before the stored write on both
- * the host clock and the sealed host order (an equal stamp or a missing order is no order), or a control not watched for
- * the full grace past the probe's HTTP(S) callback (a later queue drain could still fetch it). `x.control` is only the
- * control's trigger hop, so its stored write is read here too: every request but the carrier writer's own (the stored
- * write alone may carry either token) and every response of an exchange not sent at or after that write.
+ * The planes a control-first exemption must find both probe tokens absent from, or `null` when it does not apply: a
+ * control not strictly before the carrier `writer` on both the host clock and the sealed host order (an equal stamp or a
+ * missing order is no order), an unsealed plane, or a control not watched for the full grace past the probe's HTTP(S)
+ * callback (a later queue drain could still fetch it). `x.control` is only the control's trigger hop, so a stored write
+ * is read here too: every request but the carrier writer's own (that one alone may carry either token) and every
+ * response of an exchange not sent at or after it.
  */
-function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readonly string[] | null {
-  const id = x.c.carrierWriterExchangeId
-  const writer = id === x.c.probeExchangeId ? null : sealedById(p, id)
-  if (writer === null || !msStrictlyBefore(x.control.done, writer.sent)) return null
+function controlFirstPlanes(
+  p: FactEvidenceProjection,
+  x: TierCtx,
+  writer: SealedPlanes,
+): readonly string[] | null {
+  const id = writer.arm.fact.exchangeId
+  if (!msStrictlyBefore(x.control.done, writer.sent)) return null
   if (p.view.order(x.control.arm.ref, writer.arm.ref) !== 'before') return null
   const http = x.c.httpHitAtMs
   if (http === null || !atOrBefore(http + OOB_CUSTODY_GRACE_DEFAULT_MS, x.c.watchUntilMs))
@@ -472,6 +476,32 @@ function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readon
   return planes
 }
 
+/** The stored trigger's control-first planes: the control ran before the stored write (`null` on a direct trigger). */
+function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readonly string[] | null {
+  const id = x.c.carrierWriterExchangeId
+  const writer = id === x.c.probeExchangeId ? null : sealedById(p, id)
+  return writer === null ? null : controlFirstPlanes(p, x, writer)
+}
+
+/**
+ * U-04: the direct trigger's control-first planes: the control ran before the probe, which wrote its own carrier (`null`
+ * on a stored trigger). `null` too when a sender the writer gate refuses had a request in play between the probe and the
+ * last sentinel receipt: it may be the one that fired the carrier, and only a declared `stored_trigger` gates that hop.
+ */
+function directControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readonly string[] | null {
+  if (x.c.carrierWriterExchangeId !== x.c.probeExchangeId) return null
+  const lastAt = Math.max(...x.b.sentinelReceipts.map(r => r.receivedAtMs))
+  const firedByOther = p.facts.some(f => {
+    if (f.exchangeId === x.c.probeExchangeId) return false
+    const s = sealedPlanesOf(p, p.arm(f))
+    if (s === null) return true
+    if (p.view.order(s.arm.ref, x.probe.arm.ref) === 'before' || !atOrBefore(s.sent, lastAt))
+      return false
+    return writerGatedTier(writerStandingOf(p, f.exchangeId), 'admitted') !== 'admitted'
+  })
+  return firedByOther ? null : controlFirstPlanes(p, x, x.probe)
+}
+
 /**
  * Tier B: every sentinel receipt is attested, lies in the probe window, is on a token distinct from both canaries (a
  * 3xx hop alone rides the probe canary), and none falls in the control's listener watch unless
@@ -485,9 +515,9 @@ function sentinelTier(p: FactEvidenceProjection, x: TierCtx): Tier {
   const httpHitAt = x.c.httpHitAtMs
   const fullWatch = { openMs: x.control.sent, closeMs: x.c.watchUntilMs }
   const imdsWatch = { openMs: x.control.sent, closeMs: imdsControlWatchCloseMs(x) }
-  const storedPlanes = storedControlFirstPlanes(p, x)
-  const controlFirst = storedPlanes !== null
-  const ctrlPlanes = storedPlanes ?? [x.control.request, x.control.responsePlane]
+  const firstPlanes = directControlFirstPlanes(p, x) ?? storedControlFirstPlanes(p, x)
+  const controlFirst = firstPlanes !== null
+  const ctrlPlanes = firstPlanes ?? [x.control.request, x.control.responsePlane]
   const hops = rs.filter(d => sameToken(d.token, live) && receiptOk(d, ['redirect_served'], x))
   let internal = false
   let imds = false
@@ -681,7 +711,7 @@ function credentialFree(a: CustodyArm): boolean {
 
 /**
  * P2-2B-Pre-5k / 5k5: the inert control twin's trigger arm, its carrier naming the twin's non-resolvable host-minted
- * URL (`https://<token>.invalid/`, RFC 6761; `namesInert`), is served when the target tried that upstream fetch and
+ * host (`https://<token>.invalid`, RFC 6761; `namesInert`), is served when the target tried that upstream fetch and
  * answered its failure in a COMPLETE sealed response envelope: a wire `error` (5xx), a wire validation `refused`
  * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). Never an auth or
  * route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a partial `ok`, an unanswered, cut or

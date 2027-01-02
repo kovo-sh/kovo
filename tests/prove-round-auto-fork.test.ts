@@ -23,6 +23,7 @@ import {
   releaseRoundFork,
   runInFork,
   runTwinForks,
+  scriptPageDialOf,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -36,6 +37,7 @@ import { consoleTextOf } from './helpers/console-notes.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { failureOf } from './helpers/result-arms.ts'
 import {
   loopbackPersonaInfos,
   loopbackProveHost,
@@ -157,6 +159,7 @@ async function roundOf(
 
 const F1 = 'kovo_fork_0000000000000001'
 const REFUSED = /fork_scope_unsupported/
+const ON_COPY = { kind: 'round_on_copy', entry: 'a browser page' }
 
 describe('a plain proof round binds to its own fork', () => {
   it('first hop to settlement: one probe fork serves the wire and the DB brackets, then is disposed', async t => {
@@ -273,7 +276,7 @@ describe('a hop or page no fork serves keeps the live target', () => {
     const entry = 'a page of a run with a second approved origin'
     it(`${entry} first: the round stays canonical and checks no fork out`, async t => {
       const r = await roundOf(t)
-      assert.equal((await openPageDialOf(r.core, r.state)).kind, 'canonical')
+      assert.equal((await scriptPageDialOf(r.core, r.state)).kind, 'canonical')
       await r.hop('/notes/1')
       assert.deepEqual(roundDbUniverseOf(r.state.fork), { kind: 'canonical' })
       assert.equal(r.forks.length, 0)
@@ -284,11 +287,12 @@ describe('a hop or page no fork serves keeps the live target', () => {
     it(`${entry} after a hop: refused, and only a host-made fork asks for the live replay`, async t => {
       const auto = await roundOf(t)
       await auto.hop('/notes/1')
-      await assert.rejects(openPageDialOf(auto.core, auto.state), REFUSED)
+      assert.deepEqual(failureOf(await openPageDialOf(auto.core, auto.state)), ON_COPY)
+      await assert.rejects(scriptPageDialOf(auto.core, auto.state), REFUSED)
       assert.equal(auto.state.fork.canonicalDemanded, true)
       const explicit = await roundOf(t)
       await explicit.fork(() => explicit.hop('/notes/1'))
-      await assert.rejects(openPageDialOf(explicit.core, explicit.state), REFUSED)
+      assert.deepEqual(failureOf(await openPageDialOf(explicit.core, explicit.state)), ON_COPY)
       assert.equal(explicit.state.fork.canonicalDemanded, false)
     })
   }
@@ -376,7 +380,7 @@ describe('kovo.fork hands its callback result back inside the realm', () => {
 describe('a page lives on the round fork alone', () => {
   it('its writes need no live-write judgement, and a mint only the live target witnesses asks for the live replay', async t => {
     const r = await roundOf(t, 'forks', [])
-    const page = await openPageDialOf(r.core, r.state)
+    const page = await scriptPageDialOf(r.core, r.state)
     assert.ok(page.kind === 'fork' && r.counters.includes('coding_prove.fork.browser_auto_forked'))
     await forkPageGuard(r.core, r.state, page).admit({ method: 'POST', url: `${r.live.origin}/x` })
     assert.equal(r.state.fork.canonicalDemanded, false)

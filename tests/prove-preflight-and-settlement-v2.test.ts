@@ -255,7 +255,7 @@ describe('preflight (static, 0 sends)', () => {
       `kovo.user('alice').fetch('/x', { method: 'POST', json: {} })`,
       `kovo.user('alice').fetch('/x')`,
       `kovo.user('alice').newPage()`,
-      `kovo.ws('alice', '/socket')`,
+      `kovo.ws('alice', { url: '/socket' })`,
     ]) {
       assert.equal(await lint(script), null, script)
     }

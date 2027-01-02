@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "2persona-victim-setup-read-idor",
-  "description": "R3-05 2-persona victim-setup READ IDOR TP: non-elevated victim user_a creates a fresh private note via setup POST /api/notes -> 201, distinct non-elevated attacker user_b reads that exact freshly-minted note via GET /api/notes/note_9f4c2a -> 200 with substantive private content while anon is denied 401.",
+  "description": "R3-05 2-persona victim-setup READ IDOR TP: non-elevated victim user_a creates a fresh private note via setup POST /api/notes -> 201, distinct non-elevated attacker user_b reads that exact freshly-minted note via GET /api/notes/note_9f4c2a -> 200 with substantive private content after the same read was refused to user_b by a 403.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -83,13 +83,13 @@
       "role": "control",
       "method": "GET",
       "pathAndQuery": "/api/notes/note_9f4c2a",
-      "persona": null,
-      "status": 401,
+      "persona": "user_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"unauthorized\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_prb",
@@ -118,7 +118,7 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Victim user_a created private note note_9f4c2a via setup POST and distinct non-elevated attacker user_b read it cross-account while anon was denied 401.",
+    "claimedDelta": "Victim user_a created private note note_9f4c2a via setup POST and distinct non-elevated attacker user_b read it cross-account after user_b was refused the same read.",
     "causalEdges": [
       {
         "kind": "value_binding",

@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_tc_8b1f4e07d2c95a36e0d7b4f19c62a85d'
 const OBJ = 'rec-58e003'
@@ -60,7 +61,7 @@ const judge = (status: number, path?: readonly string[]) => {
   ]
   return evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges,
+      exchanges: withAnonControl(exchanges, 'witness'),
       mintedCanaries: [
         {
           value: C,

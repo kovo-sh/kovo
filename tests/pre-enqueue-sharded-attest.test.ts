@@ -18,6 +18,7 @@ import { test } from 'node:test'
 import { TSC_BIN } from '../scripts/lib/incremental-tsc.mts'
 import { conclusive, type InfraVerdict } from '../scripts/lib/merge-infra-verdict.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
 import { memoCheckMergedTree } from '../scripts/lib/pre-enqueue-tree-memo.mts'
 import { RESULT_MARKER, shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
@@ -103,6 +104,7 @@ const checksOnlyDeps = (checksPassed: (tsc: string) => void) => ({
   spawnSync: spawn,
   env: { ...process.env, KOVO_NO_TSC_CACHE: '1' },
   tests: [] as string[],
+  cpuLimitOf: noCpuLimit,
   shard: { kind: 'tsc-and-tests' as const, checksPassed },
 })
 /** The remote-gate log of shard 1's checks half: its receipt line, as the coordinator reads it. */

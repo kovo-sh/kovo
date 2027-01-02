@@ -1,11 +1,10 @@
 /**
  * How a browser hop that never fulfilled its page settles: the ledger outcome and the reason code the page's denial
- * carries. A broker refusal is classified by its structured `reasonCode` only, never by its (human-facing) message text.
+ * carries. A broker refusal is classified by its type only, never by its (human-facing) message text.
  */
 import type { OperationBoundaryOutcome } from '../../core/discovery/operation-ledger-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { brokerFailureDetailOf, classifyBrokerFailure } from '../transport/broker-denial.ts'
-import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
 import { CookiesUnknown, CorsPreflightRefused } from './cors-fulfill-parity.ts'
 import { BrowserResponseTruncated } from './wire-tap-page-response.ts'
 
@@ -48,31 +47,8 @@ function codedFailureOf(err: unknown): HopFailure {
     case 'other':
       return unsent('failed_network', 'network_error')
     case 'denied':
-      return denialFailure(failure.denial.reasonCode)
+      return unsent('denied_policy', 'broker_denied')
     default:
       return assertNever(failure, 'BrokerFailure')
-  }
-}
-
-/** The denial's closed-enum budget/throttle admission code, or `null` when it is a policy refusal (or uncoded). */
-function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetReasonCode | null {
-  switch (reasonCode) {
-    case 'budget_exhausted':
-    case 'rate_limited':
-      return reasonCode
-    default:
-      return null
-  }
-}
-
-function denialFailure(reasonCode: string | undefined): HopFailure {
-  const budget = admissionBudgetCode(reasonCode)
-  if (budget === null) return unsent('denied_policy', 'broker_denied')
-  switch (budget) {
-    case 'budget_exhausted':
-    case 'rate_limited':
-      return unsent('budget_exhausted', 'broker_budget')
-    default:
-      return assertNever(budget, 'wire-tap broker budget denial code')
   }
 }

@@ -37,7 +37,7 @@ const branch: Field<string> = {
   },
 }
 
-const DagJob = states({
+const DagJob = states('scripts.dag-job-state.DagJob', {
   /** Its upstreams in this run are not done. */
   Waiting: {},
   /** Started, but it only waits for branches of other runs. It holds nothing. */
@@ -48,7 +48,7 @@ const DagJob = states({
 })
 export type DagJob = AnyOf<typeof DagJob>
 
-export const OnDagJob = events({
+export const OnDagJob = events('scripts.dag-job-state.OnDagJob', {
   Park: {},
   Work: {},
   End: { result },
@@ -133,7 +133,7 @@ const wordOf = (s: DagJob): string => {
   }
 }
 
-export const DagRunFailure = failures({
+export const DagRunFailure = failures('scripts.dag-job-state.DagRunFailure', {
   /** `meta.json` could not be written: other runs still read the words of before. */
   NotPublished: { error: cause },
 })

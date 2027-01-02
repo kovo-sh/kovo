@@ -120,8 +120,13 @@ export const JOB_PROFILES = Object.freeze({
    * tests a session starts are covered by the node's live load. The repair after a rejection is a `coding-worker`.
    */
   'kernel-review': profile(4, 8, 5, { requiresClaude: true, remoteWorkerRamBudget: true }),
-  /** kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate. */
-  'preflight-review': profile(8, 20, 10),
+  /**
+   * kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate, in the `advisory`
+   * CPU lane. Every other job runs the same check inside its session, on whatever node that is, without asking for room.
+   * `cpuFloor`: waiting for 8 free cores took a median of 16 minutes (up to 67) on a full fleet, and an urgent one held
+   * every node back from all other jobs meanwhile. It waits only for RAM and for a merge gate that waits itself.
+   */
+  'preflight-review': profile(8, 20, 10, { cpuFloor: true }),
   /**
    * Pre-enqueue check of the branch merged with main (scripts/lib/pre-enqueue-check.mts), one lease per shard node
    * (scripts/lib/pre-enqueue-shard-run.mts): shard 1 runs tsc + the static ratchets beside its impacted fast suites,

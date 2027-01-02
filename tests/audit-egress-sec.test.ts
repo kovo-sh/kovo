@@ -48,6 +48,7 @@ import {
   DerivedCustodyError,
   vaultScrubDescriptors,
 } from '../src/server/boundary/custody/derived.ts'
+import { PrincipalCustodyStore } from '../src/server/boundary/custody/principal.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { EgressDeniedError, createLoopbackProxy, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
@@ -1074,7 +1075,7 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
     assert.equal(values.includes('status'), false, 'common JSON word "status" must not be scrubbed')
     assert.equal(values.includes('pending'), false, 'common JSON word "pending" must not be scrubbed')
 
-    const sanitizer = createEgressSanitizer({ capabilityVaults: [vault] })
+    const sanitizer = createEgressSanitizer({ secrets: new PrincipalCustodyStore({ runId: 'run-h8-short', vault }).scrubDescriptors() })
     const sample = JSON.stringify({ status: 'pending', otp: '482910', t6: 'tok987', t7: 'xK9mP2a' })
     const scrubbed = sanitizer.redactSecrets(sample)
     assert.equal(scrubbed.includes('482910'), false)

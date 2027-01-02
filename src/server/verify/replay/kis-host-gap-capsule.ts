@@ -40,6 +40,11 @@ import {
   type KisUnfetchedListingPlane,
 } from './kis-unfetched-listing-codec.ts'
 import {
+  decodeKisCrossSiteRedirect,
+  withCrossSiteRedirect,
+  type KisCrossSiteRedirectPlane,
+} from './kis-cross-site-redirect-codec.ts'
+import {
   withZeroMutationPosts,
   zeroMutationPostListOf,
   type KisZeroMutationPostPlane,
@@ -161,37 +166,42 @@ export interface RejectedRoundGap extends HostGapRound {
   readonly custody: CapsuleCustody &
     KisJarTakeoverPlane &
     KisZeroMutationPostPlane &
-    KisUnfetchedListingPlane
+    KisUnfetchedListingPlane &
+    KisCrossSiteRedirectPlane
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]
 }
 
+/** What the capture of a non-codec round may seal beside it. */
+type NonCodecCaptureMeta = KisReadbackCaptureMeta & KisCrossSiteRedirectPlane
+
 /** A round the host rejected before any kernel oracle ran; only such a one may seal several claims. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,
-  meta: KisReadbackCaptureMeta & KisSealedClaimsPlane = {},
+  meta: NonCodecCaptureMeta & KisSealedClaimsPlane = {},
 ): KisHostGapSnapshotV1 => withSealedClaims(sealWithPlanes('host_gap', round, meta), meta)
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
   round: HostGapRound,
-  meta: KisReadbackCaptureMeta = {},
+  meta: NonCodecCaptureMeta = {},
 ): KisHostGapSnapshotV1 => sealWithPlanes('kernel_direct', round, meta)
 
 /** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
-  meta: KisReadbackCaptureMeta = {},
+  meta: NonCodecCaptureMeta = {},
 ): KisHostGapSnapshotV1 => sealWithPlanes('kernel_capsule_lost', round, meta)
 
 /** One non-codec round under every plane its host attested. */
 function sealWithPlanes(
   custody: NonCodecCustody,
   round: HostGapRound,
-  meta: KisReadbackCaptureMeta,
+  meta: NonCodecCaptureMeta,
 ): KisHostGapSnapshotV1 {
   const sealed = sealRound(custody, round, meta, capturedCustodyOf(meta))
-  return withUnfetchedListing(withZeroMutationPosts(withJarTakeovers(sealed, meta), meta), meta)
+  const read = withZeroMutationPosts(withJarTakeovers(sealed, meta), meta)
+  return withCrossSiteRedirect(withUnfetchedListing(read, meta), meta)
 }
 
 function sealRound(
@@ -204,6 +214,7 @@ function sealRound(
     | 'jarTakeovers'
     | 'zeroMutationPostReads'
     | 'unfetchedListing'
+    | 'crossSiteRedirect'
     | 'sealedClaims'
   >,
 ): KisHostGapSnapshotV1 {
@@ -259,6 +270,15 @@ export function parseHostGapCapsule(
   if (postReads.kind === 'malformed') return null
   const unfetched = decodeKisUnfetchedListing({ claims, unfetchedListing: v.unfetchedListing })
   if (unfetched.kind === 'malformed') return null
+  const { crossSiteRedirect } = v
+  const redirect = decodeKisCrossSiteRedirect({
+    oracle,
+    reasonCode,
+    claims,
+    facts,
+    crossSiteRedirect,
+  })
+  if (redirect.kind === 'malformed') return null
   const sealed = decodeKisSealedClaims({ oracle, reasonCode, sealedClaims: v.sealedClaims })
   if (sealed.kind === 'malformed' || (sealed.kind === 'recorded' && custody !== 'host_gap'))
     return null
@@ -271,6 +291,7 @@ export function parseHostGapCapsule(
       ...(takeovers.kind === 'recorded' ? { jarTakeovers: takeovers.facts } : {}),
       ...(postReads.kind === 'recorded' ? { zeroMutationPostReads: postReads.reads } : {}),
       ...(unfetched.kind === 'recorded' ? { unfetchedListing: unfetched.listing } : {}),
+      ...(redirect.kind === 'recorded' ? { crossSiteRedirect: redirect.redirect } : {}),
       ...(sealed.kind === 'recorded' ? { sealedClaims: sealed.claims } : {}),
     },
   )

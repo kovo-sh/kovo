@@ -145,10 +145,6 @@ function isFraming(round: Round, kind: FramingDeltaKind, plain: Hop, framed: Hop
       const single = !Array.isArray(jsonBody(plain)) && canonical?.aliased === false
       return single && slots.length > 0 && slots.every(m => m?.key === canonical.key)
     }
-    // Two readings each: a server may take the first key, or ignore the override and run the bare method's own operation.
-    case 'duplicate_json_key':
-    case 'method_override':
-      return false
     case 'content_type_or_next_action_framing': {
       const [x, y] = [flatFields(plain), flatFields(framed)]
       const recoded = x !== null && y !== null && x.media !== y.media && x.key === y.key

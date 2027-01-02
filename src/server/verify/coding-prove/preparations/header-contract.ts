@@ -24,6 +24,7 @@ import {
   type LiveNavCustody,
   type SealedEntryDocument,
 } from '../../../boundary/browser/scoped-browser-live-page-types.ts'
+import { mapResult } from '../../../core/fx/result.ts'
 import { assertNever } from '../../../run-status.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
 import { wireHeaderValues, type WitnessedWireExchange } from '../../../kernel/wire-leaves.ts'
@@ -45,7 +46,6 @@ import { armPlannedNegControls } from '../choreography/neg-controls.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { roundBrowserOf, type RoundBrowserPort } from '../prove-round-browser.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 
 /** A round without a sealable variant (one with an over-filled slot, or judged on its script pages alone) sends nothing: its builder names the gap. */
 export const prepare: ArmPrepare<HeaderContractEvidence> = async ctx => ({
@@ -84,35 +84,12 @@ function browserWitnessOf(
     case 'open_redirect':
       return liveNavWitnessOf(core, state, arms)
     case 'cors_credentialed_read':
-      return corsWitnessOf(core, state, arms)
+      // On the arms' own copy of the target.
+      return corsReadWitnessOf(core, state, arms.sealed, async () =>
+        mapResult(await openPageDialOf(core, state), hopLoginUniverseOf),
+      )
     default:
       return assertNever(arms, 'header_contract mode')
-  }
-}
-
-/**
- * The cross-origin read on the arms' own copy of the target. A copy no page can open on (`openPageDialOf` refuses a
- * forked round whose fork carries no pages) is a gap, as for a sealed arm below: the kernel keeps its rejection and the
- * runner replays a host-forked round live. Any other throw stays a host defect.
- */
-async function corsWitnessOf(
-  core: ProveHostCore,
-  state: RoundState,
-  { sealed }: Extract<JudgeableArms, { readonly mode: 'cors_credentialed_read' }>,
-): Promise<HeaderContractWitness> {
-  try {
-    return await corsReadWitnessOf(core, state, sealed, async () =>
-      hopLoginUniverseOf(await openPageDialOf(core, state)),
-    )
-  } catch (err) {
-    // Round cancellation stays a cancellation.
-    effectiveRoundSignal(state.signal).throwIfAborted()
-    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-    core.onCounter?.('coding_prove.cors_browser_witness.cors_browser_page_refused')
-    return {
-      kind: 'none',
-      gap: `host browser witness: cors_browser_page_refused (${err.message})`,
-    }
   }
 }
 

@@ -29,6 +29,7 @@ import {
   LiveProviderRefusedError,
   refuseLiveInMergeGate,
 } from '../scripts/lib/open-live-eval-provider.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
 import { invariant as crossImports } from '../scripts/static-invariants/no-cli-eval-cross-imports.mts'
 import { invariant as fence } from '../scripts/static-invariants/no-live-llm-in-merge-gate.mts'
@@ -377,6 +378,7 @@ test('pre-enqueue: the typecheck and the suites run under KOVO_MERGE_GATE=1, so 
     git: () => ({ code: 0, stdout: '', stderr: '' }),
     spawnSync: spawn,
     env: { ...env, KOVO_NO_TSC_CACHE: '1' },
+    cpuLimitOf: noCpuLimit,
   }
   const checksPassed = (): void => undefined
   checkMergedTree(wt, prep, stats, {

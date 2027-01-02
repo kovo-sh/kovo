@@ -72,7 +72,7 @@ export const crossSiteContextActor = (browserContextId: string): string =>
   `cross-site-context:${browserContextId}`
 
 /** One header plane folded to the ledger's single-value record (repeated names joined; `Set-Cookie` by newline). */
-function foldedLinesOf(lines: readonly { readonly name: string; readonly value: string }[]) {
+export function foldedLinesOf(lines: readonly { readonly name: string; readonly value: string }[]) {
   const folded = new Map<string, string>()
   for (const { name, value } of lines) {
     const key = name.toLowerCase()

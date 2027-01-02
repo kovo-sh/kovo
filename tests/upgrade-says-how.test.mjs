@@ -158,24 +158,31 @@ test('an install of one release says so and offers no command', async t => {
 })
 
 test('the help says what the command does, and sends nobody to a way of installing that may not be theirs', async t => {
-  for (const platform of ['linux', 'win32']) {
-    const pc = await computer(t, { folder: PLACED, version: RELEASE, platform })
-    const { runCli } = await pc.load('cli.mjs')
-    const help = async argv => {
-      let stdout = ''
-      assert.equal(await runCli(argv, { platform, env: {}, stdout: text => (stdout += text) }), 0)
-      return stdout
+  // `latest` is older than a prerelease: with its line an older server would open the newer database.
+  for (const [version, channel] of [
+    [RELEASE, 'latest'],
+    [RC, 'next'],
+  ])
+    for (const platform of ['linux', 'win32']) {
+      const pc = await computer(t, { folder: PLACED, version, platform })
+      const { runCli } = await pc.load('cli.mjs')
+      const help = async argv => {
+        let stdout = ''
+        const given = { platform, env: {}, stdout: text => (stdout += text) }
+        assert.equal(await runCli(argv, given), 0)
+        return stdout
+      }
+      const text = await help(['upgrade', '--help'])
+      assert.match(text, /Move the server .* to the version of this CLI\./)
+      assert.match(text, /names the command that gets a newer Kovo/)
+      assert.doesNotMatch(text, /roll back/)
+      const npx = platform === 'win32' ? 'npx.cmd' : 'npx'
+      for (const said of [text, await help(['--help'])]) {
+        assert.ok(said.includes(`${npx} @kovo-sh/cli@${channel} upgrade`), said)
+        assert.match(said, /only when you\s+run Kovo with npx/i)
+        assert.equal(said.match(/@kovo-sh\/cli@/g).length, 1, 'and no other line names npx')
+      }
     }
-    const text = await help(['upgrade', '--help'])
-    assert.match(text, /Move the server .* to the version of this CLI\./)
-    assert.match(text, /names the command that gets a newer Kovo/)
-    assert.doesNotMatch(text, /roll back/)
-    for (const said of [text, await help(['--help'])]) {
-      assert.match(said, /npx(\.cmd)? @kovo-sh\/cli@latest upgrade/)
-      assert.match(said, /only when you\s+run Kovo with npx/i)
-      assert.equal(said.match(/@kovo-sh\/cli@latest/g).length, 1, 'and no other line names npx')
-    }
-  }
 })
 
 test('the previous CLI rolls the server back; `--tag` of the newer one does not, and leaves the server as it is', async t => {
