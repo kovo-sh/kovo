@@ -8,7 +8,8 @@
  *     by name. Any number of provers may fork one snapshot: it never changes, and each fork has its own workspace and claims.
  *   - The fork appends ONE user message to the inherited history; nothing before it is rewritten. An auditor's fork reads
  *     `renderForkHandoff`; a prover's reads {@link buildProverForkHandoffText}, since the proving rules are above it already.
- *   - A fork that would open at the checkpoint ratio of its window is started fresh instead, and the Root is told so.
+ *   - A fork that would open at the checkpoint ratio of its window is started fresh instead, and the Root is told so; its brief
+ *     then states what that worker proved (`withParentFootholds`).
  *     So is a prover on the lead of an auditor that has published no snapshot yet.
  *
  * Run-scoped: `ContextSnapshots.dispose()` drops every snapshot when the run ends.
@@ -111,7 +112,7 @@ export function forkedWorkerIn(text: string): string | null {
 interface ForkRequest {
   readonly workerId: string
   readonly area: string
-  /** The brief of a forked prover (`forkedProverBrief`): its duty line, focus lines, source lines and the Root's own words. */
+  /** The brief of a forked prover (`forkedProverBrief`, or `focusedWorkerBrief` on another worker's lead): its duty line, focus lines, source lines and the Root's own words. */
   readonly brief: string
 }
 
@@ -159,6 +160,8 @@ export interface OpenedContext {
   readonly facts: string
   /** `coding_swarm.<name>` to count, or `null`. */
   readonly counter: string | null
+  /** The worker asked for that was too near its window to copy, so the new one starts without its context (`null`: none). */
+  readonly outgrownParent: string | null
 }
 
 /** A worker that opens on its own prompt. */
@@ -166,6 +169,7 @@ const unforked = (publisher: ContextPublisher): OpenedContext => ({
   context: { kind: 'publishes', publisher },
   facts: '',
   counter: null,
+  outgrownParent: null,
 })
 
 /** A fork's handoff as `open` writes it, and what the pool still appends (`''`: nothing), which the window must hold too. */
@@ -266,6 +270,7 @@ export class ContextSnapshots {
         context: { kind: 'publishes', publisher },
         facts: ` fork_skipped_no_snapshot=${parent} (no completed turn of it to fork yet; ${r.workerId} starts fresh)`,
         counter: 'root.spawn.fork_skipped_no_snapshot',
+        outgrownParent: null,
       }
     const { lastUsageTokens, contextWindow } = snapshot
     const { handoff, rest } = handoffOf(snapshot, r)
@@ -279,6 +284,7 @@ export class ContextSnapshots {
           ` fork_skipped_near_window=${parent} projected_tokens=${projected} ` +
           `checkpoint_tokens=${Math.floor(limit)}`,
         counter: 'root.spawn.fork_skipped_near_window',
+        outgrownParent: parent,
       }
     const existing = this.forksOf.get(parent) ?? []
     this.forksOf.set(parent, [...existing, r.workerId])
@@ -286,6 +292,7 @@ export class ContextSnapshots {
       context: { kind: 'forked', fork: { snapshot, handoff }, publisher },
       facts: ` forked_from=${parent} existing_forks=${existing.join(',') || 'none'}`,
       counter: 'root.spawn.context_forked',
+      outgrownParent: null,
     }
   }
 }
