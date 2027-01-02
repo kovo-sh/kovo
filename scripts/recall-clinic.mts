@@ -325,7 +325,7 @@ type SeedProfile = {
 
 /** The provider row (endpoint, protocol, key's credential id) a seeded profile references; key health reset. */
 type SeedProvider = {
-  readonly id: string
+  readonly id: ModelProviderRow['id']
   readonly values: Omit<ModelProviderRow, 'id' | 'workspaceId'>
 }
 
