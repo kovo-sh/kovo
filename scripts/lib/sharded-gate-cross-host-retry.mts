@@ -25,7 +25,7 @@
  * node:test failure types and the wall-cap kill, never a message text) covers its re-runs too, so a file that timed out
  * and then failed an assertion in its isolated re-run is no timeout. In a log that names causes a file needs `timeout`
  * there as well; a timeout the test threw itself (a child's, a CPU budget's) is a failure to the runner and keeps its
- * row's word (`thrownTimeoutFiles`).
+ * row's word (`typedTimeoutFiles`).
  *
  * The last try: two loaded nodes can both starve a slow file. When both nodes' runs failed on timeouts and nothing else
  * (`timedOutShard`), and the runner's typed cause of every failing file on both is `timeout` (a log that names none, or a
@@ -63,10 +63,10 @@ import {
   settleLostShard,
   shardLossText,
 } from './gate-batch-dispatch.mts'
-import { namesFailCauses, timeoutCausedFiles } from './flake-ledger-sink.mts'
+import { timeoutCausedFiles } from './flake-ledger-sink.mts'
 import { type GateFileManifest, readGateFileManifest } from './gate-file-manifest.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
-import { thrownTimeoutFiles, gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
+import { gateTimeoutFiles, typedTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { nonTestGatePhases, runCoverageGap } from './merge-batch-flake-attribution.mts'
 import { readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
@@ -525,9 +525,7 @@ export function crossHostRetryClears(
  *  no typed cause says that one of its runs failed otherwise (see the header). */
 function onlyTimeouts(output: string, files: readonly string[]): boolean {
   const { handedOff, timedOut, flakyPassed } = crossHostRetryEvidence(output)
-  const typed = namesFailCauses(output)
-    ? new Set([...timeoutCausedFiles(output), ...thrownTimeoutFiles(output)])
-    : null
+  const typed = typedTimeoutFiles(output)
   const timing = (f: string) =>
     (handedOff.has(f) || timedOut.has(f)) && (typed === null || typed.has(f))
   return files.some(timing) && files.every(f => timing(f) || flakyPassed.has(f))
