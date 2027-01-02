@@ -3,6 +3,7 @@
  * before it is sent (`reserve`), and gives back only what is known not to be charged once it ended (`settle`).
  */
 import type { Result } from '../fx/result.ts'
+import type { UsageCostSource } from './llm-judge.ts'
 
 /** Run event: the main part of the scan ended because only the money kept back for judging was left. */
 export const MAIN_PART_STOPPED_AT_BUDGET_EVENT = 'run.main_part_stopped_at_budget'
@@ -15,6 +16,20 @@ export const PRICE_LOOKUP_FAILED_EVENT = 'llm.price_lookup_failed'
 /** Run event: the budget no longer paid for a call's full output ceiling, so it went with a lower one. */
 export const OUTPUT_CEILING_LOWERED_EVENT = 'llm.output_ceiling_lowered'
 
+/** Who served a charged call, and where its figures came from. */
+export interface LlmChargeOrigin {
+  /** The upstream a router named; `null` while none is known. */
+  readonly upstreamProvider: string | null
+  readonly costSource: UsageCostSource
+  readonly cachedInputTokens: number
+}
+
+/** Calls of one origin, as they are added to the run's stored costs; a negative share takes calls back out. */
+export interface LlmCostShare extends LlmChargeOrigin {
+  readonly calls: number
+  readonly usd: number
+}
+
 /** What is known about the charge of a call that ended. */
 export type LlmCharge =
   /** The provider never got the request, or answered with an error instead of a reply. */
@@ -26,9 +41,15 @@ export type LlmCharge =
       readonly tokens: number
       /** Part of `tokens`. */
       readonly outputTokens: number
+      readonly origin: LlmChargeOrigin
     }
   /** Cut off, or ended without a count: `usd` is the best estimate, the rest of the hold stays set aside. */
-  | { readonly kind: 'unknown'; readonly usd: number; readonly tokens: number }
+  | {
+      readonly kind: 'unknown'
+      readonly usd: number
+      readonly tokens: number
+      readonly origin: LlmChargeOrigin
+    }
 
 /** What a model call is for. */
 export type ProviderCallPurpose =
@@ -64,6 +85,8 @@ export interface LlmCallHold {
   sent(): void
   /** The first settlement counts; later ones do nothing. */
   settle(charge: LlmCharge): void
+  /** The upstream's name, learned only after the call was settled without one. What the run was charged stays. */
+  servedBy(upstreamProvider: string): void
   /** The attempt is over: a hold whose request never left goes back in full. */
   release(): void
 }

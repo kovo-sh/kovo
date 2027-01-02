@@ -31,7 +31,7 @@
  * Overdue P0 lead (P0-FIX-ORDER a): with no ticket enqueued `critical` waiting, a ready ticket that claims an OPEN,
  * non-deferred post-merge P0 past its 60 min resolve target leads the next batch, head or stacked, oldest P0 first, ahead of the
  * lane, drum, starvation-turn, rest-before-kernel and gate-lane choices (`leadWithOverdueP0`, merge-train-overdue-p0.mts).
- * The oldest P0's ticket sets the kernel class, gate lane and Docker side; the other overdue tickets of both lead beside it, the
+ * The oldest P0's ticket sets the kernel class and the gate lane; the other overdue tickets of both lead beside it, the
  * rest of the batch fills in the usual order, and overdue tickets of the other class lead a next batch. Queue
  * order only: nothing running is preempted, the ticket stays `high`, every gate is unchanged. A head that already
  * failed (`failedHeads`, merge-train-batch-size.mts) leads no more until its sha changes; an unreadable P0 ledger
@@ -56,7 +56,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { entryDrum } from './merge-train-drum.mts'
-import { claimMates, gateLaneOrder, sameLaneAndDocker } from './merge-train-lane-hint.mts'
+import { claimMates, gateLaneOrder, sameGateLane } from './merge-train-lane-hint.mts'
 import { queueAgeStart, type QueueAged } from './merge-train-first-enqueue.mts'
 import type { PassRateLane } from './merge-train-batch-size.mts'
 import { openP0s, type OverdueP0Ticket } from './merge-train-overdue-p0.mts'
@@ -322,7 +322,7 @@ export function selectPriorityBatch<T extends LaneClassified>(
 /**
  * `sel` (an uncut selection over every ready ticket) led by the `overdue` P0 fixes among them (merge-train-overdue-p0.mts,
  * oldest P0 first; see the header), the others behind them in `sel`'s order. `sel` itself when none is overdue or a
- * ticket enqueued `critical` waits. `composeClaim` cuts it to the first lead's kernel class, gate lane and Docker side.
+ * ticket enqueued `critical` waits. `composeClaim` cuts it to the first lead's kernel class and gate lane.
  */
 export function leadWithOverdueP0<T extends LaneClassified>(
   sel: LaneSelection<T>,
@@ -347,14 +347,13 @@ export function leadWithOverdueP0<T extends LaneClassified>(
 type LaneClassified = DrumTagged & {
   readonly nonKernel?: unknown
   readonly gateLane?: unknown
-  readonly needsDocker?: unknown
 }
 
 /**
  * NORMAL-STARVE (E2L-NORMAL-STARVE a): the P0 batch's remaining spare slots go to the ready tickets enqueued
  * `normal`, then `low` (oldest first; never the rider), so a steady critical stream never parks the normal lane for
  * hours. A filler shares the critical lead's kernel class (a kernel batch never carries non-kernel tickets and vice
- * versa) and never splits the batch's gate lane (FULL vs scoped) or Docker side (unhinted tickets ride either). An
+ * versa) and never splits the batch's gate lane (FULL vs scoped; unhinted tickets ride either). An
  * unverified filler is left queued by the claim's `isolateUnverified` (merge-train-batch-size.mts).
  */
 function spareFill<T extends LaneClassified>(
@@ -537,9 +536,8 @@ export interface ComposedClaim<T> {
  * speculative candidate: `kernelLeads`). A true P0 claim (a ticket enqueued `critical`)
  * is unchanged: its tickets, then the piggybacked riders, sized by the `critical` lane. Any other claim is
  * homogeneous: `fastLaneOrder` picks the lead class, `gateLaneOrder` its gate lane (FULL vs scoped, same starvation
- * bound), its first ticket the Docker side (`sameLaneAndDocker`), only riders of that class, gate lane and side ride, and
- * it is sized by the `kernel` or `rest` lane of that class.
- * An overdue-P0 batch skips both choices: its first lead (the oldest P0's fix) sets the class, gate lane and side.
+ * bound), only riders of that class and gate lane ride, and it is sized by the `kernel` or `rest` lane of that class.
+ * An overdue-P0 batch skips both choices: its first lead (the oldest P0's fix) sets the class and gate lane.
  */
 export function composeClaim<T extends LaneClassified>(
   sel: LaneSelection<T>,
@@ -559,7 +557,7 @@ export function composeClaim<T extends LaneClassified>(
   const first = lead[0]
   const kernelLed = first === undefined || isKernelTicket(first)
   const riders = sel.piggybacked.filter(e => isKernelTicket(e) === kernelLed)
-  return { tickets: sameLaneAndDocker([...lead, ...riders]), lane: kernelLed ? 'kernel' : 'rest' }
+  return { tickets: sameGateLane([...lead, ...riders]), lane: kernelLed ? 'kernel' : 'rest' }
 }
 
 /** Counter after claiming `claimed` (non-empty) from the lane's `picked`: 0 on a kernel claim, +1 when one waited. */

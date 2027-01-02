@@ -8,7 +8,7 @@ import { isLabProject, type Candidate } from '../../../domain.ts'
 import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { err, isErr, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
-import type { LlmReservation } from '../../core/ports/llm-spend.ts'
+import type { LlmCostShare, LlmReservation } from '../../core/ports/llm-spend.ts'
 import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { own } from '../../interlock/owner.ts'
 import {
@@ -344,6 +344,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       tokens?: number
       turns?: number
       releaseUsd?: number
+      /** `usd` by who served it; stored with the charge, or not at all. */
+      shares?: readonly LlmCostShare[]
     },
   ) {
     const usd = Math.max(0, delta.usd ?? 0)
@@ -351,7 +353,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     const releaseUsd = Math.max(0, delta.releaseUsd ?? 0)
     const tokens = Math.max(0, Math.round(delta.tokens ?? 0))
     const turns = Math.max(0, Math.round(delta.turns ?? 0))
-    return this.session.db
+    const charge = this.session.db
       .update(tables.runs)
       .set({
         spentUsd: sql`${tables.runs.spentUsd} + ${usd}`,
@@ -362,7 +364,40 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       })
       .where(eq(tables.runs.id, runId))
       .returning()
-      .get()
+    const shares = delta.shares ?? []
+    if (shares.length === 0) return charge.get()
+    return this.session.transaction(
+      () => {
+        const run = charge.get()
+        if (run) for (const share of shares) this.addCostShare(runId, share)
+        return run
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  private addCostShare(runId: string, share: LlmCostShare): void {
+    const costs = tables.runLlmCosts
+    const { calls, cachedInputTokens, costSource, usd } = share
+    const upstreamProvider = share.upstreamProvider ?? ''
+    this.session.db
+      .insert(costs)
+      .values({ runId, upstreamProvider, costSource, calls, cachedInputTokens, costUsd: usd })
+      .onConflictDoUpdate({
+        target: [costs.runId, costs.upstreamProvider, costs.costSource],
+        set: {
+          calls: sql`${costs.calls} + ${calls}`,
+          cachedInputTokens: sql`${costs.cachedInputTokens} + ${cachedInputTokens}`,
+          costUsd: sql`${costs.costUsd} + ${usd}`,
+        },
+      })
+      .run()
+    // A share that took calls out may have left none.
+    if (calls <= 0)
+      this.session.db
+        .delete(costs)
+        .where(and(eq(costs.runId, runId), sql`${costs.calls} <= 0`))
+        .run()
   }
 
   /** Adds one proof attempt that ended to the run's count; a fair try ends the row of losses. A run of an older version is not counted: its start is unknown. */

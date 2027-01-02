@@ -300,7 +300,10 @@ describe('a whole scan', () => {
       const meter = runSpendMeter(s.storage, s.runId, { part: 'judging', turnsPerCall: 1 })
       const hold = granted(await meter.reserve(costing(needUsd(bytes)), never))
       hold.sent()
-      hold.settle({ kind: 'known', usd: COST_USD, tokens: 1, outputTokens: 0 })
+      hold.settle({
+        ...{ kind: 'known', usd: COST_USD, tokens: 1, outputTokens: 0 },
+        origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+      })
       judged.push(s.leads().find(l => l.id === brief.leadId)!.method)
       return ACQUITS
     })

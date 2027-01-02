@@ -82,15 +82,14 @@
  * the queue behind them cost each waiting ticket a whole gate.
  *
  * Waiting tickets that fit the next batch: while ONE head claim made now would take every waiting ticket
- * (merge-train-queue.mjs `fitsNextBatch`: the claim's own composition and adaptive size), none gates beside the head's
+ * (merge-train-queue.mjs `fitsNextBatch`: the claim's own composition and size), none gates beside the head's
  * running gate (`SPECULATIVE_DEFER reason=fits_next_batch`). Two gates on the same nodes slow each other: overlapping
  * gates took 243 s at the median, lone ones 162 s (237 s and 167 s paired by hour), and 24 of 204 against 9 of 320 hit a
  * test timeout over 55 s (36 h to 2026-12-29); a red head throws the second gate away. Once the head's gate settled green
  * they gate together, with whatever is waiting by then; behind a red one they join its retest or gate as the next head
- * (a red head that halves the size leaves the overflow for the batch after, as it always did). A ticket one claim would
- * leave behind (over the size, another kernel class, gate lane or Docker side, one that gates alone) or a critical one
- * ends the wait at once. So waiting tickets of both Docker sides start a second gate, stacked on the head's tip: a head
- * that goes red in its Docker suite discards that one candidate once, like any red head, and its tickets gate next.
+ * (a red head that lowers the pass rate may leave an overflow for the batch after). A ticket one claim would leave
+ * behind (over the size, another kernel class or gate lane, one that gates alone) or a critical one ends the wait at
+ * once.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
@@ -279,7 +278,7 @@ export interface QueueClaim {
 }
 export interface QueueOpts {
   readonly file?: string
-  /** Probed solo fan-out slot count bounding the adaptive batch ceiling (merge-train-batch-size.mts). */
+  /** Probed solo fan-out slot count bounding the batch ceiling (merge-train-batch-size.mts). */
   readonly soloSlots?: number
   /** Critical lane claim: only `critical` tickets of this scope (merge-train-critical-scope.mts), at most `max`. */
   readonly criticalOnly?: CriticalScope

@@ -44,6 +44,7 @@ import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   readLabRunRecord,
+  removeHalfWrittenLabRunRecord,
   scanTrustedLabRunRecords,
 } from './container-supervisor-records.ts'
 
@@ -384,6 +385,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         `[container-supervisor] refused ${recordScan.refused.length} untrusted lab state record path(s): ${[...new Set(recordScan.refused.map(r => r.reason))].join(',')}`,
       )
     }
+    for (const { entry, writer } of recordScan.halfWritten)
+      if (!this.isOwnerLiveOrProtected(writer)) removeHalfWrittenLabRunRecord(this.stateDir, entry)
     for (const { entry, text } of recordScan.records) {
       let parsed: Record<string, unknown> | null = null
       let why = 'it names no run'

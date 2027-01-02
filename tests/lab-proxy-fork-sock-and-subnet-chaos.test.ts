@@ -419,7 +419,12 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   const uid = process.getuid?.() || 1000
   const user = `${uid}:${process.getgid?.() || 1000}`
   const id = `${process.pid}-${Date.now().toString(36)}`
-  const proxyDir = createLabProxyDir(id, user, scratchDir(t, join(homedir(), '.cache/kovo/tmp')))
+  const proxyDir = createLabProxyDir(
+    id,
+    () => {},
+    user,
+    scratchDir(t, join(homedir(), '.cache/kovo/tmp')),
+  )
   const [holder, fork] = [`kovo-lab-hold-${id}`, `kovo-lab-forknet-${id}`]
   const [proxy, app] = [`kovo-lab-attachproxy-${id}`, `kovo-lab-app-${id}`]
   t.after(async () => {

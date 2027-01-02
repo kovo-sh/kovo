@@ -76,7 +76,7 @@ export type RunArtifact =
   | { readonly kind: 'volume'; readonly name: string; readonly scope: string }
   | { readonly kind: 'fork_network'; readonly name: string; readonly scope: string }
   | { readonly kind: 'proxy_dir'; readonly path: string; readonly scope: string }
-  /** A scratch folder of an earlier stack or proxy whose removal failed. */
+  /** The source copy of a boot until its lab is up, or a scratch folder of an earlier stack or proxy whose removal failed. */
   | { readonly kind: 'left_dir'; readonly path: string; readonly scope: string }
   /** An image committed for the run. The engine copies the source container's labels onto it, so no label names the run. */
   | { readonly kind: 'image'; readonly name: string; readonly scope: string }
@@ -158,7 +158,7 @@ export interface LabRunRecord {
   vmClones?: readonly LabVmCloneRecord[]
   sanitizedRepoDir?: string
   proxyDir?: string
-  /** Scratch folders whose removal failed: nothing else names them. Absent when there are none. */
+  /** Scratch folders nothing else names: a boot's source copy, or one whose removal failed. Absent when there are none. */
   leftDirs?: string[]
   startedAt: number
   updatedAt: number

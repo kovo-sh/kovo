@@ -2,6 +2,7 @@
  * Structural LLM port of the shared coding worker (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import).
  * Re-exported by `worker-loop.ts`, its historical home.
  */
+import type { UsageCostSource } from '../../core/ports/llm-judge.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../../runtime/llm/provider-wire-capabilities.ts'
 import type { AssistantReasoning } from '../engine-contracts.ts'
@@ -77,6 +78,10 @@ export interface SwarmLlmResponse {
     /** Provider-reported reasoning tokens (part of `outputTokens`); present only when > 0. */
     readonly reasoningTokens?: number
     readonly costUsd: number
+    /** Where `costUsd` came from; of several requests, the least certain one. */
+    readonly costSource?: UsageCostSource
+    /** The upstream a router's response stream named. */
+    readonly upstreamProvider?: string
   }
   readonly model: string
 }

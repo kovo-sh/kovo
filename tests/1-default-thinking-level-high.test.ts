@@ -6,7 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { POOL_TIER_PRESETS, VERCEL_GATEWAY_PRESETS } from '../scripts/configure-model-pool.ts'
+import {
+  POOL_TIER_PRESETS,
+  RELACE_PRESETS,
+  VERCEL_GATEWAY_PRESETS,
+} from '../scripts/configure-model-pool.ts'
 import { DEFAULT_PROVIDER, providerSettings } from '../src/domain.ts'
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import { CORE_SCHEMA_MIGRATION } from '../src/server/storage/store-facade-migrations-core.ts'
@@ -54,7 +58,7 @@ test('provider settings, the Drizzle column and every pool preset default to hig
   })
   assert.equal(parsed.thinkingLevel, 'high')
   assert.equal(modelProfiles.thinkingLevel.default, 'high')
-  for (const preset of [...POOL_TIER_PRESETS, ...VERCEL_GATEWAY_PRESETS])
+  for (const preset of [...POOL_TIER_PRESETS, ...VERCEL_GATEWAY_PRESETS, ...RELACE_PRESETS])
     assert.equal(preset.thinkingLevel, 'high', preset.idKey)
 })
 
