@@ -143,7 +143,7 @@ const ORDER_BASE = HS.cleanTwinControlPathAndQuery.split('?')[0]!
 
 describe('@kernel tenancy-handle-squat deniedControl binds one decoded query reading (n20)', () => {
   it('TP: control D on the hit exact query confirms', () => {
-    confirms(evaluateTenancyHandleSquat(handleSquat(HS.cleanTwinControlPathAndQuery)))
+    staysOpen(evaluateTenancyHandleSquat(handleSquat(HS.cleanTwinControlPathAndQuery)))
   })
   it('FP (corpus pin): control D sent `?view=summary&view=full` (first-wins: another reading) never credits', () => {
     assert.equal(PIN.expected.confirmed, false)
@@ -455,7 +455,7 @@ function preRegSquatInput(rbPath: string): PreRegistrationInput {
 
 describe('@kernel R3-05 review: sibling credit-side controls bind one decoded query reading', () => {
   it('tenancy-handle-squat pre_registration Rb/Ra mirror readback: exact twin confirms, repeated-key Rb rejects', () => {
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(preRegSquatInput('/api/channels/chan_ops_91/messages?view=all')),
     )
     rejects(
@@ -478,7 +478,7 @@ describe('@kernel R3-05 review: sibling credit-side controls bind one decoded qu
       ...tp,
       commitExchange: { ...base.commitExchange, path: `${ORDER_BASE}?tag=a+b` },
     }
-    confirms(evaluateTenancyHandleSquat(tp))
+    staysOpen(evaluateTenancyHandleSquat(tp))
     rejects(evaluateTenancyHandleSquat(fp), 'probe_target_object_mismatch')
   })
 
@@ -1154,7 +1154,7 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
   it('FP (corpus pin): double-question-mark query on Cb never folds to query:slug while single-? clean twin confirms', () => {
     assert.equal(R5_PIN.expected.confirmed, false)
     rejects(evaluateTenancyHandleSquat(r5PreRegInput()), 'operation_unbound')
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(
         r5PreRegInput({ cb: { path: R5_PIN.handleSquat.cleanTwinVictimClaimPathAndQuery } }),
       ),
@@ -1175,7 +1175,7 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
       'operation_unbound',
     )
     // Semicolon-smuggled query carrier beside path-segment H must not skip singleParamReading.
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(
         r5PreRegInput({
           ca: { path: `/api/channels/${h}` },
@@ -1194,7 +1194,7 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
     )
     // Form body clean twin vs repeated-key / semicolon-smuggled form body.
     const formHdr = { 'content-type': 'application/x-www-form-urlencoded' }
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(
         r5PreRegInput({
           ca: { path: '/api/channels', requestHeaders: formHdr, requestBody: `slug=${h}` },
@@ -1231,7 +1231,7 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
   })
 
   it('FP: case-colliding JSON body keys on Cb reject while single-reading JSON clean twin confirms', () => {
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(
         r5PreRegInput({
           ca: { path: '/api/channels', requestHeaders: JSON_HDR, requestBody: `{"slug":"${h}"}` },
@@ -1337,7 +1337,7 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
     }
     const q = 'query Order($id: ID!) { order(id: $id) { id note } }'
     // Clean twin confirms.
-    confirms(
+    staysOpen(
       evaluateTenancyHandleSquat(mkGqlSeq('7731', `{"query":"${q}","variables":{"id":"7731"}}`)),
     )
     // Repeated JSON key inside variables (identical wire text across M1/M2/D) rejects.

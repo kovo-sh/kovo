@@ -177,7 +177,6 @@ function boardBrowser(
       visitPage(persona, url, { attestationNonce } as Parameters<typeof visitPage>[2]),
     ),
     visitPage,
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   return {
     kind: 'bound',

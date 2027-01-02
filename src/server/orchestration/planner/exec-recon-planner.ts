@@ -27,7 +27,7 @@ import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownershi
 // Facade: composes the free-function modules (state / phase0 / coordinator) over one explicit `PlannerRunState`;
 // every previously exported symbol is re-exported here unchanged.
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
-export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
+export { prioritizePhase0Origins } from './exec-recon-planner-phase0.ts'
 
 type Phase0SkipReason = Parameters<typeof recordSkippedSurfaceMap>[1]
 

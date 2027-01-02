@@ -177,14 +177,19 @@ describe('a named control outside setup < control < probe', () => {
     await kovo.probe(() => read(a, { 'x-client-hop': kovo.mint('mutationCanary') }))
     await kovo.control('recheck', () => read(a))`
   const cases = [
-    { name: 'commit < setup < probe', oracle: 'tenancy_handle_squat', script: SQUAT },
-    { name: 'baseline < probe < recheck', oracle: 'app_stated_limits', script: LIFTED },
+    { name: 'commit < setup < probe', script: SQUAT },
+    { name: 'baseline < probe < recheck', script: LIFTED },
   ] as const
-  for (const { name, oracle, script } of cases) {
-    it(`${name} confirms ${oracle}`, async t => {
-      const { out, dump } = await prove(t, script)
-      assert.deepEqual([out.confirmed, out.oracle], [true, oracle], dump)
-    })
+  it('commit < setup < probe passes every premise of tenancy_handle_squat, an open policy', async t => {
+    const { out, dump } = await prove(t, SQUAT)
+    assert.deepEqual([out.confirmed, out.reasonCode], [false, 'effect_policy_open'], dump)
+    assert.match(out.hint ?? '', /tenancy_handle_squat: effect_policy_open/, dump)
+  })
+  it('baseline < probe < recheck confirms app_stated_limits', async t => {
+    const { out, dump } = await prove(t, LIFTED)
+    assert.deepEqual([out.confirmed, out.oracle], [true, 'app_stated_limits'], dump)
+  })
+  for (const { name, script } of cases) {
     it(`${name}: the clean twin rejects`, async t => {
       const { out, dump } = await prove(t, script, { twin: 'clean' })
       assert.equal(out.confirmed, false, dump)

@@ -356,6 +356,7 @@ describe('missing_authentication settlement (assessMissingAuthenticationDifferen
     const origin = await startLoopback((req, _body, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const authed = req.headers.authorization === token
+      if (req.method === 'GET' && !authed) return sendJson(res, 401, { error: 'unauthorized' })
       if (url.pathname.endsWith('/admin/records') && req.method === 'POST') {
         const mode = url.pathname.startsWith('/vuln/') ? 'vuln' : 'clean'
         if (mode === 'clean' && !authed) return sendJson(res, 401, { error: 'unauthorized' })

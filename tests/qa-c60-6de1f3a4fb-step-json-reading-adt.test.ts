@@ -53,6 +53,7 @@ import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 import { citedSteps } from './helpers/webhook-delivery-readback.ts'
+import { withRefusedVisitorEntries } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -553,7 +554,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
   const REPEATED = '{"errors":["auth required"],"data":{"id":"d-91"},"errors":[]}'
   const run = (probe: Record<string, unknown>) =>
     assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
         {
           ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -570,7 +571,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
           json: { data: { id: 'd-90' }, errors: [] },
         }),
         step('p', 'probe', 200, REPEATED, { requestBody: '{"user":{"name":"a"}}', ...probe }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],
@@ -608,7 +609,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
   }
   const runWith = (extra: readonly Record<string, unknown>[], probe: Record<string, unknown>) =>
     assessMissingAuthenticationDifferential({
-      entries: [
+      entries: withRefusedVisitorEntries([
         step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
         {
           ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
@@ -630,7 +631,7 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
           ...READABLE,
           ...probe,
         }),
-      ] as never,
+      ]) as never,
       controlId: 'c',
       probeId: 'p',
       hostMints: [],
