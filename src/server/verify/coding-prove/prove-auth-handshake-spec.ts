@@ -46,6 +46,13 @@ function str(rec: Record<string, unknown>, key: string): string {
   return v.trim()
 }
 
+/** Refuses every key of `rec` outside `accepted`: a dropped key would send another request than the script wrote. */
+function onlyKeys(rec: Record<string, unknown>, what: string, accepted: readonly string[]): void {
+  const unknown = Object.keys(rec).filter(k => !accepted.includes(k))
+  if (unknown.length > 0)
+    throw misuse(`unknown ${what} key(s): ${unknown.join(', ')} (accepted: ${accepted.join(', ')})`)
+}
+
 function stringPath(raw: unknown): readonly string[] {
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every(s => typeof s === 'string')) {
     throw misuse('capture path must be a non-empty string array')
@@ -56,14 +63,24 @@ function stringPath(raw: unknown): readonly string[] {
 function parseCapture(raw: unknown): CredentialCapture {
   if (!isRecord(raw)) throw misuse('capture must be an object')
   const kind = raw['kind']
-  if (kind === 'set_cookie') return { kind }
-  if (kind === 'id_token') return { kind, path: stringPath(raw['path']) }
+  if (kind === 'set_cookie') {
+    onlyKeys(raw, 'set_cookie capture', ['kind'])
+    return { kind }
+  }
+  if (kind === 'id_token') {
+    onlyKeys(raw, 'id_token capture', ['kind', 'path'])
+    return { kind, path: stringPath(raw['path']) }
+  }
   if (kind === 'json_leaf') {
+    onlyKeys(raw, 'json_leaf capture', ['kind', 'path', 'carrier'])
     const carrier = raw['carrier']
     if (!isRecord(carrier)) throw misuse('json_leaf capture needs a carrier')
-    if (carrier['kind'] === 'bearer')
+    if (carrier['kind'] === 'bearer') {
+      onlyKeys(carrier, 'bearer carrier', ['kind'])
       return { kind, path: stringPath(raw['path']), carrier: { kind: 'bearer' } }
+    }
     if (carrier['kind'] === 'header') {
+      onlyKeys(carrier, 'header carrier', ['kind', 'name'])
       const name = str(carrier, 'name').toLowerCase()
       return { kind, path: stringPath(raw['path']), carrier: { kind: 'header', name } }
     }
@@ -74,6 +91,7 @@ function parseCapture(raw: unknown): CredentialCapture {
 
 function parseRequest(raw: unknown): RoundlessHttpRequest {
   if (!isRecord(raw)) throw misuse('step.request must be an object')
+  onlyKeys(raw, 'step.request', ['method', 'url', 'headers', 'body'])
   const headers = raw['headers']
   if (headers !== undefined) {
     if (!isRecord(headers) || !Object.values(headers).every(v => typeof v === 'string')) {
@@ -95,6 +113,7 @@ export function parseAuthHandshakeSpec(raw: unknown): AuthHandshakeSpec {
   if (!isRecord(raw)) throw misuse('spec must be a plain object')
   const mode = raw['mode']
   if (mode === 'persona_login') {
+    onlyKeys(raw, 'persona_login', ['mode', 'persona', 'repeat'])
     const repeat = raw['repeat'] ?? 1
     if (typeof repeat !== 'number' || !Number.isSafeInteger(repeat) || repeat < 1) {
       throw misuse('repeat must be a positive integer')
@@ -102,6 +121,7 @@ export function parseAuthHandshakeSpec(raw: unknown): AuthHandshakeSpec {
     return { mode, persona: str(raw, 'persona'), repeat }
   }
   if (mode === 'external_flow') {
+    onlyKeys(raw, 'external_flow', ['mode', 'label', 'steps'])
     const steps = raw['steps']
     if (!Array.isArray(steps) || steps.length === 0) throw misuse('steps must be a non-empty array')
     return {
@@ -109,6 +129,7 @@ export function parseAuthHandshakeSpec(raw: unknown): AuthHandshakeSpec {
       label: str(raw, 'label'),
       steps: steps.map(step => {
         if (!isRecord(step)) throw misuse('each step must be an object')
+        onlyKeys(step, 'step', ['request', 'capture'])
         const captures = step['capture'] === undefined ? [] : [step['capture']].flat()
         return { request: parseRequest(step['request']), captures: captures.map(parseCapture) }
       }),

@@ -224,8 +224,10 @@ describe('C2 W2C M5: blind out_of_root_read over the lab VFS inode sensor (real 
     const run = await labRun(t, 'vuln', { fork: true })
     const out = await run.prove()
     assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, hint: out.hint }))
-    assert.equal(run.count('fs_sentinel.fork_mounted'), 2)
-    assert.equal(run.count(CONFIRMED), 2)
+    assert.equal(out.round, 1, 'an anonymous round on one clean fork decides the proof')
+    assert.equal(run.count('fork.anonymous_only_bound'), 1)
+    assert.equal(run.count('fs_sentinel.fork_mounted'), 1)
+    assert.equal(run.count(CONFIRMED), 1)
   })
 
   it('clean twin: open-then-403 rejects though the sensor saw the sentinel opened', async t => {

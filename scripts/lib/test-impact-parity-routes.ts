@@ -48,7 +48,7 @@ export const PARITY_DATA_PATTERN_ROUTES: ReadonlyArray<readonly [RegExp, ParityS
  * Whether `file` is a regular file in the working tree and listed in `baseRef`'s tree, or null when it is not a
  * regular working-tree file (deleted, a symlink, a directory). An unresolvable base ref throws (callers fail closed).
  */
-export function inBaseTree(root: string, file: string, baseRef: string): boolean | null {
+function inBaseTree(root: string, file: string, baseRef: string): boolean | null {
   if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return null
   const listed = execFileSync('git', ['ls-tree', '-z', '--end-of-options', baseRef, '--', file], {
     cwd: root,

@@ -30,6 +30,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { independentBootOf } from '../src/server/core/ports/fork-entropy.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { RunSession, TurnSource } from '../src/server/orchestration/run-session.ts'
@@ -60,6 +61,13 @@ net.createServer({ allowHalfOpen: true }, client => {
 }).listen(path.join(dir, 'fork.sock'))
 setInterval(() => fs.existsSync(dir) || process.exit(0), 200)
 `
+
+const STARTED_AT = '2026-01-01T00:00:00Z'
+/** The engine's id of a container: one for each fork app, and one all others share. The shim runs this source too. */
+const engineIdOf = (name: string) =>
+  name.startsWith('kovo-lab-fork-')
+    ? Buffer.from(name).toString('hex').padEnd(64, '0')
+    : 'e'.repeat(64)
 
 /**
  * The `docker` CLI shim: one attached compose container (`cfg.user`, no named volume, SQLite at `/data/app.db`)
@@ -95,6 +103,7 @@ const DOC = {
 }
 const FROZEN = path.join(DIR, 'paused')
 DOC.State.Paused = fs.existsSync(FROZEN)
+const engineIdOf = ${engineIdOf.toString()}
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 const blockOn = (gate, what, then) => {
@@ -139,7 +148,7 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
 if (fmt.startsWith('[{{json .ID}},{{json .State.StartedAt}}'))
-  ok(JSON.stringify(['e'.repeat(64), '2026-01-01T00:00:00Z']) + '\\n')
+  ok(JSON.stringify([engineIdOf(String(a.at(-1))), '${STARTED_AT}']) + '\\n')
 const argv = a
 ${shimListings(['/data/app.db'])}
 if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }
@@ -329,8 +338,8 @@ async function turnOneFork(h: Harness, session: RunSession) {
   )
   const during = h.calls().slice(before)
   if (outcome.kind !== 'forked') return { kind: outcome.kind, reason: outcome.reason, during }
-  const { containerName, forkId } = outcome.fork
-  return { kind: outcome.kind, containerName, forkId, during }
+  const { entropy, forkId } = outcome.fork
+  return { kind: outcome.kind, entropy, forkId, during }
 }
 
 test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks out the hot standby', async t => {
@@ -358,9 +367,10 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   // The first fork is the host's own: it compared that one with the live target, and gave it back.
   const parity = h.events().filter(e => e.kind === 'lab.fork.state_parity')
   assert.equal(parity.length, 1)
-  assert.equal(
-    turn.kind === 'forked' && turn.containerName,
-    nameOf(runs[1]!),
+  const standby = { containerId: engineIdOf(nameOf(runs[1]!)), startedAt: STARTED_AT }
+  assert.deepEqual(
+    turn.kind === 'forked' && turn.entropy,
+    independentBootOf({ engine: { kind: 'host' }, ...standby }, 'restartable_container'),
     'Turn 1 took the hot standby',
   )
   assert.deepEqual(

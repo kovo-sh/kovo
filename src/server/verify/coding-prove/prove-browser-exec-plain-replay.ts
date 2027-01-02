@@ -91,6 +91,7 @@ export async function plainReplayTwinOf(
   if (inPath || !clientRouted(control, committedUrls[0], nonce)) {
     const served = servedInputOf(probe, browser.log)
     if (served === 'present') count('unrun.server_rendered_input')
+    if (served === 'unread') count('unrun.document_unread')
     if (served !== 'absent') return null
   }
   if (inPath && !soleInputSegment(document, nonce)) {

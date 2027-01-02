@@ -102,7 +102,11 @@ describe('@kernel canonicalNonAuthQuery', () => {
       canonicalNonAuthQuery('/api/items?a=1&sig=deadbeef&TOKEN=xyz&b=2'),
       canonicalNonAuthQuery('/api/items?b=2&a=1'),
     )
-    assert.equal(canonicalNonAuthQuery('/api/items?token=abc'), '')
+    // Each key carries a credential or a per-request value, never the operation.
+    for (const key of 'sig signature hmac mac token access_token state nonce ts timestamp expires exp'.split(
+      ' ',
+    ))
+      assert.equal(canonicalNonAuthQuery(`/api/items?${key}=abc`), '', key)
     assert.notEqual(canonicalNonAuthQuery('/api/items??token=abc'), '')
     assert.notEqual(canonicalNonAuthQuery('/api/items?%20token=abc'), '')
     assert.notEqual(canonicalNonAuthQuery('/api/items?+token=abc'), '')

@@ -33,7 +33,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { grantFactOf } from './helpers/earlier-grants.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import { evidenceOf, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -168,7 +168,8 @@ async function decide(
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  const forkScope = grantFactOf(snapshot, evidence.authority)?.forkScope ?? []
+  const { refused, shown } = grantReadingOf(snapshot, evidence.authority)
+  const forkScope = refused === null ? (shown?.forkScope ?? []) : []
   evidence.release()
   return { goes: entry?.kind === 'excluded' ? entry.reason : entry?.kind, forkScope }
 }

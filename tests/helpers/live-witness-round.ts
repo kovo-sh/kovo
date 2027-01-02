@@ -182,6 +182,7 @@ export function silentSweep(
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
+        subresources: null,
         documentLoad: { finalUrl: served, status: at.status ?? 200 },
         startedAtMs: now,
         endedAtMs: now,
@@ -533,7 +534,8 @@ export async function liveRound(
   const revisit = silentSweep(credentialOf, settledVisit?.calls, personas, {}, 'revisit')
   const settledPort: RenderSweepBrowserPort = {
     visit: async req => {
-      if (req.guard.kind === 'consult') return { kind: 'failed', reason: 'refused_in_test' }
+      if (req.guard.kind === 'consult')
+        return { kind: 'failed', cause: 'guard_refused', reason: 'refused_in_test' }
       const visit = await revisit.port.visit(req)
       const hydration = settledVisit?.hydration ?? QUIESCED_HYDRATION
       return visit.kind === 'loaded'

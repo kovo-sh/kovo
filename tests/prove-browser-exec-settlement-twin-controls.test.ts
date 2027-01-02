@@ -207,6 +207,7 @@ function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESC
       return {
         kind: 'loaded',
         hydration,
+        subresources: null,
         documentLoad,
         startedAtMs,
         endedAtMs,

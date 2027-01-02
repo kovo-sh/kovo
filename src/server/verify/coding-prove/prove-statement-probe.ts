@@ -1,7 +1,7 @@
 /**
  * Council 2 M2 (Seam Edge `E3`, `layer: verify`): the 1-request SQL Token-Containment statement probe a
  * `query_differential` round runs before any six-arm window. The host mints ONE breakout canary `V`, brackets every
- * statement journal the run attached, replays the settled false arm ONCE with its whole slot re-minted as
+ * statement journal of the round's universe, replays the settled false arm ONCE with its whole slot re-minted as
  * `baseValue + V`, and reads back what the database servers attest they executed. The untouched kernel
  * (`settleQueryDifferentialRound` -> `sql-containment.ts`) judges the sealed round; this module never decides.
  *
@@ -48,6 +48,7 @@ import type {
   SqlStatementJournal,
   SqlStatementSource,
 } from '../../kernel/causal/effects/sql-containment.ts'
+import { EngineArgvExitError } from '../../runtime/lab/engine-argv-exit-error.ts'
 import type {
   ForkStatement,
   ForkStatementRead,
@@ -56,6 +57,7 @@ import { openForkStatementBracket } from '../../runtime/lab/lab-fork-statement-j
 import type { LabSqliteStatementLog } from '../../runtime/lab/lab-sqlite-statement-log.ts'
 import type { LabTapStatementLog } from '../../runtime/lab/lab-tap-statement-log.ts'
 import { assertNever } from '../../run-status.ts'
+import { roundStatementJournalOf } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
@@ -76,8 +78,8 @@ export type ProveStatementJournal =
   | { readonly kind: 'host_sensor'; readonly log: LabSqliteStatementLog }
 
 /**
- * The run's statement journals: `bound` (read lazily at probe time: a tap names its log once it starts), else
- * `unavailable` (no lab DB reachable): no statement probe is sent and the six-arm windows decide the round.
+ * The statement journals of the live lab, or of one fork: `bound` (read lazily at probe time: a tap names its log once it
+ * starts), else `unavailable` (no journal there, and why): no statement probe is sent and the six-arm windows decide.
  */
 export type ProveStatementJournalPort =
   | { readonly kind: 'bound'; readonly journals: () => readonly ProveStatementJournal[] }
@@ -177,12 +179,23 @@ type OpenJournal = { readonly engine: SqlEngine; readonly kind: ProveStatementJo
   readonly close: (signal: AbortSignal) => Promise<ForkStatementRead>
 }
 
+/** The read of a log whose engine command failed: unread, like any log the host cannot read. Every other fault is thrown. */
+function unreadLogOf(error: unknown, signal: AbortSignal): ForkStatementRead {
+  if (signal.aborted || !(error instanceof EngineArgvExitError)) throw error
+  console.warn(`[coding-prove] statement journal unread: engine exit ${error.exitCode}`)
+  return { kind: 'unattested', reason: 'journal_engine_failed' }
+}
+
 async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promise<OpenJournal> {
   const engine = engineOf(j)
   switch (j.kind) {
     case 'cloned_server': {
-      const bracket = await openForkStatementBracket(j.run, j.source, signal)
-      return { engine, kind: j.kind, close: bracket.close }
+      const bracket = await openForkStatementBracket(j.run, j.source, signal).catch(error => {
+        const unread = unreadLogOf(error, signal)
+        return { close: async () => unread }
+      })
+      const close: OpenJournal['close'] = s => bracket.close(s).catch(e => unreadLogOf(e, s))
+      return { engine, kind: j.kind, close }
     }
     case 'wire_tap':
     case 'host_sensor': {
@@ -346,7 +359,7 @@ function probeSlotOf(
 
 /**
  * The round's statement probes (module doc), or why none is sent: the settled arms carry no re-mintable host slot, or no
- * journal is attached ({@link STATEMENT_PROBE_UNJOURNALED_COUNTER}).
+ * journal is attached to the round's universe ({@link STATEMENT_PROBE_UNJOURNALED_COUNTER}).
  */
 export function planStatementProbe(
   core: ProveHostCore,
@@ -356,11 +369,12 @@ export function planStatementProbe(
 ): StatementProbePlan | { readonly kind: 'not_probed'; readonly reason: string } {
   const slot = probeSlotOf(state, arms, replay)
   if ('unprobeable' in slot) return { kind: 'not_probed', reason: slot.unprobeable }
-  const port = core.statementJournal
+  const port = roundStatementJournalOf(state.fork, core.statementJournal)
   const journals = port.kind === 'bound' ? port.journals() : []
   if (journals.length > 0) return { kind: 'planned', ...slot, journals }
-  core.onCounter?.(STATEMENT_PROBE_UNJOURNALED_COUNTER)
   const reason = port.kind === 'bound' ? 'no_statement_journal_attached' : port.reason
+  core.onCounter?.(STATEMENT_PROBE_UNJOURNALED_COUNTER)
+  core.onCounter?.(`coding_prove.sensors.statement_journal.absent.${reason}`)
   return { kind: 'not_probed', reason }
 }
 

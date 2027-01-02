@@ -8,7 +8,7 @@
  *    plant's own prefixed key.
  * 2. Optional non-key columns are copied from a same-tenant sibling row (a JSON blob, a boolean, an instant, free
  *    text), so a response model that defaults them never meets NULL; UNIQUE columns stay engine-filled, a copied cell
- *    holding an earlier plant's canary takes this row's canary, and a sibling-less table leaves them NULL.
+ *    holding an earlier plant's canary takes its own fresh draw, and a sibling-less table leaves them NULL.
  * 3. A table whose owner FK is alone a UNIQUE key (a 1:1 per-tenant settings row) and that already holds the owner's
  *    row refuses as `unique_fk_1to1` without any INSERT; an owner with no row yet is planted.
  */
@@ -164,11 +164,9 @@ describe('insertOwned copies optional columns from a same-tenant sibling row', (
     assert.equal(row?.['created_at'], '2026-01-02 03:04:05')
     assert.equal(row?.['slug'], null, 'a UNIQUE column is never copied (it would collide)')
     assert.equal(row?.['rating'], null, 'an integer cell may be a soft reference: never copied')
-    assert.equal(
-      row?.['note'],
-      out.canary.plaintext,
-      "an earlier plant's canary is never duplicated",
-    )
+    assert.match(String(row?.['note']), /^kovo_tc_[0-9a-f]{32}$/)
+    assert.notEqual(row?.['note'], prior, "an earlier plant's canary is never duplicated")
+    assert.notEqual(row?.['note'], out.canary.plaintext, 'nor is this canary, in a second cell')
     assert.equal(rows(file, `SELECT id FROM recipes WHERE note = '${prior}'`).length, 1)
   })
 

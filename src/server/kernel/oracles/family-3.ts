@@ -10,7 +10,7 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
-import { readBodyJson, readbackStateFingerprint, repeatsJsonKey } from '../support/json-leaves.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import {
   collectJsonLeavesBounded,
   leafVisitor,
@@ -68,7 +68,6 @@ import {
   isReadVerb,
   allPos,
   DEFAULT_TOL,
-  round6,
   isPlainKey,
   scanTenantMarkers,
   type HEntry,
@@ -87,16 +86,14 @@ import {
 } from './family-1.ts'
 import {
   opMismatch,
-  type StateDeltaConservationInput,
+  type ConservationWindowInput,
   checkRecs,
   tsOf,
   checkRecord,
   type PrimDec,
   pDeny,
-  P_STATE,
   stubRec,
   pOk,
-  evaluateJsonPathNumber,
   type WireFramingCacheDifferentialInput,
   unauthenticatedControl,
   rbReuseOrOriginErr,
@@ -127,12 +124,7 @@ export const sameRequest = (a: HRec, b: HRec): boolean =>
   normKey(a.method) === normKey(b.method) &&
   concreteTarget(a) === concreteTarget(b) &&
   !opMismatch(a, b)
-export function checkConservationWindow(
-  input: Pick<
-    StateDeltaConservationInput,
-    'baselineReadback' | 'finalReadback' | 'actions' | 'verifySignature' | 'tolerance'
-  >,
-): string | null {
+export function checkConservationWindow(input: ConservationWindowInput): string | null {
   const recErr = checkRecs(
     input.verifySignature,
     [input.baselineReadback, 'baseline_readback'],
@@ -190,74 +182,6 @@ export function checkConservationWindow(
   if (!anyOk) return 'no_successful_action'
   if (!allBeforeFinal) return 'final_readback_precedes_actions'
   return allPos(input.tolerance ?? DEFAULT_TOL) ? null : 'invalid_tolerance'
-}
-
-export function evaluateStateDeltaAndConservation(input: StateDeltaConservationInput): PrimDec {
-  if (!input) return pDeny(P_STATE, 'missing_input')
-  const winErr = checkConservationWindow(input)
-  if (winErr) return pDeny(P_STATE, winErr)
-  const b = input.baselineReadback,
-    f = input.finalReadback,
-    tol = input.tolerance ?? DEFAULT_TOL
-  if (input.structuralOnly) {
-    if (stubRec(f)) return pDeny(P_STATE, 'terminal_impact_unproven_intermediate_stub')
-    // c60-f7910c6032 / c60-7ffe3e1256: a repeated-key or `unread` (null) side is never a persisted delta.
-    const bFp = readbackStateFingerprint(b),
-      fFp = readbackStateFingerprint(f)
-    if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body) || (bFp === null) !== (fFp === null))
-      return pDeny(P_STATE, 'unread_state_readback', 'structural_delta')
-    return bFp === fFp
-      ? pDeny(P_STATE, 'zero_state_delta', 'structural_delta')
-      : pOk(P_STATE, 'structural_delta', 'persisted_state_delta_observed', {
-          baselineId: b.id,
-          finalReadbackId: f.id,
-        })
-  }
-  const sel = normStr(input.quantitySelector)
-  // A readback repeating a JSON key folds last-wins: the codec's quantity need not be the one a first-wins server
-  // stored, so the selected operand names no single value (fail closed, as `anon-mutation-entitlement.ts` reads it).
-  if (sel && (repeatsJsonKey(b.body) || repeatsJsonKey(f.body)))
-    return pDeny(P_STATE, 'ambiguous_conservation_quantity', 'quantity_conservation', {
-      quantitySelector: sel,
-    })
-  const quantityOf = (r: typeof b): unknown => {
-    const reading = readBodyJson(r) // c60-f7910c6032: an `unread` readback names no quantity (fail closed)
-    return reading.kind === 'parsed' ? evaluateJsonPathNumber(reading.value, sel) : undefined
-  }
-  const before = sel ? quantityOf(b) : input.quantityBefore
-  const after = sel ? quantityOf(f) : input.quantityAfter
-  if (typeof before !== 'number' || typeof after !== 'number') {
-    return pDeny(
-      P_STATE,
-      'missing_conservation_quantity',
-      'quantity_conservation',
-      sel ? { quantitySelector: sel } : undefined,
-    )
-  }
-  const cs = [input.authorizedDelta, input.controlDelta].filter(
-    (c): c is number => typeof c === 'number' && Number.isFinite(c),
-  )
-  if (cs.length === 0)
-    return pDeny(P_STATE, 'missing_authorized_delta_or_benign_control', 'quantity_conservation')
-  const observedDelta = round6(after - before),
-    dec = cs.every(c => c < 0),
-    ceiling = dec ? Math.min(...cs) : Math.max(...cs)
-  const violated = dec ? observedDelta < ceiling - tol : observedDelta > ceiling + tol
-  const ev = {
-    ...(sel ? { quantitySelector: sel } : {}),
-    quantityBefore: before,
-    quantityAfter: after,
-    observedDelta,
-    ceiling,
-    baselineId: b.id,
-    finalReadbackId: f.id,
-  }
-  return violated
-    ? pOk(P_STATE, 'quantity_conservation', 'conservation_violated', {
-        ...ev,
-        excess: round6(dec ? ceiling - observedDelta : observedDelta - ceiling),
-      })
-    : pDeny(P_STATE, 'quantity_conserved', 'quantity_conservation', ev)
 }
 
 function wireBindingError(input: WireFramingCacheDifferentialInput): string | null {

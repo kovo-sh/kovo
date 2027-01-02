@@ -1007,6 +1007,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
           ...{ serviceName: 'web', imageName: 'app-a:local', cmd: ['node', 'server.js'] },
           ...{ internalPort: 3000, mountArgs, env: {}, extraEnv: {}, user: '1000:1000' },
           ...{ memoryLimit: '512m', cpus: '1', pidsLimit: 256 },
+          extraLabels: { 'dev.kovo.owner-pid': '4242' },
           resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
           networkIdentity: { kind: 'service_aliases' },
         },

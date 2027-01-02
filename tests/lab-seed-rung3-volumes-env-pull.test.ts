@@ -148,6 +148,7 @@ describe('stack-private compose named volumes', () => {
       user: '10001:10001',
       readOnly: true,
       writableTmpfs: [],
+      extraLabels: { 'dev.kovo.owner-pid': '4242' },
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
       networkIdentity: { kind: 'service_aliases' },
     })

@@ -43,6 +43,7 @@ export type SessionLivenessState =
   | {
       status: 'dead'
       reason: 'redirect_login' | 'login_shell' | 'unauthorized_status'
+        | 'http_419' | 'http_440' | 'http_403_session_expired'
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
     }
   | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' | 'privilege_drift' }
@@ -145,12 +146,15 @@ type AuthStateObservation = LivenessProbeResult & AuthLivenessCalibration & {
   verificationPath?: string
 }
 
-type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | UnattributedRedirect | {
+type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | UnattributedRedirect | ({
   status: 'dead'
-  reason: SessionExpiryReason
   redirectTarget?: string
   graphql?: true
-}
+} & (
+  | { reason: Exclude<SessionExpiryReason, 'session_end_wire' | 'http_403_session_expired'> }
+  /** The app called the token invalid, or only answered as it answers signed-out visitors. */
+  | { reason: 'http_403_session_expired'; shownBy: 'token_challenge' | 'signed_out_answer' }
+))
 
 /**
  * A `3xx`, or a `2xx` with an immediate refresh, away from the requested route whose target is no known login page: an
@@ -330,8 +334,10 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
       input.expectedStatus < 300 && input.anonymousStatus === status && onRequestedRoute
     // RFC 6750 §3.1: `invalid_token` in a Bearer challenge covers expired and revoked tokens. The same word in the
     // body is an ordinary app denial (an invite or reset token) and proves nothing about the session.
-    if (matchedAnonymous || bearerChallengeErrors(input.headers ?? {}).has('invalid_token')) {
-      return { status: 'dead', reason: 'http_403_session_expired' }
+    const tokenInvalid = bearerChallengeErrors(input.headers ?? {}).has('invalid_token')
+    if (matchedAnonymous || tokenInvalid) {
+      const shownBy = tokenInvalid ? 'token_challenge' : 'signed_out_answer'
+      return { status: 'dead', reason: 'http_403_session_expired', shownBy }
     }
     const calibratedAllowed = input.expectedStatus !== undefined && input.expectedStatus >= 200 &&
       input.expectedStatus < 300 && onRequestedRoute
@@ -427,7 +433,14 @@ export function classifyLivenessProbe(probe: LivenessProbeResult, signature: Aut
     case 'spa_login_shell': return { status: 'dead', reason: 'login_shell' }
     case 'protocol_unauthenticated':
       return { status: 'dead', reason: verdict.graphql ? 'graphql_unauthenticated' : 'protocol_unauthenticated' }
-    default: return { status: 'dead', reason: 'unauthorized_status' }
+    case 'http_401': return { status: 'dead', reason: 'unauthorized_status' }
+    case 'http_419':
+    case 'http_440':
+      return { status: 'dead', reason: verdict.reason }
+    // An answer that only equals the signed-out one does not say that the session has expired.
+    case 'http_403_session_expired':
+      return { status: 'dead', reason: verdict.shownBy === 'token_challenge' ? verdict.reason : 'unauthorized_status' }
+    default: return assertNever(verdict, 'AuthState')
   }
 }
 

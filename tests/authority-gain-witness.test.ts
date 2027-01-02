@@ -273,7 +273,7 @@ const intakeOfAll = (attempts: readonly KernelInputSnapshotV1[], run: readonly W
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )[0]!
 
-const UNWITNESSED = { settled: 'source_only', pollution: null }
+const UNWITNESSED = { settled: 'accepted_write', pollution: null }
 const GAINED = { selected: ['control_gap'], settled: 'authority_gain', pollution: null }
 
 describe('1. a member that adds itself to a team', () => {
@@ -415,7 +415,7 @@ describe('3. what is no gain', () => {
     const shown: Step = ['after', 'admin', 'GET', THEME]
     const around = async (w: Step) => (await settle([seen, w, shown])).settled
     for (const avatar of unrelatedTo(8, { color: 'teal' }))
-      assert.equal(await around(avatar), 'source_only', avatar[3])
+      assert.equal(await around(avatar), 'accepted_write', avatar[3])
     const named: Step = ['w', 'member', 'POST', '/api/memberships', { teamId: 8, color: 'teal' }]
     assert.equal(await around(named), 'state_delta')
   })
@@ -445,7 +445,7 @@ describe('3. what is no gain', () => {
       assert.equal((await settle([seen, paint, shown])).settled, 'state_delta', paint[3])
     for (const avatar of belowTeams('avatars', 8, { color: 'teal' })) {
       const { settled } = await settle([AVATAR(8), seen, avatar, shown])
-      assert.equal(settled, 'source_only', avatar[3])
+      assert.equal(settled, 'accepted_write', avatar[3])
     }
   })
 
@@ -481,15 +481,18 @@ describe('3. what is no gain', () => {
       w.id === 'anon-2' ? { ...w, status: 200, response: '{"docs":[1]}' } : w,
     )
     const seen = capsuleOf(open.filter(w => w.id !== 'anon-2'))
-    assert.equal(settledOf(seen, open).settled, 'source_only')
+    assert.equal(settledOf(seen, open).settled, 'accepted_write')
   })
 
   test('CLEAN: a run that recorded nothing around it, or attests no universe', async () => {
     const wire = await wireOf(ROUND)
-    assert.equal(settledOf(capsuleOf(wire), []).settled, 'source_only')
-    assert.equal((await settle(ROUND, null)).settled, 'source_only')
+    assert.equal(settledOf(capsuleOf(wire), []).settled, 'accepted_write')
+    assert.equal((await settle(ROUND, null)).settled, 'accepted_write')
   })
 })
+
+const effectOrKindOf = (wire: ReturnType<typeof settleWitnessEffect>['wire']): string =>
+  wire.kind === 'live_effect' ? wire.effect.kind : wire.kind
 
 describe('3b. one answer before a write nested under what it opens, neither naming an id', () => {
   const join = (path: string): Step => ['w', 'member', 'POST', path, { role: 'operator' }]
@@ -514,7 +517,7 @@ describe('3b. one answer before a write nested under what it opens, neither nami
     const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
     return {
       admitted: admissibleKindOf(snapshot, probeOf(snapshot)),
-      change: isGain ? settled.effect.change : settled.kind,
+      change: isGain ? settled.effect.change : effectOrKindOf(settled),
     }
   }
 
@@ -545,14 +548,14 @@ describe('3b. one answer before a write nested under what it opens, neither nami
   test('CLEAN: an address that only starts with the same letters, beside a job that moved the line', async () => {
     for (const steps of [reading, editing])
       assert.deepEqual(await changeOf(steps(join('/api/teamwork/members'))), {
-        ...{ admitted: 'none', change: 'source_only' },
+        ...{ admitted: 'accepted_write', change: 'accepted_write' },
       })
   })
 
   test('CLEAN: another write between the two answers', async () => {
     const [superior, anon, before, w, after] = reading(join(CREW)) as [Step, Step, Step, Step, Step]
     const { admitted, change } = await changeOf([superior, anon, before, OTHER_WRITE, w, after])
-    assert.deepEqual([admitted, change], ['none', 'refused'])
+    assert.deepEqual([admitted, change], ['accepted_write', 'refused'])
   })
 })
 
@@ -564,7 +567,7 @@ describe('3c. one answer before a write on another object of the same collection
     const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
     const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
     const kind = admissibleKindOf(snapshot, probeOf(snapshot))
-    return [kind, isGain ? settled.effect.change : settled.kind]
+    return [kind, isGain ? settled.effect.change : effectOrKindOf(settled)]
   }
   const opening = (read: string, [method, path, sent]: Write) =>
     settledFor([
@@ -596,7 +599,7 @@ describe('3c. one answer before a write on another object of the same collection
     ['PATCH', `/api/teams/${n}`],
     ['POST', `/api/teams/${n}/members`],
   ]
-  const NOTHING = ['none', 'source_only']
+  const NOTHING = ['accepted_write', 'accepted_write']
 
   test('CLEAN: an opened read of team 7 beside a write on team 8; TP: on team 7', async () => {
     for (const [read, ...more] of [

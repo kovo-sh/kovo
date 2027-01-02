@@ -79,6 +79,7 @@ export type EscalationReason =
   | 'unleased_branch'
   | 'empty_branch_diff'
   | 'original_brief_unreadable'
+  | 'repair_refused' // kovo-dispatch refused the orphan repair at launch (merge-train-orphan-dispatch-log.mts)
 
 export type AutoRegenerateDecision = {
   readonly kind: 'auto_regenerate'

@@ -46,16 +46,17 @@ describe('a redirected write probe', () => {
     const responseHeaders: Record<string, string> = location === null ? {} : { location }
     const probe = fact({ status, responseHeaders, requestBody: '{"name":"a"}', ...over })
     const s = thinWireEffectOf(exportSnapshotOf([probe], probe.exchangeId), WIRE_ONLY)
-    return s.kind === 'refused' ? s.reason : s.kind
+    if (s.kind === 'refused') return s.reason
+    return s.kind === 'live_effect' ? s.effect.kind : s.kind
   }
 
-  test('TP: a same-origin Post-Redirect-Get stays reviewable from source', () => {
+  test('a Post-Redirect-Get stays source-only; the same write answered 2xx is an accepted write', () => {
     for (const status of [302, 303])
       for (const location of ['/items/42', `${ORIGIN}/items/42`, '/items?saved=1'])
         assert.equal(settle(status, location), 'source_only', `${status} ${location}`)
     assert.equal(settle(303, '/items?tab=2', { query: { tab: '1' } }), 'source_only')
     for (const status of [200, 201, 202, 204, 207])
-      assert.equal(settle(status, null), 'source_only', `${status}`)
+      assert.equal(settle(status, null), 'accepted_write', `${status}`)
   })
 
   test('clean twin: a login bounce, a canonical-path move or a cross-origin hop landed nothing', () => {
