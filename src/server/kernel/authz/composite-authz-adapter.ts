@@ -670,13 +670,15 @@ interface CitedWrite<E extends Entry> {
 }
 
 /**
- * Whether the write `readback` shows holds over the whole ledger ({@link writeHeld}): the same reader's later reads, and
- * the owner's too where the prober's own read showed it. An app may serve a write once and then roll it back.
+ * Whether the write `readback` shows holds over the whole ledger ({@link writeHeld}): no later read of the same reader, nor
+ * of the owner where the prober's own read showed it, shows it rolled back with no write between that explains it. An app
+ * may serve a write once and then roll it back. A later answer that shows none of it (a `304`, a not-found after a clean-up,
+ * another GraphQL query) is unobserved state, never a rollback.
  */
 function holdsOverLedger<E extends Entry>(
   sealed: SealedChain<E>,
   { setupEx: setup, atoms }: OwnerPlantedObject<E>,
-  isStillShown: (read: E) => boolean,
+  isRolledBack: (read: E) => boolean,
   { term, before, readback, control, helpers: h }: CitedWrite<E>,
 ): boolean {
   const factOf = (e: E) =>
@@ -698,37 +700,32 @@ function holdsOverLedger<E extends Entry>(
     const fact = factOf(e)
     return fact !== null && writesCreditedTarget(fact, round)
   }
-  const isHeldFrom = (read: E): boolean =>
-    writeHeld({
-      view: sealed.view,
-      window: arms,
-      probe: armOf(term),
-      before: armOf(before),
-      readback: armOf(read),
-      controls: [armOf(control).ref],
-      neverOwnerRead: x =>
-        !isEntryReadOperation(x.e) ||
-        h.isCredentialless(x.e) ||
-        (hopActor(x.e) !== null && !h.sameAccount(x.e, read)),
-      stillShown: x => isStillShown(x.e),
-      writesTarget: x => isEnd(x.e),
-    })
-  const ownerRead = h.sameAccount(readback, setup)
-    ? undefined
-    : sealed.rows.find(
-        ({ e }) =>
-          sealed.before(readback, e) &&
-          h.sameAccount(e, setup) &&
-          isEntryReadOperation(e) &&
-          entryRawPath(e) === entryRawPath(readback),
-      )?.e
   const isRewrittenSince = (read: E): boolean =>
     sealed.rows.some(({ e }) => sealed.before(readback, e) && sealed.before(e, read) && isEnd(e))
-  const isOwnerShown =
-    ownerRead === undefined ||
-    isRewrittenSince(ownerRead) ||
-    (isStillShown(ownerRead) && isHeldFrom(ownerRead))
-  return isOwnerShown && isHeldFrom(readback)
+  const isOwnerRollback = (e: E): boolean =>
+    sealed.before(readback, e) &&
+    h.sameAccount(e, setup) &&
+    isEntryReadOperation(e) &&
+    entryRawPath(e) === entryRawPath(readback) &&
+    isRolledBack(e) &&
+    !isRewrittenSince(e)
+  if (!h.sameAccount(readback, setup) && sealed.rows.some(({ e }) => isOwnerRollback(e)))
+    return false
+  return writeHeld({
+    view: sealed.view,
+    window: arms,
+    probe: armOf(term),
+    before: armOf(before),
+    readback: armOf(readback),
+    controls: [armOf(control).ref],
+    neverOwnerRead: x =>
+      !isEntryReadOperation(x.e) ||
+      h.isCredentialless(x.e) ||
+      (hopActor(x.e) !== null && !h.sameAccount(x.e, readback)) ||
+      !isRolledBack(x.e),
+    stillShown: x => !isRolledBack(x.e),
+    writesTarget: x => isEnd(x.e),
+  })
 }
 
 /**
@@ -998,9 +995,17 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       (moved.length > 0 && moved.every(k => changed.includes(k)))
     )
   }
+  // Only a credited member that reads as it did before the write shows a rollback.
+  const credited = [...rewritten, ...moved]
+  const past = [planned ?? {}, ...created, ...(baseline ? recordsNaming(baseline, atoms) : [])]
+  const isRolledBack = (read: E): boolean =>
+    !isStillShown(read) &&
+    recordsNaming(read, atoms).some(now =>
+      credited.some(k => Object.hasOwn(now, k) && past.some(was => sameMember(was, now, k))),
+    )
   const isHeld =
-    isStillShown(readback) &&
-    holdsOverLedger(sealed, planted, isStillShown, {
+    credited.length > 0 &&
+    holdsOverLedger(sealed, planted, isRolledBack, {
       term,
       before: baseline ?? readback,
       readback,

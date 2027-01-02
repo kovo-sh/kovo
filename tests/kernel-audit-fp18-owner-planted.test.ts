@@ -3,8 +3,8 @@
  * Kernel audit W2-A2, FP-18: two false confirmations of the owner-planted chain.
  *  - An app that asks every visitor to sign in refuses an anonymous caller, then serves its shared feed to every member.
  *    That refusal says nothing of the prober, so only a refusal of the prober's own account controls the claim.
- *  - An app may show a write once and then roll it back. The write must hold in every later read of the object, up to the
- *    next write that explains a change.
+ *  - An app may show a write once and then roll it back. No later read may show the object as it was before the write,
+ *    up to the next write that explains a change. An answer that does not show the object says nothing.
  * Each rejecting case sits beside a `TP twin:` that must still qualify.
  */
 import assert from 'node:assert/strict'
@@ -87,9 +87,15 @@ describe('FP-18: a write that is not held in every later read', () => {
     reads(then(WRITE, later('late', stamped)), UNCHANGED, 'rolled back under a newer clock')
   })
 
-  it('FP: a later read that does not show the object whole leaves the write open', () => {
+  it('TP twin: a later answer that does not show the object is no rollback', () => {
     const failed = later('late', { error: 'unavailable' }, { status: 503 })
-    reads(then(WRITE, failed), UNCHANGED, '503')
+    reads(then(WRITE, failed), 'qualified', '503')
+    reads(then(WRITE, failed, later('later', created)), UNCHANGED, 'FP: rolled back after it')
+    reads(then(WRITE, later('late', {}, { status: 304, body: '' })), 'qualified', '304')
+    const form = { method: 'POST', pathAndQuery: `${shown.pathAndQuery}/delete`, status: 302 }
+    const removed = later('del', {}, { ...form, responseHeaders: { location: '/api/belege' } })
+    const gone = later('gone', { error: 'not_found' }, { status: 404 })
+    reads(then(WRITE, removed, gone), 'qualified', 'deleted by a form, then not found')
   })
 
   it('FP: a member a bodyless action moved is moved back', () => {
