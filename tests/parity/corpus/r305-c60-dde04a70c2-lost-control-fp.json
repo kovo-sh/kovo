@@ -2,7 +2,7 @@
   "id": "r305-c60-dde04a70c2-lost-control-fp",
   "side": "fp",
   "archetype": "field-scope-anon-control-lost",
-  "description": "c60-dde04a70c2 rejecting FP (field_scope_rls, differential_mask): the icon route shows the field to everybody, a member reads it masked elsewhere, and the host's anonymous request to the icon route was lost. Nothing on the wire says the field is private. Also rejects: an anonymous request to another route, one sent before the mint, and one that names another object in its body. Synthetic.",
+  "description": "c60-dde04a70c2 rejecting FP (field_scope_rls, differential_mask): the icon route shows the field to everybody, a member reads it masked elsewhere, and the host's anonymous request to the icon route was lost. Nothing on the wire says the field is private. Also rejects: an anonymous request to another route, one sent before the mint, and one whose body names another object, asks for fewer fields, or lacks the anti-forgery token and gets a 403. Synthetic.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -779,6 +779,542 @@
             "responseBody": "{\"error\":\"not_found\"}",
             "responseJson": {
               "error": "not_found"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+            "tenant": "org-a",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc-41"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+          "objectId": "doc-41",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fsac-fewer-fields-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "The body asks for fewer fields than the witness did.",
+      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "requestJson": {
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\",\"fields\":[\"id\",\"notes\"]}",
+            "requestJson": {
+              "docId": "doc-41",
+              "fields": [
+                "id",
+                "notes"
+              ]
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"icon\":\"sun\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "icon": "sun",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\",\"fields\":[\"id\"]}",
+            "requestJson": {
+              "docId": "doc-41",
+              "fields": [
+                "id"
+              ]
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+            "tenant": "org-a",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc-41"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+          "objectId": "doc-41",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fsac-dropped-token-403-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "The visitor sends no anti-forgery token, so the 403 may be the token check.",
+      "expectedRejectedBy": "field_scope_anon_control_missing",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "requestJson": {
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\",\"_csrf\":\"t0k-5c1e9a7b\"}",
+            "requestJson": {
+              "docId": "doc-41",
+              "_csrf": "t0k-5c1e9a7b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"icon\":\"sun\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "icon": "sun",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\"}",
+            "requestJson": {
+              "docId": "doc-41"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+            "tenant": "org-a",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "doc-41"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+          "objectId": "doc-41",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fsac-dropped-token-401-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "note": "The host drops the account's anti-forgery token; the visitor is asked to sign in.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "requestJson": {
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\"}",
+            "responseJson": {
+              "id": "doc-41"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "ada",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\",\"_csrf\":\"t0k-5c1e9a7b\"}",
+            "requestJson": {
+              "docId": "doc-41",
+              "_csrf": "t0k-5c1e9a7b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"icon\":\"sun\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}",
+            "responseJson": {
+              "id": "doc-41",
+              "icon": "sun",
+              "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/doc-41",
+            "actorPersona": "bo",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}",
+            "responseJson": {
+              "id": "doc-41",
+              "title": "Q3",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs/preview",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"docId\":\"doc-41\"}",
+            "requestJson": {
+              "docId": "doc-41"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
             }
           }
         ],
