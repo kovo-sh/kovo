@@ -320,6 +320,30 @@ export class VerificationLeadsRepository {
     )
   }
 
+  /**
+   * Bring the leads an older Kovo stored under another name of their claim to the name `claimOf` gives, with their id,
+   * operator decision and note; returns the count. Where the claim already has a row of its own, both stay as they are.
+   */
+  renameLeadClaims(runId: string, claimOf: (stored: string) => string): number {
+    const t = verificationLeads
+    return this.source.transaction(
+      () => {
+        const rows = this.db.select().from(t).where(eq(t.runId, runId)).all()
+        const renamed = rows.flatMap(({ id, origin, operationKey, ...stored }) => {
+          const vulnClass = claimOf(stored.vulnClass)
+          const oracle = claimOf(stored.oracle)
+          if (vulnClass === stored.vulnClass && oracle === stored.oracle) return []
+          const held = this.byIdentity({ runId, origin, operationKey, vulnClass, oracle })
+          return held === undefined ? [{ id, vulnClass, oracle }] : []
+        })
+        for (const { id, vulnClass, oracle } of renamed)
+          this.db.update(t).set({ vulnClass, oracle }).where(eq(t.id, id)).run()
+        return renamed.length
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
   private writeLead(input: VerificationLeadInput): WrittenLead {
     const now = Date.now()
     let replacedMalformed: MalformedLeadColumn | null = null

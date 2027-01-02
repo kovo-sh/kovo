@@ -100,17 +100,20 @@ export type SealedEffectCase = {
   readonly premise: ReviewPremise
 } & WithholdsPriorJudgment
 
-export type SourceReviewExclusion =
+/** Every reason an entry is excluded for: each is a `policy.review.excluded.<reason>` counter of the run. */
+export const SOURCE_REVIEW_EXCLUSIONS = [
   /** The host sealed no live effect for it: its recorded wire proves none. */
-  | 'unwitnessed_source_only'
+  'unwitnessed_source_only',
   /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
-  | 'state_pollution'
+  'state_pollution',
   /** The write shows only that the highest-ranked recorded persona may run it: no lower-ranked one was served it. */
-  | 'highest_ranked_actor_only'
+  'highest_ranked_actor_only',
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
-  | 'already_acquitted'
+  'already_acquitted',
   /** An earlier close convicted the same case on the same evidence, and its row stands (`conviction-cache.ts`). */
-  | 'already_judged'
+  'already_judged',
+] as const
+export type SourceReviewExclusion = (typeof SOURCE_REVIEW_EXCLUSIONS)[number]
 
 /** What the wire settled for a lead no live effect was witnessed for. */
 type UnwitnessedWire = Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -160,8 +163,6 @@ export type ReviewIntake =
   | ({
       readonly kind: 'excluded'
       readonly sourceLeadRef: string
-      /** Each lead and each post has a decision of its own: none is folded into another's. */
-      readonly absorbed: readonly []
     } & ExclusionCause)
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
@@ -305,7 +306,7 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
 type ExcludedIntake = Extract<ReviewIntake, { readonly kind: 'excluded' }>
 
 const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake => ({
-  ...{ kind: 'excluded', sourceLeadRef, absorbed: [] },
+  ...{ kind: 'excluded', sourceLeadRef },
   ...cause,
 })
 

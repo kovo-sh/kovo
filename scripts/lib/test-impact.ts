@@ -33,7 +33,6 @@ import {
   toPosixRel,
   type ImportGraph,
 } from './test-impact-graph.ts'
-import { editedKernelTest } from './test-impact-kernel-edit.mts'
 import { NEAR_IMPORT_STEPS, walkLinks, type ChangeLinks } from './test-impact-links.mts'
 import { kernelObservedFiles } from './test-impact-opaque.mts'
 import { corpusCaseScope, corpusScopeReason, type ChangeBase } from './test-impact-parity-routes.ts'
@@ -69,8 +68,8 @@ export interface ImpactOptions {
   /** Import-graph + repo-guard scan memo shared by calls over one unchanged tree (default: a fresh session per call). */
   readonly graphs?: ImportGraphSession
   /**
-   * The ref `changedFiles` were diffed against: tells an edited kernel test from a new one, and a new or edited parity case
-   * by its own shard (default unknown: neither is told).
+   * The ref `changedFiles` were diffed against: tells a new or edited parity case by its own shard (default unknown: it is
+   * not told).
    */
   readonly changeBase?: ChangeBase
   /** A new or edited parity case counts as kernel data, never as a change to its own shard alone. */
@@ -78,8 +77,9 @@ export interface ImpactOptions {
 }
 
 /**
- * What a diff does to the kernel: `file`: it touches a kernel file, a file that kernel code imports, or an older kernel
- * test (`editedKernelTest`), so every kernel test runs (`kernelTests`); `data`: only the kernel's manifest or parity data, so the kernel and parity suites run.
+ * What a diff does to the kernel: `file`: it touches a kernel file, or a file that kernel code imports, so every
+ * kernel test runs (`kernelTests`); `data`: only the kernel's manifest or parity data, so the kernel and parity suites run.
+ * A changed kernel test is a changed test like any other: it runs itself, and it cannot break another test.
  */
 type KernelChange =
   | { readonly kind: 'file'; readonly why: string }
@@ -96,7 +96,7 @@ export interface ImpactResult {
   readonly closureTests: string[]
   /** The changed files that lead to no fast test: only what always runs can notice them (empty in FULL mode). */
   readonly unlinkedFiles: string[]
-  /** A changed file is a kernel file, one that kernel code imports, kernel data or an edited kernel test (FULL: false). */
+  /** A changed file is a kernel file, one that kernel code imports, or kernel data (FULL: false). */
   readonly kernelTouched: boolean
   readonly changedFiles: string[]
   readonly fastTestCount: number
@@ -257,12 +257,8 @@ export function computeImpactedTests(
     const { graph, sure, kernelFiles } = linksFor(root, changed, graphs)
     const inKernel = kernelObservedFiles(graph, kernelFiles)
     const kernelFile = changed.find(f => isKernelFile(manifest, f) || inKernel(f))
-    const kernelTest = kernelFile ? undefined : editedKernelTest(root, changed, base)
-    const kernelWhy = kernelFile
-      ? `kernel file ${kernelFile}`
-      : kernelTest && `kernel test ${kernelTest}`
-    const kernel: KernelChange = kernelWhy
-      ? { kind: 'file', why: kernelWhy }
+    const kernel: KernelChange = kernelFile
+      ? { kind: 'file', why: `kernel file ${kernelFile}` }
       : kernelData > 0
         ? { kind: 'data', files: kernelData }
         : { kind: 'none' }

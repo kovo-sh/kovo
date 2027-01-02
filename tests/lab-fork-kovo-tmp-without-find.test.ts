@@ -32,6 +32,7 @@ function bootedTmpfs(serviceName: string, writableTmpfs: string[]): Record<strin
     ...{ runId: 'run-a', serviceName, imageName: 'app-a:lab', cmd: [], internalPort: 8080 },
     ...{ mountArgs: [], env: {}, extraEnv: {}, memoryLimit: '512m', cpus: '1', pidsLimit: 256 },
     ...{ user: '1000:1000', writableTmpfs, networkIdentity: { kind: 'service_aliases' } },
+    extraLabels: { 'dev.kovo.owner-pid': '4242' },
     resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
   })
   const specs = argv.filter((_, at) => argv[at - 1] === '--tmpfs')

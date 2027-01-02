@@ -13,6 +13,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type ForceLandTicket, checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
 import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
+import {
+  containersLeftResult,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -104,6 +108,11 @@ test('a ticket whose last attempt exhausted the infra budget still force-lands a
   const c = checkForceLand(env, BRANCH)
   assert.equal(c.kind, 'eligible', JSON.stringify(c))
   assert.deepEqual(c.kind === 'eligible' && c.attribution, [{ test: '-', kind: 'no_verdict' }])
+  // The same ticket, had the container suites of its check given way: no pass, so it stands in for no gate.
+  const result = containersLeftResult('docker suites: a landing goes first', 1, undefined)
+  recordPreEnqueueVerdict(s.queueDir, { branch: BRANCH, sha, result })
+  const left = checkForceLand(env, BRANCH)
+  assert.equal(left.kind === 'refused' && left.code, 'no_passing_receipt', JSON.stringify(left))
 })
 
 test('a terminal real gate verdict after an infra retry clears infraFaults too', t => {

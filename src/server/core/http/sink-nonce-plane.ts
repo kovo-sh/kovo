@@ -7,6 +7,9 @@
  * a Base64 / Base64URL run at any byte alignment. A `%XX` byte that is not UTF-8 (a legacy Latin-1 name) is no nonce
  * character and hides none: the bytes around it are still compared. The answer only ever withholds a confirmation, never
  * grants one.
+ *
+ * A reader with its own match rules takes the decoded texts alone ({@link sinkNonceTexts}) and names its decoding, so a
+ * plane that refuses a malformed `%XX` never reads past one.
  */
 import { namedCharRefAt } from './html-char-refs.ts'
 
@@ -33,8 +36,20 @@ function runEnd(t: string, i: number, ok: (c: number) => boolean, limit = t.leng
 const scalarText = (cp: number): string =>
   cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
 
-/** One decoded introducer: its text and end index, or `null` (it stays literal). */
-type Step = readonly [text: string, end: number] | null
+/** One decoded introducer: its text and end index, `null` (it stays literal), or a `%XX` byte that is not UTF-8. */
+type Step = readonly [text: string, end: number] | 'non_utf8' | null
+
+/** How a decode closure reads a `%XX` byte that is part of no UTF-8 sequence. */
+type NonUtf8Percent = 'skip_byte' | 'refuse'
+
+/**
+ * The texts a plane is read as. `render_closure`: every text any nesting of the percent, JS and HTML decoders reaches.
+ * `uri_component`: the plane and its one strict `decodeURIComponent`, which refuses any malformed escape (a bare `%`
+ * included).
+ */
+export type SinkNonceDecoding =
+  | { readonly kind: 'render_closure'; readonly nonUtf8Percent: NonUtf8Percent }
+  | { readonly kind: 'uri_component' }
 
 /**
  * A `%XX` byte that is part of no UTF-8 sequence. It reads as U+00AD, which {@link withoutZeroWidth} drops, so a nonce is
@@ -42,16 +57,22 @@ type Step = readonly [text: string, end: number] | null
  */
 const NON_UTF8_BYTE = '\u00AD'
 
-/** The UTF-8 character the `%XX` escapes at `t[i]` spell, else its first byte alone as {@link NON_UTF8_BYTE}. */
-function percentCharAt(t: string, i: number): readonly [text: string, end: number] {
-  const lead = hexAt(t, i + 1, 2) ?? 0
-  const end = i + 3 * (lead < 0xc0 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4)
+/** `decodeURIComponent`, or `null` on any malformed escape. */
+function uriComponentOrNull(t: string): string | null {
   try {
-    return [decodeURIComponent(t.slice(i, end)), end]
+    return decodeURIComponent(t)
   } catch (err) {
-    if (err instanceof URIError) return [NON_UTF8_BYTE, i + 3]
+    if (err instanceof URIError) return null
     throw err
   }
+}
+
+/** The UTF-8 character the `%XX` escapes at `t[i]` spell. */
+function percentCharAt(t: string, i: number): Step {
+  const lead = hexAt(t, i + 1, 2) ?? 0
+  const end = i + 3 * (lead < 0xc0 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4)
+  const text = uriComponentOrNull(t.slice(i, end))
+  return text === null ? 'non_utf8' : [text, end]
 }
 
 /** One `%XX` character and the legacy `unescape` `%uHHHH`; a `%` before anything else stays literal (WHATWG). */
@@ -136,8 +157,12 @@ type Introducer = keyof typeof STEPS
  */
 const DECODERS: readonly (readonly Introducer[])[] = [['%', '\\', '&'], ['%'], ['\\'], ['&']]
 
-/** One left-to-right pass of `codecs`. */
-function decodePass(t: string, codecs: readonly Introducer[]): string {
+/** One left-to-right pass of `codecs` (`null`: it met a `%XX` byte that is not UTF-8 and `nonUtf8` refuses it). */
+function decodePass(
+  t: string,
+  codecs: readonly Introducer[],
+  nonUtf8: NonUtf8Percent,
+): string | null {
   let out = ''
   let copied = 0
   for (let i = 0; i < t.length;) {
@@ -147,22 +172,25 @@ function decodePass(t: string, codecs: readonly Introducer[]): string {
       i += 1
       continue
     }
-    out += t.slice(copied, i) + step[0]
-    copied = i = step[1]
+    if (step === 'non_utf8' && nonUtf8 === 'refuse') return null
+    const [text, end] = step === 'non_utf8' ? [NON_UTF8_BYTE, i + 3] : step
+    out += t.slice(copied, i) + text
+    copied = i = end
   }
   return copied === 0 ? t : out + t.slice(copied)
 }
 
 /**
  * `raw` and every text any sequence of {@link DECODERS} passes reaches. Each changing pass strictly shortens the text, so
- * the closure is finite; `null` = a pass that did not shorten (never expected).
+ * the closure is finite; `null` = a refused pass, or one that did not shorten (never expected).
  */
-function decodedLayers(raw: string): readonly string[] | null {
+function decodedLayers(raw: string, nonUtf8: NonUtf8Percent): readonly string[] | null {
   const layers = [raw]
   const seen = new Set(layers)
   for (const cur of layers) {
     for (const codecs of DECODERS) {
-      const next = decodePass(cur, codecs)
+      const next = decodePass(cur, codecs, nonUtf8)
+      if (next === null) return null
       if (seen.has(next)) continue
       if (next.length >= cur.length) return null
       seen.add(next)
@@ -172,8 +200,26 @@ function decodedLayers(raw: string): readonly string[] | null {
   return layers
 }
 
+function assertNever(value: never): never {
+  throw new TypeError(`Unexpected sink nonce decoding: ${String(value)}`)
+}
+
+/** Every text `raw` reads as under `decoding`, itself first (`null`: refused, so it may carry anything). */
+export function sinkNonceTexts(raw: string, decoding: SinkNonceDecoding): readonly string[] | null {
+  switch (decoding.kind) {
+    case 'render_closure':
+      return decodedLayers(raw, decoding.nonUtf8Percent)
+    case 'uri_component': {
+      const decoded = uriComponentOrNull(raw)
+      return decoded === null ? null : [raw, decoded]
+    }
+    default:
+      return assertNever(decoding)
+  }
+}
+
 /** CSS Syntax 4.3.7 escapes decoded; an escaped newline or a trailing backslash stays verbatim. */
-function cssUnescaped(t: string): string {
+export function cssUnescaped(t: string): string {
   let out = ''
   let copied = 0
   for (let i = t.indexOf('\\'); i !== -1; i = t.indexOf('\\', i)) {
@@ -234,7 +280,7 @@ function base64Cores(text: string): readonly string[] {
 export function sinkNoncePlaneMayCarry(raw: string, nonce: string): boolean {
   if (nonce.length === 0) return false
   if (raw.includes(nonce)) return true
-  const layers = decodedLayers(raw)
+  const layers = decodedLayers(raw, 'skip_byte')
   if (layers === null) return true
   const cores = base64Cores(nonce)
   return layers
