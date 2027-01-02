@@ -12,6 +12,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Reply = readonly [status: number, body: unknown]
 type App = (method: string, url: URL, target: string) => Reply
+const SIGN_IN: Reply = [401, { error: 'sign in' }]
 
 /** One ordinary proof script against `app` on 127.0.0.1: what the host concluded and every target the app received. */
 async function prove(t: TestContext, app: App, oracle: string, script: string) {
@@ -21,7 +22,10 @@ async function prove(t: TestContext, app: App, oracle: string, script: string) {
     req.on('end', () => {
       const target = req.url ?? '/'
       targets.push(target)
-      const [status, body] = app(req.method ?? 'GET', new URL(target, 'http://x'), target)
+      const url = new URL(target, 'http://x')
+      // Only the start page is public: every other one asks for an account.
+      const isOpen = url.pathname === '/api/start' || req.headers.authorization !== undefined
+      const [status, body] = isOpen ? app(req.method ?? 'GET', url, target) : SIGN_IN
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
     })
