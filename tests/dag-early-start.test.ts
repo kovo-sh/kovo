@@ -215,7 +215,12 @@ describe('early start', { concurrency: true }, () => {
       exit: number,
     ) => {
       if (checked)
-        recordPreEnqueueVerdict(resolveMergeTrainQueueDir(f.env), { branch, sha, result: checked })
+        recordPreEnqueueVerdict(resolveMergeTrainQueueDir(f.env), {
+          branch,
+          sha,
+          result: checked,
+          askedAt: new Date().toISOString(),
+        })
       const tips: Array<string | null> = []
       const starts = createEarlyStarts({
         repoRoot: f.repo,
@@ -283,6 +288,7 @@ describe('early start', { concurrency: true }, () => {
         deferredBuild: 0,
         selection: 'fixture',
       },
+      askedAt: new Date().toISOString(),
     })
     return { f, sha }
   }

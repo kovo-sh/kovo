@@ -95,7 +95,7 @@ const copy = {
   installedAt: tick,
 }
 
-const Universe = states({
+const Universe = states('verify.coding-prove.prove-round-universe.Universe', {
   /** No hop dialed yet. */
   uncommitted: any,
   /** A hop captured the live dial (its response may still be in flight), so a later fork entry refuses. */
@@ -118,7 +118,7 @@ type In<K extends RoundUniverseState['kind']> = Extract<RoundUniverseState, { ki
 type Unforked = In<'uncommitted' | 'live' | 'fork_scope' | 'twins_live' | 'fork_spent'>
 type OnProofFork = In<'prove_auto_fork' | 'fork_settling'>
 
-export const On = events({
+export const On = events('verify.coding-prove.prove-round-universe.On', {
   /** A hop took the live dial. */
   DialedLive: {},
   /** A plane no fork serves, or a fork that could not be had, keeps the round on the live target. */

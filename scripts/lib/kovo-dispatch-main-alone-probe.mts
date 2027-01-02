@@ -15,6 +15,7 @@ import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 import { runPoolOp } from './pool-op.mts'
 import { poolOpMain } from './pool-op-main.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
+import { noCpuLimit } from './pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { proofGtTreeReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
@@ -79,6 +80,7 @@ export function probeMainPreEnqueueRed({
   const deps = {
     git,
     tests: [],
+    cpuLimitOf: noCpuLimit,
     shard: { kind: 'tsc-and-tests' as const, checksPassed: () => {} },
     ...(warmBuildInfo ? { warmBuildInfo } : {}),
   }

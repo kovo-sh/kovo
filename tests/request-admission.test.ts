@@ -40,22 +40,16 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
 }
 
 // ============================================================================
-// 1. Scope, Origin Roles, Ports, Explicit Denylist & Destructive Payload Guards
+// 1. Scope, Origin Roles, Ports & Destructive Payload Guards
 // ============================================================================
 
-test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denylist, and destructive payloads', () => {
-  const engine = new RequestAdmissionEngine({
-    explicitDenylist: {
-      origins: ['https://blocked.example.com'],
-      pathPrefixes: ['/internal/admin'],
-    },
-    env: {},
-  })
+test('RequestAdmissionEngine enforces scope, origin roles, ports, and destructive payloads', () => {
+  const engine = new RequestAdmissionEngine({ env: {} })
 
   const grant = makeGrant({
-    canRead: origin => origin === APP_ORIGIN || origin === 'https://blocked.example.com' || origin === 'https://app.example.com:8443',
+    canRead: origin => origin === APP_ORIGIN || origin === 'https://app.example.com:8443',
     scopePolicy: makeScope({
-      targetOrigins: [APP_ORIGIN, 'https://blocked.example.com', 'https://app.example.com:8443'],
+      targetOrigins: [APP_ORIGIN, 'https://app.example.com:8443'],
     }),
   })
 
@@ -77,15 +71,6 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
   )
   assert.equal(okPort.outcome, 'allow')
   assert.equal(okPort.normalizedOrigin, 'https://app.example.com:8443')
-
-  // Explicit origin & path denylists override everything (even GET)
-  const deniedOrigin = engine.admit({ origin: 'https://blocked.example.com', method: 'GET', pathAndQuery: '/health' }, grant)
-  assert.equal(deniedOrigin.outcome, 'deny')
-  assert.equal(deniedOrigin.reasonCode, 'explicit_denylist')
-
-  const deniedPath = engine.admit({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/internal/admin/users' }, grant)
-  assert.equal(deniedPath.outcome, 'deny')
-  assert.equal(deniedPath.reasonCode, 'explicit_denylist')
 
   // Auth & asset origin role enforcement
   const idpProbe = engine.admit({ origin: IDP_ORIGIN, method: 'GET', pathAndQuery: '/admin' }, grant)
@@ -307,32 +292,22 @@ test('RequestAdmissionEngine enforces Tier 1/2/3 and budget/rate hooks', () => {
   assert.equal(raceWrite.outcome, 'require_approval')
   assert.equal(raceWrite.reasonCode, 'approval_required')
 
-  // Budget & rate-limit hooks run BEFORE consuming single-use approval grants
+  // Neither a refused write nor a static pre-flight uses up a single-use approval grant.
   let approvalCalls = 0
-  const hookedGrant: AdmissionGrant = makeGrant({
+  const countingGrant: AdmissionGrant = makeGrant({
     tier: 3,
-    isStateChangeApproved: (o, m, p, c) => {
+    isStateChangeApproved: () => {
       approvalCalls += 1
       return { kind: 'approved' as const }
     },
   })
-  const budgetEngine = new RequestAdmissionEngine({
-    env: {},
-    grantLookup: () => hookedGrant,
-    budgetCheck: () => ({ allowed: false, reason: 'Request budget exhausted for run.' }),
-  })
-  const overBudget = budgetEngine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', body: '{}' })
-  assert.equal(overBudget.outcome, 'deny')
-  assert.equal(overBudget.reasonCode, 'budget_exhausted')
-  assert.equal(approvalCalls, 0, 'budget denial must not consume single-use approval grants')
-
-  const rateEngine = new RequestAdmissionEngine({
-    env: {},
-    rateLimitCheck: () => ({ allowed: false, reasonCode: 'rate_limited', reason: 'Per-origin RPS exceeded.', retryAfterMs: 250 }),
-  })
-  const rateLimited = rateEngine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', body: '{}' }, hookedGrant)
-  assert.equal(rateLimited.outcome, 'deny')
-  assert.equal(rateLimited.reasonCode, 'rate_limited')
-  assert.equal(rateLimited.retryAfterMs, 250)
-  assert.equal(approvalCalls, 0, 'rate-limit denial must not consume single-use approval grants')
+  const write = { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', body: '{}' }
+  const refused = engine.admit({ ...write, pathAndQuery: '/api/items%2F42' }, countingGrant)
+  assert.equal(refused.outcome, 'deny')
+  assert.equal(refused.reasonCode, 'malformed_path')
+  assert.equal(approvalCalls, 0, 'a refused write must not consume single-use approval grants')
+  assert.equal(engine.admit(write, countingGrant, { evaluateConsumingHooks: false }).allowed, true)
+  assert.equal(approvalCalls, 0, 'a static pre-flight must not consume single-use approval grants')
+  assert.equal(engine.admit(write, countingGrant).reasonCode, 'allowed_state_change_approved')
+  assert.equal(approvalCalls, 1)
 })

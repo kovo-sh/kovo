@@ -3,7 +3,7 @@
  *
  * The single injectable seam over the pure scope-policy primitives in `./policy.ts`. Boundary
  * modules (egress gateway, browser-session auth, persona auth adapters) evaluate request scope,
- * target-origin admission and route denylists through this
+ * target-origin admission and path ambiguity through this
  * interface instead of reaching into individual policy functions, so a hermetic test or a future
  * policy engine can swap the evaluator without touching every caller.
  *
@@ -34,7 +34,7 @@ export interface ScopeEvaluator {
   originRole(policy: ScopePolicy, origin: string): OriginRole | null
   /** Target-origin admission: `true` iff the normalized origin holds any role in the policy. */
   admitsOrigin(policy: ScopePolicy, origin: string): boolean
-  /** Whether a path+query hits the policy's route denylist. */
+  /** Whether servers may read the path+query in more than one way. */
   isAmbiguousPath(pathAndQuery: string): boolean
   /** Read-only method classification (GET/HEAD/OPTIONS plus override-aware body checks). */
   isReadOnlyMethod(method: string, body?: string | null): boolean

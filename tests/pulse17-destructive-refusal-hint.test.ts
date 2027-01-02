@@ -180,9 +180,9 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
       },
       stateChangeApprovals: undefined,
     } as unknown as ExecutionContext
-    const job = { assignment: { id: 'asg-exec', stepId: 'step-1' } } as unknown as Parameters<
-      typeof grantStateChangeApprover
-    >[1]
+    const job = {
+      assignment: { id: 'asg-exec', phase: 'investigation', stepId: 'step-1' },
+    } as unknown as Parameters<typeof grantStateChangeApprover>[1]
     const project = { environment: 'local-lab' } as unknown as Parameters<
       typeof grantStateChangeApprover
     >[3]

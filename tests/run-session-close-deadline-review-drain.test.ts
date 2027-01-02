@@ -169,4 +169,9 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
     `close teardown landed before the stop drain disposed the run (tasksTimedOut=${report.tasksTimedOut}, ` +
       `review signal aborted=${bound.map(s => s.aborted).join(',')})`,
   )
+  assert.ok(kinds.includes('seam.close.review_cut_short'))
+  const [final, early, ...others] = storage.runDetail(runId).reports
+  assert.ok(final?.body.coverageSummary, 'the report is written again with what is there')
+  assert.ok(early && early.body.coverageSummary === undefined)
+  assert.deepEqual([final.partial, others.length], [true, 0])
 })

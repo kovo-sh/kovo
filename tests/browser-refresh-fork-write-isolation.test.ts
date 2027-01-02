@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { APP, refresherInputsStore } from './helpers/refresher-inputs-store.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
@@ -71,13 +71,12 @@ test('a captured session is never refreshed inside the fork whose writes the liv
     s0Epoch: null,
     templateId: null,
   }
-  await assert.rejects(
-    manager.mintIsolatedPersonaSession('alice', run, {
-      ...{ storage: store, projectId, personaId },
-      universe: { kind: 'fork', dial },
-      waiting: new AbortController().signal,
-    }),
-    err => err instanceof PersonaAuthError && err.code === 'UNSUPPORTED_ADAPTER',
-  )
+  const minted = await manager.mintIsolatedPersonaSession('alice', run, {
+    ...{ storage: store, projectId, personaId },
+    universe: { kind: 'fork', dial },
+    waiting: new AbortController().signal,
+  })
+  // It rides the fork's own copy of the session.
+  assert.deepEqual(minted, { kind: 'unisolatable', why: 'captured_session' })
   assert.equal(launches(), 0)
 })

@@ -16,6 +16,7 @@ import {
   captureRoundDbSnapshot,
   type DbWriteBracketOpening,
 } from './prove-db-row-bracket.ts'
+import { readWholeScopeOnArrival } from './prove-db-whole-scope.ts'
 import type { HopDial, HopDialSource } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeLanes } from './prove-host-dispatch.ts'
@@ -59,8 +60,10 @@ export async function sealDbBracketsOnArrival(
   postRead: PostReadBracket,
 ): Promise<void> {
   await sealPostReadBracket(core, state, postRead, recorded, prepared.signal)
-  if (prepared.hopRole === 'probe' || prepared.dbPreWindow === 'opened_on_hop')
-    await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
+  if (prepared.hopRole === 'probe' || prepared.dbPreWindow === 'opened_on_hop') {
+    const s2 = await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
+    if (s2 !== null) await readWholeScopeOnArrival(core, state, prepared.signal)
+  }
   if (prepared.hopRole !== 'probe') return
   const sPost = await captureReadBracketPostSnapshot(core, state, recorded, prepared.signal)
   if (sPost !== null) core.onCounter?.('coding_prove.db_row_read.sPost.on_arrival')
