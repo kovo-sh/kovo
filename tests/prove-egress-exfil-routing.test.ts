@@ -61,6 +61,7 @@ import {
 import { startTestLabSinkhole, type TestLabSinkhole } from './helpers/lab-dns-sinkhole.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble' | 'dns_leak' | 'dns_lookup'
 
@@ -305,7 +306,7 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
       value: secret,
     })
     try {
-      const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+      const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
       const [name = '', value = ''] = labEgressPreambleHeaderLine({
         runId: id,
         containerId: 'c1',

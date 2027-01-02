@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import { attestedOobRound } from './helpers/attested-oob-round.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { BrowserWriterPrivilege } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
@@ -655,7 +656,7 @@ function oobPort(
     mint: carrier => {
       const m = { token: `tok${mints.length}`, carrier, value: mintValue(carrier, mints.length) }
       mints.push(m)
-      return m
+      return ok(m)
     },
     dispatch: async (persona, req) => {
       sent.push({ persona, role: req.role, body: req.body ?? '', headers: req.headers ?? {} })
@@ -783,6 +784,21 @@ describe('(b2) a rejected re-trigger moves on to the next principal', () => {
     assert.deepEqual(triggerersOf(f), ['bob', 'bob', 'carol', 'carol'])
     assert.ok(f.counters.includes(`${STORED_SINK}.rejected.oob_no_hit`))
     assert.ok(f.counters.includes(`${STORED_SINK}.confirmed`))
+  })
+
+  it('a comparison sent without its own address settles nothing, for every principal', async () => {
+    const refused = oobRejected('trigger_is_actor')
+    const f = oobPort([refused])
+    const [create] = f.port.exchanges()
+    assert.ok(create)
+    const sent: string[] = []
+    // Every hop is recorded with the probe's live address still in it; a second attest would fail the test.
+    const dispatch = async (persona: string) => (sent.push(persona), create)
+    assert.deepEqual(await attestOobRoundWithHostArms({ ...f.port, dispatch }), refused)
+    assert.deepEqual(sent, ['alice', 'alice'], 'one comparison write each for bob and carol')
+    const notCarried = f.counters.filter(c => c === `${STORED_SINK}.rejected.not_carried`)
+    assert.equal(notCarried.length, 2, f.counters.join())
+    assert.ok(!f.counters.includes(`${STORED_SINK}.confirmed`))
   })
 
   it('an external-only callback keeps its flow for the escalation ladder', async () => {
