@@ -310,6 +310,34 @@ test('a no to a key that was there holds after an uninstall, also when setup had
   goesOn(await taken.run([]))
 })
 
+test('a yes takes back a no to the key in use, also after an uninstall', async t => {
+  const fromEnvironment = { env: { OPENROUTER_API_KEY: SECOND } }
+  for (const given of [{}, fromEnvironment]) {
+    const h = await withModelServer(t)
+    if (given === fromEnvironment) await h.run(['--reset'])
+    else await uninstall(h)
+    goesOn(await h.run([], given))
+    asksForKey(await h.run(['--found-key', 'no'], given))
+    goesOn(await h.run(['--found-key', 'yes'], given))
+    await uninstall(h)
+    goesOn(await h.run([]))
+  }
+})
+
+test('after a no and an uninstall, a new key still switches the refused model off', async t => {
+  for (const isTaken of [true, false]) {
+    const h = await withModelServer(t, ['--model-provider', 'fireworks'])
+    await uninstall(h)
+    if (isTaken) goesOn(await h.run([]))
+    asksForKey(await h.run(['--found-key', 'no']))
+    await uninstall(h)
+    asksForKey(await h.run([]))
+    goesOn(await h.pipe(SECOND))
+    assert.equal(h.on().length, 1)
+    assert.notEqual(h.on()[0].id, h.own)
+  }
+})
+
 test('a "later" is heard: the provider the user named stays the wanted one, and the model of the server stays on', async t => {
   const h = await withoutRecord(t)
   asksForKey(await h.run(['--model-provider', 'fireworks']))
@@ -419,6 +447,17 @@ test('after --reset setup asks for a key, in every call until there is one', asy
   asksForKey(await h.run(['--reset']))
   asksForKey(await h.run([]))
   goesOn(await h.pipe(SECOND))
+})
+
+test('an uninstall with nothing to keep deletes the state of setup, and the key of the server still does not count', async t => {
+  for (const before of ['a reset', 'a setup of an older Kovo']) {
+    const h = await withoutRecord(t)
+    if (before === 'a reset') asksForKey(await h.run(['--reset']))
+    else saveSetupState(h.home, initialSetupState(0))
+    await uninstall(h)
+    assert.ok(!existsSync(h.stateFile), before)
+    asksForKey(await h.run([]))
+  }
 })
 
 test('a key given in this call, or a no, comes before the model the server has', async t => {

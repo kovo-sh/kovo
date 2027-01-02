@@ -772,10 +772,15 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
-  } else if (state.modelProvider !== undefined) {
-    const settled = await settleRegionWish(ctx, home, state, deps)
-    if (settled.state !== state) saveSetupState(home, (state = settled.state))
-    tellLabWarnings(settled.warnings)
+  } else {
+    // Setup goes on with the key it has: this yes takes back a no to that one.
+    if (flags['found-key'] === 'yes' && state.declinedKeyPlace !== undefined)
+      saveSetupState(home, (state = { ...state, declinedKeyPlace: undefined }))
+    if (state.modelProvider !== undefined) {
+      const settled = await settleRegionWish(ctx, home, state, deps)
+      if (settled.state !== state) saveSetupState(home, (state = settled.state))
+      tellLabWarnings(settled.warnings)
+    }
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')

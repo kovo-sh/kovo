@@ -443,23 +443,25 @@ export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
 
 /**
  * Forget setup's progress after an uninstall that kept Kovo's data, but not what a later install would ask for again: the saved
- * key, which is in that data, or the "later" the user answered, and with `sandboxKept` which Linux sandbox Kovo ran on, because
+ * key, which is in that data, or whose key the user has refused, or their "later", and with `sandboxKept` which Linux sandbox Kovo ran on, because
  * a later install must not choose the other one. The data decides then, so a fallback to native Docker is kept like a choice of it.
  * @param {string} kovoHome @param {number} nowMs @param {boolean} sandboxKept
  */
 export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const before = loadSetupState(kovoHome, nowMs)
   const key = before.steps.model_key
-  const keptKey = before.declinedKeyPlace !== undefined ? undefined : key.status === 'done' ? key.details : before.keptKey
+  const { declinedKeyPlace } = before
+  const keptKey = declinedKeyPlace !== undefined ? undefined : key.status === 'done' ? key.details : before.keptKey
   const engine = linuxEngine(before)
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
     ...(keptKey === undefined ? {} : { keptKey }),
+    ...(declinedKeyPlace === undefined ? {} : { declinedKeyPlace }),
     ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
-  // With nothing to keep the home is as before setup, also for `kovo up`. One that was not the first stays so.
-  if (before.isFirst && Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
+  // With nothing to keep the home is as before setup, also for `kovo up`. That it was not the first is then in `noteKeyWord` alone.
+  if (Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
   else saveSetupState(kovoHome, { ...initialSetupState(nowMs), isFirst: before.isFirst, ...answers })
 }
 
