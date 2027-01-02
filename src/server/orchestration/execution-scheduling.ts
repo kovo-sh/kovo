@@ -59,11 +59,7 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
       onFinalized: finalizedRunId => {
         // A failed read is thrown and reported: the run may go on, and the next wake disposes of one that is over.
         const current = ctx.storage.findRun(finalizedRunId)
-        if (
-          current.ok &&
-          current.value.status !== 'complete' &&
-          current.value.phase !== 'complete'
-        )
+        if (current.ok && current.value.status !== 'complete' && current.value.phase !== 'complete')
           return
         evictCapabilityVault(ctx, finalizedRunId)
         queueMicrotask(() => {

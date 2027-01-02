@@ -108,11 +108,7 @@ export function wakeExecution(ctx: ExecutionContext): void {
   for (const runId of [...ctx.runAuthStarted.keys()]) {
     wakeStep(ctx, runId, 'persona_auth_reconcile', () => {
       const current = ctx.storage.findRun(runId)
-      if (
-        !current.ok ||
-        current.value.status !== 'running' ||
-        current.value.phase === 'complete'
-      ) {
+      if (!current.ok || current.value.status !== 'running' || current.value.phase === 'complete') {
         ctx.personaAuth.stopRunRefreshers(runId, 'run')
         ctx.runAuthStarted.delete(runId)
       }
