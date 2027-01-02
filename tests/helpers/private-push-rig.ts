@@ -87,7 +87,7 @@ export function pushRig(t: TestContext, baseFiles: Files = {}) {
     return loaded.sources
   }
   const find = (base = 'origin/main', head = 'HEAD') =>
-    findPrivateContent({ repo, base, head, sources: load() })
+    findPrivateContent({ repo, known: [base], publicTree: base, head, sources: load() })
   return {
     ...{ root, repo, origin, git, commit, find, load, env, sources, sourcesFile, gitEnv: GIT_ENV },
     /** Writes into the directory of the private sources. */

@@ -52,7 +52,7 @@ export function doorRig(t: TestContext, baseFiles: Files = {}) {
   }
   const run = (cmd: string, args: string[], over: Record<string, string> = {}) => {
     const p = spawnSync(cmd, args, { cwd: r.repo, encoding: 'utf8', env: { ...env, ...over } })
-    return { status: p.status, out: p.stdout + p.stderr }
+    return { status: p.status, stdout: p.stdout, stderr: p.stderr, out: p.stdout + p.stderr }
   }
   return { ...r, env, state, run, addedAndDeleted }
 }

@@ -129,7 +129,7 @@ function refresh(o: RefreshInput): void {
     priority: 'low',
     placementLane: 'low',
   })
-  if (q.kind === 'failed') throw new Error(`${sha} ${q.step} exit ${q.code}: ${q.output}`)
+  if (q.kind === 'failed') throw new Error(`${sha} ${q.step} exit ${q.run.code}: ${q.output}`)
   o.event({ type: 'timings_seed_refresh_enqueued', sha, runs: green, summary: next.summary })
   o.say(`TIMINGS_SEED_REFRESH_ENQUEUED sha=${sha} runs=${green.join(',')} ${next.summary}`)
 }

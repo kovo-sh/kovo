@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { symlinkSync } from 'node:fs'
+import { readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { providerSecretFindings } from '../scripts/check-provider-secrets.mts'
@@ -211,6 +211,56 @@ test('of NAME=value lines the value counts, in every way to write them', t => {
   }
 })
 
+test('the body of an armored PGP private key counts; its armor lines and a public key do not', t => {
+  const r = pushRig(t)
+  const row = (c: string) => `${c}9`.repeat(32)
+  const pgp = (kind: string, lines: string[]) => {
+    const armor = (at: string) => `-----${at} PGP ${[kind, 'KEY', 'BLOCK'].join(' ')}-----`
+    return [armor('BEGIN'), 'Version: MadeUpPG-v2.4.7-build-20270102', '', ...lines, armor('END')]
+  }
+  const key = pgp('PRIVATE', [row('H'), row('A'), row('B'), '=ab12'])
+  const pub = pgp('PUBLIC', [row('P'), row('Q'), '=cd34'])
+  r.secret({ 'keys/a.key': `${[...key, ...pub].join('\n')}\n` })
+  r.commit({ 'public.asc': pub.join('\n'), 'armor.txt': `${key[1]}\n${row('H')}\n=ab12\n` })
+  assert.deepEqual(r.find(), [])
+  const commit = r.commit({ 'b.txt': readFileSync(join(r.root, 'secret/keys/a.key'), 'utf8') })
+  assert.deepEqual(r.find(), [
+    { commit, path: 'b.txt', line: 5, ...KEY_A },
+    { commit, path: 'b.txt', line: 6, ...KEY_A },
+  ])
+})
+
+test('a named value is one value: what a dot or colon cuts out of a model id is no key', t => {
+  const model = 'deepseek/deepseek-v4.1-flash-1017'
+  const url = `postgres://app:${KEY}@h.test/db?sig=${SECOND_KEY}%3D`
+  for (const [what, file] of [
+    ['env', `SERVICE_TOKEN=${KEY}\nSERVICE_MODEL=${model}\nFREE_MODEL="${model}:free"\n`],
+    ['yaml', `token: ${KEY}\nmodel: ${model}\n`],
+    ['JSON', JSON.stringify({ token: KEY, nested: { model, header: `Bearer ${SECOND_KEY}` } })],
+    ['URL', `DATABASE_URL=${url}\nMODEL=${model}\n`],
+    ['connection string', `C="Name=x;AccountKey=${KEY}==;Model=${model}"\n`],
+    ['npmrc', `//registry.test/:_authToken=${KEY}\n`],
+  ] as const) {
+    const r = pushRig(t)
+    r.secret({ 'keys/a.key': file, 'keys/b.key': 'x1'.repeat(20) })
+    r.commit({ 'src/model.ts': `export const MODEL = '${model}:free'\n` })
+    assert.deepEqual(r.find(), [], what)
+    const text = [...new Set(file.match(new RegExp(`(?:${KEY}|${SECOND_KEY})[%=\\w]*`, 'g')))]
+    r.commit({ 'a.ts': text.join('\n') })
+    const lines = text.map((_, i) => i + 1)
+    assert.deepEqual(
+      r.find().map(f => f.line),
+      lines,
+      what,
+    )
+  }
+  // A line without a name is no named value: the secret half of `id:secret` counts alone.
+  const pair = pushRig(t)
+  pair.secret({ 'keys/a.key': `id:${KEY}\n` })
+  pair.commit({ 'a.ts': KEY })
+  assert.equal(pair.find().length, 1)
+})
+
 test('of a URL the user and query parts count; an address alone is no key', t => {
   const r = pushRig(t)
   const path = 'h.test/a/path-with-20-characters'
@@ -297,10 +347,43 @@ test('a large file full of a listed name is read in one pass, and is one finding
 test('the name of the branch is checked: the merge commit that lands it repeats it', t => {
   const r = pushRig(t)
   const commit = r.commit({ 'a.txt': 'a\n' })
-  const range = { repo: r.repo, base: 'origin/main', head: commit, sources: r.load() }
+  const base = 'origin/main'
+  const range = { repo: r.repo, known: [base], publicTree: base, head: commit, sources: r.load() }
   const found = findPrivateContent({ ...range, branch: `agents/fix-${NAME}` })
   assert.deepEqual(found, [{ commit, path: BRANCH_NAME, line: 0, ...A_NAME }])
   assert.deepEqual(findPrivateContent({ ...range, branch: 'agents/fix-a' }), [])
+})
+
+test('a commit message is read in the encoding it names, and as its bytes', t => {
+  const r = pushRig(t)
+  const words = PARAGRAPH.join(' ').split(' ').slice(0, 13)
+  words[6] = 'tapestr\u00e9e'
+  const text = words.join(' ')
+  r.secret({ 'reports/case/one.md': `${text}\n` })
+  const commit = (encoding: string, message: Buffer) => {
+    writeFileSync(join(r.root, 'm'), message)
+    const config = ['-c', `i18n.commitEncoding=${encoding}`]
+    r.git(...config, 'commit', '-q', '--allow-empty', '-F', join(r.root, 'm'))
+    return r.git('rev-parse', 'HEAD')
+  }
+  const found = (at: string) => ({ commit: at, path: COMMIT_MESSAGE, line: 3 })
+  const latin = commit('ISO-8859-1', Buffer.from(`fix: it\n\n${text}\n`, 'latin1'))
+  assert.deepEqual(r.find(), [{ ...found(latin), ...REPORT }])
+  // The name of an encoding hides nothing: in UTF-16 these bytes are other characters, and git knows no "x-made-up".
+  for (const encoding of ['UTF-16LE', 'x-made-up']) {
+    const at = commit(encoding, Buffer.from(`fix: it\n\n${KEY}\n`))
+    assert.deepEqual(r.find('HEAD~1'), [{ ...found(at), ...KEY_A }], encoding)
+  }
+})
+
+test('empty and merge-only commits are read', t => {
+  const r = pushRig(t)
+  r.git('checkout', '-q', '-b', 'side')
+  r.commit({}, 'empty')
+  r.git('checkout', '-q', 'main')
+  r.commit({}, 'empty too')
+  r.git('merge', '-q', '--no-ff', '-m', 'merge', 'side')
+  assert.deepEqual(r.find(), [])
 })
 
 test('a range git cannot read throws, it never reads as clean', t => {
@@ -538,4 +621,27 @@ test('a private key block counts by its header and body, a range without common 
   const orphan = r.git('commit-tree', 'HEAD^{tree}', '-m', 'other root')
   const read = () => providerSecretFindings({ cwd: r.repo, base: orphan, head: 'HEAD' })
   assert.throws(read, /no merge-base/)
+})
+
+test('a private key is new when a line of its body is new, not when the line above it is', t => {
+  const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
+  const file = (name: string, ...rows: string[]) =>
+    `export const ${name} = \`${[armor('BEGIN'), ...rows, armor('END')].join('\n')}\n\`\nexport const n = '${name}'\n`
+  const [first, second, third] = ['aB3dE5gH', 'bC4eF6hJ', 'cD5fG7jK'].map(s => s.repeat(8)) as [
+    string,
+    string,
+    string,
+  ]
+  const r = pushRig(t, { 'tests/fixture.ts': file('KEY', first, second) })
+  const found = (base = 'HEAD~1') =>
+    providerSecretFindings({ cwd: r.repo, base, head: 'HEAD' }).map(f => [f.file, f.line])
+  r.commit({ 'tests/fixture.ts': file('TEST_KEY', first, second) })
+  assert.deepEqual(found(), [])
+  // The first line of a body is the same for many keys: any other line makes it a new one.
+  r.commit({ 'tests/fixture.ts': file('TEST_KEY', first, third) })
+  assert.deepEqual(found(), [['tests/fixture.ts', 1]])
+  r.commit({ 'tests/fixture.ts': file('TEST_KEY', first, third, 'dE6g') })
+  assert.deepEqual(found(), [['tests/fixture.ts', 1]], 'its short last line')
+  r.commit({}, `fix: it\n\n${[armor('BEGIN'), first].join('\n')}`)
+  assert.deepEqual(found(), [['(commit message)', 3]])
 })

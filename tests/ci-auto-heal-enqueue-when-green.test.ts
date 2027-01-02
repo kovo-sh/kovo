@@ -116,7 +116,7 @@ function sandbox(t: TestContext, enqueueBody: string) {
     ].join('\n'),
     { mode: 0o755 },
   )
-  const env = {
+  const env: Record<string, string | undefined> = {
     ...baseEnv(),
     KOVO_GH_BIN: gh,
     KOVO_CI_HEAL_STATE_DIR: state,
@@ -157,6 +157,7 @@ function sandbox(t: TestContext, enqueueBody: string) {
     )
   return {
     head,
+    env,
     heal,
     attempts,
     lock,
@@ -235,4 +236,39 @@ it('a waivable red lock still lands through merge-stream --clear-red-lock-if <lo
     sb.merges()[0]!,
     new RegExp(`^${HEAL_BRANCH} .*--clear-red-lock-if ${readRedLock(sb.lockFile)?.token} `),
   )
+})
+
+it('no verdict of the train on private content costs no try, however often, and unusable sources no dispatch', t => {
+  const sb = sandbox(
+    t,
+    "process.stderr.write('merge-train: ENQUEUE_REFUSED_PRIVATE_UNCHECKED sha=x\\n'); process.exit(75)",
+  )
+  for (let tick = 1; tick <= 3; tick++) {
+    const r = sb.heal()
+    assert.deepEqual([r.code, r.json.status, r.json.attempt], [0, 'HEAL_DEFERRED', 1], r.stderr)
+    assert.equal(sb.dispatches().length, tick)
+  }
+  assert.equal(sb.attempts().ownedFix, undefined)
+
+  // The sources are broken already when the tick starts: no worker is started for a heal nobody could land.
+  const broken = `${sb.lockFile}.sources.json`
+  writeFileSync(broken, '{')
+  const usable = sb.env.KOVO_PRIVATE_SOURCES
+  sb.env.KOVO_PRIVATE_SOURCES = broken
+  const r = sb.heal()
+  assert.equal(r.json.status, 'HEAL_DEFERRED', r.stderr)
+  assert.match(r.json.reason, /private content not checked/)
+  assert.equal(sb.dispatches().length, 3)
+  // A host without a sources file lets the train check.
+  sb.env.KOVO_PRIVATE_SOURCES = `${broken}.none`
+  sb.heal()
+  assert.equal(sb.dispatches().length, 4)
+  sb.env.KOVO_PRIVATE_SOURCES = usable
+})
+
+it('a train that gave no verdict for another reason gives the try back once', t => {
+  const sb = sandbox(t, "process.stderr.write('TICKET_BEING_LANDED\\n'); process.exit(75)")
+  assert.equal(sb.heal().json.status, 'HEAL_DEFERRED')
+  assert.equal(sb.heal().json.status, 'HEAL_DEFERRED')
+  assert.equal(sb.heal().json.attempt, 'owned')
 })

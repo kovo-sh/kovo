@@ -20,6 +20,7 @@ import {
   KEY,
   NAME,
   PARAGRAPH,
+  COMMON,
   assertNothingPrivate,
 } from './helpers/private-push-rig.ts'
 
@@ -296,4 +297,122 @@ test('merge-stream.sh --push refuses before local main moves; the next push that
   const [main, origin] = heads()
   assert.ok(main === origin && main !== before)
   assert.equal(readLandingPushIncident(r.state), null)
+})
+
+test('a heal the train could not check for private content is deferred, not a spent attempt', t => {
+  const r = doorRig(t)
+  r.addedAndDeleted({ 'fix.ts': 'export {}\n' })
+  const finished: string[] = []
+  const heal = () => {
+    const exec = (cmd: string, args: string[]) => {
+      if (args[0] === 'scripts/kovo-dispatch.mjs') return { code: 0, stdout: '', stderr: '' } // the heal worker
+      const ours = args[0]?.startsWith('scripts/')
+      const argv = ours ? [join(SCRIPTS, '..', args[0]!), ...args.slice(1), '--skip-check'] : args
+      const p = r.run(cmd, argv)
+      return { ...p, code: p.status ?? 1 }
+    }
+    const note = () => {}
+    const tick = {
+      ...{ opts: { branch: 'main', maxAttempts: 1 }, exec, remote: exec, env: r.env },
+      ...{ paths: { lockFile: join(r.state, 'main-red.lock') }, root: r.repo, dry: false },
+      ...{ event: note, stderr: note, base: {}, runId: '1', dossier: { headSha: r.originHead() } },
+    } as unknown as HealTick
+    const job = {
+      ...{ stream: 'work', promptFile: join(r.state, 'x.prompt.md'), priority: 'normal' },
+      ...{ attempt: 1, finish: (outcome: string) => (finished.push(outcome), null) },
+      defer: (stage: string) => ({ code: 0, result: { status: `deferred ${stage}` } }),
+    } as unknown as HealJob
+    writeFileSync(job.promptFile, 'heal\n')
+    return runHealJob(tick, job, 'none')?.result.status // no red lock: the usual case
+  }
+  r.secret({ 'sources.json': '{' }) // somebody is in the middle of an edit
+  assert.equal(heal(), 'deferred private_check')
+  assert.deepEqual([finished, queuedIn(r.state)], [[], 0])
+  r.secret({ 'sources.json': JSON.stringify(r.sources) })
+  assert.equal(heal(), 'HEAL_ENQUEUED')
+  assert.deepEqual([finished, queuedIn(r.state)], [['enqueued'], 1])
+  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  assert.equal(heal(), undefined)
+  assert.deepEqual(finished, ['enqueued', 'enqueue_failed'], 'a refusal is a verdict')
+})
+
+test('what any branch of origin has is not new, for a new branch as for main', t => {
+  const r = doorRig(t, { 'docs/old.md': `The ${NAME} import and the ${COMMON}.\n` })
+  const push = (branch: string) =>
+    r.run(process.execPath, [
+      ...[join(SCRIPTS, 'lib/public-push-cli.mts'), '--repo', r.repo, '--branch', branch],
+    ])
+  const main = r.originHead()!
+  r.git('branch', 'release/v1.0', main)
+  assert.equal(push('release/v1.0').status, 0)
+  // Its own commits are read, and what main says already is no find in them.
+  r.git('checkout', '-q', '-b', 'release/v1.1', main)
+  r.commit({ 'notes.md': `Fixes the ${COMMON}.\n` })
+  const plain = push('release/v1.1')
+  assert.equal(plain.status, 0, plain.out)
+  r.commit({ 'own.ts': `${KEY}\n` })
+  for (const branch of ['release/v1.1', 'release/v1.2']) {
+    if (branch !== 'release/v1.1') r.git('checkout', '-q', '-b', branch)
+    const refused = push(branch)
+    assert.equal(refused.status, 3, refused.out)
+    assert.match(refused.out, /own\.ts:1: key/)
+    assert.doesNotMatch(refused.out, /old\.md|notes\.md/)
+    assertNothingPrivate(refused.out)
+  }
+  // A clone that knows no branch of origin takes nothing for public.
+  for (const ref of r.git('for-each-ref', '--format=%(refname)', 'refs/remotes/').split('\n'))
+    r.git('update-ref', '-d', ref)
+  const unknown = push('release/v1.0')
+  assert.equal(unknown.status, 3, unknown.out)
+  assert.match(unknown.out, /docs\/old\.md:1: name/)
+})
+
+test('a train leaves out and names the branch with private content, before any gate, and lands the others', t => {
+  const r = doorRig(t)
+  const clean = ['agents/first', 'agents/third'].map(branch => {
+    r.git('checkout', '-q', '-b', branch, 'main')
+    return r.commit({ [`${branch.slice(7)}.ts`]: 'export {}\n' })
+  })
+  r.addedAndDeleted({ 'own.ts': `${KEY}\n` })
+  const gates = join(r.root, 'gates')
+  const train = (...how: string[]) =>
+    r.run('bash', [
+      ...[join(SCRIPTS, 'merge-stream.sh'), '--train', 'agents/first', BRANCH, 'agents/third'],
+      ...['--base', 'main', '--push', '--json', '--skip-kernel-review', ...how],
+      ...['--gate-cmd', `echo gate >>'${gates}'`],
+    ])
+  const before = r.originHead()
+  r.secret({ 'keys/b.key': '' })
+  const unchecked = train()
+  assert.equal(unchecked.status, 75, unchecked.out)
+  const none = JSON.parse(unchecked.stdout.trim().split('\n').at(-1)!)
+  assert.deepEqual([none.status, none.failed, none.merged], ['TRAIN_ABORTED', [], []])
+  assert.equal(r.originHead(), before)
+
+  r.secret({ 'keys/b.key': `${KEY}\n` })
+  const p = train()
+  const result = JSON.parse(p.stdout.trim().split('\n').at(-1)!)
+  assert.deepEqual(
+    [result.status, result.merged, result.failed],
+    ['TRAIN_PARTIAL', ['agents/first', 'agents/third'], [BRANCH]],
+    p.out,
+  )
+  for (const sha of clean) r.git('merge-base', '--is-ancestor', sha, r.originHead()!)
+  assert.equal(r.git('rev-parse', 'main'), r.originHead())
+  assert.equal(readFileSync(gates, 'utf8'), 'gate\n'.repeat(result.gateRuns))
+  assert.equal(result.gateRuns, 2, 'none for a tip that holds the refused branch')
+  assert.equal(readLandingPushIncident(r.state), null)
+  assertNothingPrivate(p.out + written(r.state))
+})
+
+test('merge-stream.sh --push names private content when the state directory is new', t => {
+  const r = doorRig(t)
+  r.addedAndDeleted({ 'own.ts': `${KEY}\n` })
+  const dir = join(r.root, 'new-state')
+  const argv = [BRANCH, '--base', 'main', '--push', '--skip-kernel-review', '--gate-cmd', 'true']
+  const p = r.run('bash', [join(SCRIPTS, 'merge-stream.sh'), ...argv], {
+    ...{ KOVO_GATE_STATE_DIR: dir, KOVO_STATE_DIR: dir, KOVO_MERGE_LOCK_DIR: join(dir, 'l') },
+  })
+  assert.match(p.out, /private content/)
+  assert.doesNotMatch(p.out, /not checked/)
 })

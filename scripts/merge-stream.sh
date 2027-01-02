@@ -2250,6 +2250,12 @@ if (( TRAIN == 1 )); then
   # single-branch invariants). Returns 0 on PASS.
   verify_tip() {
     local label="$1" build_rc=0 gate_target="" rg_rc=0 ran_remote=0 check_rc=0
+    # Private content fails the subset like a failed gate, before one runs for it: bisected, and the branch is ejected.
+    if (( DRY_RUN == 0 )) && ! check_push "$BUILT_TIP"; then
+      echo "TRAIN_CHECK_PUSH ${FF_STATUS} [${label}] (${FF_REASON})" >&2
+      [[ "$FF_STATUS" == "PRIVATE_CONTENT" ]] || { TRAIN_ABORT_STATUS="$FF_STATUS"; TRAIN_ABORT_REASON="$FF_REASON"; }
+      return 1
+    fi
     TRAIN_GATE_RUNS=$(( TRAIN_GATE_RUNS + 1 ))
     gate_log_begin
     resolve_local_gate_state

@@ -231,13 +231,14 @@ function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
     if (path) fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
   const fork = git(root, ['merge-base', base, 'HEAD']).trim()
   const atTip = new Set(fileHits.map(h => `${h.kind}\t${h.where}\t${h.text}`))
-  const range = [...publicCommits(root, fork, 'HEAD')]
+  const range = [...publicCommits(root, [fork], 'HEAD')]
   const commitHits: string[] = []
   // HEAD itself when the range is empty.
-  for (const c of range.length ? range : publicCommits(root, null, 'HEAD^!')) {
+  for (const c of range.length ? range : publicCommits(root, [], 'HEAD^!')) {
     const at = `commit ${c.sha.slice(0, 12)}`
-    for (const h of scanBytes(Buffer.from(c.message), at, matcher))
-      commitHits.push(`${at} message line ${h.line}: ${h.kind} ${h.text}`)
+    for (const message of c.messages)
+      for (const h of scanBytes(Buffer.from(message), at, matcher))
+        commitHits.push(`${at} message line ${h.line}: ${h.kind} ${h.text}`)
     // A later commit that deletes it does not unpublish it; what is still there is reported as a file hit.
     for (const f of c.files) {
       const hits = f.created ? pathHits(f.path) : []

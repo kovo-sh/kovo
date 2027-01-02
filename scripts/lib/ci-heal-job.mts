@@ -34,6 +34,7 @@ import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
 import { recordPushRefusal } from './merge-batch-push-incident.mts'
 import { alreadyOnMainLine } from './no-commits-outcome.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { hasPrivateSources } from './private-sources.mts'
 import { type RefusedPush, checkPublic, pushPublic } from './public-push.mts'
 import { gitOutput } from './public-push-commits.mts'
 
@@ -254,9 +255,9 @@ const recordRefusal = ({ opts, paths }: HealTick, sha: string, { block, reason }
   recordPushRefusal(dirname(paths.lockFile), { reason: block, base: opts.branch, sha }, reason)
 
 /**
- * The heal this tick is about to dispatch would be pushed from here, but the local branch as it stands could not be (the
- * private sources are unusable, or it holds private content itself): the tick ends before it spends a dispatch or an
- * attempt. null: go on.
+ * The heal this tick is about to dispatch would be landed from here, but nothing on the local branch as it stands could
+ * be (the private sources are unusable, or it holds private content itself): the tick ends before it spends a dispatch or
+ * an attempt. null: go on.
  */
 export function stopUnpushable(
   tick: HealTick,
@@ -264,7 +265,9 @@ export function stopUnpushable(
   waiveLock: string,
 ): HealOutcome | null {
   const { root, opts, env, base, event } = tick
-  if (tick.dry || healLandingFor(waiveLock).kind === 'enqueue') return null // the train checks what it takes
+  // A heal for the train is refused by the same check, on a host that has the sources.
+  if (tick.dry || (healLandingFor(waiveLock).kind === 'enqueue' && !hasPrivateSources(env)))
+    return null
   const sha = localTip(tick)
   const refused = sha === null ? null : checkPublic({ repo: root, branch: opts.branch, sha, env })
   if (sha === null || refused === null) return null
@@ -388,6 +391,11 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
         kernelFiles: kernel.files,
       })
   }
+  /** The landing gave no verdict on the heal: one answer for both ways to land (`HealJob.defer`). */
+  const unlanded = (r: HealExecResult, verdict: Inconclusive) => {
+    const unchecked = `${r.stdout}${r.stderr}`.includes(MERGE_STATUS.PRIVATE_UNCHECKED)
+    return job.defer(unchecked ? 'private_check' : 'merge', r, verdict)
+  }
   // Green main (no lock to waive): the merge train lands and pushes it; never wait on its merge-queue.lock.
   if (healLandingFor(waiveLock).kind === 'enqueue') {
     const q = enqueueHealBranch({
@@ -398,8 +406,9 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
       placementLane: 'critical',
     })
     if (q.kind === 'failed') {
+      if (q.verdict.kind === 'inconclusive') return unlanded(q.run, q.verdict)
       const reason = redact(q.output).slice(-MAX_DISPATCH_STDERR_TAIL_CHARS)
-      return job.finish('enqueue_failed', { step: q.step, exitCode: q.code, reason })
+      return job.finish('enqueue_failed', { step: q.step, exitCode: q.run.code, reason })
     }
     job.finish('enqueued', { sha: q.sha, ticket: q.ticket, kernelFiles: kernel.files })
     tick.stderr(`HEAL_ENQUEUED run=${runId} branch=${healBranch} sha=${q.sha}\n`)
@@ -429,10 +438,7 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
     if (sync.kind === 'merged') m = land()
   }
   const merged = execVerdict(m, 'heal merge', MERGE_STREAM_EXITS)
-  if (merged.kind === 'inconclusive') {
-    const unchecked = mergeStreamJson(m.stdout).status === MERGE_STATUS.PRIVATE_UNCHECKED
-    return job.defer(unchecked ? 'private_check' : 'merge', m, merged)
-  }
+  if (merged.kind === 'inconclusive') return unlanded(m, merged)
   if (merged.value !== 0) {
     const mj = mergeStreamJson(m.stdout)
     const reason = clip(redact(String(mj.reason ?? mj.status ?? `exit ${m.code}`)), 200)

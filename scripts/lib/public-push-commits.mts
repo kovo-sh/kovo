@@ -22,7 +22,8 @@ export interface AddedFile {
 }
 export interface PublicCommit {
   readonly sha: string
-  readonly message: string
+  /** Its message as UTF-8 and, where it names another encoding, as git reads it in that one: the bytes are public either way. */
+  readonly messages: readonly string[]
   readonly files: readonly AddedFile[]
 }
 
@@ -49,9 +50,9 @@ export function gitOutput(repo: string, args: readonly string[]): string | null 
   return r.status === 0 ? r.stdout.trim() : null
 }
 
-/** The commits `head` reaches and `base` does not (null: all of them), oldest first. */
-export function commitsBeyond(repo: string, base: string | null, head: string): string[] {
-  const range = base === null ? [head] : [`^${base}`, head]
+/** The commits `head` reaches and none of `known` does, oldest first. */
+export function commitsBeyond(repo: string, known: readonly string[], head: string): string[] {
+  const range = [...known.map(commit => `^${commit}`), head]
   const args = ['rev-list', '--reverse', '--end-of-options', ...range, '--']
   return gitBytes(repo, args).toString('latin1').split('\n').filter(Boolean)
 }
@@ -143,11 +144,14 @@ function newLines(content: Buffer, parents: readonly Buffer[]): Pick<AddedFile, 
   return { added: lines.length === line ? content : Buffer.concat(rows), lines }
 }
 
-/** The message of a commit object: what follows its first empty line. */
-function messageOf(commit: Buffer): string {
+/** The message of a commit object (what follows its first empty line), in every reading of `PublicCommit.messages`. */
+function messagesOf(repo: string, sha: string, commit: Buffer): string[] {
   const at = commit.indexOf('\n\n')
-  if (at < 0) return ''
-  return commit.toString('utf8', at + 2)
+  if (at < 0) return []
+  const asUtf8 = commit.toString('utf8', at + 2)
+  if (!/^encoding /m.test(commit.toString('latin1', 0, at))) return [asUtf8]
+  const read = ['rev-list', '--no-walk', '--no-commit-header', '--encoding=UTF-8', '--format=%B']
+  return [asUtf8, gitBytes(repo, [...read, sha]).toString()]
 }
 
 /** Objects are read for this many commits at once, so a long history is never held in memory whole. */
@@ -155,18 +159,18 @@ const COMMITS_PER_READ = 50
 /** Blobs of a tree asked from git at once. */
 const BLOBS_PER_READ = 2000
 
-/** Every commit of `base..head`, oldest first; `base` null: every commit `head` reaches. Throws when git cannot read it. */
+/** Every commit `head` reaches and none of `known` does, oldest first. Throws when git cannot read one. */
 export function* publicCommits(
   repo: string,
-  base: string | null,
+  known: readonly string[],
   head: string,
 ): Generator<PublicCommit> {
-  const all = commitsBeyond(repo, base, head)
+  const all = commitsBeyond(repo, known, head)
   for (let i = 0; i < all.length; i += COMMITS_PER_READ) {
     const shas = all.slice(i, i + COMMITS_PER_READ)
-    const messages = new Map<string, string>()
+    const messages = new Map<string, string[]>()
     for (const [sha, commit] of readObjects(repo, 'commit', shas))
-      messages.set(sha, messageOf(commit))
+      messages.set(sha, messagesOf(repo, sha, commit))
     const changed = changedFiles(repo, shas)
     const wanted = [...changed.values()].flat().flatMap(f => [f.blob, ...f.before])
     const blobs = new Map(
@@ -181,7 +185,7 @@ export function* publicCommits(
           ...newLines(content, before.map(textOf)),
         }
       })
-      yield { sha, message: messages.get(sha)!, files }
+      yield { sha, messages: messages.get(sha)!, files }
     }
   }
 }

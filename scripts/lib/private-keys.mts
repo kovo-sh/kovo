@@ -5,15 +5,20 @@
  * What counts is the secret part of a credential file, by its form, and never a word that other files hold as well:
  *   - of JSON the string values, never a field name;
  *   - of `NAME=value` and `NAME: value` lines the values, without quotes;
- *   - of a PEM block the body lines of a private key; a certificate or public key is no secret;
+ *   - of a PEM or PGP block the body lines of a private key; a certificate or public key is no secret (but an RSA private
+ *     key in PGP form opens with the lines of its own public key, so that one public key counts as well);
  *   - of a JWT the signature: its header is the same for every JWT of that kind;
  *   - of a URL what stands in its user and query part: an address alone is no secret (a webhook address whose path is the
  *     secret is not recognized: list it as a file with the secret alone).
- * Of that text, every run of 20 or more characters of `[A-Za-z0-9_\-+/]` (and `=` at its end) with a letter and a digit is a
- * key. A plain text without such a run is one key as a whole (a pass phrase).
+ * Of that text, every run of 20 or more characters of `[A-Za-z0-9_\-+/%]` (and `=` at its end) with a letter and a digit is
+ * a key. A named value (JSON, `NAME=value`) is one value: it is such a run as a whole, or no key. So the model id
+ * `maker/model-v4.1-flash` beside a key is none, and neither is a key that holds a `.` or `:`: list that one as a file
+ * with the key alone. A plain text without such a run is one key as a whole (a pass phrase).
  */
 
-const TOKEN = /[A-Za-z0-9_\-+/]+={0,2}/g
+const RUN = /[A-Za-z0-9_\-+/%]+={0,2}/g
+/** One value in a line: what stands between spaces, quotes, commas, semicolons and brackets. */
+const VALUE = /[^\s"'`,;()[\]{}<>]+/g
 const TOKEN_MIN = 20
 const PEM_LINE = /^[A-Za-z0-9+/=]{20,}$/
 const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g
@@ -47,15 +52,15 @@ function jsonStrings(content: string): string[] | null {
   }
 }
 
-/** The keys in a text, and the text without what is public in it. */
-function keysIn(raw: string): { readonly keys: string[]; readonly secret: string } {
+/** The keys in a text, and the text without what is public in it. `named`: the text is the value of a field. */
+function keysIn(raw: string, named: boolean): { readonly keys: string[]; readonly secret: string } {
   const keys: string[] = []
   // An env file holds the line breaks of a quoted PEM key as `\n`.
   const secret = raw
     .replaceAll(/\r\n|\\[nrt]/g, '\n')
     .replaceAll(COMMENT, '')
     .replaceAll(PEM_BLOCK, (_block, label: string, body: string) => {
-      if (!label.endsWith('PRIVATE KEY')) return ''
+      if (!/PRIVATE KEY(?: BLOCK)?$/.test(label)) return ''
       const lines = body
         .split('\n')
         .map(l => l.trim())
@@ -65,20 +70,30 @@ function keysIn(raw: string): { readonly keys: string[]; readonly secret: string
       return ''
     })
     .replaceAll(URL_TEXT, (_url, user = '', query = '') =>
-      [user, ...query.split('&').map((p: string) => p.slice(p.indexOf('=') + 1))].join(' '),
+      [
+        ...user.split(':'),
+        ...query.split('&').map((p: string) => p.slice(p.indexOf('=') + 1)),
+      ].join(' '),
     )
     .replaceAll(JWT, jwt => jwt.slice(jwt.lastIndexOf('.') + 1))
-  const values = secret.replaceAll(NAME_OF_VALUE, '')
-  for (const [token] of values.matchAll(TOKEN)) if (isKeyToken(token)) keys.push(token)
+  let anyNamed = false
+  for (const line of secret.split('\n')) {
+    const values = line.replaceAll(NAME_OF_VALUE, ' ')
+    const isNamed = named || values !== line
+    anyNamed ||= isNamed
+    for (const [value] of values.matchAll(VALUE))
+      for (const [run] of value.matchAll(RUN))
+        if (isKeyToken(run) && (run === value || !isNamed)) keys.push(run)
+  }
   // A named value that is no key (`REGION=eu`) is none as a whole file either.
-  return { keys, secret: values === secret ? secret.replaceAll(NAME_ALONE, '').trim() : '' }
+  return { keys, secret: anyNamed ? '' : secret.replaceAll(NAME_ALONE, '').trim() }
 }
 
 /** The values of one credential file (the class of text that counts as its key); none: it gives no key. */
 export function keyValues(content: string): string[] {
   const json = jsonStrings(content)
-  if (json !== null) return [...new Set(json.flatMap(s => keysIn(s).keys))]
-  const { keys, secret } = keysIn(content)
+  if (json !== null) return [...new Set(json.flatMap(s => keysIn(s, true).keys))]
+  const { keys, secret } = keysIn(content, false)
   if (keys.length > 0) return [...new Set(keys)]
   const whole = content.replaceAll('\r\n', '\n').trim()
   return secret !== '' && whole.length >= WHOLE_FILE_MIN ? [whole] : []

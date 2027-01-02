@@ -10,14 +10,12 @@
 import { hasPrivateSources } from './private-sources.mts'
 import {
   PRIVATE_CONTENT_REMEDY,
+  PUBLIC_MAIN,
   formatPrivateFinding,
   guardPublicRange,
 } from './public-push-guard.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
-
-/** The branch every ticket lands on: a head is compared with what origin has of it. */
-const TARGET = 'main'
 
 export interface PushGuardEntry {
   /** `unchecked`: the check could not run on this host; the branch itself was not judged, so the same enqueue is tried again. */
@@ -38,7 +36,7 @@ export function runPublicPushEntry(
     const line = `PUBLIC_PUSH_GUARD ${at} only the public checks ran (no private sources file on this host)`
     return { kind: 'enqueue', line }
   }
-  const verdict = guardPublicRange({ repo, target: TARGET, head: sha }, env, branch)
+  const verdict = guardPublicRange({ repo, target: PUBLIC_MAIN, head: sha }, env, branch)
   switch (verdict.kind) {
     case 'clean':
       return { kind: 'enqueue', line: `PUBLIC_PUSH_GUARD ${at} clean (${verdict.summary})` }
